@@ -15,7 +15,12 @@ pub(super) fn capture_raw(
     archive.register_source(source_id, source, artifact)?;
     archive.observe_source(report.run_id, source_id, true)?;
     archive.visit_file(report.run_id, source_id)?;
-    match writer::capture(archive, source_id, source, artifact, options, report.run_id) {
+    let candidate = if reference.is_none() {
+        crate::adapters::state::StateFormat::candidate(source, artifact)
+    } else {
+        None
+    };
+    match writer::capture(archive, source_id, source, artifact, options, report.run_id, candidate) {
         Ok(captured) => {
             if captured.unchanged {
                 report.unchanged = report.unchanged.saturating_add(1);

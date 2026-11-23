@@ -68,6 +68,16 @@ pub fn capture_sqlite_with_options(
     cancel: &dyn Fn() -> bool,
     options: &SqliteCaptureOptions,
 ) -> Result<SqliteCaptureReport> {
+    capture_inspected(path, output, cancel, options, |_| {})
+}
+
+pub(crate) fn capture_inspected(
+    path: &Path,
+    output: &mut dyn Write,
+    cancel: &dyn Fn() -> bool,
+    options: &SqliteCaptureOptions,
+    inspect: impl FnOnce(&Connection),
+) -> Result<SqliteCaptureReport> {
     if options.max_row_bytes < 1024 || options.max_row_bytes > i32::MAX as usize {
         return Err(Error::InvalidInput("sqlite_row_limit_out_of_range".into()));
     }
@@ -82,6 +92,7 @@ pub fn capture_sqlite_with_options(
     transaction
         .query_row("SELECT count(*) FROM main.sqlite_schema", [], |row| row.get::<_, i64>(0))
         .map_err(source_error)?;
+    inspect(&transaction);
     write_header(&transaction, output)?;
     write_schema(&transaction, output, cancel, deadline)?;
     let mut report = SqliteCaptureReport {

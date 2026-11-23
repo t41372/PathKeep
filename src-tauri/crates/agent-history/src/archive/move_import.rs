@@ -30,7 +30,8 @@ pub fn record_new(s: &Session<'_>, id: &str, date: &str, fresh: bool) -> Result<
     Ok(())
 }
 
-/// Imports one evidence file attached to a private destination. Source identities are qualified
+/// The owner upgrades its private incoming copy before attaching it, so legacy revisions
+/// arrive with NULL proof. Source identities are qualified
 /// by the exporting archive so a state file at the same path on two computers retains both heads.
 pub fn merge(
     s: &Session<'_>,
@@ -56,7 +57,7 @@ pub fn merge(
         cancel.check()?;
         let last = s.query_one("SELECT max(rowid) FROM (SELECT rowid FROM incoming.ah_chunks WHERE rowid>?1 ORDER BY rowid LIMIT 4)", [cursor], |r| Ok(r.get::<Option<i64>>(0)?))?;
         let Some(last) = last else { break };
-        s.execute("INSERT OR IGNORE INTO main.ah_chunks SELECT hash,data,codec FROM incoming.ah_chunks WHERE rowid>?1 AND rowid<=?2",params![cursor,last])?;
+        s.execute("INSERT OR IGNORE INTO main.ah_chunks(hash,data,codec) SELECT hash,data,codec FROM incoming.ah_chunks WHERE rowid>?1 AND rowid<=?2",params![cursor,last])?;
         cursor = last;
     }
     for stmt in
@@ -93,7 +94,7 @@ pub fn copy_eligible(s: &Session<'_>, id: &str) -> Result<()> {
     loop {
         let last=s.query_one("SELECT max(slot) FROM (SELECT rowid AS slot FROM incoming.copy_chunks WHERE rowid>?1 ORDER BY rowid LIMIT 4)",[after],|r|Ok(r.get::<Option<i64>>(0)?))?;
         let Some(last) = last else { break };
-        s.execute("INSERT INTO incoming.ah_chunks SELECT c.* FROM incoming.copy_chunks w JOIN main.ah_chunks c ON c.hash=w.hash WHERE w.rowid>?1 AND w.rowid<=?2",params![after,last])?;
+        s.execute("INSERT INTO incoming.ah_chunks(hash,data,codec) SELECT c.hash,c.data,c.codec FROM incoming.copy_chunks w JOIN main.ah_chunks c ON c.hash=w.hash WHERE w.rowid>?1 AND w.rowid<=?2",params![after,last])?;
         after = last;
     }
     statements(include_str!("copy_import_metadata.sql"))

@@ -43,6 +43,8 @@ pub(super) fn capture_reference(
             if reference.kind == "lineage" {
                 artifact.kind = ArtifactKind::Transcript;
             }
+            // Preserve the established capture codec for bindings (in particular SQLite).
+            // capture_raw grants format recognition only to adapter discovery.
             if archive.latest_revision(&identity)?.is_some() {
                 artifact.kind = match archive.source(&identity)?.kind.as_str() {
                     "transcript" => ArtifactKind::Transcript,

@@ -5,6 +5,7 @@ use crate::{Archive, Artifact, ArtifactKind, Diagnostic, Error, Result, SourceRo
 use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 
+use crate::adapters::state::{StateFormat, StateLines};
 use crate::archive::SLICE_BYTES as CHUNK_BYTES;
 const SOURCE_ATTEMPTS: usize = 3;
 
@@ -29,12 +30,13 @@ pub(super) fn capture(
     artifact: &Artifact,
     options: &BackupOptions,
     run: i64,
+    candidate: Option<StateFormat>,
 ) -> std::result::Result<Captured, CaptureFailure> {
     use CaptureFailure::{Destination, Source};
     check_cancel(options).map_err(Source)?;
     archive.register_source(source_id, source, artifact).map_err(Destination)?;
     if artifact.kind == ArtifactKind::Sqlite {
-        return capture_database(archive, source_id, source, artifact, options, run);
+        return capture_database(archive, source_id, source, artifact, options, run, candidate);
     }
     let cancelled = || options.cancel.check().is_err();
     for attempt in 0..SOURCE_ATTEMPTS {
@@ -67,6 +69,7 @@ pub(super) fn capture(
         archive.set_coverage(source_id, false).map_err(Destination)?;
         let revision = archive.begin_revision(source_id, source, artifact).map_err(Destination)?;
         let mut writer = ChunkWriter::new(archive, revision);
+        writer.state_lines = StateLines::new(candidate, options.max_record_bytes);
         let copied = files::copy_bound(
             &artifact.path,
             &source.root,
@@ -86,9 +89,10 @@ pub(super) fn capture(
             return Err(Source(error));
         }
         check_cancel(options).map_err(Source)?;
+        let proof = writer.state_lines.proof();
         let (digest, byte_len) = writer.finish().map_err(Destination)?;
         let outcome = archive
-            .commit_revision(revision, &digest, byte_len, Some((run, &options.cancel)))
+            .commit_revision(revision, &digest, byte_len, proof, true, Some((run, &options.cancel)))
             .map_err(Destination)?;
         return Ok(Captured {
             revision_id: outcome.revision_id,
@@ -108,6 +112,7 @@ fn capture_database(
     artifact: &Artifact,
     options: &BackupOptions,
     run: i64,
+    candidate: Option<StateFormat>,
 ) -> std::result::Result<Captured, CaptureFailure> {
     use CaptureFailure::{Destination, Source};
     options.validate_root(&source.root).map_err(Source)?;
@@ -122,8 +127,14 @@ fn capture_database(
         )
         .map_err(Destination)?;
     let mut writer = ChunkWriter::new(archive, revision);
-    let result =
-        crate::sqlite::capture_sqlite(&path, &mut writer, &|| options.cancel.check().is_err());
+    let mut proof = None;
+    let result = crate::sqlite::capture_inspected(
+        &path,
+        &mut writer,
+        &|| options.cancel.check().is_err(),
+        &Default::default(),
+        |db| proof = candidate.filter(|format| format.recognizes_database(db)),
+    );
     if let Some(error) = writer.destination_error.take() {
         return Err(Destination(error));
     }
@@ -137,7 +148,14 @@ fn capture_database(
     check_cancel(options).map_err(Source)?;
     let (digest, byte_len) = writer.finish().map_err(Destination)?;
     let outcome = archive
-        .commit_revision(revision, &digest, byte_len, Some((run, &options.cancel)))
+        .commit_revision(
+            revision,
+            &digest,
+            byte_len,
+            proof,
+            report.complete,
+            Some((run, &options.cancel)),
+        )
         .map_err(Destination)?;
     Ok(Captured {
         revision_id: outcome.revision_id,
@@ -155,6 +173,7 @@ struct ChunkWriter<'a> {
     bytes: u64,
     digest: Sha256,
     pending: Vec<u8>,
+    state_lines: StateLines,
     destination_error: Option<Error>,
 }
 
@@ -166,6 +185,7 @@ impl<'a> ChunkWriter<'a> {
             ordinal: 0,
             bytes: 0,
             digest: Sha256::new(),
+            state_lines: StateLines::default(),
             pending: Vec::with_capacity(CHUNK_BYTES),
             destination_error: None,
         }
@@ -199,6 +219,7 @@ impl Write for ChunkWriter<'_> {
         if self.destination_error.is_some() {
             return Err(io::Error::other("archive chunk persistence previously failed"));
         }
+        self.state_lines.observe(input);
         let mut remaining = input;
         while !remaining.is_empty() {
             let take = remaining.len().min(CHUNK_BYTES - self.pending.len());

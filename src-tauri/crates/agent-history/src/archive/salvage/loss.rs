@@ -62,7 +62,7 @@ pub fn compare(
                         for (id, src, rev, include) in rows {
                             if include {
                                 tx.execute(
-                                    "INSERT OR IGNORE INTO repair_original VALUES(?1,?2,?3,?4)",
+                                    "INSERT OR IGNORE INTO repair_original(id,src,rev,visible) VALUES(?1,?2,?3,?4)",
                                     params![id, src, rev, i64::from(model)],
                                 )?;
                             }
@@ -86,7 +86,7 @@ pub fn compare(
                         target.write(Db::Scratch, Priority::Batch, move |tx| {
                             for (src, rev, kind) in rows {
                                 tx.execute(
-                                    "INSERT INTO repair_head VALUES(?1,?2,?3)",
+                                    "INSERT INTO repair_head(src,rev,kind) VALUES(?1,?2,?3)",
                                     params![src, rev, kind],
                                 )?;
                             }
@@ -108,12 +108,12 @@ pub fn compare(
         (
             Db::AgentHistoryReadModel,
             "SELECT rowid,conversation_id,source_id,revision_id FROM ah_sessions WHERE conversation_current=1 AND rowid>?1 ORDER BY rowid LIMIT 256",
-            "INSERT OR IGNORE INTO repair_view VALUES(?1,?2,?3)",
+            "INSERT OR IGNORE INTO repair_view(id,src,rev) VALUES(?1,?2,?3)",
         ),
         (
             Db::AgentHistoryEvidence,
             "SELECT id,source_id,id FROM ah_revisions WHERE state='complete' AND bytes_retained=1 AND id>?1 ORDER BY id LIMIT 256",
-            "INSERT INTO repair_raw VALUES(?1,?2)",
+            "INSERT INTO repair_raw(src,rev) VALUES(?1,?2)",
         ),
     ] {
         let mut after = 0;
@@ -144,7 +144,7 @@ pub fn compare(
     target.write(Db::Scratch, Priority::Batch, |s| {
         s.execute("CREATE TABLE repair_partial(id TEXT PRIMARY KEY)", ())?;
         s.execute(
-            "INSERT OR IGNORE INTO repair_partial SELECT o.id FROM repair_original o
+            "INSERT OR IGNORE INTO repair_partial(id) SELECT o.id FROM repair_original o
              WHERE EXISTS (SELECT 1 FROM repair_view v WHERE v.id = o.id)
              AND (
                  NOT EXISTS (SELECT 1 FROM repair_raw r WHERE r.src=o.src AND r.rev=o.rev)

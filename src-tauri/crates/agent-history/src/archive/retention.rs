@@ -61,26 +61,23 @@ pub(super) fn retain_latest_state(
     tx: &Session<'_>,
     source: &str,
     selected: i64,
-) -> vault_store::Result<()> {
-    tx.execute(
-        "
-        INSERT OR IGNORE INTO ah_chunk_garbage(hash) SELECT m.chunk_hash FROM ah_revision_chunks m
-        JOIN ah_revisions r ON r.id=m.revision_id WHERE r.source_id=?1 AND r.id<>?2 AND
-        r.state='complete'",
+) -> vault_store::Result<Vec<i64>> {
+    // A manifest may still back a prefix recorded under another retention policy.
+    let expired = tx.query(
+        "SELECT r.id FROM ah_revisions r WHERE r.source_id=?1 AND r.id<>?2
+         AND r.state='complete' AND r.bytes_retained=1
+         AND r.state_format=(SELECT state_format FROM ah_revisions
+                             WHERE id=?2 AND source_id=?1 AND state='complete' AND bytes_retained=1)
+         AND NOT EXISTS (SELECT 1 FROM ah_revisions p WHERE p.manifest_revision_id=r.id
+                         AND p.bytes_retained=1)",
         params![source, selected],
+        |r| Ok(r.get::<i64>(0)?),
     )?;
-    tx.execute(
-        "
-        DELETE FROM ah_revision_chunks WHERE revision_id IN (SELECT id FROM ah_revisions WHERE
-        source_id=?1 AND id<>?2 AND state='complete')",
-        params![source, selected],
-    )?;
-    tx.execute(
-        "UPDATE ah_revisions SET bytes_retained=0 WHERE source_id=?1 AND id<>?2 AND
-        state='complete'",
-        params![source, selected],
-    )?;
-    Ok(())
+    for &revision in &expired {
+        retire_manifest(tx, revision)?;
+        tx.execute("UPDATE ah_revisions SET bytes_retained=0 WHERE id=?1", [revision])?;
+    }
+    Ok(expired)
 }
 
 impl Archive {

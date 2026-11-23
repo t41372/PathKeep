@@ -70,7 +70,10 @@ impl Archive {
             }
         }
         let selected_retention = match &known {
-            Some(known) if known.latest_revision_id.is_some() && known.retention != "state" => {
+            Some(known)
+                if known.latest_revision_id.is_some()
+                    && kind_rank(&known.kind) >= kind_rank(&desired.kind) =>
+            {
                 known.retention.clone()
             }
             _ => desired.retention,

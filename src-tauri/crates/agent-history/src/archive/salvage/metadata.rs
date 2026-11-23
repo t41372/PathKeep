@@ -188,7 +188,7 @@ impl Mark {
     fn apply(self, tx: &Session<'_>) -> Result<()> {
         let has_trash = self.trash.is_some();
         let has_title = self.title.is_some();
-        tx.execute("INSERT INTO ah_user_state VALUES(?1,coalesce(?2,0),coalesce(?3,0),?4,?5)
+        tx.execute("INSERT INTO ah_user_state(conversation_id,starred,put_away,trashed_at,title) VALUES(?1,coalesce(?2,0),coalesce(?3,0),?4,?5)
             ON CONFLICT(conversation_id) DO UPDATE SET starred=coalesce(?2,starred),put_away=coalesce(?3,put_away),
             trashed_at=CASE WHEN ?6=1 THEN excluded.trashed_at ELSE trashed_at END,
             title=CASE WHEN ?7=1 THEN excluded.title ELSE title END",

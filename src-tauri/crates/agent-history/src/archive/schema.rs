@@ -17,13 +17,24 @@ pub(super) fn migrations() -> MigrationRegistry {
 /// For a role this crate does not own; asking for one is a bug in the caller's composition.
 pub fn schema_steps(db: Db) -> Vec<Migration> {
     match db {
-        Db::AgentHistoryEvidence => current_steps(
-            &[EVIDENCE, crate::projects::schema::EVIDENCE, crate::insights::EVIDENCE].concat(),
-            67,
-            // Project choices and Insights preferences.
-            &[(64, " ON CONFLICT(singleton) DO NOTHING"), (66, " ON CONFLICT(id) DO NOTHING")],
-            super::move_import::SCHEMA,
-        ),
+        Db::AgentHistoryEvidence => {
+            let mut steps = current_steps(
+                &[EVIDENCE, crate::projects::schema::EVIDENCE, crate::insights::EVIDENCE].concat(),
+                67,
+                // Project choices and Insights preferences.
+                &[(64, " ON CONFLICT(singleton) DO NOTHING"), (66, " ON CONFLICT(id) DO NOTHING")],
+                super::move_import::SCHEMA,
+            );
+            steps.push(Migration::rust(73, |tx| {
+                tx.execute("ALTER TABLE ah_revisions ADD COLUMN state_format TEXT", ())?;
+                tx.execute(
+                    "CREATE INDEX ah_retained_state_format ON ah_revisions(source_id,state_format)
+                     WHERE state_format IS NOT NULL AND bytes_retained=1 AND state='complete'", (),
+                )?;
+                Ok(())
+            }));
+            steps
+        }
         Db::AgentHistoryReadModel => current_steps(
             &[
                 PROJECTION,

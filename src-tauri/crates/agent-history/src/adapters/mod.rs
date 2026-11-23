@@ -12,6 +12,7 @@ pub mod deepseek;
 pub mod identity;
 pub mod pi;
 pub mod session_json;
+pub(crate) mod state;
 
 pub use claude::ClaudeAdapter;
 pub use codex::CodexAdapter;
@@ -68,8 +69,8 @@ pub trait Adapter: Send + Sync {
         None
     }
 
-    /// Classifies evidence by the native tool's write semantics, so retention does
-    /// not depend on how successfully a parser understands its contents.
+    /// Selects the ordinary retention policy, including verified prefix sharing.
+    /// State expiry requires separate proof for the captured revision.
     fn retention(&self, artifact: &Artifact) -> &'static str {
         default_retention(artifact)
     }
@@ -121,6 +122,6 @@ pub(crate) fn default_retention(artifact: &Artifact) -> &'static str {
     match artifact.kind {
         ArtifactKind::Transcript => "appended",
         ArtifactKind::Attachment => "write-once",
-        ArtifactKind::Sqlite | ArtifactKind::Metadata => "state",
+        ArtifactKind::Sqlite | ArtifactKind::Metadata => "document",
     }
 }

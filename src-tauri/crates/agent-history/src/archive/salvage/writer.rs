@@ -7,7 +7,7 @@ use vault_store::{Priority, Result, Session, params};
 enum Change {
     Begin(Box<(RevisionInfo, Option<SourceInfo>)>),
     Slice(i64, i64, VerifiedSlice),
-    Finish(RevisionInfo, Option<i64>, i64),
+    Finish(RevisionInfo, Option<i64>, i64, Option<String>),
 }
 impl Change {
     fn apply(self, tx: &Session<'_>) -> Result<()> {
@@ -21,7 +21,7 @@ impl Change {
                         params![r.source_id.clone(),d.harness,d.root,d.relative_path,d.kind,d.retention,d.observed_at,d.last_seen_at,d.missing_since])?;
                 } else {
                     tx.execute("INSERT OR IGNORE INTO ah_sources(id,harness,root,relative_path,kind,retention,observed_at)
-                        VALUES(?1,'','','','metadata','state',?2)",params![r.source_id.clone(),r.captured_at])?;
+                        VALUES(?1,'','','','metadata','document',?2)",params![r.source_id.clone(),r.captured_at])?;
                 }
                 tx.execute(
                     "INSERT INTO ah_revisions(id,source_id,captured_at,state,capture_format,codec)
@@ -37,11 +37,11 @@ impl Change {
                 tx.execute("INSERT INTO ah_revision_chunks(revision_id,ordinal,chunk_hash,byte_len,byte_offset)
                     VALUES(?1,?2,?3,?4,?5)",params![id,ordinal,slice.hash,slice.len,slice.offset])?;
             }
-            Self::Finish(r, original_head, ordinal) => {
+            Self::Finish(r, original_head, ordinal, proof) => {
                 tx.execute(
                     "UPDATE ah_revisions SET state='complete',digest=?1,byte_len=?2,
-                    staged_byte_len=?2,next_ordinal=?3 WHERE id=?4",
-                    params![r.digest, r.byte_len as i64, ordinal, r.id],
+                    staged_byte_len=?2,next_ordinal=?3,state_format=?5 WHERE id=?4",
+                    params![r.digest, r.byte_len as i64, ordinal, r.id, proof],
                 )?;
                 tx.execute(
                     "UPDATE ah_sources SET latest_revision_id=?1 WHERE id=?2 AND
@@ -83,8 +83,9 @@ impl Batch {
         info: RevisionInfo,
         head: Option<i64>,
         ordinal: i64,
+        proof: Option<String>,
     ) -> Result<()> {
-        self.push(archive, Change::Finish(info, head, ordinal))
+        self.push(archive, Change::Finish(info, head, ordinal, proof))
     }
     fn push(&mut self, archive: &Archive, change: Change) -> Result<()> {
         self.changes.push(change);

@@ -466,7 +466,7 @@ impl Archive {
 pub(crate) fn expire_versions(
     tx: &Session<'_>,
     source: &str,
-    selected: i64,
+    expired: &[i64],
 ) -> vault_store::Result<u64> {
     let exists = tx.query_one(
         "SELECT EXISTS(SELECT 1 FROM ah_reader_version WHERE source=?1 AND state<>'retired')",
@@ -476,7 +476,14 @@ pub(crate) fn expire_versions(
     if !exists {
         return Ok(0);
     }
-    let changed=tx.execute("UPDATE ah_reader_version SET state='retired' WHERE source=?1 AND revision<>?2 AND state<>'retired'",params![source,selected])?;
+    let mut changed = 0;
+    for &revision in expired {
+        changed += tx.execute(
+            "UPDATE ah_reader_version SET state='retired' WHERE source=?1 AND revision=?2
+             AND state<>'retired'",
+            params![source, revision],
+        )?;
+    }
     if changed > 0 {
         crate::read_model::publication::refresh(tx, source, None)?
     }

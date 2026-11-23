@@ -113,13 +113,14 @@ impl Archive {
 
     /// Freezes and verifies the complete manifest before publishing it. A caller-supplied
     /// digest is checked against stored bytes, not trusted as proof of a complete write.
+    /// Low-level publishers supply no state-format proof and keep earlier bytes.
     pub fn finish_revision(
         &self,
         revision: i64,
         digest: &str,
         byte_len: u64,
     ) -> Result<RevisionOutcome> {
-        self.commit_revision(revision, digest, byte_len, None)
+        self.commit_revision(revision, digest, byte_len, None, true, None)
     }
 
     pub(crate) fn commit_revision(
@@ -127,6 +128,8 @@ impl Archive {
         revision: i64,
         digest: &str,
         byte_len: u64,
+        proof: Option<crate::adapters::state::StateFormat>,
+        complete: bool,
         attempt: Option<(i64, &vault_store::CancelToken)>,
     ) -> Result<RevisionOutcome> {
         if byte_len > i64::MAX as u64
@@ -215,12 +218,10 @@ impl Archive {
             // for bytes no parser has seen. Projection publication shares this lock.
             self.set_coverage_locked(&source_id, false)?;
         }
-        let retention = source.retention;
-        let expires = retention == "state";
+        let state_format = proof.filter(|_| complete).map(|p| p.key());
         let reader_source = source_id.clone();
-        let retires_slices = prefix || retention == "state";
         let now = chrono::Utc::now().timestamp_millis();
-        let outcome = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+        let (outcome, expired) = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
             let state: String =
                 tx.query_one("SELECT state FROM ah_revisions WHERE id=?1", [revision], |row| {
                     Ok(row.get(0)?)
@@ -234,12 +235,15 @@ impl Archive {
                 [source_id.as_str()],
                 |row| Ok(row.get(0)?),
             )?;
+            // A changed proven snapshot needs its own verified manifest, even on a
+            // return to legacy bytes. The legacy revision must keep its NULL proof.
             let existing: Option<i64> = tx
                 .query_one(
                     "
                 SELECT id FROM ah_revisions WHERE source_id=?1 AND digest=?2 AND capture_format=?3
-                AND state='complete' AND bytes_retained=1 ORDER BY id LIMIT 1",
-                    params![source_id.clone(), digest.clone(), format],
+                AND state='complete' AND bytes_retained=1
+                AND (id=?4 OR (?5 IS NULL AND state_format IS NULL)) ORDER BY id LIMIT 1",
+                    params![source_id.clone(), digest.clone(), format, previous, state_format],
                     |row| Ok(row.get(0)?),
                 )
                 .optional()?;
@@ -249,12 +253,15 @@ impl Archive {
             } else {
                 tx.execute(
                     "
-                    UPDATE ah_revisions SET state='complete', digest=?1, byte_len=?2 WHERE id=?3",
-                    params![digest, byte_len as i64, revision],
+                    UPDATE ah_revisions SET state='complete', digest=?1, byte_len=?2, state_format=?4 WHERE id=?3",
+                    params![digest, byte_len as i64, revision, state_format],
                 )?;
             }
             tx.execute(
-                "UPDATE ah_sources SET latest_revision_id=?1, observed_at=?2 WHERE id=?3",
+                "UPDATE ah_sources SET latest_revision_id=?1, observed_at=?2,
+                    retention=CASE WHEN kind IN ('metadata','sqlite') THEN
+                        CASE WHEN (SELECT state_format FROM ah_revisions WHERE id=?1) IS NULL
+                            THEN 'document' ELSE 'state' END ELSE retention END WHERE id=?3",
                 params![selected, now, source_id.clone()],
             )?;
             if prefix
@@ -263,9 +270,13 @@ impl Archive {
             {
                 super::retention::share_prefix(tx, previous, selected)?;
             }
-            if retention == "state" {
-                super::retention::retain_latest_state(tx, &source_id, selected)?;
-            }
+            // Only this newly sealed manifest was read through EOF above. Reusing an
+            // existing revision never promotes its proof or expires another manifest.
+            let expired = if existing.is_none() && state_format.is_some() {
+                super::retention::retain_latest_state(tx, &source_id, selected)?
+            } else {
+                Vec::new()
+            };
             if let Some(run) = run {
                 super::capture_facts::file_commit(
                     tx,
@@ -276,13 +287,13 @@ impl Archive {
                     previous == Some(selected),
                 )?;
             }
-            Ok(RevisionOutcome { revision_id: selected, unchanged: previous == Some(selected) })
+            Ok((RevisionOutcome { revision_id: selected, unchanged: previous == Some(selected) }, expired))
         })?;
-        if expires && !outcome.unchanged {
-            let selected = outcome.revision_id;
+        let retires_slices = prefix || !expired.is_empty();
+        if !expired.is_empty() {
             let changed =
                 self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
-                    crate::read_model::publication::expire_versions(tx, &reader_source, selected)
+                    crate::read_model::publication::expire_versions(tx, &reader_source, &expired)
                 })?;
             if changed > 0 {
                 self.flush_reader_heads()?;

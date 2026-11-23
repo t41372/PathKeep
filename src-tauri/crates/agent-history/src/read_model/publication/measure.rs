@@ -242,8 +242,6 @@ mod plan_corpus;
 #[test]
 #[ignore = "release query plans over 120,000 retained roots"]
 fn plans_on_many_roots() {
-    use crate::{Artifact, ArtifactKind};
-    use sha2::{Digest, Sha256};
     let tmp = tempfile::tempdir().unwrap();
     let a = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
     a.synchronize_search().unwrap();
@@ -287,18 +285,14 @@ fn plans_on_many_roots() {
         .unwrap();
     let head = a.reader_header(&conversation).unwrap();
     assert!(a.reader_children(&head, None, 5).unwrap().is_empty());
-    for n in 0..2u8 {
-        let artifact = Artifact {
-            kind: ArtifactKind::Sqlite,
-            path: root.root.join("state.sqlite"),
-            relative_path: "state.sqlite".into(),
-            project_hint: None,
-            generation: None,
-            current: true,
-        };
-        let id = a.begin_revision("state", &root, &artifact).unwrap();
-        a.append_chunk(id, 0, vec![n]).unwrap();
-        a.finish_revision(id, &hex::encode(Sha256::digest([n])), 1).unwrap();
+    for ts in [1, 2] {
+        let prompt = json!({"session_id": ID, "ts": ts, "text": "synthetic"});
+        fs::write(root.root.join("history.jsonl"), format!("{prompt}\n")).unwrap();
+        a.backup(
+            std::slice::from_ref(&root),
+            &BackupOptions { read_git: false, ..Default::default() },
+        )
+        .unwrap();
     }
     let plans = a.store.take_query_plans(DB).unwrap();
     assert!(
@@ -306,9 +300,9 @@ fn plans_on_many_roots() {
             .iter()
             .any(|p| p.sql.contains("UPDATE ah_reader_version SET state='retired' WHERE source="))
     );
-    // Exercise the positive update against an indexed version (selecting a retained revision keeps the fixture).
+    // Exercise the indexed update for a source with an existing reader publication.
     a.store
-        .write(DB, Priority::Batch, |tx| super::catalog::expire_versions(tx, "bench-000001", 1))
+        .write(DB, Priority::Batch, |tx| super::catalog::expire_versions(tx, "bench-000001", &[1]))
         .unwrap();
     let plans = plans.into_iter().chain(a.store.take_query_plans(DB).unwrap());
     let mut seen = std::collections::BTreeSet::new();

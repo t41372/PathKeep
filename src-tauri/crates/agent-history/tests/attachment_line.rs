@@ -132,7 +132,7 @@ fn offline_reparse_classifies_an_expired_attachment_as_missing() {
     std::fs::create_dir(&root).unwrap();
     let state = root.join("state_5.sqlite");
     let db = rusqlite::Connection::open(&state).unwrap();
-    db.execute("CREATE TABLE sample(value INTEGER)", []).unwrap();
+    db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT)", []).unwrap();
     let archive = Archive::create_unencrypted(&temp.path().join("archive")).unwrap();
     let sources = [SourceRoot { harness: Harness::Codex, root: root.clone() }];
     let backup = || archive.backup(&sources, &Default::default()).unwrap();
@@ -153,7 +153,7 @@ fn offline_reparse_classifies_an_expired_attachment_as_missing() {
     let item = archive.list_sessions(&Default::default()).unwrap().items.remove(0);
     assert_eq!(item.attachments_not_kept, 0);
     std::fs::remove_file(transcript).unwrap();
-    db.execute("INSERT INTO sample VALUES(2)", []).unwrap();
+    db.execute("INSERT INTO threads VALUES('thread-2','later title')", []).unwrap();
     drop(db);
     backup();
     assert!(!archive.revision(revision).unwrap().bytes_retained);
@@ -165,4 +165,54 @@ fn offline_reparse_classifies_an_expired_attachment_as_missing() {
     let after = archive.session(&item.id).unwrap();
     assert_eq!(after.attachments_not_kept, 1);
     assert!(after.complete);
+}
+
+#[test]
+fn a_reference_cannot_inherit_the_previous_heads_state_proof() {
+    use agent_history::{Archive, Harness, SourceRoot, capture::BackupOptions};
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let codex = SourceRoot { harness: Harness::Codex, root: base.join("codex") };
+    let claude = SourceRoot { harness: Harness::ClaudeCode, root: base.join("claude") };
+    let history = codex.root.join("history.jsonl");
+    let prompt = |text| support::fixtures::jsonl(&[json!({"session_id":"c","ts":1,"text":text})]);
+    write(&history, &prompt("original"));
+    let archive = Archive::create_unencrypted(&base.join("archive")).unwrap();
+    archive.backup(std::slice::from_ref(&codex), &Default::default()).unwrap();
+    let state = archive.list_sources(&Default::default()).unwrap().items.remove(0);
+    let original = state.latest_revision_id.unwrap();
+
+    let session = "ffffffff-7777-4777-8777-000000000011";
+    claude_main(
+        &claude.root,
+        session,
+        &[
+            claude_user(session, "u", None, "/synthetic", "read attachment"),
+            claude_attachment(session, "a", &history),
+        ],
+    );
+    // The selected Codex root has been visited. Only the attachment now sees the edit.
+    let target = history.clone();
+    let changed = prompt("reference-only edit");
+    let options = BackupOptions {
+        progress: Some(Arc::new(move |p| {
+            if p.harness == Some(Harness::ClaudeCode) && p.phase == "raw_committed" {
+                write(&target, &changed);
+            }
+        })),
+        ..Default::default()
+    };
+    archive.backup(&[codex.clone(), claude], &options).unwrap();
+    let captured = archive.latest_revision(&state.id).unwrap().unwrap().id;
+    assert_ne!(original, captured);
+    assert!(archive.revision(original).unwrap().bytes_retained);
+
+    write(&history, &prompt("next discovered snapshot"));
+    archive.backup(&[codex], &Default::default()).unwrap();
+    assert!(!archive.revision(original).unwrap().bytes_retained);
+    let mut bytes = Vec::new();
+    archive.write_raw(captured, &mut bytes).unwrap();
+    assert_eq!(bytes, prompt("reference-only edit"));
 }

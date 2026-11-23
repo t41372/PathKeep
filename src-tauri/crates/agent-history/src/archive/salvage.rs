@@ -60,6 +60,13 @@ fn has_object(s: &Session<'_>, name: &str) -> Result<bool> {
     .unwrap_or(false))
 }
 
+#[derive(Clone, Copy)]
+struct EvidenceSchema {
+    descriptor: bool,
+    slices: bool,
+    state_format: bool,
+}
+
 impl Archive {
     pub fn salvage_evidence(
         &self,
@@ -73,6 +80,11 @@ impl Archive {
             }
             let has_descriptor = has_object(s, "ah_sources")?;
             let has_slices = has_object(s, "ah_revision_chunks")? && has_object(s, "ah_chunks")?;
+            let schema = EvidenceSchema {
+                descriptor: has_descriptor,
+                slices: has_slices,
+                state_format: metadata::columns(s, "ah_revisions", &["state_format"]),
+            };
             let mut batch = Batch::default();
             let has_index = has_object(s, "ah_revisions_state")?;
             // The state index covers the IDs even when a table leaf is unreadable.
@@ -81,14 +93,7 @@ impl Archive {
             loop {
                 cancel.check()?;
                 if !has_index {
-                    self.salvage_table_ranges(
-                        s,
-                        after,
-                        cancel,
-                        (has_descriptor, has_slices),
-                        diag,
-                        &mut batch,
-                    )?;
+                    self.salvage_table_ranges(s, after, cancel, schema, diag, &mut batch)?;
                     break;
                 }
                 let page = readable(|| {
@@ -96,26 +101,12 @@ impl Archive {
                     [after],|r|Ok(r.get::<i64>(0)?))
                 })?;
                 let Some(ids) = page else {
-                    self.salvage_table_ranges(
-                        s,
-                        after,
-                        cancel,
-                        (has_descriptor, has_slices),
-                        diag,
-                        &mut batch,
-                    )?;
+                    self.salvage_table_ranges(s, after, cancel, schema, diag, &mut batch)?;
                     break;
                 };
                 let Some(last) = ids.last().copied() else { break };
                 for id in ids {
-                    self.salvage_revision(
-                        s,
-                        id,
-                        cancel,
-                        (has_descriptor, has_slices),
-                        diag,
-                        &mut batch,
-                    )?;
+                    self.salvage_revision(s, id, cancel, schema, diag, &mut batch)?;
                 }
                 after = last;
             }
@@ -132,11 +123,10 @@ impl Archive {
         s: &Session<'_>,
         mut after: i64,
         cancel: &CancelToken,
-        schema: (bool, bool),
+        schema: EvidenceSchema,
         diag: &mut Diagnostics,
         batch: &mut Batch,
     ) -> Result<()> {
-        let (has_descriptor, has_slices) = schema;
         // An independent covering index supplies the upper bound when the last table leaf is damaged.
         let mut last = None;
         for index in [
@@ -171,25 +161,11 @@ impl Archive {
             })?;
             if let Some(ids) = page {
                 for id in ids {
-                    self.salvage_revision(
-                        s,
-                        id,
-                        cancel,
-                        (has_descriptor, has_slices),
-                        diag,
-                        batch,
-                    )?;
+                    self.salvage_revision(s, id, cancel, schema, diag, batch)?;
                 }
             } else {
                 for id in after + 1..=end {
-                    self.salvage_revision(
-                        s,
-                        id,
-                        cancel,
-                        (has_descriptor, has_slices),
-                        diag,
-                        batch,
-                    )?;
+                    self.salvage_revision(s, id, cancel, schema, diag, batch)?;
                 }
             }
             after = end;
@@ -202,24 +178,31 @@ impl Archive {
         s: &Session<'_>,
         id: i64,
         cancel: &CancelToken,
-        schema: (bool, bool),
+        schema: EvidenceSchema,
         diag: &mut Diagnostics,
         batch: &mut Batch,
     ) -> Result<()> {
-        let (has_descriptor, has_slices) = schema;
         cancel.check()?;
-        let Some(Some(info)) = readable(|| {
-            s.query_one("SELECT id,source_id,digest,byte_len,captured_at,capture_format,bytes_retained FROM ah_revisions WHERE id=?1 AND state='complete' AND bytes_retained=1",
-            [id],map_revision).optional()
+        let proof_column = if schema.state_format { "state_format" } else { "NULL" };
+        let Some(Some((info, proof))) = readable(|| {
+            let query = format!(
+                "SELECT id, source_id, digest, byte_len, captured_at, capture_format,
+                        bytes_retained, {proof_column} FROM ah_revisions
+                 WHERE id=?1 AND state='complete' AND bytes_retained=1"
+            );
+            s.query_one(&query, [id], |r| {
+                Ok((map_revision(r)?, r.get::<Option<String>>(7).ok().flatten()))
+            })
+            .optional()
         })?
         else {
             return Ok(());
         };
-        if info.byte_len > 0 && !has_slices {
+        if info.byte_len > 0 && !schema.slices {
             return Ok(());
         }
 
-        let mut descriptor = if has_descriptor {
+        let mut descriptor = if schema.descriptor {
             metadata::optional(|| read_source(s, &info.source_id)).flatten()
         } else {
             None
@@ -256,6 +239,6 @@ impl Archive {
             }
             return Ok(());
         }
-        batch.finish(self, info, original_head, ordinal)
+        batch.finish(self, info, original_head, ordinal, proof)
     }
 }

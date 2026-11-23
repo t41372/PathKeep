@@ -3221,3 +3221,5 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-22：搬家匯入的新增、可撤回與已移到垃圾桶數量都以主對話計算。子代理仍和主對話一起存進撤回副本、移到垃圾桶。
 
 - 2026-11-22：E2E 重啟 debug app 時可以用 `PATHKEEP_TEST_NO_MAIN_WINDOW=1` 省略主視窗。「刪除所有資料」中斷後重啟的測試用這個開關，讓 Playwright 頁面收到只會顯示一次的復原提醒。
+
+- 2026-11-23：Agent 對話證據（E73）逐版記錄狀態格式。無法辨識的檔案保留每一版；不完整的 SQLite 快照也保留前一次完整快照。舊存檔升級時保留原有位元組與到期紀錄。

@@ -253,7 +253,6 @@ fn a_write_once_attachment_has_one_revision_and_a_changed_file_is_a_new_one() {
 /// Only a file positively known as a state snapshot may keep its latest version alone;
 /// for this one, dropping the earlier bytes could lose history no later version has.
 #[test]
-#[ignore = "WORK-AH-ARCHIVE-SIZE: red until only files known as state snapshots keep their latest version alone"]
 fn a_file_not_known_as_a_state_snapshot_keeps_every_revision() {
     let mut case = Case::new("contract-uncertain-retention");
     let root = case.root.join("claude");
@@ -389,4 +388,109 @@ fn codex_thread_history_is_never_planned_or_captured() {
         .map(|s| string(&s, "relative_path").to_owned())
         .collect::<Vec<_>>();
     case.truth("nor captured", !captured.iter().any(|path| path.starts_with("thread_history_")));
+}
+
+#[test]
+fn a_partial_codex_snapshot_preserves_the_last_complete_one() {
+    let mut case = Case::unencrypted("contract-partial-state-retention");
+    let root = case.root.join("codex");
+    let database = root.join("state_9.sqlite");
+    let sources = source_arg("codex", &root);
+    case.fixture(json!({"seed":"partial-codex-state-v1","private_data":false}));
+    case.init();
+    state_database(&database, "first");
+    backup(&mut case, &sources);
+    let source = source_at(&mut case, "state_9.sqlite");
+    let head =
+        |case: &mut Case| identifier(&source_at(case, "state_9.sqlite"), "latest_revision_id");
+    let first = head(&mut case);
+    let original = case.raw_export(&first);
+
+    // SQLite cannot expose the implicit rowid once all its aliases are shadowed.
+    let db = Connection::open(&database).unwrap();
+    db.execute_batch("CREATE TABLE hidden(rowid TEXT, _rowid_ TEXT, oid TEXT)").unwrap();
+    let partial_report = backup(&mut case, &sources);
+    case.truth(
+        "SQLite reported incomplete evidence",
+        partial_report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "sqlite_hidden_rowid_unavailable"),
+    );
+    let partial = head(&mut case);
+    let partial_bytes = case.raw_export(&partial);
+    assert_eq!(case.raw_export(&first), original);
+
+    db.execute_batch("DROP TABLE hidden; UPDATE threads SET title='last'").unwrap();
+    backup(&mut case, &sources);
+    let revisions = case.revisions_of(string(&source, "id"));
+    case.equal("three different snapshots", json!(revisions.len()), json!(3));
+    for (id, kept) in [(first, false), (partial.clone(), true), (head(&mut case), true)] {
+        let row = revisions.iter().find(|r| r["id"] == id).unwrap();
+        case.equal(
+            "only the superseded proven snapshot expired",
+            row["bytes_retained"].clone(),
+            json!(kept),
+        );
+    }
+    assert_eq!(case.raw_export(&partial), partial_bytes);
+}
+
+#[test]
+fn a_mixed_history_keeps_its_bytes_between_recognized_snapshots() {
+    let mut case = Case::unencrypted("contract-state-envelopes");
+    case.fixture(json!({"seed":"state-envelopes-v1","private_data":false}));
+    case.init();
+    let codex = case.root.join("codex");
+    let claude = case.root.join("claude");
+    let mut sources = source_arg("codex", &codex);
+    sources.extend(source_arg("claude-code", &claude));
+    let paths = [
+        codex.join("history.jsonl"),
+        codex.join("session_index.jsonl"),
+        claude.join("history.jsonl"),
+    ];
+    let records = |text: &str| {
+        [
+            json!({"session_id":"c","ts":1,"text":text}),
+            json!({"id":"c","updated_at":"2026-11-23T00:00:00Z","thread_name":text}),
+            json!({"sessionId":"cc","timestamp":1,"display":text,"project":"/synthetic"}),
+        ]
+    };
+    let mut versions = Vec::new();
+    for (text, mixed) in [("first", false), ("mixed", true), ("latest", false)] {
+        let mut captured = Vec::new();
+        for (path, recognized) in paths.iter().zip(records(text)) {
+            let mut bytes = jsonl(&[recognized]);
+            if mixed {
+                bytes.extend(jsonl(&[json!({"future_record":text})]));
+            }
+            write(path, &bytes);
+            captured.push(bytes);
+        }
+        versions.push(captured);
+        backup(&mut case, &sources);
+    }
+    for (index, path) in paths.iter().enumerate() {
+        let source = case
+            .source_index()
+            .into_values()
+            .find(|s| {
+                Path::new(string(s, "root"))
+                    .join(string(s, "relative_path"))
+                    .canonicalize()
+                    .unwrap()
+                    == path.canonicalize().unwrap()
+            })
+            .unwrap();
+        let revisions = case.revisions_of(string(&source, "id"));
+        case.equal("all three snapshots are recorded", json!(revisions.len()), json!(3));
+        assert_eq!(by_digest(&revisions, &versions[0][index])["bytes_retained"], false);
+        for bytes in [&versions[1][index], &versions[2][index]] {
+            let revision = identifier(by_digest(&revisions, bytes), "id");
+            let exported = case.raw_export(&revision);
+            case.truth("mixed and latest snapshots export byte-exact", exported == *bytes);
+        }
+    }
 }
