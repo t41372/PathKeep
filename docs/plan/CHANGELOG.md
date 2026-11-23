@@ -3225,3 +3225,5 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-23：Agent 對話證據（E73）逐版記錄狀態格式。無法辨識的檔案保留每一版；不完整的 SQLite 快照也保留前一次完整快照。舊存檔升級時保留原有位元組與到期紀錄。
 
 - 2026-11-23：Agent 對話備份與閱讀器按原始紀錄計算無法解讀的筆數，保留可讀區塊與未分框尾段的邊界。四種工具共用作者分類契約。
+
+- 2026-11-23：Claude Code 與 Codex 解析器更新為第 8 版，例行狀態與注入內容不再增加未讀筆數。Claude 排隊提示保留唯一的原文，Codex 圖片提示按原生區塊配對。

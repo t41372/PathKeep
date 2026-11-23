@@ -14,6 +14,9 @@ fn injected(text: &str) -> bool {
     let s = text.trim_start();
     [
         "environment_context",
+        "turn_aborted",
+        "external_codex_apps_open_page",
+        "recommended_plugins",
         "permissions",
         "permissions instructions",
         "developer_instructions",
@@ -29,9 +32,37 @@ fn injected(text: &str) -> bool {
             && s.contains("</INSTRUCTIONS>"))
 }
 
+/// A literal tag typed by a person is text. Only the native triple around
+/// an actual image block proves these two model-input spans are delimiters.
+fn image_envelope(blocks: &[Value]) -> bool {
+    let [open, image, close, ..] = blocks else { return false };
+    if open["type"] != "input_text"
+        || image["type"] != "input_image"
+        || close["type"] != "input_text"
+        || close["text"].as_str().map(str::trim) != Some("</image>")
+    {
+        return false;
+    }
+    open["text"].as_str().map(str::trim).is_some_and(|s| {
+        s == "<image>"
+            || s.strip_prefix("<image name=")
+                .and_then(|name| name.strip_suffix('>'))
+                .is_some_and(|name| !name.is_empty() && !name.contains(['<', '>']))
+    })
+}
+
 fn content(row: &mut RecordInterpretation, v: &Value, role: AuthoredClass, model: bool) {
     let Some(blocks) = v.as_array() else { return row.invalid(0) };
-    for (n, b) in blocks.iter().enumerate() {
+    let mut n = 0;
+    while n < blocks.len() {
+        if model && role == User && image_envelope(&blocks[n..]) {
+            for part in n..n + 3 {
+                row.cold(part);
+            }
+            n += 3;
+            continue;
+        }
+        let b = &blocks[n];
         match b["type"].as_str() {
             Some("input_text")
                 if model && role == User && b["text"].as_str().is_some_and(injected) =>
@@ -48,6 +79,7 @@ fn content(row: &mut RecordInterpretation, v: &Value, role: AuthoredClass, model
             Some(_) => row.unknown(n),
             None => row.invalid(n),
         }
+        n += 1;
     }
 }
 
@@ -82,12 +114,21 @@ fn reasoning(row: &mut RecordInterpretation, item: &Value, completed: bool) {
     }
 }
 
-pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Producer> {
+pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -> Option<Producer> {
     let p = &v["payload"];
     let outer = v["type"].as_str();
     let kind = p["type"].as_str();
     match (outer, kind) {
-        (Some("turn_context" | "compacted"), _) => row.cold(0),
+        (
+            Some(
+                "turn_context"
+                | "compacted"
+                | "token_usage_record"
+                | "world_state"
+                | "inter_agent_communication_metadata",
+            ),
+            _,
+        ) => row.cold(0),
         (Some("session_meta"), _) => {
             if p["id"].as_str().is_none_or(str::is_empty) {
                 row.invalid(0);
@@ -101,13 +142,16 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
             }
         }
         (Some("response_item"), Some("message")) => match p["role"].as_str() {
+            Some("user") if child => row.cold_content(&p["content"]),
             Some("user") if p.get("source").is_some() || p.get("provenance").is_some() => {
                 // These model-item producer fields are outside the supported protocol.
                 row.ambiguous_content(&p["content"]);
             }
             Some("user") => {
                 content(row, &p["content"], User, true);
-                return Some(Producer::Model);
+                // Fully injected model records need no corroboration and cannot
+                // exhaust the pending-user budget.
+                return row.parts.iter().any(|p| p.class == User).then_some(Producer::Model);
             }
             Some("assistant") => content(row, &p["content"], Agent, true),
             Some("developer" | "system" | "tool") => row.cold_content(&p["content"]),
@@ -127,6 +171,9 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
                 row.unknown(0)
             }
         }
+        (Some("response_item"), Some("agent_message" | "additional_tools")) => {
+            row.cold_content(&p["content"])
+        }
         (Some("response_item"), Some("reasoning")) => reasoning(row, p, false),
         (
             Some("response_item"),
@@ -140,6 +187,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
                 | "ghost_snapshot",
             ),
         ) => row.cold(0),
+        (Some("event_msg"), Some("user_message")) if child => row.cold(0),
         (Some("event_msg"), Some("user_message")) => {
             row.text(0, User, &p["message"]);
             return Some(Producer::Ui);
@@ -151,6 +199,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
         (Some("event_msg"), Some("item_completed")) => {
             let item = &p["item"];
             match item["type"].as_str() {
+                Some("UserMessage") if child => row.cold_content(&item["content"]),
                 Some("UserMessage") => {
                     content(row, &item["content"], User, false);
                     return Some(Producer::Ui);
@@ -158,9 +207,18 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
                 Some("AgentMessage") => content(row, &item["content"], Agent, false),
                 Some("Reasoning") => reasoning(row, item, true),
                 Some(
-                    "FunctionCallOutput" | "CommandExecution" | "McpToolCall" | "Plan"
-                    | "WebSearch" | "ImageView" | "ImageGeneration" | "ContextCompaction"
-                    | "FileChange",
+                    "FunctionCallOutput"
+                    | "CommandExecution"
+                    | "McpToolCall"
+                    | "Plan"
+                    | "WebSearch"
+                    | "ImageView"
+                    | "ImageGeneration"
+                    | "ContextCompaction"
+                    | "FileChange"
+                    | "Extension"
+                    | "SubAgentActivity"
+                    | "CollabAgentToolCall",
                 ) => row.cold(0),
                 Some(_) => row.unknown(0),
                 None => row.invalid(0),
@@ -179,7 +237,8 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) -> Option<Prod
         (
             Some("event_msg"),
             Some(
-                "agent_message_delta"
+                "thread_settings_applied"
+                | "agent_message_delta"
                 | "agent_reasoning_delta"
                 | "task_started"
                 | "task_complete"
@@ -299,7 +358,7 @@ impl UserInputs {
     }
 }
 
-pub(super) fn withhold(row: &mut RecordInterpretation, uncertain: bool) {
+fn withhold(row: &mut RecordInterpretation, uncertain: bool) {
     for p in &mut row.parts {
         if p.class == User {
             p.class = Cold;

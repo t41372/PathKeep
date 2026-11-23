@@ -4,6 +4,19 @@ use AuthoredClass::{Agent, Thinking, User};
 
 fn user_span(row: &mut RecordInterpretation, n: usize, mut text: &str) {
     let trimmed = text.trim();
+    if let Some(body) = trimmed.strip_prefix("<bash-input>") {
+        if let Some((command, _)) = body.split_once("</bash-input>") {
+            row.part(n, User, Some(command));
+            row.cold(n);
+        } else {
+            row.outcome = Outcome::Opaque;
+            row.cold(n);
+        }
+        return;
+    }
+    if trimmed.starts_with("<bash-stdout>") || trimmed.starts_with("<bash-stderr>") {
+        return row.cold(n);
+    }
     if matches!(
         trimmed,
         "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
@@ -37,20 +50,99 @@ fn user_span(row: &mut RecordInterpretation, n: usize, mut text: &str) {
     }
 }
 
-pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
+/// A queued attachment is the only Claude row whose user attribution must wait
+/// for a later record. Ordinary messages go straight to the delivery matcher.
+pub(super) fn classify_delivery(row: &mut RecordInterpretation, v: &Value, path: &str) -> bool {
     row.native_id = string(&v["uuid"]);
     row.parent_id = string(&v["parentUuid"]);
+    let a = &v["attachment"];
+    if v["type"] == "attachment" && a["type"] == "queued_command" {
+        match a["commandMode"].as_str() {
+            Some("prompt") => match origin(a).unwrap_or(Attribution::Human) {
+                Attribution::Human => {
+                    row.text(0, User, &a["prompt"]);
+                    row.cold(0);
+                    return a["prompt"].as_str().is_some_and(|s| !s.is_empty());
+                }
+                Attribution::Cold => row.cold(0),
+                Attribution::Unknown => row.ambiguous_content(&a["prompt"]),
+            },
+            Some("task-notification") => row.cold(0),
+            _ => row.ambiguous_content(&a["prompt"]),
+        }
+        return false;
+    }
+    classify(row, v, path);
+    false
+}
+
+enum Attribution {
+    Human,
+    Cold,
+    Unknown,
+}
+
+/// A supplied origin takes precedence. The native user envelope is the evidence
+/// for older records that predate both producer fields.
+fn origin(v: &Value) -> Option<Attribution> {
+    let origin = v.get("origin")?;
+    if let Some(kind) = origin.get("kind") {
+        return Some(match kind.as_str() {
+            Some("human") => Attribution::Human,
+            Some("task-notification" | "coordinator" | "peer") => Attribution::Cold,
+            _ => Attribution::Unknown,
+        });
+    }
+    (!origin.is_object() && !origin.is_null()).then_some(Attribution::Unknown)
+}
+
+fn producer(v: &Value) -> Attribution {
+    if let Some(attribution) = origin(v) {
+        return attribution;
+    }
+    match v.get("promptSource") {
+        None => Attribution::Human,
+        Some(value) => match value.as_str() {
+            Some("typed" | "queued" | "suggestion_accepted") => Attribution::Human,
+            Some("system") => Attribution::Cold,
+            _ => Attribution::Unknown,
+        },
+    }
+}
+
+fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
     let message = &v["message"];
     let kind = v["type"].as_str();
     let assistant = match kind {
+        Some(
+            "atis-latch"
+            | "bridge-session"
+            | "started"
+            | "frame-link"
+            | "artifact-autoreact-ledger"
+            | "tools-used"
+            | "artifact-comment-monitor",
+        ) => {
+            row.outcome = Outcome::KnownIgnorable;
+            return row.cold(0);
+        }
         Some("user") => false,
         Some("assistant") => true,
         Some("system") => {
             return match v["subtype"].as_str() {
                 None
                 | Some(
-                    "init" | "compact_boundary" | "turn_duration" | "stop_hook_summary"
-                    | "local_command" | "away_summary" | "informational" | "api_error" | "status",
+                    "init"
+                    | "compact_boundary"
+                    | "turn_duration"
+                    | "stop_hook_summary"
+                    | "local_command"
+                    | "away_summary"
+                    | "informational"
+                    | "api_error"
+                    | "status"
+                    | "scheduled_task_fire"
+                    | "bridge_status",
                 ) => row.cold(0),
                 Some(_) => row.unknown(0),
             };
@@ -68,7 +160,31 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
                     | "hook_additional_context"
                     | "hook_success"
                     | "skill_listing"
-                    | "directory",
+                    | "directory"
+                    | "deferred_tools_delta"
+                    | "task_reminder"
+                    | "deferred_tools_record"
+                    | "total_tokens_reminder"
+                    | "environment"
+                    | "mcp_instructions_delta"
+                    | "agent_listing_delta"
+                    | "auto_mode"
+                    | "silent_turn_reminder"
+                    | "prompt_snapshot"
+                    | "date_change"
+                    | "date"
+                    | "model"
+                    | "instructions"
+                    | "session_context"
+                    | "credential_org"
+                    | "advisor_tool"
+                    | "command_permissions"
+                    | "plan_mode"
+                    | "plan_mode_exit"
+                    | "plan_file_reference"
+                    | "thinking_drop"
+                    | "invoked_skills"
+                    | "plan_mode_reentry",
                 ) => row.cold(0),
                 Some(_) => row.unknown(0),
                 None => row.invalid(0),
@@ -112,11 +228,18 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
     if message.get("role").is_some() && message["role"].as_str() != kind {
         return row.ambiguous_content(&message["content"]);
     }
+    let nonhuman_input = !assistant
+        && match producer(v) {
+            Attribution::Human => false,
+            Attribution::Cold => true,
+            Attribution::Unknown => return row.ambiguous_content(&message["content"]),
+        };
     if assistant {
         row.response_id = string(&message["id"]);
         row.meter(crate::adapters::claude::usage(&message["usage"]), false);
     }
-    let suppressed = v["isMeta"] == true
+    let suppressed = nonhuman_input
+        || v["isMeta"] == true
         || v["isCompactSummary"] == true
         || v["isApiErrorMessage"] == true
         || message["model"] == "<synthetic>"
@@ -164,6 +287,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
                 | "tool_addition"
                 | "tool_removal"
                 | "server_tool_use"
+                | "advisor_tool_result"
                 | "web_search_tool_result",
             ) => row.cold(n),
             Some(_) => row.unknown(n),

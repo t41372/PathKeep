@@ -288,3 +288,197 @@ fn native_reasoning_spans_win_over_adjacent_ui_observations() {
         [Cold, Cold, Thinking]
     );
 }
+
+/// Extend the committed catalogue and this authorship oracle together when a new
+/// native kind is established. Each physical fixture row must be accounted for.
+#[test]
+fn extend_the_claude_and_codex_format_catalogues_when_adding_native_kinds() {
+    use agent_history::adapters::interpretation::AuthoredClass;
+    let claude = include_bytes!("fixtures/format-catalogue/claude-code/catalogue.jsonl");
+    let codex = include_bytes!("fixtures/format-catalogue/codex/rollout-catalogue.jsonl");
+    let expected_claude: &[(u64, usize, AuthoredClass, &str)] = &[
+        (14, 0, User, "standalone queued prompt"),
+        (37, 0, User, "delivered: paired queued prompt"),
+        (40, 0, User, "queued by a person"),
+        (41, 0, User, "accepted by a person"),
+        (42, 0, User, "printf catalogue"),
+        (45, 0, User, "<custom-tag>literal prompt</custom-tag>"),
+        (50, 0, User, "typed despite system fallback"),
+        (51, 0, User, "typed without origin"),
+    ];
+    let expected_codex =
+        [(13, 0, User, "inspect the catalogue picture"), (15, 0, Agent, "catalogue reply")];
+    for (tool, bytes, authored) in [
+        (Harness::ClaudeCode, claude.as_slice(), expected_claude),
+        (Harness::Codex, codex.as_slice(), expected_codex.as_slice()),
+    ] {
+        let (report, rows) = read(tool, bytes);
+        assert!(report.complete, "{tool}: {:?}", report.diagnostics);
+        assert_eq!(report.unread_records, 0);
+        assert_eq!(rows.len(), bytes.split_inclusive(|&b| b == b'\n').count());
+        let mut actual = Vec::new();
+        for row in &rows {
+            let n = row.locator.ordinal.0;
+            assert_eq!(
+                row.outcome,
+                if tool == Harness::ClaudeCode && n < 7 { KnownIgnorable } else { Understood },
+                "{tool} ordinal {n}"
+            );
+            if tool == Harness::Codex && n == 16 {
+                let meter = row.accounting.as_ref().expect("native token_count");
+                assert_eq!(
+                    (meter.tokens.input, meter.tokens.output, meter.cumulative),
+                    (9, 1, true)
+                );
+            } else {
+                assert!(row.accounting.is_none(), "{tool} ordinal {n} is not a usage meter");
+            }
+            assert!(!row.parts.is_empty());
+            for p in &row.parts {
+                if p.class == Cold {
+                    assert!(p.text.is_none());
+                } else {
+                    actual.push((n, p.number, p.class, p.text.as_deref().unwrap()));
+                }
+            }
+        }
+        assert_eq!(actual, authored, "{tool}");
+    }
+}
+
+#[test]
+fn queued_prompts_match_later_genuine_spans_once_per_occurrence() {
+    let queue=br#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"same"}}"#;
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        bytes.extend(queue);
+        bytes.push(b'\n');
+    }
+    bytes.extend(br#"{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"same same"}}
+{"type":"user","message":{"content":"<bash-stdout>same</bash-stdout>"}}
+{"type":"user","message":{"content":"<system-reminder>same</system-reminder>first: same, second: same"}}
+{"type":"user","promptSource":"suggestion_accepted","message":{"content":[{"type":"tool_result","content":"same"},{"type":"text","text":"last: same"}]}}
+"#);
+    let (report, rows) = read(Harness::ClaudeCode, &bytes);
+    assert_eq!(report.unread_records, 0);
+    assert_eq!(
+        rows[..4].iter().map(|r| r.parts[0].class).collect::<Vec<_>>(),
+        [Cold, Cold, Cold, User]
+    );
+    let text: Vec<_> =
+        rows.iter().flat_map(|r| &r.parts).filter_map(|p| p.text.as_deref()).collect();
+    assert_eq!(text, ["same", "first: same, second: same", "last: same"]);
+}
+
+#[test]
+fn queued_window_exhaustion_preserves_human_input_without_an_unread_record() {
+    let mut bytes=b"{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"prompt\",\"prompt\":\"kept\"}}\n".to_vec();
+    bytes.extend(
+        b"{\"type\":\"started\",\"agentId\":\"fake-agent\",\"key\":\"cold\"}\n".repeat(256),
+    );
+    bytes.extend(b"{\"type\":\"user\",\"message\":{\"content\":\"later: kept\"}}\n");
+    let (report, rows) = read(Harness::ClaudeCode, &bytes);
+    assert_eq!(report.unread_records, 0);
+    assert_eq!(rows[0].parts[0].class, User);
+    assert_eq!(rows.last().unwrap().parts[0].class, User);
+}
+
+#[test]
+fn unknown_producers_are_counted_but_human_angle_brackets_are_preserved() {
+    let (report,rows)=read(Harness::ClaudeCode,br#"{"type":"user","origin":{"kind":"future-source"},"promptSource":"typed","message":{"content":"cold"}}
+{"type":"user","promptSource":"future-source","message":{"content":[{"type":"text","text":"cold"}]}}
+{"type":"user","origin":{"kind":"human"},"promptSource":"future-source","message":{"content":"<bash-unfamiliar>this is mine</bash-unfamiliar>"}}
+{"type":"user","isMeta":true,"origin":{"kind":"human"},"message":{"content":"meta"}}
+{"type":"user","promptSource":"system","message":{"content":[{"type":"future-block"}]}}
+"#);
+    assert_eq!(report.unread_records, 3);
+    assert_eq!((rows[0].outcome, rows[0].parts[0].class), (Opaque, Cold));
+    assert_eq!((rows[1].outcome, rows[1].parts[0].class), (Opaque, Cold));
+    assert_eq!(
+        rows[2].parts[0].text.as_deref(),
+        Some("<bash-unfamiliar>this is mine</bash-unfamiliar>")
+    );
+    assert_eq!(rows[3].parts[0].class, Cold);
+    assert_eq!(rows[4].outcome, Opaque);
+}
+
+#[test]
+fn image_delimiters_need_an_image_block_and_do_not_renumber_user_text() {
+    let (_,rows)=read(Harness::Codex,br#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image>"},{"type":"input_image","image_url":"fake"},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"question"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"image","url":"fake"},{"type":"text","text":"question"}]}}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image>"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<image>"}]}}}
+"#);
+    assert!(rows.iter().all(|r| r.outcome == Understood));
+    assert_eq!(
+        rows[0].parts.iter().map(|p| (p.number, p.class)).collect::<Vec<_>>(),
+        [(0, Cold), (1, Cold), (2, Cold), (3, User)]
+    );
+    assert_eq!(rows[2].parts[0].text.as_deref(), Some("<image>"));
+    assert!(rows[1].parts.iter().chain(&rows[3].parts).all(|p| p.class == Cold));
+}
+
+#[test]
+fn subagent_model_inputs_stay_cold_in_mixed_and_response_only_rollouts() {
+    use serde_json::json;
+    for subagent in
+        [json!({"thread_spawn":{"parent_thread_id":"fake-parent"}}), json!({"other":"guardian"})]
+    {
+        for with_ui in [false, true] {
+            let header = json!({"type":"session_meta","payload":{"id":"fake-child","source":{"subagent":subagent},"forked_from_id":"fake-parent","subagent_history_start_ordinal":2}});
+            let mut lines = vec![
+                header,
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":(0..90).map(|_|json!({"type":"input_text","text":"parent input"})).collect::<Vec<_>>()}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","source":{"kind":"unrecognized"},"content":[{"type":"future-block"}]}}),
+            ];
+            if with_ui {
+                lines.push(json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"parent input"}]}}}));
+            }
+            let bytes = lines.iter().map(|v| format!("{v}\n")).collect::<String>();
+            let mut rows = vec![];
+            let report = adapter(Harness::Codex)
+                .parse_with_records(
+                    &mut Cursor::new(bytes.as_bytes()),
+                    &Default::default(),
+                    &mut |_| Ok(()),
+                    &mut |r| {
+                        rows.push(r);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert!(report.complete);
+            assert_eq!(report.unread_records, 0);
+            assert_eq!(rows[1].parts.len(), 90);
+            assert!(rows.iter().all(|r| r.outcome == Understood
+                && r.parts.iter().all(|p| p.class == Cold && p.text.is_none())));
+        }
+    }
+}
+
+#[test]
+fn queued_byte_budget_releases_the_oldest_prompt_as_user() {
+    use serde_json::json;
+    let mut bytes = Vec::new();
+    let padding = "x".repeat(8 * 1024 * 1024);
+    for prompt in ["first", "second"] {
+        serde_json::to_writer(&mut bytes,&json!({"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":prompt,"runId":padding}})).unwrap();
+        bytes.push(b'\n');
+    }
+    bytes.extend(b"{\"type\":\"user\",\"message\":{\"content\":\"first and second\"}}\n");
+    let mut rows = vec![];
+    let report = adapter(Harness::ClaudeCode)
+        .parse_with_records(
+            &mut Cursor::new(bytes),
+            &Default::default(),
+            &mut |_| Ok(()),
+            &mut |r| {
+                rows.push(r);
+                Ok(())
+            },
+        )
+        .unwrap();
+    rows.sort_by_key(|r| r.locator.ordinal.0);
+    assert_eq!(report.unread_records, 0);
+    assert_eq!(rows.iter().map(|r| r.parts[0].class).collect::<Vec<_>>(), [User, Cold, User]);
+}

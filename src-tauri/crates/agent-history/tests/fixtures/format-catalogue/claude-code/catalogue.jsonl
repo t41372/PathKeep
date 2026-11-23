@@ -1,0 +1,55 @@
+{"type":"atis-latch","atis":true,"sessionId":"fake-catalogue-session"}
+{"type":"bridge-session","bridgeSessionId":"fake-bridge","lastSequenceNum":2,"sessionId":"fake-catalogue-session"}
+{"type":"started","agentId":"fake-agent","key":"fake-state-key"}
+{"type":"frame-link","artifactCount":1,"frameUrl":"https://example.invalid/catalogue","path":"/synthetic/frame","sessionId":"fake-catalogue-session","timestamp":1000,"title":"cold title"}
+{"type":"artifact-autoreact-ledger","accountUuid":"fake-account","artifacts":{"fake-artifact-id":{}},"sessionId":"fake-catalogue-session","v":1}
+{"type":"tools-used","sessionId":"fake-catalogue-session","tools":["fake-tool"]}
+{"type":"artifact-comment-monitor","artifacts":{"fake-artifact-id":{"state":"open","title":"cold title","writtenAtMs":1000}},"sessionId":"fake-catalogue-session","v":1}
+{"type":"system","subtype":"scheduled_task_fire"}
+{"type":"system","subtype":"bridge_status"}
+{"type":"attachment","attachment":{"type":"deferred_tools_delta","addedLines":["cold"],"addedNames":["fake-tool"],"failedMcpServers":[],"pendingMcpServers":[],"readdedNames":[],"removedNames":[],"surfacedDefinitions":[],"surfacedNames":[],"wireHiddenNames":[]}}
+{"type":"attachment","attachment":{"type":"task_reminder","content":"cold reminder","itemCount":1}}
+{"type":"attachment","attachment":{"type":"deferred_tools_record"}}
+{"type":"attachment","attachment":{"type":"total_tokens_reminder"}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"paired queued prompt","commandMode":"prompt","delivery_id":"fake-delivery","humanTurn":1,"runId":"fake-run","source_uuid":"fake-source","timestamp":1000,"origin":{"kind":"human","producer":"fake-producer"}}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"standalone queued prompt","commandMode":"prompt","delivery_id":"fake-delivery","humanTurn":1,"runId":"fake-run","source_uuid":"fake-source","timestamp":1000}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"cold notice","commandMode":"task-notification","delivery_id":"fake-delivery","humanTurn":1,"runId":"fake-run","source_uuid":"fake-source","timestamp":1000,"origin":{"kind":"task-notification","producer":"fake-producer"}}}
+{"type":"attachment","attachment":{"type":"environment","changes":[],"snapshot":{"additionalWorkingDirectories":[],"isGitRepo":true,"isWorktree":false,"osVersion":"fake-os","platform":"fake-platform","scratchpadDirectory":"/synthetic/scratch","shell":"fake-shell","workingDirectory":"/synthetic/project"}}}
+{"type":"attachment","attachment":{"type":"mcp_instructions_delta"}}
+{"type":"attachment","attachment":{"type":"agent_listing_delta"}}
+{"type":"attachment","attachment":{"type":"auto_mode"}}
+{"type":"attachment","attachment":{"type":"silent_turn_reminder"}}
+{"type":"attachment","attachment":{"type":"prompt_snapshot","cliPrefix":"fake-cli","contextRendering":"cold","echoWireToolInputs":false,"inlineTools":[],"keptReminders":[],"reminderFold":false,"systemPrompt":"cold prompt","systemTurns":[],"toolChangeHeader":"cold","tools":[]}}
+{"type":"attachment","attachment":{"type":"date_change"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"model"}}
+{"type":"attachment","attachment":{"type":"instructions","files":["fake-instructions"]}}
+{"type":"attachment","attachment":{"type":"session_context","context":{"gitStatus":"cold","userEmail":"fake@example.invalid"}}}
+{"type":"attachment","attachment":{"type":"credential_org"}}
+{"type":"attachment","attachment":{"type":"advisor_tool"}}
+{"type":"attachment","attachment":{"type":"command_permissions"}}
+{"type":"attachment","attachment":{"type":"plan_mode"}}
+{"type":"attachment","attachment":{"type":"plan_mode_exit"}}
+{"type":"attachment","attachment":{"type":"plan_file_reference"}}
+{"type":"attachment","attachment":{"type":"thinking_drop"}}
+{"type":"attachment","attachment":{"type":"invoked_skills"}}
+{"type":"attachment","attachment":{"type":"plan_mode_reentry"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"advisor_tool_result","content":{"encrypted_content":"fake-encrypted-data","type":"fake-result"},"tool_use_id":"fake-call"}]}}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"delivered: paired queued prompt"},"origin":{"kind":"human"},"promptSource":"typed"}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"cold notification"},"origin":{"kind":"task-notification"},"promptSource":"typed"}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"cold system prompt"},"promptSource":"system"}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"queued by a person"},"promptSource":"queued"}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"accepted by a person"},"promptSource":"suggestion_accepted"}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"<bash-input>printf catalogue</bash-input>"}}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"<bash-stdout>cold output</bash-stdout>"}}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"<bash-stderr>cold error</bash-stderr>"}}
+{"type":"user","sessionId":"fake-catalogue-session","message":{"role":"user","content":"<custom-tag>literal prompt</custom-tag>"}}
+{"type":"user","message":{"role":"user","content":"<task-notification>cold notification</task-notification>"}}
+{"type":"user","message":{"role":"user","content":"<command-name>/fake-command</command-name>"}}
+{"type":"user","message":{"role":"user","content":"<local-command-stdout>cold output</local-command-stdout>"}}
+{"type":"user","message":{"role":"user","content":"<command-message>cold status</command-message>"}}
+{"type":"user","message":{"role":"user","content":"typed despite system fallback"},"origin":{"kind":"human"},"promptSource":"system"}
+{"type":"user","message":{"role":"user","content":"typed without origin"},"promptSource":"typed"}
+{"type":"user","message":{"role":"user","content":"cold meta from coordinator"},"isMeta":true,"origin":{"kind":"coordinator"}}
+{"type":"user","message":{"role":"user","content":"cold meta from peer"},"isMeta":true,"origin":{"kind":"peer"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"cold notification","delivery_id":"fake-notification"}}

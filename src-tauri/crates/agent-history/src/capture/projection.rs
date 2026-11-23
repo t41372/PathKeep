@@ -49,7 +49,11 @@ pub(super) fn prepare(
     }
     // Revisit cached pre-contract reports even when the raw digest is unchanged.
     let framed = crate::adapters::interpretation::supported(source.harness);
-    let parser = if framed { 7 } else { 4 };
+    let parser = match source.harness {
+        crate::Harness::ClaudeCode | crate::Harness::Codex => 8,
+        _ if framed => 7,
+        _ => 4,
+    };
     let parser_version = format!(
         "agent-history-parser/{parser}:record={}:decoded={}",
         options.max_record_bytes, options.max_decoded_bytes,

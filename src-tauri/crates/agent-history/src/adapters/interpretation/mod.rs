@@ -4,6 +4,7 @@ mod claude;
 mod codex;
 mod deepseek;
 mod pi;
+mod queued_prompts;
 mod stream;
 pub(crate) use stream::{Classifier, records};
 

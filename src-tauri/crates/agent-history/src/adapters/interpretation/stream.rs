@@ -135,6 +135,7 @@ pub(crate) fn records(
 #[derive(Default)]
 pub(crate) struct Classifier {
     users: codex::UserInputs,
+    queued: queued_prompts::QueuedPrompts,
     mirror: codex::ResponseMirror,
     next_seq: u64,
     supported_codex: Option<bool>,
@@ -200,15 +201,15 @@ impl Classifier {
                     if self.supported_codex == Some(false) {
                         row.unknown(0);
                     } else {
-                        producer = codex::classify(&mut row, v);
-                        if self.child_codex && producer.is_some() {
-                            codex::withhold(&mut row, false);
-                            producer = None;
-                        }
+                        producer = codex::classify(&mut row, v, self.child_codex);
                     }
                     self.mirror.observe(&mut row, v);
                 }
-                RecordContext::Claude => claude::classify(&mut row, v, path),
+                RecordContext::Claude => {
+                    self.saw_object = true;
+                    let queued = claude::classify_delivery(&mut row, v, path);
+                    return self.queued.record(row, queued, visit);
+                }
                 RecordContext::Pi { .. } => {
                     pi::classify(&mut row, v);
                     if self.saw_object && v["type"] == "session" {
@@ -246,6 +247,7 @@ impl Classifier {
         complete: bool,
         visit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
     ) -> Result<()> {
+        self.queued.finish(visit)?;
         self.users.finish(complete, visit)
     }
 }
