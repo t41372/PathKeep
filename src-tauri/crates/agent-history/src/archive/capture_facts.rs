@@ -152,49 +152,66 @@ impl Archive {
             .optional()
         })?)
     }
-    pub(crate) fn observed_identity(
+    pub(crate) fn interpreted_identity(
         &self,
-        run: i64,
         source: &str,
         revision: i64,
-        changed: bool,
-        prior: Option<String>,
-    ) -> Result<Option<&'static str>> {
+    ) -> Result<Option<(String, bool)>> {
         let src = source.to_owned();
-        let identity = self.store.read(Db::AgentHistoryReadModel, move |tx| {
+        Ok(self.store.read(Db::AgentHistoryReadModel, move |tx| {
             tx.query_one(
                 "SELECT conversation_id,parent_session_id IS NOT NULL OR parent_path IS NOT NULL
-            FROM ah_sessions WHERE id=?1 AND revision_id=?2 AND native_id<>''",
+                 FROM ah_sessions WHERE id=?1 AND revision_id=?2 AND native_id<>''",
                 params![src, revision],
                 |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)? != 0)),
             )
             .optional()
-        })?;
-        let Some((id, child)) = identity else { return Ok(None) };
-        let source = source.to_owned();
-        self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move |tx|{
-            classify_file(tx,run,&source)?;
-            let known=prior.as_deref()==Some(&id)||tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE conversation_id=?1)",
-                [id.as_str()],|r|Ok(r.get::<i64>(0)?!=0))?;
-            tx.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,is_child,revision_id) VALUES(?1,?2,?3,?4)
-                ON CONFLICT(source_id) DO UPDATE SET conversation_id=excluded.conversation_id,is_child=excluded.is_child,revision_id=excluded.revision_id",
-                params![source.clone(),id.clone(),i64::from(child),revision])?;
-            let novel_digest = tx.execute(
-                "INSERT OR IGNORE INTO ah_conversation_digests(conversation_id,digest)
-                 SELECT ?1,digest FROM ah_revisions WHERE id=?2",params![id.clone(),revision])?>0;
-            if changed && novel_digest {
-                tx.execute("UPDATE ah_import_conversations SET eligible=0 WHERE conversation_id=?1 AND eligible=1", [id.as_str()])?;
-            }
-            let outcome=match (known,changed && novel_digest,child) {
-                (false,_,true)=>"new-child",
-                (false,_,false)=>"new-root",
-                (true,true,false)=>"updated-root",
-                _=>return Ok(None)
-            };
-            let inserted=tx.execute("INSERT OR IGNORE INTO ah_run_conversations(run_id,conversation_id,source_id,outcome) VALUES(?1,?2,?3,?4)",
-                params![run,id,source.clone(),outcome])?;
-            if inserted>0{tally(tx,run,&source,match outcome{"new-root"=>"newRoots","new-child"=>"newChildren",_=>"updatedRoots"},1)?;}
-            Ok((inserted>0).then_some(outcome))
-        }).map_err(Into::into)
+        })?)
     }
+}
+
+pub(super) fn record_identity(
+    tx: &Session<'_>,
+    run: Option<i64>,
+    source: &str,
+    revision: i64,
+    identity: (&str, bool),
+    changed: bool,
+    previously_known: bool,
+) -> vault_store::Result<Option<&'static str>> {
+    let (id, child) = identity;
+    let known = previously_known
+        || tx.query_one(
+            "SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE conversation_id=?1)",
+            [id],
+            |r| Ok(r.get::<i64>(0)? != 0),
+        )?;
+    tx.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,is_child,revision_id) VALUES(?1,?2,?3,?4)
+        ON CONFLICT(source_id) DO UPDATE SET conversation_id=excluded.conversation_id,is_child=excluded.is_child,revision_id=excluded.revision_id",
+        params![source,id,i64::from(child),revision])?;
+    let novel_digest = tx.execute(
+        "INSERT OR IGNORE INTO ah_conversation_digests(conversation_id,digest)
+        SELECT ?1,digest FROM ah_revisions WHERE id=?2",
+        params![id, revision],
+    )? > 0;
+    let Some(run) = run else { return Ok(None) };
+    classify_file(tx, run, source)?;
+    if changed && novel_digest {
+        tx.execute(
+            "UPDATE ah_import_conversations SET eligible=0 WHERE conversation_id=?1 AND eligible=1",
+            [id],
+        )?;
+    }
+    let (outcome, metric) = match (known, changed && novel_digest, child) {
+        (false, _, true) => ("new-child", "newChildren"),
+        (false, _, false) => ("new-root", "newRoots"),
+        (true, true, false) => ("updated-root", "updatedRoots"),
+        _ => return Ok(None),
+    };
+    let inserted=tx.execute("INSERT OR IGNORE INTO ah_run_conversations(run_id,conversation_id,source_id,outcome) VALUES(?1,?2,?3,?4)",
+        params![run,id,source,outcome])?;
+    if inserted > 0 {
+        tally(tx, run, source, metric, 1)?;
+    }
+    Ok((inserted > 0).then_some(outcome))
 }

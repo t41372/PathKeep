@@ -56,6 +56,19 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                 )?;
                 Ok(())
             }));
+            steps.push(Migration::rust(75, |tx| {
+                tx.execute("CREATE TABLE ah_identity_copies(from_id TEXT NOT NULL,to_id TEXT NOT NULL,
+                    PRIMARY KEY(from_id,to_id))",())?;
+                tx.execute("CREATE INDEX ah_identity_copies_to ON ah_identity_copies(to_id,from_id)",())?;
+                tx.execute("CREATE TABLE ah_imported_mark_fields(conversation_id TEXT PRIMARY KEY,import_id TEXT NOT NULL,
+                    fields INTEGER NOT NULL CHECK(fields BETWEEN 0 AND 15))",())?;
+                tx.execute("CREATE TABLE ah_identity_changes(src TEXT PRIMARY KEY,old_id TEXT,new_id TEXT,
+                    revision INTEGER NOT NULL,child INTEGER NOT NULL,changed INTEGER NOT NULL,
+                    continuation INTEGER NOT NULL,known INTEGER NOT NULL DEFAULT 0,renamed INTEGER NOT NULL DEFAULT 0)",())?;
+                tx.execute("CREATE INDEX ah_identity_old ON ah_identity_changes(old_id,src)",())?;
+                tx.execute("CREATE INDEX ah_identity_new ON ah_identity_changes(new_id,old_id)",())?;
+                Ok(())
+            }));
             steps
         }
         Db::AgentHistoryReadModel => current_steps(

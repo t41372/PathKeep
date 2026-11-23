@@ -47,6 +47,12 @@ impl Archive {
                     "INSERT OR IGNORE INTO ah_user_state(conversation_id) VALUES(?1)",
                     [id.as_str()],
                 )?;
+                // An explicit edit claims the field locally, even when setting
+                // the displayed value again or clearing the copied title.
+                let edited=i64::from(mark.starred.is_some()) | (i64::from(mark.put_away.is_some())<<1)
+                    | (i64::from(mark.trash.is_some())<<2) | (i64::from(mark.title.is_some())<<3);
+                tx.execute("UPDATE ah_imported_mark_fields SET fields=fields & ~?2 WHERE conversation_id=?1",
+                    params![id.as_str(),edited])?;
                 if let Some(value) = mark.starred {
                     tx.execute(
                         "UPDATE ah_user_state SET starred=?1 WHERE conversation_id=?2",

@@ -1090,3 +1090,88 @@ fn identical_pi_content_is_whole_when_either_physical_revision_is_damaged() {
         assert_eq!(bytes, recovered);
     }
 }
+
+/// Rebuild in the owner's disposable workspace, then inspect the evidence the
+/// installation actually publishes. Salvage loses a different physical revision.
+#[test]
+fn installed_repair_and_salvage_keep_the_changed_membership_and_marks() {
+    for salvage in [false, true] {
+        let f = Fixture::new(false);
+        let root = f.sandbox.path().join("old-parser");
+        fixtures::pi(&root, "/synthetic", "modern", "saved under an older parser");
+        fixtures::pi(&root, "/synthetic", "other", "independent evidence");
+        let archive = f.vault().agent_history().unwrap();
+        archive
+            .backup(
+                &[agent_history::SourceRoot { harness: agent_history::Harness::Pi, root }],
+                &Default::default(),
+            )
+            .unwrap();
+        let sessions = archive.list_sessions(&Default::default()).unwrap().items;
+        let modern = sessions.iter().find(|s| s.native_id == "modern").unwrap();
+        let other = sessions.iter().find(|s| s.native_id == "other").unwrap();
+        drop(archive);
+        f.session.close_vault().unwrap();
+        let db = rusqlite::Connection::open(evidence(&f)).unwrap();
+        db.execute("UPDATE ah_source_conversations SET conversation_id='old-parser' WHERE conversation_id=?1",[&modern.id]).unwrap();
+        db.execute("INSERT INTO ah_user_state VALUES('old-parser',1,0,NULL,'My title')", [])
+            .unwrap();
+        db.execute(
+            "INSERT INTO ah_move_imports(id,imported_at) VALUES('A','2026-11-23'),('B','2026-11-22')",
+            [],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
+             VALUES('A','old-parser',1),('B',?1,1)",
+            [&modern.id],
+        )
+        .unwrap();
+        if salvage {
+            db.execute(
+                "UPDATE ah_revisions SET digest=lower(hex(zeroblob(32))) WHERE id=?1",
+                [other.revision_id],
+            )
+            .unwrap();
+        }
+        drop(db);
+        fs::write(
+            f.root.join(vault_layout::database_path(Db::AgentHistoryReadModel)),
+            b"damaged reader",
+        )
+        .unwrap();
+        let v = f.reopen(false);
+        let plan = preview(&v, None, None).unwrap();
+        assert_eq!(plan.action, if salvage { "startFresh" } else { "rebuild" });
+        let out = execute(&v, None, None, &plan.token, Default::default()).unwrap();
+        let a = out.vault.agent_history().unwrap();
+        assert!(a.session(&modern.id).unwrap().starred);
+        let id = modern.id.clone();
+        let facts =
+            out.vault
+                .store()
+                .read(Db::AgentHistoryEvidence, move |s| {
+                    s.query_one(
+            "SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE conversation_id=?1),
+             EXISTS(SELECT 1 FROM ah_identity_copies WHERE from_id='old-parser' AND to_id=?1),
+             (SELECT title FROM ah_user_state WHERE conversation_id='old-parser')", [id],
+            |r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?,r.get::<String>(2)?)))
+                })
+                .unwrap();
+        assert_eq!(facts, (1, 1, "My title".into()));
+        let receipts = out.vault.store().read(Db::AgentHistoryEvidence, |s| {
+            s.query(
+                "SELECT import_id,conversation_id,eligible FROM ah_import_conversations ORDER BY import_id",
+                (),
+                |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?, r.get::<i64>(2)?)),
+            )
+        }).unwrap();
+        if salvage {
+            assert!(receipts.is_empty(), "Start Fresh restores no import receipts");
+        } else {
+            assert_eq!(
+                receipts,
+                [("A".into(), modern.id.clone(), 1), ("B".into(), modern.id.clone(), 0)]
+            );
+        }
+    }
+}

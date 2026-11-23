@@ -10,6 +10,7 @@ impl Archive {
         source_id: &str,
         revision: i64,
         parser: &str,
+        expected_head: i64,
         job: &crate::read_model::JobControl,
     ) -> Result<bool> {
         let source = self.source(source_id)?;
@@ -69,8 +70,9 @@ impl Archive {
         if let Some(attempt) = self.prepare_projection(source_id, revision, parser, false)? {
             // The producer could not read this generation. Metadata comes only
             // from the adapter-proven prior group; no older events are copied.
-            let reader = self.stage_capture_reader(&attempt, &Default::default(), job)?;
-            self.publish_staged(&attempt, &metadata, false, false, reader, job)?;
+            let reader =
+                self.stage_capture_reader(&attempt, &Default::default(), job, expected_head)?;
+            self.publish_staged(&attempt, &metadata, false, false, reader, job, expected_head)?;
         }
         Ok(true)
     }

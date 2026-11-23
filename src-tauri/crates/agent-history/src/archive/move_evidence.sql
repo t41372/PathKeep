@@ -33,6 +33,12 @@ SELECT p.new,o.reference_key,o.reason,o.observed_at FROM incoming.ah_reference_o
 JOIN move_revision p ON p.old=o.parent_revision WHERE NOT EXISTS(SELECT 1 FROM main.ah_reference_observations h
  WHERE h.parent_revision=p.new AND h.reference_key=o.reference_key AND h.observed_at=o.observed_at);
 
+INSERT OR IGNORE INTO main.ah_imported_mark_fields(conversation_id,import_id,fields)
+SELECT u.conversation_id,?1,15 FROM incoming.ah_user_state u
+WHERE NOT EXISTS(SELECT 1 FROM main.ah_user_state l WHERE l.conversation_id=u.conversation_id)
+AND NOT EXISTS(SELECT 1 FROM main.ah_source_conversations l WHERE l.conversation_id=u.conversation_id);
+INSERT OR IGNORE INTO main.ah_identity_copies(from_id,to_id)
+SELECT from_id,to_id FROM incoming.ah_identity_copies;
 INSERT OR IGNORE INTO main.ah_user_state(conversation_id, starred, put_away, trashed_at, title)
 SELECT i.conversation_id, i.starred, i.put_away, i.trashed_at, i.title
 FROM incoming.ah_user_state i WHERE NOT EXISTS

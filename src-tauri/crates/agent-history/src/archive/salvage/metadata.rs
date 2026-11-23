@@ -7,6 +7,8 @@ use vault_store::{Row, Value};
 pub struct Diagnostics {
     pub skipped_records: u64,
     pub unreadable_sections: u64,
+    pub(crate) incomplete_membership_inventory: bool,
+    pub(crate) has_lost_memberships: bool,
 }
 
 pub(crate) fn optional<T>(read: impl FnOnce() -> Result<T>) -> Option<T> {
@@ -96,6 +98,11 @@ pub(super) fn projection_facts(
     cancel: &CancelToken,
     diag: &mut Diagnostics,
 ) -> Result<()> {
+    archive.store.write(Db::Scratch, Priority::Batch, |s| {
+        s.execute("CREATE TABLE IF NOT EXISTS salvage_lost_membership(id TEXT PRIMARY KEY)", ())?;
+        s.execute("DELETE FROM salvage_lost_membership", ())?;
+        Ok(())
+    })?;
     for (table, fields, predicate) in [
         (
             "ah_parse_reports",
@@ -118,7 +125,9 @@ pub(super) fn projection_facts(
         let insert =
             format!("INSERT OR REPLACE INTO {table}({fields}) SELECT {params} WHERE {predicate}");
         let mut invalid = 0;
-        scan(
+        let mut lost = false;
+        let mut unidentified = false;
+        let complete = scan(
             s,
             table,
             fields,
@@ -154,22 +163,137 @@ pub(super) fn projection_facts(
                         ) => true,
                         _ => false,
                     };
-                    if accept { valid.push(row) } else { invalid += 1 }
+                    if accept {
+                        valid.push(row)
+                    } else {
+                        invalid += 1;
+                        if table == "ah_source_conversations" {
+                            unidentified = true;
+                        }
+                    }
                 }
                 let sql = insert.clone();
-                invalid += archive.store.write(EVIDENCE, Priority::Batch, move |tx| {
+                let (missing, ids) = archive.store.write(EVIDENCE, Priority::Batch, move |tx| {
+                    let mut ids = Vec::new();
                     let mut unavailable = 0;
                     for row in valid {
+                        let id = if table == "ah_source_conversations" {
+                            match &row[1] {
+                                Value::Text(id) => Some(id.clone()),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
                         if tx.execute(&sql, row)? == 0 {
+                            ids.extend(id);
                             unavailable += 1;
                         }
                     }
-                    Ok(unavailable)
+                    Ok((unavailable, ids))
                 })?;
+                invalid += missing;
+                if !ids.is_empty() {
+                    lost = true;
+                    archive.store.write(Db::Scratch, Priority::Batch, move |s| {
+                        for id in ids {
+                            s.execute(
+                                "INSERT OR IGNORE INTO salvage_lost_membership(id) VALUES(?1)",
+                                [id],
+                            )?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            },
+        )?;
+        if table == "ah_source_conversations" {
+            diag.incomplete_membership_inventory = !complete || unidentified;
+            diag.has_lost_memberships = lost;
+        }
+        diag.skipped_records += invalid;
+    }
+    salvage_identity_history(archive, s, cancel, diag)
+}
+
+fn salvage_identity_history(
+    archive: &Archive,
+    s: &Session<'_>,
+    cancel: &CancelToken,
+    diag: &mut Diagnostics,
+) -> Result<()> {
+    // Pre-E75 inputs have no copy receipts or mark ownership facts.
+    for (table, fields) in [
+        ("ah_identity_copies", "from_id,to_id"),
+        ("ah_conversation_digests", "conversation_id,digest"),
+    ] {
+        if !columns(s, table, &fields.split(',').collect::<Vec<_>>()) {
+            continue;
+        }
+        let mut invalid = 0;
+        scan(
+            s,
+            table,
+            fields,
+            diag,
+            |r| Ok((r.get::<String>(1)?, r.get_value(2)?)),
+            |rows| {
+                cancel.check()?;
+                let skipped = archive.store.write(EVIDENCE, Priority::Batch, move |tx| {
+                    let mut skipped = 0;
+                    for (key, value) in rows {
+                        let valid = !key.is_empty()
+                            && match (&value, table) {
+                                (Value::Text(id), "ah_identity_copies") => {
+                                    !id.is_empty() && id != &key
+                                }
+                                (Value::Text(hash), "ah_conversation_digests") => {
+                                    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                                }
+                                _ => false,
+                            };
+                        if valid {
+                            tx.execute(
+                                &format!("INSERT OR IGNORE INTO {table}({fields}) VALUES(?1,?2)"),
+                                params![key, value],
+                            )?;
+                        } else {
+                            skipped += 1;
+                        }
+                    }
+                    Ok(skipped)
+                })?;
+                invalid += skipped;
                 Ok(())
             },
         )?;
         diag.skipped_records += invalid;
+    }
+    let table = "ah_imported_mark_fields";
+    if columns(s, table, &["conversation_id", "import_id", "fields"]) {
+        let mut skipped = 0;
+        scan(
+            s,
+            table,
+            "conversation_id,import_id,fields",
+            diag,
+            |r| Ok((r.get::<String>(1)?, r.get::<String>(2)?, r.get::<i64>(3)?)),
+            |rows| {
+                cancel.check()?;
+                skipped+=archive.store.write(EVIDENCE,Priority::Batch,move|tx|{
+                    let mut invalid=0;
+                    for (id,owner,fields) in rows {
+                        if !id.is_empty() && !owner.is_empty() && (0..=15).contains(&fields) {
+                            tx.execute("INSERT INTO ah_imported_mark_fields(conversation_id,import_id,fields) VALUES(?1,?2,?3)",params![id,owner,fields])?;
+                        } else {invalid+=1;}
+                    }
+                    Ok(invalid)
+                })?;
+                Ok(())
+            },
+        )?;
+        diag.skipped_records += skipped;
     }
     Ok(())
 }
@@ -200,7 +324,8 @@ impl Mark {
     }
 }
 impl Archive {
-    /// Merge only marks for identities actually published by the salvaged model.
+    /// Retain readable canonical marks. Restrict mirror fallback to a recovered
+    /// identity or a verified predecessor within the current rebuild.
     /// A readable canonical absence clears the mirrored candidate for that ID.
     pub fn recover_salvaged_marks(
         &self,
@@ -239,7 +364,26 @@ impl Archive {
                 loop {
                     cancel.check()?;
                     let cursor = after.clone();
-                    let ids=self.store.read(Db::AgentHistoryReadModel,move|s|s.query("SELECT DISTINCT conversation_id FROM ah_sessions WHERE conversation_current=1 AND conversation_id>?1 ORDER BY conversation_id LIMIT 128",[cursor],|r|Ok(r.get::<String>(0)?)))?;
+                    let mut ids=self.store.read(Db::AgentHistoryReadModel,move|s|s.query("SELECT DISTINCT conversation_id FROM ah_sessions WHERE conversation_current=1 AND conversation_id>?1 ORDER BY conversation_id LIMIT 128",[cursor],|r|Ok(r.get::<String>(0)?)))?;
+                    // Canonical marks can outlive a conversation. A trusted mirror
+                    // can additionally name a proven predecessor in this rebuild.
+                    let cursor = after.clone();
+                    if role == EVIDENCE {
+                        ids.extend(optional(||s.query("SELECT conversation_id FROM ah_user_state WHERE conversation_id>?1 ORDER BY conversation_id LIMIT 128",
+                            [cursor.as_str()],|r|Ok(r.get::<String>(0)?))).unwrap_or_default());
+                    } else {
+                        ids.extend(self.store.read(EVIDENCE, move |tx| {
+                            tx.query(
+                                "SELECT DISTINCT old_id FROM ah_identity_changes
+                            WHERE old_id>?1 AND continuation=1 ORDER BY old_id LIMIT 128",
+                                [cursor],
+                                |r| Ok(r.get::<String>(0)?),
+                            )
+                        })?);
+                    }
+                    ids.sort();
+                    ids.dedup();
+                    ids.truncate(128);
                     let Some(last) = ids.last() else { break };
                     after = last.clone();
 

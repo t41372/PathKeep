@@ -203,6 +203,24 @@ pub fn undo(vault: &Vault, id: String) -> Result<serde_json::Value> {
         let n = eligible_roots(s, &id)?;
         if n == 0 { return Ok(0); }
         s.execute("UPDATE ah_state_generation SET generation=generation+1 WHERE id=1", ())?;
+        // The safety copy already holds the full marks. Remove only the fields
+        // copied from the donor that the person has not since edited locally.
+        s.execute("UPDATE ah_user_state AS u SET
+            starred=CASE WHEN (f.fields & 1)<>0 THEN 0 ELSE u.starred END,
+            put_away=CASE WHEN (f.fields & 2)<>0 THEN 0 ELSE u.put_away END,
+            trashed_at=CASE WHEN (f.fields & 4)<>0 THEN NULL ELSE u.trashed_at END,
+            title=CASE WHEN (f.fields & 8)<>0 THEN NULL ELSE u.title END
+            FROM ah_imported_mark_fields f JOIN ah_import_conversations i ON i.conversation_id=f.conversation_id AND i.import_id=f.import_id
+            WHERE u.conversation_id=f.conversation_id AND i.import_id=?1 AND i.eligible=1
+            AND EXISTS(SELECT 1 FROM ah_identity_copies c WHERE c.to_id=u.conversation_id)",[id.as_str()])?;
+        s.execute("UPDATE ah_imported_mark_fields AS f SET fields=CASE
+            WHEN EXISTS(SELECT 1 FROM ah_identity_copies c WHERE c.to_id=f.conversation_id)
+            THEN 0 ELSE fields & ~4 END WHERE import_id=?1 AND EXISTS(
+                SELECT 1 FROM ah_import_conversations i WHERE i.import_id=?1 AND i.eligible=1
+                AND i.conversation_id=f.conversation_id)",[id.as_str()])?;
+        s.execute("DELETE FROM ah_identity_copies WHERE to_id IN (
+            SELECT f.conversation_id FROM ah_imported_mark_fields f JOIN ah_import_conversations i
+            ON i.conversation_id=f.conversation_id AND i.import_id=f.import_id WHERE i.import_id=?1 AND i.eligible=1)",[id.as_str()])?;
         s.execute("INSERT INTO ah_user_state(conversation_id,trashed_at) SELECT conversation_id,?2 FROM ah_import_conversations WHERE import_id=?1 AND eligible=1 ON CONFLICT(conversation_id) DO UPDATE SET trashed_at=coalesce(ah_user_state.trashed_at,excluded.trashed_at)",vault_store::params![id.clone(),chrono::Utc::now().timestamp_millis()])?;
         s.execute("INSERT OR REPLACE INTO ah_user_state_pending SELECT conversation_id,(SELECT generation FROM ah_state_generation WHERE id=1) FROM ah_import_conversations WHERE import_id=?1 AND eligible=1", [id.as_str()])?;
         s.execute("UPDATE ah_import_conversations SET eligible=0 WHERE import_id=?1", [id])?;

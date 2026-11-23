@@ -80,9 +80,10 @@ impl Archive {
         attempt: &ProjectionAttempt,
         context: &ParseContext,
         job: &JobControl,
+        expected_head: i64,
     ) -> Result<crate::archive::projection::ReaderStage> {
         use crate::archive::projection::ReaderStage;
-        match self.stage_reader(attempt, context, job) {
+        match self.stage_reader_at_head(attempt, context, job, expected_head) {
             Ok(()) => Ok(ReaderStage::Ready),
             Err(error) if can_defer_reader_work(&error) => {
                 eprintln!(
@@ -101,10 +102,22 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
     ) -> Result<()> {
+        self.stage_reader_at_head(attempt, context, job, attempt.revision_id)
+    }
+
+    /// An offline rebuild can interpret the last published revision while
+    /// pinning the independently recorded, possibly newer raw head.
+    pub(crate) fn stage_reader_at_head(
+        &self,
+        attempt: &ProjectionAttempt,
+        context: &ParseContext,
+        job: &JobControl,
+        expected_head: i64,
+    ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
         let revision = self.revision(attempt.revision_id)?;
         let source = self.source(&attempt.source_id)?;
-        if revision.source_id != source.id || source.latest_revision_id != Some(revision.id) {
+        if revision.source_id != source.id || source.latest_revision_id != Some(expected_head) {
             return Err(Error::StaleCursor);
         }
         let record_limit = context.max_record_bytes as i64;

@@ -187,8 +187,8 @@ fn rebuild(
     key: Option<&DataKey>,
     cancel: &CancelToken,
 ) -> Result<()> {
-    // Copy canonical evidence before any recovery or reparse. Only the newly
-    // built model travels back from the disposable parsing workspace.
+    // Parse against a disposable copy. Transfer the reconciled identities and the
+    // newly built model into the verified pair before installation.
     copy_databases(&evidence.pause()?, dest, key, cancel, |_| {}, &[Db::AgentHistoryEvidence])?;
     evidence.close()?;
 
@@ -204,6 +204,18 @@ fn rebuild(
     archive.stop_jobs();
     copy_databases(&store.pause()?, dest, key, cancel, |_| {}, &[Db::AgentHistoryReadModel])?;
     store.close()?;
+    let role = Db::AgentHistoryEvidence;
+    let mut cfg = config(dest, key, &[role])?;
+    cfg.databases.retain(|db| *db != Db::AgentHistoryReadModel);
+    let canonical = Store::open_detailed(cfg)?;
+    let subkey = key.map(|k| *k.derive(vault_layout::database_spec(role).key).expose_bytes());
+    canonical.pause()?.with_staged_input(
+        role,
+        work.join(vault_layout::database_path(role)),
+        subkey,
+        agent_history::archive::move_import::install_rebuilt_identity,
+    )?;
+    canonical.close()?;
     Ok(())
 }
 
@@ -443,12 +455,12 @@ fn prepare(
                 Err(e) => return Err(e.into()),
             }
         }
-        archive.rebuild_salvaged_model(&BackupOptions {
-            cancel: cancel.clone(),
-            read_git: false,
-            ..Default::default()
-        })?;
-        archive.recover_salvaged_marks(&source_config, trust_model, cancel, &mut diagnostics)?;
+        archive.rebuild_salvaged_model(
+            &BackupOptions { cancel: cancel.clone(), read_git: false, ..Default::default() },
+            &source_config,
+            trust_model,
+            &mut diagnostics,
+        )?;
         archive.stop_jobs();
         target.close()?;
         crate::fault_inject::checkpoint("conversation-salvage-finished")?;

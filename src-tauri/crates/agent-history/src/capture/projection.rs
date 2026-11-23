@@ -37,8 +37,9 @@ pub(super) fn prepare(
     revision: i64,
     options: &BackupOptions,
     issues: &mut Vec<Diagnostic>,
-    force: bool,
+    reparse_at_head: Option<i64>,
 ) -> Result<Preparation> {
+    let force = reparse_at_head.is_some();
     check_cancel(options)?;
     if adapter(source.harness).needs_first_line_end() {
         match super::readiness::first_record(archive, artifact, revision, options)? {
@@ -192,12 +193,12 @@ pub(super) fn prepare(
             max_decoded_bytes: options.max_decoded_bytes,
             progress: None,
         };
-        let reader = if force {
+        let reader = if let Some(head) = reparse_at_head {
             // Explicit reparse must report a failure to rebuild the requested source.
-            archive.stage_reader(&attempt, &context, &job)?;
+            archive.stage_reader_at_head(&attempt, &context, &job, head)?;
             ReaderStage::Ready
         } else {
-            archive.stage_capture_reader(&attempt, &context, &job)?
+            archive.stage_capture_reader(&attempt, &context, &job, revision)?
         };
         Some((attempt, reader))
     } else {

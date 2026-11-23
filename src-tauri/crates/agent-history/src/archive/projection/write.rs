@@ -142,6 +142,7 @@ impl Archive {
             combined_complete,
             super::ReaderStage::Ready,
             job,
+            attempt.revision_id,
         )
     }
 
@@ -153,6 +154,7 @@ impl Archive {
         combined_complete: bool,
         reader: super::ReaderStage,
         job: &crate::read_model::JobControl,
+        expected_head: i64,
     ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
         validate_coverage(parser_complete, combined_complete)?;
@@ -162,7 +164,7 @@ impl Archive {
         let snapshot = self.projection_generation()?;
         self.require_revision_source(&attempt.source_id, attempt.revision_id)?;
         let source = self.source(&attempt.source_id)?;
-        if source.latest_revision_id != Some(attempt.revision_id) {
+        if source.latest_revision_id != Some(expected_head) {
             return Err(Error::SourceChanged(
                 "raw revision was superseded before projection publication".into(),
             ));
@@ -209,7 +211,7 @@ impl Archive {
             .lock()
             .map_err(|_| Error::Integrity("publication gate was poisoned".into()))?;
         if self.projection_generation()? != snapshot
-            || self.source(&attempt.source_id)?.latest_revision_id != Some(attempt.revision_id)
+            || self.source(&attempt.source_id)?.latest_revision_id != Some(expected_head)
         {
             return Err(Error::SourceChanged(
                 "publication changed while source relations were being validated".into(),

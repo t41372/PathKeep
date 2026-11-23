@@ -139,3 +139,244 @@ fn move_import_counts_one_root_and_undo_trashes_all_three_subagents_with_it() {
     assert_eq!(after[0]["added"], 1);
     assert_eq!(after[0]["eligible"], 0);
 }
+
+fn imported_copy(before_export: bool, local_mark: bool) {
+    use agent_history::{Harness, SourceRoot};
+    use vault_store::{Db, Priority};
+    let transfer = tempfile::tempdir().unwrap();
+    let bundle = transfer.path().join("changed.pathkeep");
+    let y;
+    {
+        let f = Fixture::new(true);
+        let root = f.temp.path().join("claude");
+        native::claude_main(
+            &root,
+            "modern",
+            &[native::claude_user("modern", "m", None, "/project", "original")],
+        );
+        let a = f.vault().agent_history().unwrap();
+        a.backup(&[SourceRoot { harness: Harness::ClaudeCode, root }], &Default::default())
+            .unwrap();
+        let src = a.list_sources(&Default::default()).unwrap().items.remove(0).id;
+        y = a.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+        f.vault()
+            .store()
+            .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
+                s.execute("UPDATE ah_source_conversations SET conversation_id='legacy'", ())?;
+                s.execute("INSERT INTO ah_user_state VALUES('legacy',1,1,NULL,'Saved title')", ())?;
+                Ok(())
+            })
+            .unwrap();
+        if before_export {
+            a.reparse_source(&src, &Default::default()).unwrap();
+            assert!(a.session(&y).unwrap().starred);
+        }
+        vault_worker::export_app_data(f.vault(), bundle.clone(), support::PASSWORD).unwrap();
+    }
+    let d = Fixture::new(true);
+    if local_mark {
+        // This computer still has a user's mark under the former ID, even
+        // though it no longer has a source publishing that conversation.
+        d.vault()
+            .store()
+            .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
+                s.execute("INSERT INTO ah_user_state VALUES('legacy',1,0,NULL,'Local title')", ())?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    let (_, installed) = vault_worker::apply_import(
+        &d.paths(),
+        Some(d.vault()),
+        d.session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(support::PASSWORD.into()),
+        },
+    )
+    .unwrap();
+    let v = installed.vault;
+    let a = v.agent_history().unwrap();
+    assert!(a.session(&y).unwrap().starred);
+    let receipt = vault_core::migration::conversations::imports(&v).unwrap().remove(0);
+    assert_eq!(receipt["eligible"], 1);
+    let count = |s: &vault_store::Session<'_>| {
+        s.query_one("SELECT COUNT(*) FROM ah_identity_copies WHERE from_id='legacy'", (), |r| {
+            Ok(r.get::<i64>(0)?)
+        })
+    };
+    assert_eq!(v.store().read(Db::AgentHistoryEvidence, count).unwrap(), 1);
+    // An edit to a single imported field belongs to this computer. Other
+    // copied fields can still be unwound with this receipt.
+    if before_export {
+        a.mark_conversation(
+            &y,
+            &agent_history::archive::ConversationMark {
+                title: Some(Some("Edited here".into())),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+    }
+    let key = vault_core::Vault::unlock_data_key(v.paths(), support::PASSWORD).unwrap();
+    let inspect = |root: &std::path::Path| {
+        let role = Db::AgentHistoryEvidence;
+        let mut cfg = vault_store::Config::new(root);
+        cfg.keys[role as usize] =
+            Some(*key.derive(vault_layout::database_spec(role).key).expose_bytes());
+        vault_store::Store::inspect_existing(&cfg, role, count).unwrap()
+    };
+    let snap = transfer.path().join("safety");
+    vault_core::maintenance::snapshot(&v, &snap).unwrap();
+    assert_eq!(inspect(&snap), 1);
+    let result =
+        vault_core::migration::conversations::undo(&v, receipt["id"].as_str().unwrap().into())
+            .unwrap();
+    assert_eq!(result["moved"], 1);
+    let copy = std::path::Path::new(result["copyPath"].as_str().unwrap());
+    assert_eq!(inspect(copy), 1);
+    let saved = agent_history::Archive::open(copy, support::PASSWORD.as_bytes()).unwrap();
+    assert!(saved.session(&y).unwrap().starred);
+    let live = a.session(&y).unwrap();
+    assert!(live.trashed);
+    assert_eq!(live.starred, local_mark);
+    assert!(!live.put_away);
+    if local_mark {
+        assert_eq!(live.title.as_deref(), Some("Local title"));
+    } else if before_export {
+        assert_eq!(live.title.as_deref(), Some("Edited here"));
+    } else {
+        assert_ne!(live.title.as_deref(), Some("Saved title"));
+    }
+    assert_eq!(v.store().read(Db::AgentHistoryEvidence, count).unwrap(), i64::from(local_mark));
+}
+#[test]
+fn undo_follows_a_parser_change_during_move_import() {
+    imported_copy(false, false);
+}
+#[test]
+fn move_and_undo_copy_carry_the_mark_copy_record() {
+    imported_copy(true, false);
+}
+
+#[test]
+fn undo_keeps_a_copy_of_the_receiving_computers_own_marks() {
+    imported_copy(false, true);
+}
+
+/// The retained file now parses to Y. Its evidence still has the membership
+/// and eligible import receipt written by the parser that called it X.
+fn seed_legacy_import(f: &Fixture) -> (agent_history::SourceRoot, String, String) {
+    use agent_history::{Harness, SourceRoot};
+    use vault_store::{Db, Priority};
+    let root = f.temp.path().join("pi");
+    fixtures::pi(&root, "/project", "modern", "imported conversation");
+    let archive = f.vault().agent_history().unwrap();
+    let native = SourceRoot { harness: Harness::Pi, root };
+    archive.backup(std::slice::from_ref(&native), &Default::default()).unwrap();
+    let source = archive.list_sources(&Default::default()).unwrap().items.remove(0).id;
+    let y = archive.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+    f.vault()
+        .store()
+        .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
+            s.execute("UPDATE ah_source_conversations SET conversation_id='X'", ())?;
+            s.execute("INSERT INTO ah_move_imports(id,imported_at) VALUES('A','2026-11-23')", ())?;
+            s.execute(
+                "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
+                 VALUES('A','X',1)",
+                (),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    (native, source, y)
+}
+
+#[test]
+fn a_reused_id_permanently_retires_the_older_imports_undo() {
+    use vault_core::migration::conversations::{imports, undo};
+    use vault_store::{Db, Priority};
+
+    for a_previously_named_y in [false, true] {
+        let f = Fixture::new(true);
+        let (native, source, y) = seed_legacy_import(&f);
+        let vault = f.vault();
+        let archive = vault.agent_history().unwrap();
+        let destination = y.clone();
+        vault
+            .store()
+            .write(Db::AgentHistoryEvidence, Priority::Batch, move |s| {
+                s.execute(
+                    "INSERT INTO ah_move_imports(id,imported_at) VALUES('B','2026-11-22')",
+                    (),
+                )?;
+                let receipt =
+                    "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
+                           VALUES(?1,?2,?3)";
+                s.execute(receipt, vault_store::params!["B", destination.as_str(), 1])?;
+                if a_previously_named_y {
+                    // A's live X row supplies eligibility when A has both keys.
+                    s.execute(receipt, vault_store::params!["A", destination, 0])?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let receipts = || {
+            imports(vault)
+                .unwrap()
+                .iter()
+                .map(|r| json!([r["id"], r["added"], r["eligible"]]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(receipts(), [json!(["A", 1, 1])]);
+
+        let backup = || archive.backup(std::slice::from_ref(&native), &Default::default()).unwrap();
+        if a_previously_named_y {
+            backup();
+        } else {
+            archive.reparse_source(&source, &Default::default()).unwrap();
+        }
+        let after = [json!(["A", 1, 1]), json!(["B", 1, 0])];
+        assert_eq!(receipts(), after);
+        backup();
+        assert_eq!(receipts(), after);
+        let stale = undo(vault, "B".into()).unwrap();
+        assert_eq!(stale, json!({"moved":0,"copyPath":null}));
+        assert!(!archive.session(&y).unwrap().trashed);
+        assert_eq!(undo(vault, "A".into()).unwrap()["moved"], 1);
+        assert!(archive.session(&y).unwrap().trashed);
+    }
+}
+
+#[test]
+fn undo_preserves_copied_marks_when_the_supplying_import_is_unknown() {
+    use vault_store::{Db, Priority};
+    let f = Fixture::new(true);
+    let (_, source, y) = seed_legacy_import(&f);
+    let vault = f.vault();
+    // E74 retained these values but no per-field ownership proof. The
+    // conversation's eligible receipt alone cannot establish who set them.
+    vault
+        .store()
+        .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
+            s.execute(
+                "INSERT INTO ah_user_state(conversation_id,starred,put_away,trashed_at,title)
+                 VALUES('X',1,1,123,'Title of unknown origin')",
+                (),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let archive = vault.agent_history().unwrap();
+    archive.reparse_source(&source, &Default::default()).unwrap();
+    let result = vault_core::migration::conversations::undo(vault, "A".into()).unwrap();
+    assert_eq!(result["moved"], 1);
+    let row = archive.session(&y).unwrap();
+    assert!(row.trashed);
+    assert_eq!(row.trashed_at, Some(123));
+    assert!(row.starred && row.put_away);
+    assert_eq!(row.title.as_deref(), Some("Title of unknown origin"));
+}

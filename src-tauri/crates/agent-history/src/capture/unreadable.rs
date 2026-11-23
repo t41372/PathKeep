@@ -7,6 +7,7 @@ pub(super) fn publish(
     archive: &Archive,
     source_id: &str,
     revision: i64,
+    expected_head: i64,
     options: &BackupOptions,
 ) -> Result<bool> {
     super::check_cancel(options)?;
@@ -14,6 +15,7 @@ pub(super) fn publish(
         source_id,
         revision,
         "agent-history-unreadable/1",
+        expected_head,
         &crate::read_model::JobControl { cancel: options.cancel.clone(), ..Default::default() },
     )
 }

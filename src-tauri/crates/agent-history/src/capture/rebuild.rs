@@ -46,20 +46,71 @@ impl Archive {
     /// Reconstructs a new read model offline using a disposable working copy of evidence.
     /// The caller keeps the original evidence, including its run ledger and capture grants.
     pub fn rebuild_from_retained_evidence(&self, options: &BackupOptions) -> Result<()> {
-        self.rebuild_model(options, false)
+        self.rebuild_model(options, false, |_| Ok(()))
     }
 
-    /// A damaged ledger can supply a revision hint but cannot veto a verified
-    /// transcript. Record identities from the new projection in the salvaged ledger.
-    pub fn rebuild_salvaged_model(&self, options: &BackupOptions) -> Result<()> {
-        self.rebuild_model(options, true)
+    /// Recover marks before the staged memberships change, so trusted old marks
+    /// can follow a verified one-to-one change and a destination edit wins.
+    pub fn rebuild_salvaged_model(
+        &self,
+        options: &BackupOptions,
+        input: &vault_store::Config,
+        trust_model: bool,
+        diag: &mut crate::archive::salvage::Diagnostics,
+    ) -> Result<()> {
+        self.rebuild_model(options, true, |archive| {
+            archive.recover_salvaged_marks(input, trust_model, &options.cancel, diag)?;
+            archive.exclude_unproven_groups(diag, &options.cancel)
+        })
     }
 
-    fn rebuild_model(&self, options: &BackupOptions, salvage: bool) -> Result<()> {
+    fn exclude_unproven_groups(
+        &self,
+        diag: &crate::archive::salvage::Diagnostics,
+        cancel: &vault_store::CancelToken,
+    ) -> Result<()> {
+        use vault_store::Priority;
+        if diag.incomplete_membership_inventory {
+            self.store.write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
+                s.execute("UPDATE ah_identity_changes SET continuation=0", ())?;
+                Ok(())
+            })?;
+        } else if diag.has_lost_memberships {
+            let mut after = String::new();
+            loop {
+                cancel.check().map_err(|_| Error::Cancelled)?;
+                let ids =
+                    self.store.read(Db::Scratch, move |s| {
+                        s.query(
+                    "SELECT id FROM salvage_lost_membership WHERE id>?1 ORDER BY id LIMIT 128",
+                    [after], |r|Ok(r.get::<String>(0)?))
+                    })?;
+                let Some(last) = ids.last() else { break };
+                after = last.clone();
+                self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move|s|{
+                    for id in ids {
+                        s.execute("UPDATE ah_identity_changes SET continuation=0 WHERE old_id=?1 OR new_id=?1",[id])?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn rebuild_model(
+        &self,
+        options: &BackupOptions,
+        salvage: bool,
+        before_reconcile: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<()> {
         use vault_store::{Db, OptionalRow, Priority, params};
         if self.projection_generation()? != 0 {
             return Err(Error::InvalidInput("cold rebuild requires an empty projection".into()));
         }
+        let _producer = self.jobs.enter(Some(&options.cancel))?;
+        Self::verify_retained_evidence(&self.store, &options.cancel)?;
+        self.begin_identity_batch()?;
         let mut query = crate::query::SourceQuery {
             kind: Some(ArtifactKind::Transcript),
             ..Default::default()
@@ -72,62 +123,51 @@ impl Archive {
                     Err(_) if salvage => continue,
                     Err(e) => return Err(e),
                 };
-                if source.latest_revision_id.is_some()
-                    && !self.retired_fallback(&source)?
-                    && crate::adapters::adapter(harness).publishes_transcript(&source.relative_path)
+                if source.latest_revision_id.is_none()
+                    || self.retired_fallback(&source)?
+                    || !crate::adapters::adapter(harness)
+                        .publishes_transcript(&source.relative_path)
                 {
-                    // A capture can commit a raw head without publishing its new interpretation.
-                    // Use the published revision the canonical ledger identifies. Only this
-                    // disposable working copy ever changes which revision is presented as head.
-                    let id = source.id.clone();
-                    let published=self.store.read(Db::AgentHistoryEvidence,move |s|
-                        s.query_one("SELECT revision_id,conversation_id FROM ah_source_conversations WHERE source_id=?1",
-                            [id],|r|Ok((r.get::<i64>(0)?,r.get::<String>(1)?))).optional())?;
-                    if let Some((revision, _)) = &published
-                        && Some(*revision) != source.latest_revision_id
-                    {
-                        let (id, revision) = (source.id.clone(), *revision);
-                        self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |s| {
-                            s.execute(
-                                "UPDATE ah_sources SET latest_revision_id=?1 WHERE id=?2",
-                                params![revision, id],
-                            )?;
-                            Ok(())
-                        })?;
-                    }
-                    match self.reinterpret(&source.id, options, true) {
-                        Err(Error::Unsupported(_) | Error::LimitExceeded(_)) if salvage => {}
-                        result => {
-                            result?;
-                        }
-                    }
-                    if salvage {
-                        if published
-                            .as_ref()
-                            .is_some_and(|(id, _)| Some(*id) != source.latest_revision_id)
-                        {
-                            self.set_coverage(&source.id, false)?;
-                        }
-                        self.record_salvaged_projection(source.id, source.latest_revision_id)?;
-                    } else if let Some((revision, expected)) = published {
-                        if Some(revision) != source.latest_revision_id {
-                            self.set_coverage(&source.id, false)?;
-                        }
-                        let id = source.id;
-                        let actual=self.store.read(Db::AgentHistoryReadModel,move |s|
-                            s.query_one("SELECT conversation_id FROM ah_sessions WHERE id=?1 AND revision_id=?2",
-                                params![id,revision],|r|Ok(r.get::<String>(0)?)).optional())?;
-                        if actual.as_ref() != Some(&expected) {
-                            return Err(Error::Integrity(
-                                "rebuilt source did not reproduce its recorded conversation".into(),
-                            ));
-                        }
+                    self.stage_unpublished_membership(&source.id)?;
+                    continue;
+                }
+                // A committed raw head can be newer than the last published
+                // revision. Read the latter while pinning the actual raw head.
+                let id = source.id.clone();
+                let published = self.store.read(Db::AgentHistoryEvidence, move |s| {
+                    s.query_one(
+                        "SELECT revision_id FROM ah_source_conversations WHERE source_id=?1",
+                        [id],
+                        |r| Ok(r.get::<i64>(0)?),
+                    )
+                    .optional()
+                })?;
+                let revision = published.or(source.latest_revision_id).unwrap();
+                let result = self.reinterpret(&source.id, options, Some(revision));
+                if Some(revision) != source.latest_revision_id {
+                    self.set_coverage(&source.id, false)?;
+                }
+                match result {
+                    Err(Error::Unsupported(_) | Error::LimitExceeded(_)) if salvage => {}
+                    result => {
+                        result?;
                     }
                 }
+                self.observe_membership(None, &source.id, revision, false, None, &options.cancel)?;
             }
             let Some(next) = page.next_cursor else { break };
             query.after = Some(next);
         }
+        // Metadata may still carry an old parser's membership. Its exclusion
+        // participates in the group decision just like a parsed one-to-zero.
+        self.store.write(Db::AgentHistoryEvidence,Priority::Batch,|s| {
+            s.execute("INSERT OR IGNORE INTO ah_identity_changes(src,old_id,revision,child,changed,continuation)
+                SELECT c.source_id,c.conversation_id,c.revision_id,c.is_child,0,0 FROM ah_source_conversations c
+                JOIN ah_sources s ON s.id=c.source_id WHERE s.kind<>'transcript'",())?;
+            Ok(())
+        })?;
+        before_reconcile(self)?;
+        self.finish_identity_batch(crate::archive::MembershipRun::Rebuild, &options.cancel)?;
         // Ordinary attachment only replays pending edits. A new model needs every
         // canonical mark, including acknowledged edits and marks on trashed sessions.
         let mut after = String::new();
@@ -153,26 +193,6 @@ impl Archive {
         self.refresh_project_rollups()?;
         self.refresh_insight_hours(&options.cancel)?;
         self.synchronize_search()?;
-        Ok(())
-    }
-    fn record_salvaged_projection(&self, id: String, head: Option<i64>) -> Result<()> {
-        use vault_store::{OptionalRow, Priority, params};
-        let source = id.clone();
-        let parsed=self.store.read(Db::AgentHistoryReadModel,move|s|s.query_one(
-            "SELECT conversation_id,revision_id,parent_session_id IS NOT NULL OR parent_path IS NOT NULL
-             FROM ah_sessions WHERE id=?1 AND native_id<>''",[source],
-            |r|Ok((r.get::<String>(0)?,r.get::<i64>(1)?,r.get::<i64>(2)?))
-        ).optional())?;
-        self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move|s|{
-            // Interpreting the previously published revision never changes which
-            // verified raw revision was observed last.
-            s.execute("UPDATE ah_sources SET latest_revision_id=?1 WHERE id=?2",params![head,id.clone()])?;
-            s.execute("DELETE FROM ah_source_conversations WHERE source_id=?1",[id.as_str()])?;
-            if let Some((conversation,revision,child))=parsed{
-                s.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,revision_id,is_child) VALUES(?1,?2,?3,?4)",params![id,conversation,revision,child])?;
-            }
-            Ok(())
-        })?;
         Ok(())
     }
 }

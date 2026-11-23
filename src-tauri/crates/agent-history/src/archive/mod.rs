@@ -16,6 +16,8 @@ mod conversation;
 mod damage_tests;
 mod durability;
 mod generations;
+mod identity_changes;
+pub(crate) use identity_changes::MembershipRun;
 pub(crate) mod lifetime;
 mod lineage;
 mod maintenance;

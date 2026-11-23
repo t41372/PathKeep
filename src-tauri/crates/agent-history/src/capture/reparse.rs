@@ -15,7 +15,8 @@ impl Archive {
     /// resource-budget change, even when the native source no longer exists.
     /// Only evidence already bound during capture can satisfy an attachment.
     pub fn reparse_source(&self, source_id: &str, options: &BackupOptions) -> Result<BackupReport> {
-        self.reinterpret(source_id, options, false)
+        let _job = self.jobs.enter(Some(&options.cancel))?;
+        self.reinterpret(source_id, options, None)
     }
 
     // Rebuild runs on a private copy. It has one search synchronization for the
@@ -24,8 +25,9 @@ impl Archive {
         &self,
         source_id: &str,
         options: &BackupOptions,
-        rebuild: bool,
+        recorded_revision: Option<i64>,
     ) -> Result<BackupReport> {
+        let rebuild = recorded_revision.is_some();
         check_cancel(options)?;
         if options.max_record_bytes == 0
             || options.max_record_bytes > 64 * 1024 * 1024
@@ -35,7 +37,6 @@ impl Archive {
                 "capture byte budgets are outside supported bounds".into(),
             ));
         }
-        let _job = self.jobs.enter(Some(&options.cancel))?;
         let provenance = self.source(source_id)?;
         if provenance.kind != "transcript"
             || self.retired_fallback(&provenance)?
@@ -45,9 +46,13 @@ impl Archive {
                 "only native transcript evidence can be reparsed".into(),
             ));
         }
-        let raw = self
-            .latest_revision(source_id)?
+        let head = provenance
+            .latest_revision_id
             .ok_or_else(|| Error::NotFound("retained source revision".into()))?;
+        let raw = self.revision(recorded_revision.unwrap_or(head))?;
+        if raw.source_id != source_id {
+            return Err(Error::Integrity("published revision belongs to another source".into()));
+        }
         if raw.capture_format != "native" {
             return Err(Error::Unsupported(
                 "logical database snapshots are not transcript streams".into(),
@@ -77,7 +82,12 @@ impl Archive {
             generation: None,
             current: true,
         };
-        let run_id = if rebuild { 0 } else { self.start_backup_run()? };
+        let run_id = if rebuild {
+            0
+        } else {
+            self.begin_identity_batch()?;
+            self.start_backup_run()?
+        };
         let mut report = BackupReport {
             status: "complete".into(),
             captured: 0,
@@ -96,7 +106,17 @@ impl Archive {
             offline_options.as_ref().unwrap_or(options),
             &mut report,
             rebuild,
+            head,
         );
+        let outcome = outcome.and_then(|()| {
+            if !rebuild {
+                self.finish_identity_batch(
+                    crate::archive::MembershipRun::Reparse(report.run_id),
+                    &options.cancel,
+                )?;
+            }
+            Ok(())
+        });
         let outcome = self.finish_reader_work(outcome, options);
         if rebuild {
             return outcome.map(|()| report);
@@ -113,6 +133,7 @@ fn reparse(
     options: &BackupOptions,
     report: &mut BackupReport,
     rebuild: bool,
+    expected_head: i64,
 ) -> Result<()> {
     archive.set_coverage(&raw.source_id, false)?;
     let prepared = match projection::prepare(
@@ -123,18 +144,36 @@ fn reparse(
         raw.id,
         options,
         &mut report.issues,
-        true,
+        Some(expected_head),
     )? {
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => return Ok(()),
         projection::Preparation::Unreadable(parsed) => {
-            let identified = super::unreadable::publish(archive, &raw.source_id, raw.id, options)?;
+            let identified = super::unreadable::publish(
+                archive,
+                &raw.source_id,
+                raw.id,
+                expected_head,
+                options,
+            )?;
             super::unreadable::record_notes(
                 &mut report.issues,
                 parsed,
                 &artifact.relative_path,
                 identified,
             );
+            let retired =
+                !identified && archive.retire_unidentified_revision(&raw.source_id, raw.id)?;
+            if !rebuild && (identified || retired) {
+                archive.observe_membership(
+                    None,
+                    &raw.source_id,
+                    raw.id,
+                    false,
+                    None,
+                    &options.cancel,
+                )?;
+            }
             if !rebuild {
                 archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
             }
@@ -175,6 +214,7 @@ fn reparse(
                 max_decoded_bytes: options.max_decoded_bytes,
                 ..Default::default()
             },
+            expected_head,
         )?;
         progress(options, "projection_published", raw);
     }
@@ -182,6 +222,7 @@ fn reparse(
     if rebuild {
         return Ok(());
     }
+    archive.observe_membership(None, &raw.source_id, raw.id, false, None, &options.cancel)?;
     archive.append_lineage_issues(&mut report.issues)?;
     archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
     super::maintenance(archive, options)?;

@@ -244,6 +244,7 @@ fn execute(
     options: &BackupOptions,
     report: &mut BackupReport,
 ) -> Result<()> {
+    archive.begin_identity_batch()?;
     for source in sources {
         check_cancel(options)?;
         let root_key = plan::root_identity(source)?;
@@ -253,6 +254,15 @@ fn execute(
         state.include(&issues);
         record_diagnostics(archive, source, &root_key, None, report, issues)?;
         archive.root_outcome(report.run_id, &root_key, source, state.state())?;
+    }
+    for ((event, tool), count) in archive.finish_identity_batch(
+        crate::archive::MembershipRun::Capture(report.run_id),
+        &options.cancel,
+    )? {
+        let harness = tool.parse()?;
+        for _ in 0..count {
+            notify_phase(options, event, Some(harness));
+        }
     }
     check_cancel(options)?;
     for source in sources {
@@ -451,7 +461,6 @@ fn process_artifact(
             vault_store::Priority::Batch,
             move |s| {
                 s.execute("UPDATE ah_sources SET kind='metadata' WHERE id=?1", [id.as_str()])?;
-                s.execute("DELETE FROM ah_source_conversations WHERE source_id=?1", [id])?;
                 Ok(())
             },
         )?;
@@ -460,7 +469,7 @@ fn process_artifact(
         || !adapter(source.harness).publishes_transcript(&artifact.relative_path)
         || (!artifact.current && !adapter(source.harness).current_source_only())
     {
-        archive.retire_projection(&source_id)?;
+        archive.retire_source_view(&source_id, false)?;
         archive.set_coverage(&source_id, captured.complete)?;
         return Ok(());
     }
@@ -477,7 +486,7 @@ fn process_artifact(
         captured.revision_id,
         options,
         &mut report.issues,
-        false,
+        None,
     )? {
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => {
@@ -485,8 +494,13 @@ fn process_artifact(
             return Ok(());
         }
         projection::Preparation::Unreadable(parsed) => {
-            let identified =
-                unreadable::publish(archive, &source_id, captured.revision_id, options)?;
+            let identified = unreadable::publish(
+                archive,
+                &source_id,
+                captured.revision_id,
+                captured.revision_id,
+                options,
+            )?;
             if unreadable::record_notes(
                 &mut report.issues,
                 parsed,
@@ -494,6 +508,18 @@ fn process_artifact(
                 identified,
             ) {
                 archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
+            }
+            if !identified
+                && archive.retire_unidentified_revision(&source_id, captured.revision_id)?
+            {
+                archive.observe_membership(
+                    Some(report.run_id),
+                    &source_id,
+                    captured.revision_id,
+                    false,
+                    None,
+                    &options.cancel,
+                )?;
             }
             archive.unreadable_coverage(&source_id, captured.revision_id)?;
             return Ok(());
@@ -505,7 +531,13 @@ fn process_artifact(
         }
     }
     if prepared.report.session.as_ref().is_some_and(|session| session.native_id.is_empty())
-        && unreadable::publish(archive, &source_id, captured.revision_id, options)?
+        && unreadable::publish(
+            archive,
+            &source_id,
+            captured.revision_id,
+            captured.revision_id,
+            options,
+        )?
     {
         archive.unreadable_coverage(&source_id, captured.revision_id)?;
         return Ok(());
@@ -550,6 +582,7 @@ fn process_artifact(
                     max_decoded_bytes: options.max_decoded_bytes,
                     ..Default::default()
                 },
+                captured.revision_id,
             )?;
             progress(options, source.harness, "projection_published", &source_id, &captured);
         } else if let Some(projection_id) = archive.current_projection_id(&source_id)? {
@@ -565,12 +598,13 @@ fn process_artifact(
         }
     }
     if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
-        if let Some(unit) = archive.observed_identity(
-            report.run_id,
+        if let Some(unit) = archive.observe_membership(
+            Some(report.run_id),
             &source_id,
             captured.revision_id,
             !captured.unchanged,
             prior,
+            &options.cancel,
         )? {
             notify_phase(options, unit, Some(source.harness));
         }

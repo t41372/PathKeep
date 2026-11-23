@@ -15,10 +15,21 @@ INSERT INTO incoming.ah_source_conversations(source_id, conversation_id, is_chil
 SELECT c.source_id, c.conversation_id, c.is_child, c.revision_id
 FROM main.ah_source_conversations c
 JOIN main.ah_import_conversations i ON i.conversation_id=c.conversation_id WHERE i.import_id=?1 AND i.eligible=1;
-INSERT INTO incoming.ah_user_state(conversation_id, starred, put_away, trashed_at, title)
-SELECT u.conversation_id, u.starred, u.put_away, u.trashed_at, u.title
-FROM main.ah_user_state u
-JOIN main.ah_import_conversations i ON i.conversation_id=u.conversation_id WHERE i.import_id=?1 AND i.eligible=1;
+CREATE TABLE incoming.copy_mark_ids(id TEXT PRIMARY KEY);
+INSERT INTO incoming.copy_mark_ids(id)
+WITH RECURSIVE ancestors(id) AS (
+    SELECT conversation_id FROM main.ah_import_conversations WHERE import_id=?1 AND eligible=1
+    UNION
+    SELECT c.from_id FROM main.ah_identity_copies c JOIN ancestors a ON c.to_id=a.id
+) SELECT id FROM ancestors;
+INSERT INTO incoming.ah_user_state(conversation_id,starred,put_away,trashed_at,title)
+SELECT u.conversation_id,u.starred,u.put_away,u.trashed_at,u.title FROM main.ah_user_state u
+JOIN incoming.copy_mark_ids a ON a.id=u.conversation_id;
+INSERT INTO incoming.ah_identity_copies(from_id,to_id)
+SELECT c.from_id,c.to_id FROM main.ah_identity_copies c JOIN incoming.copy_mark_ids a ON a.id=c.to_id;
+INSERT INTO incoming.ah_imported_mark_fields(conversation_id,import_id,fields)
+SELECT f.conversation_id,f.import_id,f.fields FROM main.ah_imported_mark_fields f JOIN incoming.copy_mark_ids a ON a.id=f.conversation_id;
+DROP TABLE incoming.copy_mark_ids;
 INSERT INTO incoming.ah_conversation_digests(conversation_id, digest)
 SELECT d.conversation_id, d.digest
 FROM main.ah_conversation_digests d

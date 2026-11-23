@@ -12,6 +12,14 @@ impl Archive {
     /// and a search tombstone is committed with the visibility change.
     /// Returns whether a published view existed; retiring only staging work is false.
     pub fn retire_projection(&self, source_id: &str) -> Result<bool> {
+        self.retire_source_view(source_id, true)
+    }
+
+    pub(crate) fn retire_source_view(
+        &self,
+        source_id: &str,
+        retire_membership: bool,
+    ) -> Result<bool> {
         let snapshot = self.projection_generation()?;
         let source = source_id.to_owned();
         let conversation = self.store.read(Db::AgentHistoryReadModel, move |tx| {
@@ -31,7 +39,7 @@ impl Archive {
         if self.projection_generation()? != snapshot {
             return Err(Error::SourceChanged("views changed during retirement".into()));
         }
-        if conversation.is_some() {
+        if retire_membership && conversation.is_some() {
             let source = source_id.to_owned();
             self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move|tx|{
                 tx.execute("INSERT OR IGNORE INTO ah_retiring_memberships SELECT source_id FROM ah_source_conversations WHERE source_id=?1",[source])?;
@@ -84,14 +92,21 @@ impl Archive {
             })?;
         // The evidence role owns current inventory membership, including when a
         // previous retirement committed its read-model half before owner loss.
-        self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            tx.execute(
-                "DELETE FROM ah_source_conversations WHERE source_id=?1",
-                [retired_source.as_str()],
-            )?;
-            tx.execute("DELETE FROM ah_retiring_memberships WHERE source_id=?1", [retired_source])?;
-            Ok(())
-        })?;
+        if retire_membership {
+            self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+                tx.execute(
+                    "DELETE FROM ah_source_conversations WHERE source_id=?1",
+                    [retired_source.as_str()],
+                )?;
+                tx.execute(
+                    "DELETE FROM ah_retiring_memberships WHERE source_id=?1",
+                    [retired_source],
+                )?;
+                Ok(())
+            })?;
+        } else {
+            self.stage_unpublished_membership(&retired_source)?;
+        }
         self.flush_reader_heads()?;
         Ok(published)
     }
