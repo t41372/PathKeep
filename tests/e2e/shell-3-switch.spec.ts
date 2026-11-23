@@ -42,7 +42,9 @@ interface SlideSamples {
   items: { x: number; opacity: number }[]
   /**
    * The rail's page sets each frame: how many are in the page, and how many
-   * of them can be used (not inert, not hidden from a screen reader).
+   * of them the slide leaves usable (not inert, not hidden from a screen
+   * reader). Only the set's own marks count: while the switcher's menu is
+   * open, it hides the whole rail from a screen reader, as a menu should.
    */
   sets: { present: number; usable: number }[]
 }
@@ -71,7 +73,7 @@ async function sampleSlide(page: Page, act: () => Promise<void>) {
       samples.sets.push({
         present: sets.length,
         usable: sets.filter(
-          (set) => !set.closest('[inert], [aria-hidden="true"]'),
+          (set) => !set.inert && set.getAttribute('aria-hidden') !== 'true',
         ).length,
       })
       if (performance.now() < until) requestAnimationFrame(frame)
