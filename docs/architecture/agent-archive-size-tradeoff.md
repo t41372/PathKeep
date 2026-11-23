@@ -51,7 +51,9 @@ Subagent files are half the bytes. Codex rollouts look similar, and its assistan
    - Records search loses its "tool output" choice.
    - Titles, including renamed ones, stay searchable. They are matched separately from the body index.
    - Find in one conversation (⌘F) still finds words inside folded tool calls. It reads that conversation's evidence when asked and does not use the index.
-   - The semantic index and the passages MCP reads follow the same scope.
+   - The command line of the tool's own shell tool counts as the agent's words and is indexed, for example `git push` or a deploy command. Commands are short and answer "how did we deploy last time?". Every other tool input, such as a file's written contents, and every tool output stays out. The user agreed on 2026-11-23.
+   - Semantic search, Ask and MCP search follow the same scope.
+   - MCP reading one conversation gets its full content, tool inputs and outputs included. Like find in one conversation, those parts are read from evidence when asked and do not enter the index. This keeps what MCP returns today, and it still requires the MCP access setting (user, 2026-11-23).
 4. **Native formats will change.** After a tool updates, PathKeep may fail to understand new records. It must never write to or move the source files, never lose or alter bytes already in the backup, and a later parser must be able to rebuild everything from evidence. Two rules follow:
    - Only a source PathKeep positively identifies as a state file (a SQLite database or a metadata file it knows) keeps just its latest version. A source it is not sure about keeps every version.
    - A record it cannot read is kept, counted, and shown as not read. It is never silently dropped from view.
