@@ -43,6 +43,7 @@ export {
 export {
   addAgentConversation,
   appendAgentTurns,
+  changeAgentFormat,
   deleteAgentConversation,
   setAgentToolReadable,
 } from './synthetic-agents/mutators.mjs'

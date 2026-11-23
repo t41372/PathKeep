@@ -24,8 +24,13 @@ exports and timing files are deleted on normal exit, errors and handled signals.
 SIGKILL, host crashes and filesystem cleanup failures can leave a private temp
 directory; cleanup cannot promise secure erasure from SSD snapshots or swap.
 
-Synthetic input is streamed Pi v3 with actual user/assistant/toolResult envelopes,
-Unicode and an end-of-stream search marker. Measurements include password unwrap
+Synthetic input is streamed Pi v3 with actual user/assistant/toolResult envelopes
+and Unicode text. Search covers what the person and the agent wrote: user and
+assistant text blocks, and the command line of a bash tool call, which counts as
+the agent's words. Every other tool argument (a write call's file contents) and a
+toolResult's content are kept but not searched, so each carries a marker that must
+find nothing, and the end-of-stream marker sits on the last record search covers.
+Measurements include password unwrap
 and process startup. RSS is per command via optional /usr/bin/time, not Python's
 cumulative child-process high-water mark. Reports contain only aggregate evidence
 at artifacts/agent-history/{real-samples,scale}.json, including failed runs.
@@ -57,6 +62,9 @@ MAX_SAMPLE_BYTES = 8 * 1024 * 1024
 BUFFER_BYTES = 256 * 1024
 NATIVE_SUFFIXES = (".jsonl", ".jsonl.zst", ".jsonl.zstd")
 TAIL = "pathkeepverificationtailquartz"
+SHELL_COMMAND = "pathkeepverificationshellcommandobsidian"
+TOOL_INPUT = "pathkeepverificationtoolinputgarnet"
+TOOL_OUTPUT = "pathkeepverificationtooloutputbasalt"
 BASE_MS = 1_794_312_000_000
 
 
@@ -328,6 +336,7 @@ def generate_pi(root: Path, records: int) -> Path:
               "timestamp": "2026-11-10T12:00:00.000Z", "cwd": "/synthetic/project"})
         previous = None
         cached_second, timestamp_prefix = None, ""
+        last_searched = last_searched_index(records)
         for index in range(records):
             identifier, phase = f"event-{index}", index % 4
             second, milliseconds = divmod(BASE_MS + index, 1000)
@@ -335,8 +344,10 @@ def generate_pi(root: Path, records: int) -> Path:
                 timestamp_prefix = datetime.fromtimestamp(second, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
                 cached_second = second
             text = f"Record {index}: 歷史備份 Café Δ local evidence and tool output."
-            if index == records - 1:
+            if index == last_searched:
                 text += " " + TAIL
+            if phase == 2:
+                text += " " + TOOL_OUTPUT
             message = {"role": "user", "content": [{"type": "text", "text": text}],
                        "timestamp": BASE_MS + index}
             if phase in (1, 3):
@@ -348,23 +359,57 @@ def generate_pi(root: Path, records: int) -> Path:
                                           "cost": {"input": 0, "output": 0, "cacheRead": 0,
                                                    "cacheWrite": 0, "total": 0}}})
                 if phase == 1:
-                    message["content"].append({"type": "toolCall", "id": f"call-{index // 4}",
-                                               "name": "read", "arguments": {"path": "fixture.txt"}})
+                    message["content"].append(tool_call(index // 4))
             elif phase == 2:
                 message.update({"role": "toolResult", "toolCallId": f"call-{index // 4}",
-                                "toolName": "read", "isError": False})
+                                "toolName": tool_call(index // 4)["name"], "isError": False})
             emit({"type": "message", "id": identifier, "parentId": previous,
                   "timestamp": f"{timestamp_prefix}.{milliseconds:03d}Z", "message": message})
             previous = identifier
     return path
 
 
-def require_synthetic_search_coverage(records: int, tail: dict, unicode: dict) -> None:
-    """Every native event has the Unicode phrase; one has the tail, the header has neither."""
+def tool_call(call: int) -> dict:
+    """Calls alternate: a bash command, searched as the agent's words, then a write
+    whose file contents are not searched."""
+    if call % 2 == 0:
+        return {"type": "toolCall", "id": f"call-{call}", "name": "bash",
+                "arguments": {"command": f"grep -n {SHELL_COMMAND} fixture.txt"}}
+    return {"type": "toolCall", "id": f"call-{call}", "name": "write",
+            "arguments": {"path": "fixture.txt", "content": f"Fixture line {call}: {TOOL_INPUT}\n"}}
+
+
+def shell_calls(records: int) -> int:
+    """Calls sit on records 1, 5, 9, …; every other one, from the first, is a bash call."""
+    calls = (records + 2) // 4
+    return (calls + 1) // 2
+
+
+def searched_records(records: int) -> int:
+    """Every fourth record (phase 2) is a toolResult, which search does not cover."""
+    return records - (records + 1) // 4
+
+
+def last_searched_index(records: int) -> int:
+    last = records - 1
+    return last - 1 if last % 4 == 2 else last
+
+
+def require_synthetic_search_coverage(records: int, tail: dict, unicode: dict, shell: dict,
+                                      tool_input: dict, tool_output: dict) -> None:
+    """Every record search covers has the Unicode phrase and one has the tail; every
+    bash command is found; the write calls' contents and the toolResults are found by
+    nothing, the header neither."""
     require(type(tail.get("total")) is int and tail["total"] == 1
             and tail.get("complete") is True, "synthetic_tail_not_searchable")
-    require(type(unicode.get("total")) is int and unicode["total"] == records
+    require(type(unicode.get("total")) is int and unicode["total"] == searched_records(records)
             and unicode.get("complete") is True, "synthetic_unicode_not_searchable")
+    require(type(shell.get("total")) is int and shell["total"] == shell_calls(records)
+            and shell.get("complete") is True, "synthetic_shell_command_not_searchable")
+    require(tool_input.get("total") == 0 and tool_input.get("complete") is True,
+            "synthetic_tool_input_searchable")
+    require(tool_output.get("total") == 0 and tool_output.get("complete") is True,
+            "synthetic_tool_output_searchable")
 
 
 def exercise(runner: Runner, roots: dict[str, Path], copied: list[dict], synthetic: bool) -> None:
@@ -391,13 +436,21 @@ def exercise(runner: Runner, roots: dict[str, Path], copied: list[dict], synthet
                                "private_query_used": False}
     if synthetic:
         unicode_search = runner.call("search", "--query", "歷史備份", "--limit", "5", operation="search_unicode")
+        shell = runner.call("search", "--query", SHELL_COMMAND, "--limit", "5", operation="search_shell_command")
+        tool_input = runner.call("search", "--query", TOOL_INPUT, "--limit", "5", operation="search_tool_input")
+        tool_output = runner.call("search", "--query", TOOL_OUTPUT, "--limit", "5", operation="search_tool_output")
         runner.report["search_acceptance"] = {
-            "scope": "native events; session header excluded",
+            "scope": "user and assistant text and bash commands; other tool call arguments, toolResults and the session header excluded",
             "tail": {"expected": 1, "actual": search["total"], "complete": search["complete"]},
-            "unicode": {"expected": runner.report["records"], "actual": unicode_search["total"],
-                        "complete": unicode_search["complete"]},
+            "unicode": {"expected": searched_records(runner.report["records"]),
+                        "actual": unicode_search["total"], "complete": unicode_search["complete"]},
+            "shell_command": {"expected": shell_calls(runner.report["records"]),
+                              "actual": shell["total"], "complete": shell["complete"]},
+            "tool_input": {"expected": 0, "actual": tool_input["total"], "complete": tool_input["complete"]},
+            "tool_output": {"expected": 0, "actual": tool_output["total"], "complete": tool_output["complete"]},
         }
-        require_synthetic_search_coverage(runner.report["records"], search, unicode_search)
+        require_synthetic_search_coverage(runner.report["records"], search, unicode_search,
+                                          shell, tool_input, tool_output)
     copied_by_path = {str(item["copied"]): item for item in copied}
     for index, source in enumerate(plan["sources"]):
         revisions = runner.call("revisions", "--source-id", source["source_id"], "--limit", "2")
@@ -455,7 +508,7 @@ def verify_mode(options, report: dict) -> None:
                     source = generate_pi(root, count)
                     roots["pi"] = root
                     copied.append({"copied": source, "sha256": digest_file(source), "bytes": source.stat().st_size})
-                    report.update({"records": count, "fixture_version": "pi-v3-scale-1"})
+                    report.update({"records": count, "fixture_version": "pi-v3-scale-2"})
                 else:
                     selected, report["harnesses"] = select_samples(Path.home())
                     for harness, candidates in selected.items():

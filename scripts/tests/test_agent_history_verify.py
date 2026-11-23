@@ -3,8 +3,9 @@
 Failure modes specified before the fix: missing .git aborts verification before the
 CLI runs; absent provenance is misreported as a clean checkout; or the fallback
 loses the source/binary fingerprints needed to identify an offloaded build.
-Search success must reject omitted middle events, duplicate tail events and
-incomplete coverage even when an otherwise plausible count is returned.
+Search success must reject omitted middle events, duplicate tail events, incomplete
+coverage, a bash command search missed, and a write call's contents or toolResults
+that search found, even when an otherwise plausible count is returned.
 """
 
 import hashlib
@@ -69,30 +70,62 @@ class SourceArchiveProvenanceTests(unittest.TestCase):
 
 
 class SyntheticSearchCoverageTests(unittest.TestCase):
-    """A searchable tail alone cannot prove that all middle events were indexed."""
+    """A searchable tail alone cannot prove that all middle events were indexed, and
+    search must cover what the person and the agent wrote and the commands it ran, not
+    the rest of the tool's part. Of 7 records, 2 are toolResults, so 5 are searched; of
+    the 2 tool calls, the first is a bash command."""
 
-    def test_exact_native_event_total_and_single_tail_are_accepted(self):
-        verify.require_synthetic_search_coverage(
-            7, {"total": 1, "complete": True}, {"total": 7, "complete": True}
-        )
+    NOTHING = {"total": 0, "complete": True}
+    ONE_COMMAND = {"total": 1, "complete": True}
+
+    def check(self, tail, unicode, shell=ONE_COMMAND, tool_input=NOTHING, tool_output=NOTHING):
+        verify.require_synthetic_search_coverage(7, tail, unicode, shell, tool_input, tool_output)
+
+    def test_the_fixture_has_the_counted_calls(self):
+        calls = [verify.tool_call(n)["name"] for n in range(2)]
+        self.assertEqual(calls, ["bash", "write"])
+        self.assertEqual([verify.shell_calls(n) for n in (1, 2, 5, 6, 9, 10, 13, 14)],
+                         [0, 1, 1, 1, 1, 2, 2, 2])
+
+    def test_a_missed_shell_command_rejects_the_scale_result(self):
+        with self.assertRaisesRegex(verify.VerificationFailure,
+                                    "synthetic_shell_command_not_searchable"):
+            self.check({"total": 1, "complete": True}, {"total": 5, "complete": True},
+                       shell={"total": 0, "complete": True})
+
+    def test_exact_searched_total_and_single_tail_are_accepted(self):
+        self.check({"total": 1, "complete": True}, {"total": 5, "complete": True})
 
     def test_missing_middle_event_rejects_the_scale_result(self):
         with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_unicode_not_searchable"):
-            verify.require_synthetic_search_coverage(
-                7, {"total": 1, "complete": True}, {"total": 6, "complete": True}
-            )
+            self.check({"total": 1, "complete": True}, {"total": 4, "complete": True})
+
+    def test_tool_results_counted_as_searched_reject_the_scale_result(self):
+        with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_unicode_not_searchable"):
+            self.check({"total": 1, "complete": True}, {"total": 7, "complete": True})
 
     def test_duplicated_tail_rejects_the_scale_result(self):
         with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_tail_not_searchable"):
-            verify.require_synthetic_search_coverage(
-                7, {"total": 2, "complete": True}, {"total": 7, "complete": True}
-            )
+            self.check({"total": 2, "complete": True}, {"total": 5, "complete": True})
 
     def test_matching_count_with_incomplete_unicode_coverage_is_rejected(self):
         with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_unicode_not_searchable"):
-            verify.require_synthetic_search_coverage(
-                7, {"total": 1, "complete": True}, {"total": 7, "complete": False}
-            )
+            self.check({"total": 1, "complete": True}, {"total": 5, "complete": False})
+
+    def test_a_found_tool_input_rejects_the_scale_result(self):
+        with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_tool_input_searchable"):
+            self.check({"total": 1, "complete": True}, {"total": 5, "complete": True},
+                       tool_input={"total": 2, "complete": True})
+
+    def test_a_found_tool_output_rejects_the_scale_result(self):
+        with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_tool_output_searchable"):
+            self.check({"total": 1, "complete": True}, {"total": 5, "complete": True},
+                       tool_output={"total": 2, "complete": True})
+
+    def test_a_tool_search_that_did_not_finish_rejects_the_scale_result(self):
+        with self.assertRaisesRegex(verify.VerificationFailure, "synthetic_tool_output_searchable"):
+            self.check({"total": 1, "complete": True}, {"total": 5, "complete": True},
+                       tool_output={"total": 0, "complete": False})
 
 
 if __name__ == "__main__":

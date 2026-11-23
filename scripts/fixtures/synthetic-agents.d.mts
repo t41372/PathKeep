@@ -20,7 +20,9 @@ export interface AgentFile {
    * `subagent-meta`: its `.meta.json`; `tool-output`: a tool output Claude
    * Code kept in `tool-results/`; `empty`: the empty transcript;
    * `session-card`: a Claude desktop app session card; `audit`: a Cowork
-   * task's audit log; `output`: a file a Cowork task produced.
+   * task's audit log; `output`: a file a Cowork task produced;
+   * `attachment`: a file the person attached, as the tool keeps it
+   * (DeepSeek Harness's `attachments/v1/file-objects`).
    */
   kind:
     | 'conversation'
@@ -31,6 +33,7 @@ export interface AgentFile {
     | 'session-card'
     | 'audit'
     | 'output'
+    | 'attachment'
   bytes: number
   /** Milliseconds; the generator sets it to the file's last record. */
   modifiedAt: number
@@ -143,6 +146,41 @@ export interface AgentConversation {
    * format the tool writes today.
    */
   formatVersion?: number
+  /**
+   * Records of a kind no reader knows that `changeAgentFormat` appended:
+   * their lines in the file (0-based) and their types (the record type, or
+   * for Codex the `response_item` payload type).
+   */
+  newerRecords?: { line: number; type: string }[]
+}
+
+/**
+ * The kinds of text a conversation file can hold: what the person typed,
+ * the agent's reply, its thinking, the command line of the tool's own shell
+ * tool, another tool call's input (file contents it was asked to write), a
+ * tool's output, text a tool, hook or the system put in, an attachment, and
+ * a field only the tool's metadata has.
+ */
+export type TextKind =
+  | 'person'
+  | 'assistant'
+  | 'thinking'
+  | 'shellCommand'
+  | 'toolInput'
+  | 'toolOutput'
+  | 'injected'
+  | 'attachment'
+  | 'metadata'
+
+/**
+ * One search-scope conversation: a word of its own in each kind of text its
+ * format has (an empty list where the format has no such text). Only the
+ * person's, the assistant's and the thinking words are also in the
+ * conversation's `words`.
+ */
+export interface SearchScopeConversation {
+  conversation: string
+  words: Record<TextKind, string[]>
 }
 
 export interface AgentProject {
@@ -274,6 +312,30 @@ export interface AgentScenes {
       output: string
     }
   }
+  /**
+   * One conversation per tool with a word in every kind of text its format
+   * has, in the native fields: Claude Code thinking with its signature, a
+   * Bash call (`input.command`) and its result (also in `toolUseResult`), a
+   * Write call's `content`, a system reminder (`isMeta`), a hook's `system`
+   * record, lines selected in the IDE (`attachment` record), `gitBranch`;
+   * Codex developer permissions and an AGENTS.md user item before the first
+   * prompt, a reasoning item (summary and `encrypted_content`) with its
+   * `agent_reasoning` mirror, a shell call (`arguments.command`) and its
+   * output, an apply_patch call's patch, `session_meta.git.branch`; pi a
+   * thinking block, a bash call (`arguments.command`) and its result, a
+   * write call's `arguments.content`, a `bashExecution` (its `command` and
+   * its `output`), a `custom_message` and a `custom` entry; DeepSeek Harness
+   * an attached CSV (`file` block and its object), a `developer/message`, a
+   * `user/message` from `runtime-context`, a `reasoning` block, a bash call
+   * (`arguments.command`) and its result, a write call's
+   * `arguments.content`, the header's `agentPreset`.
+   */
+  searchScope: Record<AgentTool, SearchScopeConversation>
+  /**
+   * Two plain-file conversations, Claude Code and Codex, that
+   * `changeAgentFormat` appends records of a newer format to.
+   */
+  formatChange: { claude: string; codex: string }
 }
 
 export interface SyntheticAgents {
@@ -335,6 +397,14 @@ export function addAgentConversation(
   tool: AgentTool,
   options?: { project?: string; formatVersion?: number },
 ): SyntheticAgents
+
+/**
+ * Appends to `scenes.formatChange`'s two conversations what a newer Claude
+ * Code and Codex might write: records of a kind no reader knows (their
+ * words in `unreadWords`, their lines in `newerRecords`), then an ordinary
+ * turn with a new word in `words`. Once per fixture.
+ */
+export function changeAgentFormat(agents: SyntheticAgents): SyntheticAgents
 
 /** Deletes a conversation's files; its facts move to `removed`. */
 export function deleteAgentConversation(

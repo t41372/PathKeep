@@ -18,12 +18,16 @@ import { zstdDecompressSync } from 'node:zlib'
 import { FOLLOW_UPS, PI_MODELS, TEMPLATES, turnsFrom } from './bank.mjs'
 import {
   dayAt,
+  hex,
+  iso,
   jsonl,
+  later,
   newWord,
   pick,
   round,
   seeded,
   startOfDay,
+  uuid4,
   zstd,
 } from './basics.mjs'
 import {
@@ -33,12 +37,16 @@ import {
   unreadWord,
   word,
 } from './context.mjs'
-import { claudeTurns } from './formats/claude-code.mjs'
+import { claudeTurns, claudeUsage } from './formats/claude-code.mjs'
 import { codexTurns } from './formats/codex.mjs'
 import { deepseekTurns } from './formats/deepseek.mjs'
 import { piTurns } from './formats/pi.mjs'
 import { WRITERS, agentConversation } from './generate.mjs'
 import { AGENT_TOOLS, PROJECTS, ROOT_KEYS, TOOL_PROJECTS } from './projects.mjs'
+import { claudeMessageId } from './scenes/search-scope.mjs'
+
+/** The Claude Code version `changeAgentFormat` writes as. */
+const NEWER_CLAUDE_VERSION = '2.2.0'
 
 /** Rebuilds the writing context for a mutation from the facts. */
 function reopen(agents) {
@@ -61,6 +69,9 @@ function reopen(agents) {
     ...(scene.revertedWords ?? []),
   ]))
     ctx.taken.add(value)
+  // The search-scope words that are in no conversation's `words`.
+  for (const { words } of Object.values(agents.scenes.searchScope ?? {}))
+    for (const value of Object.values(words).flat()) ctx.taken.add(value)
   return ctx
 }
 
@@ -230,6 +241,155 @@ export function addAgentConversation(
     ...structuredClone(agents.conversations),
     ...ctx.conversations,
   ])
+}
+
+/** What a newer Claude Code writes that no reader knows yet. */
+function newerClaudeRecords(rows, conversation, state, unread) {
+  const last = rows.findLast((row) => row.uuid)
+  const envelope = (type, fields) => {
+    later(state, 2, 20)
+    const uuid = uuid4(state.random)
+    const record = {
+      parentUuid: state.parent,
+      isSidechain: false,
+      cwd: conversation.projectFolder,
+      sessionId: conversation.nativeId,
+      version: NEWER_CLAUDE_VERSION,
+      entrypoint: last.entrypoint,
+      type,
+      ...fields,
+      uuid,
+      timestamp: iso(state.at),
+    }
+    state.parent = uuid
+    return record
+  }
+  state.parent = last.uuid
+  return [
+    // A record type of its own.
+    envelope('plan-snapshot', {
+      plan: {
+        title: 'Static routes for the tag pages',
+        steps: [
+          { text: `Check the build output for ${unread[0]}`, done: false },
+          { text: 'Remove the old redirect table', done: false },
+        ],
+      },
+    }),
+    // A known record type whose only content block is of a new type.
+    envelope('assistant', {
+      message: {
+        id: claudeMessageId(state.random),
+        type: 'message',
+        role: 'assistant',
+        model: conversation.models.at(-1),
+        content: [
+          {
+            type: 'artifact',
+            id: `art_${hex(state.random, 16)}`,
+            title: 'Route table',
+            body: `| path | page |\n| /tags/:tag | TagPage |\n| /tags | TagIndex (${unread[1]}) |`,
+          },
+        ],
+        usage: claudeUsage(state.random),
+      },
+    }),
+  ]
+}
+
+/**
+ * Appends to the two `formatChange` conversations what a newer Claude Code
+ * and a newer Codex might write: records of a kind no reader knows yet
+ * (Claude Code: a record type and, in an assistant record, a content block
+ * type; Codex: a `response_item` type), then an ordinary turn. Their words
+ * go in `unreadWords`, the turn's in `words`; each conversation gets
+ * `newerRecords`, the lines (0-based) and types of what was added.
+ */
+export function changeAgentFormat(agents) {
+  const ctx = reopen(agents)
+  const conversations = structuredClone(agents.conversations)
+  for (const key of Object.values(agents.scenes.formatChange)) {
+    const conversation = conversations.find((c) => c.key === key)
+    if (!conversation) throw new Error(`no synthetic agent conversation ${key}`)
+    if (conversation.newerRecords)
+      throw new Error(`${key} already has records of a newer format`)
+    const [file] = conversation.files
+    const random = seeded(agents.seed, key, 'format-change')
+    const state = {
+      at: mutationTime(agents, conversation.updatedAt),
+      random,
+      parent: null,
+    }
+    const claude = conversation.tool === 'claude-code'
+    const unread = Array.from({ length: claude ? 2 : 1 }, () =>
+      newWord(ctx.taken, random),
+    )
+    conversation.unreadWords.push(...unread)
+    const value = newWord(ctx.taken, random)
+    const [user, reply] =
+      FOLLOW_UPS[conversation.appendedTurns % FOLLOW_UPS.length]
+    const turn = turnsFrom([[user, reply]], value)
+    const rows = lines(file)
+    let added
+    let out
+    if (claude) {
+      added = newerClaudeRecords(rows, conversation, state, unread)
+      out = claudeTurns(
+        {
+          sessionId: conversation.nativeId,
+          cwd: conversation.projectFolder,
+          model: conversation.models.at(-1),
+          version: NEWER_CLAUDE_VERSION,
+        },
+        turn,
+        state,
+      )
+    } else {
+      later(state, 2, 20)
+      added = [
+        {
+          timestamp: iso(state.at),
+          type: 'response_item',
+          payload: {
+            type: 'web_fetch_call',
+            id: `wf_${hex(random, 24)}`,
+            status: 'completed',
+            url: 'https://status.example.net/incidents/2026-11',
+            title: `Storage incident report (${unread[0]})`,
+          },
+        },
+      ]
+      state.totals = {
+        ...(rows.findLast((row) => row.payload?.type === 'token_count')?.payload
+          .info.total_token_usage ?? {}),
+      }
+      out = codexTurns(
+        {
+          thread: conversation.nativeId,
+          cwd: conversation.projectFolder,
+          model: conversation.models.at(-1),
+        },
+        turn,
+        state,
+      )
+    }
+    conversation.newerRecords = added.map((record, index) => ({
+      line: rows.length + index,
+      type: record.type === 'response_item' ? record.payload.type : record.type,
+    }))
+    appendFileSync(file, jsonl([...added, ...out.rows]))
+    utimesSync(file, state.at / 1000, state.at / 1000)
+    conversation.words.push(value)
+    conversation.userMessages += out.user
+    conversation.assistantMessages += out.assistant
+    for (const [field, amount] of Object.entries(out.usage))
+      conversation.usage[field] = round(
+        (conversation.usage[field] ?? 0) + amount,
+      )
+    conversation.updatedAt = state.at
+    conversation.appendedTurns += 1
+  }
+  return settle(agents, ctx, conversations)
 }
 
 /**

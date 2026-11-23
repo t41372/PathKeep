@@ -282,7 +282,7 @@ async function setUp() {
   )
   const found = await wireSearch({
     query: word,
-    roles: ['user', 'agent', 'tool', 'thinking'],
+    roles: ['user', 'agent', 'thinking'],
     filters: { harnesses: [], flags: [], range: 'all', timeZone },
   })
   expect(found.order).toEqual([chat.id])

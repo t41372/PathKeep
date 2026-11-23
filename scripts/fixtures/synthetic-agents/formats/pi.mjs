@@ -115,9 +115,14 @@ export function piTurns(base, turns, state) {
         continue
       }
       const id = `toolu_01${chars(state.random, ALNUM, 22)}`
-      const name = step.tool === 'run' ? 'bash' : 'read'
+      const name =
+        step.tool === 'run' ? 'bash' : step.tool === 'write' ? 'write' : 'read'
       const args =
-        step.tool === 'run' ? { command: step.arg } : { path: step.arg }
+        step.tool === 'run'
+          ? { command: step.arg }
+          : step.tool === 'write'
+            ? { path: step.arg, content: step.content }
+            : { path: step.arg }
       pending.push({ type: 'toolCall', id, name, arguments: args })
       flush('toolUse')
       later(state, 1, 30)

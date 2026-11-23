@@ -46,6 +46,7 @@ import {
   reader,
   savedChat,
   savedDir,
+  tarMembers,
   toast,
   wireHeader,
   wireList,
@@ -84,35 +85,6 @@ async function watchReveals(page: Page) {
     },
   )
   return { asked, folders }
-}
-
-/** The members of a tar archive (ustar and GNU long names), by name. */
-function tarMembers(bytes: Buffer) {
-  const members = new Map<string, Buffer>()
-  let longName: string | null = null
-  for (let at = 0; at + 512 <= bytes.length;) {
-    const header = bytes.subarray(at, at + 512)
-    if (header.every((byte) => byte === 0)) break
-    const field = (from: number, length: number) =>
-      header
-        .subarray(from, from + length)
-        .toString('utf8')
-        .replace(/\0.*$/s, '')
-    const size = parseInt(field(124, 12).trim() || '0', 8)
-    const type = field(156, 1)
-    const body = bytes.subarray(at + 512, at + 512 + size)
-    at += 512 + Math.ceil(size / 512) * 512
-    if (type === 'L') {
-      longName = body.toString('utf8').replace(/\0.*$/s, '')
-      continue
-    }
-    const prefix = field(345, 155)
-    const name =
-      longName ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100))
-    longName = null
-    members.set(name, Buffer.from(body))
-  }
-  return members
 }
 
 test('the long conversation exported as Markdown, HTML and JSON Lines', async ({

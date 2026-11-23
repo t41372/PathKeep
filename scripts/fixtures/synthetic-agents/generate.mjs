@@ -40,8 +40,9 @@ import {
   newerVersionScene,
 } from './scenes/deepseek.mjs'
 import { branchScene, piUsageScene } from './scenes/pi.mjs'
+import { formatChangeScene, searchScopeScene } from './scenes/search-scope.mjs'
 
-/** Background conversations per tool; with the scenes, 50 in all. */
+/** Background conversations per tool; with the scenes, 57 in all. */
 const BACKGROUND = { 'claude-code': 11, codex: 9, pi: 9, deepseek: 7 }
 
 export const WRITERS = {
@@ -111,6 +112,10 @@ export function writeSyntheticAgents(
   for (const tool of AGENT_TOOLS) background(ctx, tool)
   // Last, so nothing written before it depends on it.
   scenes.claudeDesktop = claudeDesktopScene(ctx)
+  // Words are drawn from one shared set, so scenes added later go after
+  // everything else and leave the earlier files as they were.
+  scenes.searchScope = searchScopeScene(ctx)
+  scenes.formatChange = formatChangeScene(ctx)
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )

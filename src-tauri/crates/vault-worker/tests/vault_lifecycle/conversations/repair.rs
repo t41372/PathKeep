@@ -136,6 +136,8 @@ fn intact_evidence_allows_only_lossless_rebuild() {
     for encrypted in [false, true] {
         let f = Fixture::new(encrypted);
         let corpus = Corpus::seed(&f);
+        // The tools' folders are gone (the corpus removes them): only evidence is left.
+        let found = corpus.search_totals(&f.vault());
         let grant = f.vault().config().capture_policy.clone();
         let older = f
             .vault()
@@ -160,6 +162,7 @@ fn intact_evidence_allows_only_lossless_rebuild() {
             repair_conversations(&vault, None, None, &preview.token, Default::default()).unwrap();
         assert_eq!(repaired.vault.config().capture_policy, grant);
         corpus.check_rebuilt(&repaired.vault, encrypted.then_some(PASSWORD));
+        assert_eq!(corpus.search_totals(&repaired.vault), found, "search after the rebuild");
     }
 }
 

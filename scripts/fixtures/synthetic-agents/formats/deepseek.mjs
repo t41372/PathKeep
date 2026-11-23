@@ -134,9 +134,14 @@ export function deepseekTurns(base, turns, state) {
         continue
       }
       const callId = id('call')
-      const name = item.tool === 'run' ? 'bash' : 'read'
+      const name =
+        item.tool === 'run' ? 'bash' : item.tool === 'write' ? 'write' : 'read'
       const args = JSON.stringify(
-        item.tool === 'run' ? { command: item.arg } : { path: item.arg },
+        item.tool === 'run'
+          ? { command: item.arg }
+          : item.tool === 'write'
+            ? { path: item.arg, content: item.content }
+            : { path: item.arg },
       )
       pending.push({ type: 'tool-call', id: callId, name, arguments: args })
       flush()

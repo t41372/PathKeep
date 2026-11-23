@@ -137,6 +137,38 @@ export function codexTurns(base, turns, state) {
         return
       }
       const callId = `call_${chars(state.random, ALNUM, 24)}`
+      if (step.tool === 'write') {
+        // Codex writes files with its apply_patch tool, a custom tool whose
+        // input is the patch itself.
+        const added = step.content.split('\n').map((line) => `+${line}`)
+        out.rows.push(
+          row('response_item', {
+            type: 'custom_tool_call',
+            status: 'completed',
+            call_id: callId,
+            name: 'apply_patch',
+            input: [
+              '*** Begin Patch',
+              `*** Add File: ${step.arg}`,
+              ...added,
+              '*** End Patch',
+              '',
+            ].join('\n'),
+          }),
+        )
+        later(state, 1, 30)
+        out.rows.push(
+          row('response_item', {
+            type: 'custom_tool_call_output',
+            call_id: callId,
+            output: JSON.stringify({
+              output: step.out,
+              metadata: { exit_code: 0, duration_seconds: 0.1 },
+            }),
+          }),
+        )
+        return
+      }
       const command =
         step.tool === 'run' ? step.arg : `sed -n '1,200p' ${step.arg}`
       out.rows.push(

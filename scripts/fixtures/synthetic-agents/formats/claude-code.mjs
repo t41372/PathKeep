@@ -62,9 +62,11 @@ export function claudeUsage(random) {
 }
 
 function claudeToolCall(base, step) {
-  return step.tool === 'run'
-    ? { name: 'Bash', input: { command: step.arg } }
-    : { name: 'Read', input: { file_path: path.join(base.cwd, step.arg) } }
+  if (step.tool === 'run') return { name: 'Bash', input: { command: step.arg } }
+  const file_path = path.join(base.cwd, step.arg)
+  return step.tool === 'write'
+    ? { name: 'Write', input: { file_path, content: step.content } }
+    : { name: 'Read', input: { file_path } }
 }
 
 /** Claude Code's Read output numbers the lines like `cat -n`. */

@@ -5,7 +5,8 @@
 //! without one; a retained revision stops exporting byte-exact in either mode; an
 //! appended file leaves one partial slice per backup; a rewritten document loses a
 //! revision; a write-once file is stored twice; a state source keeps old snapshots or
-//! drops their records; SQLite text stays hex; Codex's `thread_history_N.sqlite` is
+//! drops their records; a file not positively known as a state snapshot loses the bytes
+//! of an earlier revision; SQLite text stays hex; Codex's `thread_history_N.sqlite` is
 //! planned or captured.
 #[allow(dead_code)]
 mod support;
@@ -245,6 +246,47 @@ fn a_write_once_attachment_has_one_revision_and_a_changed_file_is_a_new_one() {
         case.truth("each revision exports byte-exact", &exported == bytes);
     }
     case.equal("an upload is write-once", source["retention"].clone(), json!("write-once"));
+}
+
+/// A file beside Claude Code's transcripts that no adapter knows as a snapshot of some
+/// state may be anything: a log a newer Claude Code appends to, a record it rewrites.
+/// Only a file positively known as a state snapshot may keep its latest version alone;
+/// for this one, dropping the earlier bytes could lose history no later version has.
+#[test]
+#[ignore = "WORK-AH-ARCHIVE-SIZE: red until only files known as state snapshots keep their latest version alone"]
+fn a_file_not_known_as_a_state_snapshot_keeps_every_revision() {
+    let mut case = Case::new("contract-uncertain-retention");
+    let root = case.root.join("claude");
+    let session = "ffffffff-7777-4777-8777-000000000010";
+    claude_main(
+        &root,
+        session,
+        &[claude_user(session, "u-1", None, "/synthetic/claude", "keep the sidecar")],
+    );
+    let relative = format!("{CLAUDE_PROJECT}/{session}.meta.json");
+    let sidecar = root.join(&relative);
+    let versions = [
+        serde_json::to_vec(&json!({"session": session, "checkpoints": ["first"]})).unwrap(),
+        serde_json::to_vec(&json!({"session": session, "checkpoints": ["second"], "v": 2}))
+            .unwrap(),
+    ];
+    case.fixture(json!({"seed":"contract-uncertain-retention-v1","private_data":false}));
+    case.init();
+    let sources = source_arg("claude-code", &root);
+    for bytes in &versions {
+        write(&sidecar, bytes);
+        backup(&mut case, &sources);
+    }
+    let source = source_at(&mut case, &relative);
+    let revisions = case.revisions_of(string(&source, "id"));
+    case.equal("both versions are revisions", json!(revisions.len()), json!(2));
+    let retained =
+        revisions.iter().filter(|revision| revision["bytes_retained"] == json!(true)).count();
+    case.equal("both keep their bytes", json!(retained), json!(2));
+    for bytes in &versions {
+        let exported = case.raw_export(&identifier(by_digest(&revisions, bytes), "id"));
+        case.truth("each revision exports byte-exact", &exported == bytes);
+    }
 }
 
 fn state_database(path: &Path, title: &str) {

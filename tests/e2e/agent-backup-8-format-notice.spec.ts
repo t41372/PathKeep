@@ -28,14 +28,31 @@
  * - the run's details, from the run's own task, still offer Dismiss, which
  *   then puts the save failure away.
  *
+ * And a newer Claude Code and Codex that write records PathKeep does not
+ * know, in a format version it reads (`changeAgentFormat`: an unknown
+ * record type and an assistant message whose only block is of an unknown
+ * type in one Claude Code transcript, an unknown `response_item` type in
+ * one Codex rollout, each followed by an ordinary turn):
+ * - the backup succeeds and leaves the tools' files as they were, bytes
+ *   and modification time;
+ * - the conversation reads as before, the turn after the unknown records
+ *   too, and the reader's header counts the records it could not read;
+ * - Original files gives the transcript byte for byte;
+ * - every other conversation reads as it did before.
+ *
  * Pi is switched off again at the end, so the specs after this one back up
  * the tools they expect. agent-backup-restart.spec checks the dismissals
  * hold across a restart.
  */
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import {
   addAgentConversation,
+  changeAgentFormat,
   setAgentToolReadable,
+  type AgentConversation,
 } from '../../scripts/fixtures/synthetic-agents.mjs'
 import {
   agentRunWhole,
@@ -53,7 +70,18 @@ import {
   taskIndicator,
   waitForRunAfter,
 } from './support/agent-backup'
-import { agentSettings } from './support/agent-tools'
+import {
+  agentChat,
+  exportConversation,
+  openChat,
+  reader,
+  savedChat,
+  tarMembers,
+  wireHeader,
+  wireList,
+} from './support/agent-chats'
+import { wireFind } from './support/agent-search'
+import { agentSettings, TOOL_NAMES } from './support/agent-tools'
 import { unlockIfLocked } from './support/app'
 import { backend, fixture, replaceAgents } from './support/fixture'
 
@@ -329,3 +357,143 @@ test('dismissing a notice leaves what was not saved under Needs a look', async (
     replaceAgents(setAgentToolReadable(agents, 'codex', true))
   }
 })
+
+const sha256 = (bytes: Buffer) =>
+  createHash('sha256').update(bytes).digest('hex')
+
+/** A tool's file as it is on disk now: its digest and modification time. */
+function onDisk(file: string) {
+  return { sha256: sha256(readFileSync(file)), mtimeMs: statSync(file).mtimeMs }
+}
+
+/** What the reader makes of each saved conversation, by ID. */
+async function readings() {
+  const read = new Map<string, unknown>()
+  for (const row of await wireList()) {
+    const header = await wireHeader(row.id)
+    read.set(row.id, {
+      visible: header.visibleRecords,
+      physical: header.physicalRecords,
+      unparsed: header.unparsedRecords,
+      prompts: header.promptCount,
+    })
+  }
+  return read
+}
+
+// Red until records of an unknown type are counted as not read
+// (`@archive-size`, see playwright.config.ts).
+test(
+  'records a newer tool writes are kept, counted as not read, and the rest reads as before',
+  {
+    tag: '@archive-size',
+  },
+  async ({ page }, testInfo) => {
+    const keys = Object.values(fixture().agents.scenes.formatChange)
+    const before = new Map<string, { id: string; unparsed: number }>()
+    for (const key of keys) {
+      const chat = await savedChat(agentChat(key))
+      before.set(key, {
+        id: chat.id,
+        unparsed: (await wireHeader(chat.id)).unparsedRecords,
+      })
+    }
+    const neighboursBefore = await readings()
+
+    const agents = changeAgentFormat(fixture().agents)
+    replaceAgents(agents)
+    const changed = keys.map((key) => agentChat(key))
+    const files = new Map(
+      changed.map((conversation) => [
+        conversation.files[0],
+        onDisk(conversation.files[0]),
+      ]),
+    )
+
+    await openBackupPage(page)
+    const run = await backUpNow(page)
+    const detail = await agentRunWhole(run.runRef)
+    await testInfo.attach('the backup after the tools changed format', {
+      body: JSON.stringify(detail, null, 2),
+      contentType: 'application/json',
+    })
+    expect(run.result).toBe('success')
+    // A notice this backup raised is put away, so the specs after this one
+    // start without it.
+    for (const notice of detail.formatNotices ?? [])
+      await page
+        .getByRole('button', {
+          name: `Dismiss the notice about ${TOOL_NAMES[notice.tool]} format ${notice.version}`,
+        })
+        .click()
+    for (const [file, was] of files)
+      expect(onDisk(file), `${file} as the tool left it`).toEqual(was)
+
+    for (const conversation of changed) {
+      const { id, unparsed } = before.get(conversation.key)!
+      await checkChanged(page, conversation, id, unparsed, testInfo)
+      expect(onDisk(conversation.files[0])).toEqual(
+        files.get(conversation.files[0]),
+      )
+    }
+
+    const ids = new Set([...before.values()].map((item) => item.id))
+    const neighboursAfter = await readings()
+    for (const [id, was] of neighboursBefore)
+      if (!ids.has(id)) expect(neighboursAfter.get(id), id).toEqual(was)
+  },
+)
+
+/** One changed conversation: what it reads, what it says it could not, its original file. */
+async function checkChanged(
+  page: Page,
+  conversation: AgentConversation,
+  id: string,
+  unparsedBefore: number,
+  testInfo: { attach: (name: string, options: object) => Promise<void> },
+) {
+  const newer = conversation.newerRecords ?? []
+  expect(newer.length, `${conversation.key} has newer records`).toBeGreaterThan(
+    0,
+  )
+  const header = await wireHeader(id)
+  expect(header.unparsedRecords, `${conversation.key}: records not read`).toBe(
+    unparsedBefore + newer.length,
+  )
+  // The earlier turns and the turn after the unknown records read as text.
+  for (const word of conversation.words)
+    expect(
+      await wireFind(id, word),
+      `${conversation.key} “${word}”`,
+    ).toBeGreaterThan(0)
+
+  await openChat(page, id)
+  await expect(
+    reader(page).getByText(/couldn’t be read into the conversation/),
+  ).toContainText(
+    `${header.unparsedRecords} record${header.unparsedRecords === 1 ? '' : 's'}`,
+  )
+  await testInfo.attach(
+    `${conversation.tool}: the reader after a format change`,
+    {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    },
+  )
+
+  // Original files: the transcript, byte for byte.
+  const [file] = conversation.files
+  const tar = await exportConversation(page, /^Original files/, 'tar')
+  const members = tarMembers(readFileSync(tar.path))
+  const root =
+    fixture().agents.roots[
+      conversation.tool === 'codex' ? 'codex' : 'claude-code'
+    ]
+  const relative = path.relative(root, file).split(path.sep).join('/')
+  // Each member is `<tool>/<the folder's digest>/<path in the folder>`.
+  const member = [...members].find(
+    ([name]) => name.split('/').slice(2).join('/') === relative,
+  )
+  expect(member, `${relative} in Original files`).toBeDefined()
+  expect(sha256(member![1])).toBe(sha256(readFileSync(file)))
+}

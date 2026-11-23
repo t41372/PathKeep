@@ -175,6 +175,65 @@ impl Corpus {
         }
     }
 
+    /// What Records search finds for each word the corpus wrote: matches and conversations
+    /// in all, and matches per conversation by harness. A rebuild from evidence must find
+    /// the same, since the evidence alone has to be enough to rebuild the read model and the
+    /// index, whatever reads it then.
+    pub(super) fn search_totals(&self, vault: &Vault) -> serde_json::Value {
+        let archive = vault.agent_history().unwrap();
+        archive.synchronize_search().unwrap();
+        let harness = self
+            .sessions
+            .iter()
+            .map(|(name, item)| (item["id"].as_str().unwrap().to_owned(), name.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut totals = serde_json::Map::new();
+        // The Codex conversation is in the trash, which a search leaves out unless asked.
+        for (word, flags) in [
+            fixtures::PRIVATE_TEXT,
+            "sharedprojectneedle",
+            "uniquecodexneedle",
+            "codexreplyneedle",
+            "branchalphaneedle",
+            "survived",
+        ]
+        .into_iter()
+        .flat_map(|word| [(word, serde_json::json!([])), (word, serde_json::json!(["trash"]))])
+        {
+            let query = serde_json::from_value::<agent_history::search::ScreenQuery>(
+                serde_json::json!({"query": word, "filters": {"flags": flags}}),
+            )
+            .unwrap();
+            let mut cards = BTreeMap::new();
+            let mut end = serde_json::Value::Null;
+            archive
+                .stream_conversations(
+                    None,
+                    &query,
+                    &vault_store::CancelToken::new(),
+                    |kind, payload| {
+                        if kind == "groups" {
+                            for item in payload["items"].as_array().unwrap() {
+                                let id = item["id"].as_str().unwrap();
+                                cards.insert(harness[id].clone(), item["hits"].clone());
+                            }
+                        } else if kind == "finished" {
+                            end = serde_json::json!({
+                                "hits": payload["hits"],
+                                "conversations": payload["conversations"],
+                            });
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert!(end["hits"].is_u64(), "the search for {word} finished");
+            totals
+                .insert(format!("{word} {flags}"), serde_json::json!({"end": end, "cards": cards}));
+        }
+        totals.into()
+    }
+
     pub(super) fn check(&self, vault: &Vault, password: Option<&str>) {
         self.check_content(vault, password, false)
     }
