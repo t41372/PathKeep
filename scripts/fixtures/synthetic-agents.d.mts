@@ -157,7 +157,8 @@ export interface AgentConversation {
 /**
  * The kinds of text a conversation file can hold: what the person typed,
  * the agent's reply, its thinking, the command line of the tool's own shell
- * tool, another tool call's input (file contents it was asked to write), a
+ * tool, a command line the person ran themselves (pi's `!`), another tool
+ * call's input (file contents it was asked to write), a
  * tool's output, text a tool, hook or the system put in, an attachment, and
  * a field only the tool's metadata has.
  */
@@ -166,6 +167,7 @@ export type TextKind =
   | 'assistant'
   | 'thinking'
   | 'shellCommand'
+  | 'personCommand'
   | 'toolInput'
   | 'toolOutput'
   | 'injected'

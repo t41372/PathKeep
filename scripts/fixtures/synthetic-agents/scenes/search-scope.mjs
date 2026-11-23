@@ -43,6 +43,7 @@ export const TEXT_KINDS = [
   'assistant',
   'thinking',
   'shellCommand',
+  'personCommand',
   'toolInput',
   'toolOutput',
   'injected',
@@ -391,7 +392,7 @@ function piScope(ctx) {
   const assistant = take('assistant')
   const thinking = take('thinking')
   const shell = take('shellCommand')
-  const ran = take('shellCommand')
+  const ran = take('personCommand')
   const toolInput = take('toolInput')
   const toolOutput = take('toolOutput')
   const ranOutput = take('toolOutput')

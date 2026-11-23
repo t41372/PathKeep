@@ -1,7 +1,8 @@
 /**
  * What Records search reads (`agent-history.md` §3.4): what the person
  * said, what the agent said, its thinking, and the command lines it ran in
- * the tool's own shell, which count as the agent's words. Other tool input
+ * the tool's own shell, which count as the agent's words; a command line
+ * the person ran themselves (pi's `!`) counts as theirs. Other tool input
  * (a file's contents, say), tool output, text a tool or hook injected into
  * the conversation, attachments and metadata are kept and shown in the
  * reader, but a search by words does not look at them; find in one
@@ -23,6 +24,8 @@
  *   agent ran as a shell command is found in exactly one card, the
  *   conversation that says it, and opening that card lights the word in the
  *   reader;
+ * - so is the word of a command the person ran with pi's `!`, filed under
+ *   "Your words";
  * - each word that only another tool's input, tool output, injected text,
  *   an attachment or metadata holds finds nothing, on screen and on the
  *   wire, and the empty state says which kinds of text were searched;
@@ -38,13 +41,15 @@
  * - the kinds of text and the empty state read in zh-TW and zh-CN;
  * - with Agent conversations open to MCP, an app reading one conversation
  *   (`read-conversation`) gets all of it, tool input and output included,
- *   page by page and record by record, and its search (`search-conversations`) finds shell commands but no
- *   tool output, other tool input, injected text or metadata.
+ *   page by page and record by record, and its search
+ *   (`search-conversations`) finds what the person said and the shell
+ *   commands, the agent's and the person's, but no tool output, other tool
+ *   input, injected text or metadata.
  *
  * Tests tagged `@archive-size` fail until the archive-size work changes
  * what search reads; playwright.config.ts says how they are run.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type {
   AgentTool,
   TextKind,
@@ -124,11 +129,10 @@ function words(kinds: TextKind[]) {
   )
 }
 
-test('what the person said, what the agent said and ran, and its thinking are found, and open lit', async ({
-  page,
-}, testInfo) => {
+/** Each word of these kinds finds its conversation alone, and opening it lights the word. */
+async function foundAndLit(page: Page, testInfo: TestInfo, kinds: TextKind[]) {
   const found: unknown[] = []
-  for (const { tool, kind, word } of words(SEARCHED)) {
+  for (const { tool, kind, word } of words(kinds)) {
     const chat = await savedChat(agentChat(scope(tool).conversation))
     const expected = await everything(word)
     expect(expected.order, `${tool} ${kind} “${word}”`).toEqual([chat.id])
@@ -147,17 +151,57 @@ test('what the person said, what the agent said and ran, and its thinking are fo
         message: `${tool} ${kind} “${word}” lit in the reader`,
       })
       .toBe(word.toLowerCase())
-    if (kind === 'thinking' || kind === 'shellCommand')
+    if (kind !== 'person' && kind !== 'assistant')
       await testInfo.attach(`${tool}: a ${kind} word, lit`, {
         body: await page.screenshot(),
         contentType: 'image/png',
       })
   }
-  await testInfo.attach('words found', {
+  await testInfo.attach(`words found: ${kinds.join(', ')}`, {
     body: JSON.stringify(found, null, 2),
     contentType: 'application/json',
   })
+}
+
+test('what the person said, what the agent said and ran, and its thinking are found, and open lit', async ({
+  page,
+}, testInfo) => {
+  await foundAndLit(page, testInfo, SEARCHED)
 })
+
+test(
+  'a command the person ran themselves is found as their words, and opens lit',
+  {
+    tag: '@archive-size',
+  },
+  async ({ page }, testInfo) => {
+    const filed: unknown[] = []
+    const wrong: string[] = []
+    for (const { tool, word } of words(['personCommand'])) {
+      const chat = await savedChat(agentChat(scope(tool).conversation))
+      const theirs = await only(word, ['user'])
+      const others = await only(word, ['agent', 'thinking'])
+      filed.push({ tool, word, user: theirs.order, others: others.order })
+      if (theirs.order.join() !== chat.id)
+        wrong.push(
+          `${tool} “${word}” with the person’s words finds ${theirs.order.join() || 'nothing'}`,
+        )
+      if (others.conversations !== 0)
+        wrong.push(
+          `${tool} “${word}” without them finds ${others.order.join()}`,
+        )
+    }
+    await testInfo.attach('commands the person ran, by kind of text', {
+      body: JSON.stringify(filed, null, 2),
+      contentType: 'application/json',
+    })
+    expect(
+      wrong,
+      'commands the person ran not filed under their words',
+    ).toEqual([])
+    await foundAndLit(page, testInfo, ['personCommand'])
+  },
+)
 
 test(
   'other tool input, tool output, injected text, attachments and metadata are not searched',
@@ -556,7 +600,30 @@ interface McpSearch {
   items: { conversationId: string; passage: string }[]
 }
 
-test('an app reading one conversation through MCP gets all of it, and its search finds shell commands', async ({
+/** MCP search finds each word in its conversation alone. */
+async function foundOverMcp(
+  client: McpClient,
+  tool: AgentTool,
+  chatId: string,
+  word: string,
+  evidence: unknown[],
+) {
+  const found = (await client.call('search-conversations', {
+    query: word,
+    limit: 50,
+  })) as McpSearch
+  evidence.push({ tool, searched: word, total: found.total })
+  expect(
+    found.items.map((item) => item.conversationId),
+    `${tool} “${word}” over MCP`,
+  ).toContain(chatId)
+  expect(
+    found.items.every((item) => item.conversationId === chatId),
+    `${tool} “${word}” only in its conversation`,
+  ).toBe(true)
+}
+
+test('an app reading one conversation through MCP gets all of it, and its search finds what the person said', async ({
   page,
 }, testInfo) => {
   const evidence: unknown[] = []
@@ -584,21 +651,8 @@ test('an app reading one conversation through MCP gets all of it, and its search
             `${tool} ${kind} “${word}” in the records MCP read`,
           ).toBe(true)
         }
-      for (const word of [...words.person, ...words.shellCommand]) {
-        const found = (await client.call('search-conversations', {
-          query: word,
-          limit: 50,
-        })) as McpSearch
-        evidence.push({ tool, searched: word, total: found.total })
-        expect(
-          found.items.map((item) => item.conversationId),
-          `${tool} “${word}” over MCP`,
-        ).toContain(chat.id)
-        expect(
-          found.items.every((item) => item.conversationId === chat.id),
-          `${tool} “${word}” only in its conversation`,
-        ).toBe(true)
-      }
+      for (const word of words.person)
+        await foundOverMcp(client, tool, chat.id, word, evidence)
     }
   })
   await testInfo.attach('MCP reads and searches', {
@@ -606,6 +660,26 @@ test('an app reading one conversation through MCP gets all of it, and its search
     contentType: 'application/json',
   })
 })
+
+test(
+  'MCP search finds the shell commands, the agent’s and the person’s',
+  {
+    tag: '@archive-size',
+  },
+  async ({ page }, testInfo) => {
+    const evidence: unknown[] = []
+    await withMcp(page, async (client) => {
+      for (const { tool, word } of words(['shellCommand', 'personCommand'])) {
+        const chat = await savedChat(agentChat(scope(tool).conversation))
+        await foundOverMcp(client, tool, chat.id, word, evidence)
+      }
+    })
+    await testInfo.attach('MCP searches for shell commands', {
+      body: JSON.stringify(evidence, null, 2),
+      contentType: 'application/json',
+    })
+  },
+)
 
 test(
   'MCP search does not find tool output, other tool input, injected text or metadata',

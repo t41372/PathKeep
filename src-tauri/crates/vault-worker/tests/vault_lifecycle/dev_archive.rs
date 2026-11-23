@@ -162,7 +162,7 @@ fn make_the_development_archive() {
     archive.synchronize_search().unwrap();
 
     let allowed = |tool: &str| -> Vec<Value> {
-        ["person", "assistant", "thinking", "shellCommand"]
+        ["person", "assistant", "thinking", "shellCommand", "personCommand"]
             .iter()
             .flat_map(|kind| scope[tool]["words"][kind].as_array().unwrap().clone())
             .collect()
