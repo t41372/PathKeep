@@ -12,14 +12,19 @@
  * Only `transform` and `opacity` move, as strings motion hands to the
  * browser's own animations, so the slide keeps going while the next page
  * renders on the main thread.
+ *
+ * While the two sets pass each other, only the new one can be used: the
+ * leaving items can't be pressed, focused or read out, so a click or a
+ * screen reader never lands on the space that was just left.
  */
 import {
   AnimatePresence,
   motion,
+  useIsPresent,
   useReducedMotion,
   type Variants,
 } from 'motion/react'
-import { Children, type ReactNode } from 'react'
+import { Children, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/cn'
 
 const DISTANCE = 26
@@ -48,6 +53,49 @@ const groupVariants: Variants = {
   exit: { transition: { staggerChildren: 0.02 } },
 }
 
+/**
+ * One space's items. `ref` reaches the element so `popLayout` can take the
+ * leaving set out of the layout.
+ */
+function SlideGroup({
+  id,
+  dir,
+  variants,
+  className,
+  children,
+  ref,
+}: {
+  id: string
+  dir: number
+  variants: Variants
+  className?: string
+  children: ReactNode
+  ref?: Ref<HTMLDivElement>
+}) {
+  const present = useIsPresent()
+  return (
+    <motion.div
+      ref={ref}
+      // Which space's items these are, while two sets pass each other.
+      data-space-slide={id}
+      custom={dir}
+      variants={groupVariants}
+      initial="enter"
+      animate="center"
+      exit="exit"
+      inert={!present}
+      aria-hidden={present ? undefined : true}
+      className={cn('flex flex-col items-center', className)}
+    >
+      {Children.map(children, (child) => (
+        <motion.div custom={dir} variants={variants}>
+          {child}
+        </motion.div>
+      ))}
+    </motion.div>
+  )
+}
+
 /** Each child slides on its own, a little after the one before it. */
 export function SpaceSlide({
   id,
@@ -66,23 +114,15 @@ export function SpaceSlide({
   return (
     <div className="relative">
       <AnimatePresence initial={false} mode="popLayout" custom={dir}>
-        <motion.div
+        <SlideGroup
           key={id}
-          // Which space's items these are, while two sets pass each other.
-          data-space-slide={id}
-          custom={dir}
-          variants={groupVariants}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          className={cn('flex flex-col items-center', className)}
+          id={id}
+          dir={dir}
+          variants={variants}
+          className={className}
         >
-          {Children.map(children, (child) => (
-            <motion.div custom={dir} variants={variants}>
-              {child}
-            </motion.div>
-          ))}
-        </motion.div>
+          {children}
+        </SlideGroup>
       </AnimatePresence>
     </div>
   )

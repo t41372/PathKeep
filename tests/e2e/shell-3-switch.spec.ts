@@ -13,7 +13,8 @@
  *   lists its pages; ⌘1 / ⌘2 (Ctrl off macOS) and ⌘K's "Switch to" switch
  *   too; `#/` reopens the space used last;
  * - the rail's items slide sideways as the space changes, and with "reduce
- *   motion" they only fade;
+ *   motion" they only fade; while the two sets pass each other only the
+ *   new one can be pressed or read out;
  * - a paused kind's space stays in the switcher and in ⌘K.
  *
  * Ends on browsing history with Agent conversations on, as it found them.
@@ -36,11 +37,21 @@ async function visit(page: Page, path: string) {
   await unlockIfLocked(page)
 }
 
+interface SlideSamples {
+  /** Each sliding item, each frame. */
+  items: { x: number; opacity: number }[]
+  /**
+   * The rail's page sets each frame: how many are in the page, and how many
+   * of them can be used (not inert, not hidden from a screen reader).
+   */
+  sets: { present: number; usable: number }[]
+}
+
 /** Watches the rail's sliding items each frame while `act` switches. */
 async function sampleSlide(page: Page, act: () => Promise<void>) {
   await page.evaluate(() => {
-    const samples: { x: number; opacity: number }[] = []
-    ;(window as unknown as { slideSamples: typeof samples }).slideSamples =
+    const samples: SlideSamples = { items: [], sets: [] }
+    ;(window as unknown as { slideSamples: SlideSamples }).slideSamples =
       samples
     const until = performance.now() + 700
     const frame = () => {
@@ -50,8 +61,19 @@ async function sampleSlide(page: Page, act: () => Promise<void>) {
         const style = getComputedStyle(element)
         const x =
           style.transform === 'none' ? 0 : new DOMMatrix(style.transform).m41
-        samples.push({ x, opacity: Number(style.opacity) })
+        samples.items.push({ x, opacity: Number(style.opacity) })
       }
+      const sets = [
+        ...document.querySelectorAll<HTMLElement>(
+          'nav [data-space-slide]:has(a)',
+        ),
+      ]
+      samples.sets.push({
+        present: sets.length,
+        usable: sets.filter(
+          (set) => !set.closest('[inert], [aria-hidden="true"]'),
+        ).length,
+      })
       if (performance.now() < until) requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
@@ -59,12 +81,7 @@ async function sampleSlide(page: Page, act: () => Promise<void>) {
   await act()
   await page.waitForTimeout(800)
   return page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          slideSamples: { x: number; opacity: number }[]
-        }
-      ).slideSamples,
+    () => (window as unknown as { slideSamples: SlideSamples }).slideSamples,
   )
 }
 
@@ -116,8 +133,19 @@ test('two spaces: the menu, its status lines, the shortcuts, ⌘K, #/ and the sl
     await expect(rail(page).getByRole('link', { name })).toBeVisible()
   await expect(rail(page).getByRole('link', { name: 'Home' })).toHaveCount(0)
   expect(
-    slide.some((sample) => Math.abs(sample.x) > 2),
+    slide.items.some((sample) => Math.abs(sample.x) > 2),
     'the items moved sideways',
+  ).toBe(true)
+  // The two sets of pages pass each other, but only the new one can be
+  // pressed or read out: a click right after switching lands in the new
+  // space, never in the one just left.
+  expect(
+    slide.sets.some((frame) => frame.present === 2),
+    'both sets in the page at once',
+  ).toBe(true)
+  expect(
+    slide.sets.every((frame) => frame.usable === 1),
+    'one usable set in every frame',
   ).toBe(true)
 
   // `#/` reopens the space used last.
@@ -146,14 +174,18 @@ test('two spaces: the menu, its status lines, the shortcuts, ⌘K, #/ and the sl
   await expect(page).toHaveURL(/#\/browsing\/home$/)
   const still = await sampleSlide(page, () => page.keyboard.press(key(2)))
   await expect(page).toHaveURL(/#\/agent\/insights$/)
-  expect(still.length).toBeGreaterThan(0)
+  expect(still.items.length).toBeGreaterThan(0)
   expect(
-    still.every((sample) => Math.abs(sample.x) < 0.5),
+    still.items.every((sample) => Math.abs(sample.x) < 0.5),
     'no sideways move',
   ).toBe(true)
   expect(
-    still.some((sample) => sample.opacity < 0.95),
+    still.items.some((sample) => sample.opacity < 0.95),
     'a cross-fade',
+  ).toBe(true)
+  expect(
+    still.sets.every((frame) => frame.usable === 1),
+    'one usable set in every frame',
   ).toBe(true)
   await page.emulateMedia({ reducedMotion: null })
   await page.keyboard.press(key(1))
