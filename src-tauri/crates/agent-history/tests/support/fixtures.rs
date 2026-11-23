@@ -20,6 +20,17 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn four_harnesses(root: &Path) -> Self {
+        Self::four_harnesses_with_claude_record(
+            root,
+            json!({
+                "type":"future-agent-event","uuid":"opaque-1","sessionId":SHARED_ID,
+                "future":{"nested":[FUTURE_SENTINEL,{"number":9007199254740991_i64}]}
+            }),
+        )
+    }
+
+    /// Vary one record to compare complete and partial normalization of the same corpus.
+    pub fn four_harnesses_with_claude_record(root: &Path, record: Value) -> Self {
         let source_tree = root.join("sources");
         let project = root.join("projects/shared-project").to_string_lossy().into_owned();
         let roots = ["claude-code", "codex", "pi", "deepseek"]
@@ -27,7 +38,7 @@ impl Fixture {
             .map(|harness| (harness, source_tree.join(harness)))
             .collect::<Vec<_>>();
         let files = vec![
-            claude(&roots[0].1, &project),
+            claude(&roots[0].1, &project, record),
             codex(&roots[1].1, &project),
             pi(&roots[2].1, &project, SHARED_ID, "pi uniquepineedle"),
             deepseek(&roots[3].1, &project),
@@ -68,7 +79,7 @@ pub fn jsonl(rows: &[Value]) -> Vec<u8> {
     bytes
 }
 
-fn claude(root: &Path, project: &str) -> PathBuf {
+fn claude(root: &Path, project: &str, record: Value) -> PathBuf {
     let path = root.join(format!("projects/--not-a-reversible-path--/{SHARED_ID}.jsonl"));
     let envelope = |kind: &str, id: &str, parent: Option<&str>, message: Value| {
         json!({"type":kind,"uuid":id,"parentUuid":parent,"sessionId":SHARED_ID,
@@ -107,8 +118,7 @@ fn claude(root: &Path, project: &str) -> PathBuf {
                 Some("user-1"),
                 json!({"role":"user","content":"unselectedbranchneedle"}),
             ),
-            json!({"type":"future-agent-event","uuid":"opaque-1","sessionId":SHARED_ID,
-            "future":{"nested":[FUTURE_SENTINEL,{"number":9007199254740991_i64}]}}),
+            record,
         ]),
     );
     path

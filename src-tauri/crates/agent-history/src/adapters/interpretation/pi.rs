@@ -39,7 +39,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) {
         Some("user") => User,
         Some("assistant") => Agent,
         Some("bashExecution") => {
-            row.text(0, Agent, &m["command"]);
+            row.text(0, User, &m["command"]);
             return row.cold(1);
         }
         Some(

@@ -81,10 +81,36 @@ fn four_native_harnesses_remain_separate_and_export_their_exact_evidence() {
     let found = items(&search).iter().map(|hit| string(hit, "session_id")).collect::<BTreeSet<_>>();
     case.equal("project search spans all harnesses", json!(found), json!(ids));
     case.equal(
-        "successful search declares complete index coverage",
+        "search reports the incomplete normalization of the Claude transcript",
         search["complete"].clone(),
-        json!(true),
+        json!(false),
     );
+
+    let claude = sessions.iter().find(|session| session["harness"] == "claude-code").unwrap();
+    {
+        let archive =
+            agent_history::Archive::open(&case.archive, support::PASSWORD.as_bytes()).unwrap();
+        let id = string(claude, "id");
+        let header = archive.chat_header(id).unwrap();
+        let query = serde_json::from_value(json!({
+            "id":id, "publication":header["publication"], "view":"raw",
+            "anchor":{"kind":"rank","rank":4}, "limit":1
+        }))
+        .unwrap();
+        let window = archive.chat_window(&query, &Default::default()).unwrap();
+        let row = &window["rows"][0];
+        case.equal(
+            "the archive identifies the one unread Claude record",
+            json!([
+                header["unparsedRecords"],
+                row["ordinal"],
+                row["nativeId"],
+                row["kind"],
+                row["coverage"]
+            ]),
+            json!([1, 4, "opaque-1", "future-agent-event", "Opaque"]),
+        );
+    }
 
     for (harness, expected_path) in
         ["claude-code", "codex", "pi", "deepseek"].iter().zip(&fixture.files)
@@ -128,7 +154,6 @@ fn four_native_harnesses_remain_separate_and_export_their_exact_evidence() {
         );
     }
 
-    let claude = sessions.iter().find(|session| session["harness"] == "claude-code").unwrap();
     let normalized = case.root.join("claude-normalized.jsonl");
     case.call(
         "export",
@@ -182,6 +207,29 @@ fn four_native_harnesses_remain_separate_and_export_their_exact_evidence() {
         "archive verifies after all reopen operations",
         verify["status"].clone(),
         json!("complete"),
+    );
+}
+
+#[test]
+fn known_record_kinds_with_extension_data_have_complete_search_coverage() {
+    let mut case = Case::new("four-native-harnesses-complete-coverage");
+    let record = json!({"type":"custom-title","sessionId":SHARED_ID,"customTitle":"Synthetic title",
+        "future":{"nested":[FUTURE_SENTINEL,{"number":9007199254740991_i64}]}});
+    let fixture = Fixture::four_harnesses_with_claude_record(&case.root, record.clone());
+    case.fixture(json!({"base":fixture.description(),"claude_tail":record}));
+    case.init();
+    case.call("backup", execute(fixture.source_args()));
+    let search = case.call(
+        "search",
+        args(&["--query", "sharedprojectneedle", "--project", &fixture.project, "--limit", "100"]),
+    );
+    let sessions =
+        items(&search).iter().map(|hit| string(hit, "session_id")).collect::<BTreeSet<_>>();
+    case.equal("the control query finds all four conversations", json!(sessions.len()), json!(4));
+    case.equal(
+        "known kinds with unknown extra fields have complete coverage",
+        search["complete"].clone(),
+        json!(true),
     );
 }
 

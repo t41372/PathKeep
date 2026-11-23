@@ -84,8 +84,15 @@ fn pi_shell_output_and_legacy_hook_stay_cold() {
 "#);
     assert!(rows[1].parts.iter().all(|p| p.class == Cold));
     assert_eq!(
-        rows.iter().flat_map(|r| &r.parts).filter_map(|p| p.text.as_deref()).collect::<Vec<_>>(),
-        ["pwd", "ls", "done"]
+        rows[2].parts.iter().map(|p| (p.number, p.class, p.text.as_deref())).collect::<Vec<_>>(),
+        [(0, User, Some("pwd")), (1, Cold, None)]
+    );
+    assert_eq!(
+        rows.iter()
+            .flat_map(|row| &row.parts)
+            .filter_map(|p| p.text.as_deref().map(|s| (p.class, s)))
+            .collect::<Vec<_>>(),
+        [(User, "pwd"), (Agent, "ls"), (Agent, "done")]
     );
 }
 

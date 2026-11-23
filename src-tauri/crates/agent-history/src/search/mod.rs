@@ -42,9 +42,11 @@ pub struct SearchHit {
     pub put_away: bool,
 }
 
-/// `total` counts matching events across the entire index. `complete` describes
-/// normalization coverage; an index behind canonical publication returns an error.
-/// This API returns top-k results; `next_cursor` is reserved and always absent.
+/// A page from the synchronized index. `total` counts all matches for the query.
+/// `complete` reports archive-wide normalization coverage across current conversation
+/// lines and their sources, independent of the query filters. An unread record can
+/// make it false even when all indexed matches are returned. A stale index raises
+/// `IndexBehind`. `next_cursor` is reserved and always absent.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchPage {
     pub items: Vec<SearchHit>,
