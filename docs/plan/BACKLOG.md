@@ -515,7 +515,17 @@
   - 現況：`src-tauri/src/worker_bridge/mod.rs` 的 `pub(crate) use agent_insights::*`、`projects::*`、`chats::*` 在預設 feature 的測試建置沒人用，只有開 `devtools-bridge` 時才用到。gate 的 clippy 帶 `--all-features` 且 `cargo test` 不加 `-D warnings`，所以不會紅。同檔下一行的 `data_kinds::*` 已經有 `#[cfg_attr(test, allow(unused_imports))]`。
   - 要做時：三行照 `data_kinds::*` 的寫法處理，或把它們放進 `devtools-bridge` 的 cfg。
 
-- [ ] **WORK-AH-READ-MODEL-SIZE** — 對話的讀取模型比來源大很多（2026-11-20 量到，只記錄）
+- [x] **WORK-AH-READ-MODEL-SIZE** — 對話的讀取模型比來源大很多（2026-11-20 量到，只記錄）
+  - 2026-11-23 搬上 STATUS，成為 `WORK-AH-ARCHIVE-SIZE`。當時歸成「只記錄」是錯的：正常使用就會把磁碟寫滿。
+
+- [ ] **WORK-AH-ARCHIVE-SIZE-EDGES** — 規劃 `WORK-AH-ARCHIVE-SIZE` 時看到、照 2026-11-20 的規則只記錄的極端情況（Codex 盤點 2026-11-23，未逐項重現）
+  - 工具換了新的檔名或資料夾結構時，發現階段可能根本不收那個檔；備份報告分不出「檔案不見了」和「看不懂、沒收」。
+  - SQLite 來源的唯讀快照沒有驗證過不會在工具資料夾留下 WAL／SHM 檔（只靠開檔旗標）。
+  - 對話鏈的證明快取沒有把解析器版本算進去；同一個位置的原生 ID 相同就當成繼承，工具重用 ID 時會判錯；父對話找不到的 subagent 會從只看根對話的清單消失。
+  - DeepSeek 一個讀不懂的新世代，如果同一組之前沒有讀得懂的，就沒有中繼資料可借；Cowork 的稽核檔在主檔還不能讀時就被收起來。
+  - 附件欄位被工具改名時，抽取會悄悄漏掉，重建時也找不到。
+  - 新的解析規則把兩段對話合成一段、或一段拆成兩段時，星號、垃圾桶等標記可能落到別段對話上。
+  - 搜尋索引提交和 SQL 選擇器切換之間當機的重播，換位址後要再確認一次（現有保護不能退步這一點在 `WORK-AH-ARCHIVE-SIZE` 裡做）。
   - Linux release 實測（`docs/architecture/research/agent-history/preview-growth.md`）：每位元組的工具原始檔，原始證據 0.29、讀取模型 4.1、搜尋索引 0.43；工具自己用 zstd 壓過的檔，讀取模型是壓縮後大小的 17.7 倍。2 GB 的 Claude Code 紀錄大約多出 9.7 GB。
   - 要查：讀取模型裡哪些欄位或索引佔最多、能不能壓縮或改成按需重建。正常使用就會碰到（磁碟），但不影響正確性；等 v0.6.0 功能做完、跟審查一起排。
 

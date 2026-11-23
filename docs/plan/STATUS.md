@@ -61,7 +61,8 @@
 - [ ] 讀取模型與查詢（`WORK-AH-READ-MODEL`）：對話摘要、大綱、每一輪的事實、專案歸類；清單翻頁、閱讀器、搜尋、洞察。 o16 Linux，2026-11-23：清單、閱讀器、大綱、搜尋、專案、洞察的 E2E 通過（`agent-chats-1-list.spec`、`agent-chats-2-reader.spec`、`agent-chats-4-search.spec`、`agent-chats-6-projects.spec`、`agent-insights-1-report.spec`、`agent-insights-2-project.spec`）；缺：備份進行中清單翻頁不失效、搜尋照樣回答的 E2E；第 3 組併在這一塊，還開著。
   - [x] 紀錄與閱讀器後端：摘要和分組分頁、每輪事實、閱讀器視窗與標記操作（命令已寫好、Rust 測試通過；畫面的 E2E 在 Linux 通過才勾）。[命令與資料契約](../architecture/desktop-command-surface.md#conversation-list-and-reader)。畫面與 E2E 在 `WORK-AH-SCREENS`。 畫面 E2E 通過（`agent-chats-1-list.spec`、`agent-chats-2-reader.spec`、`agent-chats-3-marks.spec`；o16 Linux，2026-11-23）。
 - [ ] 接進 app（`WORK-AH-APP-SURFACE`）：啟用的預覽（PME）、每個空間的立即備份、進度與取消、背景任務共用的讀法、設定、排程與選單列。 背景任務推送與收起、初次設定草稿、匯出進度與取消的[後端契約](../architecture/desktop-command-surface.md#tasks-first-run-choices-and-export-control)已提供，畫面接線與 E2E 另驗。 o16 Linux，2026-11-23：啟用預覽、每個空間與 ⌘K 的立即備份、進度與取消、背景任務頁、設定的 E2E 通過（`spaces-agent-preview.spec`、`agent-backup-1-first-save.spec` 到 `agent-backup-5-pause-off.spec`、`agent-sources-4-palette.spec`、`shell-1-tasks.spec`、`shell-5-ledger-tasks.spec`、`agent-chats-8-settings.spec`）；缺：選單列的備份涵蓋 Agent 對話、排程真的備份 Agent 對話（Linux 不裝排程，`shell-4-schedule.spec` 在 Linux 只走手動設定那條）、結束前詢問列出 Agent 的工作，這三樣沒有 E2E。
-- [x] 啟用預覽的「存檔預計多出」改用 Linux release 實測的分角色比例，普通檔與原生壓縮檔分開計算，保留「估計」（後端改好；啟用流程的 E2E 通過才勾）。[量測方法與結果](../architecture/research/agent-history/preview-growth.md) E2E 通過：三個角色各自照比例算、普通檔與原生壓縮檔分開、畫面寫「估計」（`spaces-agent-preview.spec`；o16 Linux，2026-11-23）。
+- [ ] 存檔大小（`WORK-AH-ARCHIVE-SIZE`）：拿掉讀取模型的內容副本、搜尋只收對話、改格式不壞資料、大小預算與新的估算。驗收暫停到這一項做完。
+- [ ] 啟用預覽的「存檔預計多出」改用 Linux release 實測的分角色比例，普通檔與原生壓縮檔分開計算，保留「估計」（後端改好；啟用流程的 E2E 通過才勾）。[量測方法與結果](../architecture/research/agent-history/preview-growth.md) E2E 通過：三個角色各自照比例算、普通檔與原生壓縮檔分開、畫面寫「估計」（`spaces-agent-preview.spec`；o16 Linux，2026-11-23）。2026-11-23 取消打勾：係數來自短訊息的合成資料，真實對話估成 130 GB（照現在的寫法實際約 44 GB）。在 `WORK-AH-ARCHIVE-SIZE` 用新的產生器重新校正。
 - [ ] 存檔裡已經有對話時，不必啟用備份就看得到（Claude 2026-11-18 定）。現在「Agent 對話開不開」是每台電腦自己的選擇，搬家檔與還原都不帶，新電腦預設關，關著時整個空間藏起來；啟用又要求這台電腦上讀得到工具資料夾。所以存檔搬到沒裝工具的新電腦，搬過去的對話會看不到。改成兩件事分開：從這台電腦備份（照舊，要走預覽與啟用）；看存檔裡已有的（跟著資料走：這台電腦沒做過選擇、存檔裡有對話，就是「暫停」：看得到、搜得到、不備份）。使用者自己關掉的維持關閉，匯入的預覽要講明對話會留著但藏起來。 後端的還原、搬家、換安裝與明確關閉已有 lifecycle 測試；畫面驗收留給 E2E。 o16 Linux，2026-11-23：沒選過的電腦打開帶對話的搬家檔，對話是暫停：看得到、搜得到、不備份，匯入檢查事先講明（`agent-view-only.spec`）；缺：使用者自己關掉時，匯入檢查寫「保留，不顯示」、匯入後維持關閉的 E2E。
 - [ ] Agent 空間的畫面（`WORK-AH-SCREENS`）：洞察、紀錄與閱讀器、專案、備份、設定、啟用流程、背景任務頁。 o16 Linux，2026-11-23：洞察、專案、備份、設定、啟用流程、背景任務頁的 E2E 通過（`agent-insights-1-report.spec` 到 `agent-insights-4-alerts.spec`、`agent-chats-6-projects.spec`、`agent-backup-1-first-save.spec` 到 `agent-backup-9-replaced-folder.spec`、`agent-chats-8-settings.spec`、`spaces-agent-preview.spec`、`onboarding-agent.spec`、`shell-1-tasks.spec`）；下面還有四項沒勾。
   - [x] 紀錄（對話清單）與閱讀器：清單、篩選、排序、分組、右鍵選單、閱讀器的目錄、資訊面板、原始紀錄、subagent、版本切換、標記操作。畫面做好了（150a24d0），E2E 專案 `agent-chats` 第一次在 Linux 跑就有失敗，全部通過才勾。 E2E 通過（`agent-chats-1-list.spec`、`agent-chats-2-reader.spec`、`agent-chats-3-marks.spec`；o16 Linux，2026-11-23）。
@@ -332,6 +333,23 @@ BACKLOG 原有的，依領域：
   - 現在快照、搬家包、at-rest 檢查、改密碼與開關加密、儲存空間用量、刪除所有資料各有一份寫死的清單。先換成一張表（每個資料庫與資料夾：是原始還是可重建、要不要進快照、要不要搬、刪除所有資料時刪不刪），再加 Agent 對話的角色與自己的金鑰標籤。瀏覽紀錄既有資料庫的路徑、金鑰、遷移一個位元組都不能變。
   - 兩個守門測試：刪除所有資料後，資料根目錄裡沒有這張表不認得的東西；at-rest 檢查遇到不認得的檔案就失敗。漏刪某一種資料是這次工作最不能出的錯。
   - 名稱避開 `agent.db`／`Db::Agent`，那是助理自己的對話。
+
+- [ ] **WORK-AH-ARCHIVE-SIZE** — Agent 對話的存檔太大：拿掉讀取模型裡的內容副本、搜尋索引只收對話、工具改格式時不壞資料、大小預算測試與新的估算（v0.6.0；用戶 2026-11-23 同意全部決定與範圍；驗收暫停到這一塊做完）
+  - 起因：驗收時啟用流程說 17.3 GB 的對話會變成約 130 GB。估算的係數來自很小的合成資料，本身就錯；但照現在的寫法實際也有約 2.2 倍（Codex 壓縮檔 4.6 倍），三分之二是 `ah_events` 這份沒壓縮的內容副本。量測、選項和決定見 [trade-off](../architecture/agent-archive-size-tradeoff.md)。
+  - 讀先：`docs/architecture/agent-archive-size-tradeoff.md`；`agent-history-product-design.md` §2、§6–§8；`archive-compatibility.md`；`research/agent-history/read-model-removal.md`、`window-at-target-size.md`、`preview-growth.md`、`parser-contract.md`；`docs/features/agent-history.md` §3.4、§4。
+  - 盤點與方案：Codex（gpt-6.2-astra）2026-11-23 的唯讀盤點，交接資料夾 `merge-1118/ah-events-inventory.report.md`（Claude 抽查過引用的程式位置）。
+  - 做法（11-13 的規則）：結構設計先寫、Claude 審過才寫程式；驗收測試由 Claude 這邊先寫，先紅；實作由 Codex 一步一個工作階段；gate 和 E2E 在 boxd。`ah_events` 一直寫到最後一個讀它的地方搬走為止，每搬走一個就在 `read-model-removal.md` 打勾。
+  - [ ] 驗收測試先寫（紅）：搜尋範圍（四種工具，每一類內容各放一個獨特的字）、工具改格式、開發版存檔打開時重建、大小預算、讀取模型和索引裡找不到工具輸出。
+  - [ ] 結構設計：每個原始檔獨立發布的表與切換協定、讀取模型換新的做法、搜尋與語意索引的新位址。
+  - [ ] 改格式的安全網：只有確定是狀態檔才只留最新一版；讀不懂的紀錄保留、計數、在畫面上說；換了解析規則後重建不因對話 ID 變了而失敗。
+  - [ ] 每個原始檔獨立發布，不經過 `ah_events`。
+  - [ ] 對話的事實在解析時算好；讀取模型只留對話文字；工具、圖片、中繼資料打開時才從證據讀。
+  - [ ] 清單、匯出、驗證、修復改讀新資料。
+  - [ ] 搜尋索引只收對話（語意索引與 MCP 的段落也是）；紀錄的搜尋拿掉「工具輸出」；標題照樣找得到；三語文案。
+  - [ ] 讀取模型換新、拿掉舊的寫入路徑與舊表；開發版的存檔打開時從證據重建，星號、標題、封存、垃圾桶、專案選擇、洞察偏好都在。
+  - [ ] 大小預算測試轉綠，用同一個產生器重新校正估算；用 2026-11-23 那兩份真實樣本再量一次（只看總數）。
+  - [ ] Linux 完整 E2E 通過；重建驗收用的 app，接著驗收。
+  - 只記錄、不做：方案裡其他新的極端情況，見 BACKLOG `WORK-AH-ARCHIVE-SIZE-EDGES`。
 
 - [ ] **WORK-AH-READ-MODEL** — Agent 對話的讀取模型與查詢：對話摘要、大綱、每一輪的事實、專案歸類；清單、閱讀器、搜尋、洞察要的查詢（v0.6.0；2026-11-14 從 BACKLOG 搬上）（o16 Linux，2026-11-23：清單、閱讀器、搜尋、專案、洞察的 E2E 通過，見第 4 組第一項；還開著的原因也寫在那裡。）
   - 做法（用戶 2026-11-13）：先由 GPT 讀完所有相關的程式與文件、寫出技術方案與實作路線，審過才寫程式；驗收情境由定設計的人先寫成測試。會影響備份成不成功、資料完不完整的部分用 astra xhigh，其餘用 6.1 sol xhigh。
