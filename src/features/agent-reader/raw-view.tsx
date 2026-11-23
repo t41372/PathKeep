@@ -1,7 +1,8 @@
 /**
  * The raw records (`agent-history.md` §4.8): every record PathKeep keeps
  * byte for byte, one row each, with the row of the conversation it feeds
- * ("See in conversation") or "Not shown"; a row opens to the record's
+ * ("See in conversation"), "Not shown", or "Couldn’t be read" for one the
+ * header counts as not read; a row opens to the record's
  * JSON, with Copy. Read a window at a time, so a conversation of tens of
  * thousands of records opens at once; a record's bytes are read only when
  * it is opened.
@@ -27,6 +28,13 @@ const ROW = 32
 const PAGE = 65_536
 const GRID =
   'grid grid-cols-[56px_minmax(0,1fr)_72px_72px_120px] items-center gap-3'
+
+/**
+ * The record is one the header counts as not read into the conversation:
+ * its bytes did not frame as a record, or PathKeep did not understand it.
+ */
+const unread = (row: ChatRawRow) =>
+  row.coverage !== 'Object' && row.coverage !== 'Blank'
 
 /** A record's bytes, every page, as text; pretty JSON when it is JSON. */
 async function readRecord(id: string, publication: string, row: ChatRawRow) {
@@ -255,6 +263,11 @@ export function RawView({
                         <button
                           type="button"
                           onClick={() => onSee(row.visibleRank!)}
+                          title={
+                            unread(row)
+                              ? t('agentInfo.raw.partlyRead')
+                              : undefined
+                          }
                           className="justify-self-end font-sans text-[12px] underline-offset-2 hover:underline"
                         >
                           {t('agentInfo.raw.see')}
@@ -265,7 +278,9 @@ export function RawView({
                             ? t('agentInfo.raw.mirror', {
                                 ordinal: row.mirrorOfOrdinal + 1,
                               })
-                            : t('agentInfo.raw.notShown')}
+                            : unread(row)
+                              ? t('agentInfo.raw.notRead')
+                              : t('agentInfo.raw.notShown')}
                         </span>
                       )}
                     </div>

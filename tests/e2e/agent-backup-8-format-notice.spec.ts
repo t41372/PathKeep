@@ -37,6 +37,7 @@
  *   and modification time;
  * - the conversation reads as before, the turn after the unknown records
  *   too, and the reader's header counts the records it could not read;
+ *   the raw records mark each of them as not read;
  * - Original files gives the transcript byte for byte;
  * - every other conversation reads as it did before.
  *
@@ -480,6 +481,41 @@ async function checkChanged(
       contentType: 'image/png',
     },
   )
+
+  // The raw records name each record the header counted.
+  await reader(page)
+    .getByRole('button', { name: 'See the raw records' })
+    .click()
+  const raw = reader(page).getByRole('region', { name: 'Raw records' })
+  await expect(raw).toBeVisible()
+  // The newer records are near the end of the file: bring the end in.
+  await raw
+    .locator('.overflow-y-auto')
+    .evaluate((list) => list.scrollTo(0, list.scrollHeight))
+  for (const record of newer) {
+    const name = `Show record #${record.line + 1}`
+    const row = raw.locator('[data-index]').filter({
+      has: page.getByRole('button', { name, exact: true }),
+    })
+    await expect(row, `${conversation.key} ${record.type}`).toContainText(
+      record.type,
+    )
+    const status = row.getByRole('button', { name: 'See in conversation' })
+    // A record with a block PathKeep reads still feeds the conversation.
+    if (await status.count())
+      await expect(status).toHaveAttribute(
+        'title',
+        'Part of this record couldn’t be read into the conversation.',
+      )
+    else await expect(row).toContainText('Couldn’t be read')
+  }
+  await testInfo.attach(`${conversation.tool}: the raw records not read`, {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await reader(page)
+    .getByRole('button', { name: 'Back to the conversation' })
+    .click()
 
   // Original files: the transcript, byte for byte.
   const [file] = conversation.files

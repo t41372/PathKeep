@@ -229,20 +229,26 @@ export function ReaderHeader({
           </button>
         </Line>
       ) : (
-        header.unparsedRecords > 0 && (
-          <Line>
-            {t('agentReader.header.unparsed', {
-              count: header.unparsedRecords,
-            })}
-            <button
-              type="button"
-              className="text-foreground underline underline-offset-2"
-              onClick={() => onRaw(true)}
-            >
-              {t('agentReader.header.seeRaw')}
-            </button>
-          </Line>
-        )
+        <>
+          {header.unparsedRecords > 0 && (
+            <Line>
+              {t('agentReader.header.unparsed', {
+                count: header.unparsedRecords,
+              })}
+              <button
+                type="button"
+                className="text-foreground underline underline-offset-2"
+                onClick={() => onRaw(true)}
+              >
+                {t('agentReader.header.seeRaw')}
+              </button>
+            </Line>
+          )}
+          {/* Bytes after the last record PathKeep could frame: no count exists. */}
+          {header.coverage.reason === 'unknown_suffix' && (
+            <Line>{t('agentReader.header.unreadEnd')}</Line>
+          )}
+        </>
       )}
     </header>
   )

@@ -408,7 +408,12 @@ export interface ChatRawRow {
   role: string | null
   at: number | null
   bytes: number
-  /** How the bytes framed: `Object` is a record; the rest say what was there instead. */
+  /**
+   * How the bytes framed and read: `Object` is a record read into the
+   * conversation, `Blank` an empty line; `Opaque`, `Malformed` and
+   * `ResourceLimited` are records PathKeep could not read, and the rest say
+   * what was there instead of a record.
+   */
   coverage: string
   /** It feeds a row of the conversation, at `visibleRank`. */
   visible: boolean

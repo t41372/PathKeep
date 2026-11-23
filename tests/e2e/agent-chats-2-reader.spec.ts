@@ -8,7 +8,7 @@
  *   the last window back in; the outline lists every prompt, highlights
  *   the one on screen and goes to a prompt in the middle;
  * - the raw records list every record PathKeep keeps; a record the reader
- *   does not show opens to exactly the JSON the tool wrote; "See in
+ *   could not read is marked so and opens to exactly the JSON the tool wrote; "See in
  *   conversation" goes back to the conversation; the header says how many
  *   records could not be read, as the backend counts them;
  * - Pi's rewritten prompt shows the version the tool used last, and the
@@ -147,7 +147,8 @@ test('the raw records: every record as written, and back to the conversation', a
     `${header.physicalRecords} raw records, kept by PathKeep exactly as written.`,
   )
 
-  // A record no reader knows: not shown, and its JSON is what the tool wrote.
+  // A record no reader knows: marked as not read, and its JSON is what the
+  // tool wrote.
   const unknown = scene.records[0]
   const item = raw.locator('[data-index]').filter({
     has: page.getByRole('button', {
@@ -155,7 +156,7 @@ test('the raw records: every record as written, and back to the conversation', a
       exact: true,
     }),
   })
-  await expect(item).toContainText('Not shown')
+  await expect(item).toContainText('Couldn’t be read')
   await item
     .getByRole('button', {
       name: `Show record #${unknown.line + 1}`,

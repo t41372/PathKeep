@@ -37,6 +37,8 @@ export const agentReader = defineMessages({
       unparsed_other:
         '{count} records couldn’t be read into the conversation. They are kept as they are.',
       seeRaw: 'See the raw records',
+      unreadEnd:
+        'The end of the file couldn’t be read into the conversation. It is kept as it is.',
     },
     resume: {
       button: 'Continue',
@@ -246,6 +248,7 @@ export const agentReader = defineMessages({
       unparsed_one: '有 {count} 条记录没能整理进对话，原样保存着。',
       unparsed_other: '有 {count} 条记录没能整理进对话，原样保存着。',
       seeRaw: '看原始记录',
+      unreadEnd: '文件末尾有一段没能整理进对话，原样保存着。',
     },
     resume: {
       button: '继续对话',
@@ -446,6 +449,7 @@ export const agentReader = defineMessages({
       unparsed_one: '有 {count} 筆紀錄沒整理進對話，原樣存著。',
       unparsed_other: '有 {count} 筆紀錄沒整理進對話，原樣存著。',
       seeRaw: '看原始紀錄',
+      unreadEnd: '檔案結尾有一段沒整理進對話，原樣存著。',
     },
     resume: {
       button: '繼續對話',
