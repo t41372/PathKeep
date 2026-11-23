@@ -194,6 +194,7 @@ pub(super) fn prepare(
         let mut visible_total = 0i64;
         let mut complete = status.complete && !member.awaiting_rebuild;
         let mut unresolved_pi = false;
+        let mut unknown_suffix = false;
         for segment in status.segments {
             batch.dependencies.insert(source_key(&segment.source));
             if !resolver.versions.contains_key(&segment.source) {
@@ -215,6 +216,14 @@ pub(super) fn prepare(
                 complete = false;
                 continue;
             };
+            if !status.complete && segment.end.is_none() {
+                unknown_suffix |= tx.query_one(
+                    "SELECT EXISTS(SELECT 1 FROM ah_projection_gaps
+                    WHERE projection_id=?1 AND ordinal=?2 AND code='unknown_suffix')",
+                    params![segment.projection, records],
+                    |r| Ok(r.get::<i64>(0)? != 0),
+                )?;
+            }
             let count = segment.end.map_or(records, |n| records.min(n as i64));
             digest.update(segment.projection.to_le_bytes());
             digest.update(version.generation.to_le_bytes());
@@ -259,6 +268,7 @@ pub(super) fn prepare(
             None if member.parser.starts_with("agent-history-unreadable/") => {
                 Some("unreadable_generation")
             }
+            None if unknown_suffix => Some("unknown_suffix"),
             None if !complete => Some("partial_source"),
             None => None,
         };

@@ -53,7 +53,8 @@ fn metadata() -> Value {
 #[test]
 fn first_metadata_owns_the_thread_and_all_native_records_survive() {
     let (report, events) = parse(include_str!("fixtures/codex/paginated.jsonl"));
-    assert!(report.complete);
+    assert!(!report.complete);
+    assert_eq!(report.unread_records, 1);
     assert_eq!(report.event_count, 9);
     let session = report.session.expect("canonical metadata");
     assert_eq!(session.native_id, "11111111-1111-4111-8111-111111111111");

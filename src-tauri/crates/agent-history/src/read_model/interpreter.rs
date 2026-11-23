@@ -33,7 +33,7 @@ impl RecordContext {
         }
     }
 
-    pub(super) fn header(&mut self, value: &Value, ordinal: PhysicalOrdinal, first_object: bool) {
+    pub(crate) fn header(&mut self, value: &Value, ordinal: PhysicalOrdinal, first_object: bool) {
         if value["type"] != "session" {
             return;
         }
@@ -46,7 +46,7 @@ impl RecordContext {
         }
     }
 
-    pub(super) fn advance(&mut self, value: &Value, ordinal: PhysicalOrdinal) {
+    pub(crate) fn advance(&mut self, value: &Value, ordinal: PhysicalOrdinal) {
         if let Self::Pi { version: Some(1), previous_legacy_id } = self
             && value["type"] != "session"
         {

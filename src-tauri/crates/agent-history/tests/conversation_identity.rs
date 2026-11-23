@@ -5,7 +5,7 @@
 //! parent's id or turns incomplete over an unresolved link; a reverted Codex rollout
 //! becomes a second conversation or `events` mixes in reverted records; a copy under a
 //! second root becomes a second conversation or the shorter copy wins by capture order;
-//! strangers with one native id merge; files without a native id merge; a lower DeepSeek
+//! strangers with one native id merge; unknown files without an identity become invented conversations; a lower DeepSeek
 //! generation is current; an id depends on the root path, a reparse or an index rebuild.
 #[allow(dead_code)]
 mod support;
@@ -358,7 +358,7 @@ fn the_same_native_id_with_a_different_first_record_stays_two_conversations() {
 }
 
 #[test]
-fn files_without_a_native_id_are_one_conversation_each() {
+fn unknown_files_without_native_identity_stay_separate_raw_sources() {
     let mut case = Case::new("contract-no-native-id");
     let root = base(&case).join("codex");
     let rows = [json!({"type":"future_record","payload":{"preserve":"nativeidlessneedle"}})];
@@ -373,10 +373,14 @@ fn files_without_a_native_id_are_one_conversation_each() {
     let report = backup(&mut case, &sources);
     case.equal("backup captures both files", report["captured"].clone(), json!(2));
     let conversations = case.conversations();
-    case.equal("identical files without an id stay apart", json!(conversations.len()), json!(2));
-    for item in &conversations {
-        assert_conversation_shape(&mut case, item);
-        case.equal("one source each", json!(item["sources"].as_array().unwrap().len()), json!(1));
+    case.equal("unknown records create no conversation", json!(conversations.len()), json!(0));
+    let sources = case.source_index();
+    case.equal("two physical sources", json!(sources.len()), json!(2));
+    for source in sources.into_values() {
+        let revisions = case.revisions_of(string(&source, "id"));
+        case.equal("one revision per source", json!(revisions.len()), json!(1));
+        let bytes = case.raw_export(string(&revisions[0], "id"));
+        case.truth("each original exports by revision", bytes == jsonl(&rows));
     }
 }
 

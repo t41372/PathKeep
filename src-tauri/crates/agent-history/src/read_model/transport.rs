@@ -13,7 +13,7 @@ pub(super) const BUFFER: usize = 64 * 1024;
 
 /// Each successful read comes from exactly one native frame. This lets a framer
 /// save the restart at the first byte of a record even if its end is frames away.
-pub(super) struct Decoded<'a> {
+pub(crate) struct Decoded<'a> {
     input: Box<dyn BufRead + 'a>,
     decoder: Option<Decoder<'static>>,
     native: u64,
@@ -31,7 +31,7 @@ impl<'a> Decoded<'a> {
         self.prior_work + self.decoded
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         input: Box<dyn BufRead + 'a>,
         transport: Transport,
         restart: &'a Cell<Option<FrameStart>>,
@@ -62,7 +62,9 @@ impl<'a> Decoded<'a> {
 }
 impl Read for Decoded<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let size = out.len().min(BUFFER);
+        // Return the entire allowed prefix before probing for one excess byte.
+        let remaining = self.job.max_decoded_bytes.saturating_sub(self.work());
+        let size = out.len().min(BUFFER).min(remaining.clamp(1, BUFFER as u64) as usize);
         if size == 0 {
             return Ok(0);
         }
@@ -130,7 +132,7 @@ impl Read for Decoded<'_> {
     }
 }
 
-pub(super) fn read_error(error: io::Error) -> Error {
+pub(crate) fn read_error(error: io::Error) -> Error {
     match error.downcast::<Error>() {
         Ok(cause) => cause,
         Err(io) => Error::Io(io),

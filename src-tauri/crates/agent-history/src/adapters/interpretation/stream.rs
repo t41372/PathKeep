@@ -1,0 +1,251 @@
+//! Frame counters advance only after a delimiter or an authenticated end of input.
+//! Consumer and evidence errors propagate independently of native decoding limits.
+use super::*;
+use crate::{
+    Diagnostic, Harness, ParseContext, Result,
+    adapters::common,
+    read_model::{DecodedOffset, PhysicalOrdinal, RecordCoverage},
+};
+use std::io::BufRead;
+
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub physical_records: u64,
+    pub emitted_records: u64,
+    pub unread_records: u64,
+    pub complete: bool,
+    pub understood_object: bool,
+    pub unterminated_tail: bool,
+    pub unknown_suffix: Option<UnknownSuffix>,
+}
+
+pub(crate) fn records(
+    harness: Harness,
+    input: &mut dyn BufRead,
+    context: &ParseContext,
+    emit: &mut dyn FnMut(Value, u64) -> Result<()>,
+    observe: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
+    issues: &mut Vec<Diagnostic>,
+) -> Result<Stats> {
+    if context.max_record_bytes == 0 {
+        return Err(crate::Error::InvalidInput("record byte limit must be positive".into()));
+    }
+    let mut stats = Stats { complete: true, ..Default::default() };
+    let mut summary = InterpretationSummary::default();
+    let mut samples = Vec::new();
+    let mut understood_object = false;
+    let mut first_opaque = None;
+    let mut first_invalid = None;
+    let mut first_limited = None;
+    let mut visit = |row: RecordInterpretation| {
+        summary.observe(&row);
+        understood_object |= row.outcome == Outcome::Understood;
+        if row.outcome.unread() && row.locator.coverage == RecordCoverage::Object {
+            let first = match row.outcome {
+                Outcome::ResourceLimited => &mut first_limited,
+                Outcome::Malformed => &mut first_invalid,
+                _ => &mut first_opaque,
+            };
+            let (ordinal, count) = first.get_or_insert((row.locator.ordinal.0, 0u64));
+            *ordinal = (*ordinal).min(row.locator.ordinal.0);
+            *count += 1;
+        }
+        observe(row)
+    };
+    let mut version = RecordContext::new(harness);
+    let mut offset = 0;
+    let mut bytes = Vec::new();
+    let mut classifier = Classifier::default();
+    loop {
+        let line = match common::read_line(input, &mut bytes, context.max_record_bytes) {
+            Ok(Some(l)) => l,
+            Ok(None) => break,
+            Err(io) => {
+                let cause = crate::read_model::transport::read_error(io);
+                let Some(suffix) =
+                    UnknownSuffix::from_error(&cause, offset, stats.physical_records)
+                else {
+                    return Err(cause);
+                };
+                stats.unknown_suffix = Some(suffix);
+                common::record_issue(issues, context, stats.physical_records, suffix.diagnostic());
+                break;
+            }
+        };
+        let n = stats.physical_records;
+        stats.physical_records += 1;
+        stats.unterminated_tail = !line.terminated;
+        let (value, coverage) = match line.object(&bytes, n) {
+            Ok(Some(v)) => (Some(v), RecordCoverage::Object),
+            Ok(None) => (None, RecordCoverage::Blank),
+            Err(code) => {
+                common::record_issue(&mut samples, context, n, code);
+                let coverage = RecordCoverage::from_issue(code);
+                (None, coverage)
+            }
+        };
+        if let Some(v) = &value {
+            version.header(v, PhysicalOrdinal(n), stats.emitted_records == 0);
+        }
+        let locator = RecordLocator {
+            owner: None,
+            start: DecodedOffset(offset),
+            length: line.length,
+            ordinal: PhysicalOrdinal(n),
+            frame: None,
+            coverage,
+        };
+        offset += line.length;
+        classifier.record(locator, &version, value.as_ref(), &context.relative_path, &mut visit)?;
+        if let Some(v) = value {
+            version.advance(&v, PhysicalOrdinal(n));
+            emit(v, n)?;
+            stats.emitted_records += 1;
+        }
+    }
+    classifier.finish(stats.unknown_suffix.is_none(), &mut visit)?;
+    for (first, code) in [
+        (first_invalid, "record-invalid"),
+        (first_opaque, "record-unrecognized"),
+        (first_limited, "provenance_byte_limit"),
+    ] {
+        if let Some((ordinal, count)) = first {
+            common::push_diagnostic(
+                issues,
+                Diagnostic {
+                    code: code.into(),
+                    path: Some(context.relative_path.clone()),
+                    ordinal: Some(ordinal),
+                    detail: Some(count.to_string()),
+                },
+            );
+        }
+    }
+    for issue in samples {
+        common::push_diagnostic(issues, issue);
+    }
+    stats.understood_object = understood_object;
+    stats.unread_records = summary.unread_records;
+    stats.complete = summary.unread_records == 0 && stats.unknown_suffix.is_none();
+    Ok(stats)
+}
+
+/// Classify either a decoded adapter stream or archive-bound locators. This state
+/// belongs to one physical revision and is discarded at EOF.
+#[derive(Default)]
+pub(crate) struct Classifier {
+    users: codex::UserInputs,
+    mirror: codex::ResponseMirror,
+    next_seq: u64,
+    supported_codex: Option<bool>,
+    child_codex: bool,
+    saw_object: bool,
+    codex_turn: Option<String>,
+}
+impl Classifier {
+    pub(crate) fn record(
+        &mut self,
+        locator: RecordLocator,
+        version: &RecordContext,
+        value: Option<&Value>,
+        path: &str,
+        visit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
+    ) -> Result<()> {
+        let outcome = match locator.coverage {
+            RecordCoverage::Object => Outcome::Understood,
+            RecordCoverage::Blank => Outcome::KnownIgnorable,
+            RecordCoverage::Oversized => Outcome::ResourceLimited,
+            _ => Outcome::Malformed,
+        };
+        let mut row = RecordInterpretation {
+            locator,
+            context: version.clone(),
+            outcome,
+            parts: vec![],
+            native_id: None,
+            parent_id: None,
+            response_id: None,
+            turn_id: None,
+            accounting: None,
+        };
+        let mut producer = None;
+        if let Some(v) = value {
+            match version {
+                RecordContext::Codex => {
+                    let p = &v["payload"];
+                    let turn = p["turn_id"].as_str();
+                    if v["type"] == "session_meta"
+                        || v["type"] == "turn_context"
+                        || turn.is_some_and(|id| {
+                            self.codex_turn.as_deref().is_some_and(|prior| prior != id)
+                        })
+                    {
+                        self.users.next_turn(visit)?;
+                        self.codex_turn = turn.map(str::to_owned);
+                    } else if self.codex_turn.is_none() {
+                        self.codex_turn = turn.map(str::to_owned);
+                    }
+                    row.turn_id = self.codex_turn.clone();
+                    let item = if p["type"] == "item_completed" { &p["item"] } else { p };
+                    row.native_id = string(&item["id"]);
+                    row.parent_id = string(&item["call_id"]);
+                    if v["type"] == "session_meta" && self.supported_codex.is_none() {
+                        self.supported_codex =
+                            Some(p.get("history_mode").is_none_or(|v| {
+                                matches!(v.as_str(), Some("legacy" | "paginated"))
+                            }));
+                        self.child_codex = p["source"].get("subagent").is_some()
+                            || p["parent_thread_id"].is_string();
+                    }
+                    if self.supported_codex == Some(false) {
+                        row.unknown(0);
+                    } else {
+                        producer = codex::classify(&mut row, v);
+                        if self.child_codex && producer.is_some() {
+                            codex::withhold(&mut row, false);
+                            producer = None;
+                        }
+                    }
+                    self.mirror.observe(&mut row, v);
+                }
+                RecordContext::Claude => claude::classify(&mut row, v, path),
+                RecordContext::Pi { .. } => {
+                    pi::classify(&mut row, v);
+                    if self.saw_object && v["type"] == "session" {
+                        row.outcome = Outcome::Malformed;
+                    }
+                }
+                RecordContext::Deepseek { version } => {
+                    deepseek::classify(&mut row, v);
+                    if v["type"] == "session" && row.locator.ordinal.0 != 0 {
+                        row.outcome = Outcome::Malformed;
+                    }
+                    if matches!(version, Some(1..=4)) && v["type"] != "session" {
+                        let seq = v["seq"].as_u64();
+                        if seq != Some(self.next_seq) {
+                            row.outcome = Outcome::Malformed;
+                        }
+                        self.next_seq = seq.unwrap_or(self.next_seq).saturating_add(1);
+                    }
+                }
+                _ => unreachable!("document adapters own their framing"),
+            }
+            self.saw_object = true;
+        } else if outcome.unread() {
+            row.part(0, AuthoredClass::Unread, None);
+        }
+        if let Some(p) = producer {
+            self.users.push(p, row, visit)?;
+        } else {
+            visit(row)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn finish(
+        &mut self,
+        complete: bool,
+        visit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
+    ) -> Result<()> {
+        self.users.finish(complete, visit)
+    }
+}

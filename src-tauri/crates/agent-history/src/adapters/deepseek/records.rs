@@ -30,7 +30,7 @@ fn nonempty_string(value: &Value) -> bool {
 
 /// Validate only fields this projection consumes. Native lifecycle and surface
 /// replay validation remains the harness's responsibility, not this query reader's.
-pub(super) fn valid_record(payload: &Value, kind: &str) -> bool {
+pub(crate) fn valid_record(payload: &Value, kind: &str) -> bool {
     if !nonempty_string(&payload["type"])
         || !payload["data"].is_object()
         || payload["time"].as_i64().is_none()
@@ -158,7 +158,7 @@ pub(super) fn has_spill_notice(text: &str) -> bool {
 
 // The pinned upstream generated vocabulary. Recognition here permits evidence
 // projection; it does not claim to implement the harness's native replay engine.
-pub(super) const KNOWN_EVENTS: &[&str] = &[
+pub(crate) const KNOWN_EVENTS: &[&str] = &[
     "agent-preset/selected",
     "agent/inbox/spliced",
     "approval/asked",

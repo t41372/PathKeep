@@ -143,9 +143,20 @@ impl Adapter for CodexAdapter {
         context: &ParseContext,
         emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
     ) -> crate::Result<ParseReport> {
+        self.parse_with_records(input, context, emit, &mut |_| Ok(()))
+    }
+
+    fn parse_with_records(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
+        observe: &mut dyn FnMut(super::interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> crate::Result<ParseReport> {
         let mut state = ParseState::new(context);
         let mut line_issues = Vec::new();
-        let stats = common::records(
+        let stats = super::interpretation::records(
+            self.harness(),
             input,
             context,
             &mut |record, ordinal| {
@@ -154,6 +165,7 @@ impl Adapter for CodexAdapter {
                 event.references = std::mem::take(&mut state.event_references);
                 emit(event)
             },
+            observe,
             &mut line_issues,
         )?;
         for issue in line_issues {
@@ -168,6 +180,8 @@ impl Adapter for CodexAdapter {
         Ok(ParseReport {
             session: state.session,
             event_count: stats.emitted_records,
+            unread_records: stats.unread_records,
+            unknown_suffix: stats.unknown_suffix,
             diagnostics: state.issues,
             references: state.references,
             complete: stats.complete && state.complete,

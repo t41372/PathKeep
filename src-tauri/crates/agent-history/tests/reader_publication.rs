@@ -286,7 +286,13 @@ fn prefix_gaps_and_attachments_follow_the_exclusive_cut() {
         let thread = "33333333-3333-4333-8333-333333333333";
         let pointer = json!({"type":"event_msg","payload":{"type":"user_message","message":"image","local_images":["/outside/synthetic.png"]}});
         let mut prefix = fixtures::jsonl(&[native::codex_meta(thread, "/p"), pointer.clone()]);
-        prefix.extend(if inside { b"oops\n".as_slice() } else { b"{}\n" });
+        if inside {
+            prefix.extend_from_slice(b"oops\n");
+        } else {
+            prefix.extend(fixtures::jsonl(&[
+                json!({"type":"turn_context","payload":{"cwd":"/p","turn_id":"included"}}),
+            ]));
+        }
         let mut bytes = prefix.clone();
         bytes.extend(fixtures::jsonl(&[pointer]));
         bytes.extend(b"oops\n");

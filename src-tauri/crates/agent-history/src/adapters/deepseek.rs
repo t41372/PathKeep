@@ -7,7 +7,7 @@
 //! older formats are retained with explicitly limited interpretation.
 
 mod discovery;
-mod records;
+pub(crate) mod records;
 use crate::read_model::{PartKind, RecordPart, parts};
 use records::*;
 
@@ -95,12 +95,24 @@ impl Adapter for DeepseekAdapter {
         context: &ParseContext,
         emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
     ) -> crate::Result<ParseReport> {
+        self.parse_with_records(input, context, emit, &mut |_| Ok(()))
+    }
+
+    fn parse_with_records(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
+        observe: &mut dyn FnMut(super::interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> crate::Result<ParseReport> {
         let mut state = Projection::new(context);
         let mut framing_issues = Vec::new();
-        let stats = common::records(
+        let stats = super::interpretation::records(
+            self.harness(),
             input,
             context,
             &mut |payload, ordinal| state.record(payload, ordinal, emit),
+            observe,
             &mut framing_issues,
         )?;
         for issue in framing_issues {
@@ -115,6 +127,8 @@ impl Adapter for DeepseekAdapter {
         Ok(ParseReport {
             session: state.session,
             event_count: stats.emitted_records,
+            unread_records: stats.unread_records,
+            unknown_suffix: stats.unknown_suffix,
             diagnostics: state.issues,
             references: state.references,
             complete: state.complete && stats.complete,

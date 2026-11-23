@@ -1,24 +1,32 @@
 //! Responsibilities: bind a source publication to its own content-derived conversation key.
 //! Not responsible for: reading live files, resolving foreign identities or user state.
-use super::Archive;
+use super::{Archive, RetainedInput};
 use crate::{
     Result, SessionMetadata,
     adapters::{adapter, common, identity::ConversationKey},
 };
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, Read};
+use std::{
+    cell::RefCell,
+    io::{BufRead, BufReader, Read},
+    rc::Rc,
+};
 
 impl Archive {
-    pub(super) fn conversation_key(
+    pub(crate) fn conversation_key(
         &self,
         source_id: &str,
         revision: i64,
         metadata: &SessionMetadata,
     ) -> Result<ConversationKey> {
         let source = self.source(source_id)?;
-        let decoded =
-            common::decoded_reader(Box::new(self.raw_reader(revision)?), &source.relative_path);
-        let first = decoded.and_then(|reader| first_record(reader));
+        let error = Rc::new(RefCell::new(None));
+        let raw = RetainedInput { reader: self.raw_reader(revision)?, error: error.clone() };
+        let first = common::decoded_reader(Box::new(raw), &source.relative_path)
+            .and_then(|reader| first_record(reader));
+        if let Some(error) = error.borrow_mut().take() {
+            return Err(error.into());
+        }
         // Low-level producers may publish their own interpretation of an opaque
         // native transport. Identity must not discard otherwise retained evidence.
         // The normal capture path never publishes a failed decoder's interpretation.

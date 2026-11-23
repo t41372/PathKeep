@@ -35,20 +35,7 @@ pub(crate) fn line_facts(s: &Session<'_>, publication: &str) -> vault_store::Res
             }
         }
         let (tokens, bad) = totals.entry(branch).or_default();
-        let mut pos = 0;
-        while pos < records as u64 {
-            let (first, page) = pages::in_snapshot::<Entry>(s, &version, OUTLINE, pos)?;
-            for e in page.into_iter().skip((pos - first) as usize) {
-                if pos >= records as u64 {
-                    break;
-                }
-                *bad += i64::from(!matches!(
-                    e.locator.coverage,
-                    RecordCoverage::Object | RecordCoverage::Blank
-                ));
-                pos += 1;
-            }
-        }
+        *bad += unread_in_range(s, &version, 0, records as u64)?;
         let producing = copy.as_deref().unwrap_or(&source);
         let owner=s.query_one("SELECT coalesce((SELECT ?1 FROM ah_reader_member WHERE publication=?1 AND source=?2),(SELECT h.publication FROM ah_sessions m JOIN ah_reader_head h ON h.conversation=m.conversation_id WHERE m.id=?2))",params![publication,producing],|r|Ok(r.get::<Option<String>>(0)?))?;
         let selected = leaves::selection(s, &version)?;
@@ -84,6 +71,32 @@ pub(crate) fn line_facts(s: &Session<'_>, publication: &str) -> vault_store::Res
     Ok(())
 }
 
+fn unread_in_range(
+    s: &Session<'_>,
+    version: &str,
+    mut pos: u64,
+    end: u64,
+) -> vault_store::Result<i64> {
+    let mut bad = s.query_one(
+        "SELECT count(*) FROM ah_projection_gaps WHERE projection_id=
+        (SELECT attempt FROM ah_reader_version WHERE token=?1) AND code IN ('opaque_object','limited_object','invalid_object')
+        AND ordinal>=?2 AND ordinal<?3",
+        params![version, pos as i64, end as i64],
+        |r| Ok(r.get::<i64>(0)?),
+    )?;
+    while pos < end {
+        let (first, page) = pages::in_snapshot::<Entry>(s, version, OUTLINE, pos)?;
+        for e in page.into_iter().skip((pos - first) as usize).take((end - pos) as usize) {
+            bad += i64::from(!matches!(
+                e.locator.coverage,
+                RecordCoverage::Object | RecordCoverage::Blank
+            ));
+            pos += 1;
+        }
+    }
+    Ok(bad)
+}
+
 impl Archive {
     /// Precompute the ordinary selected branch while publishing. An earlier
     /// leaf acquires its own footers and prompt directory on first selection.
@@ -106,6 +119,7 @@ impl Archive {
             if s.query_one("SELECT EXISTS(SELECT 1 FROM ah_chat_line_stats WHERE publication=?1 AND branch=?2)",params![p.as_str(),k.as_str()],|r|Ok(r.get::<i64>(0)?!=0))?{return Ok(())}
             let (projection,child)=s.query_one("SELECT projection_id,parent_session_id IS NOT NULL OR parent_path IS NOT NULL FROM ah_sessions WHERE id=?1",[src.as_str()],|r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?!=0)))?;
             let mut parser=Interpreter::new("pi".into(),child,Default::default());
+            let mut unread=0;
             let mut number=0;let mut visible=0;let mut added=0;let mut ranks=super::visible::RankCursor::default();let mut total:Option<Tokens>=None;
             let mut ranges=s.prepare("SELECT first_ordinal,count FROM ah_reader_walk_run WHERE owner=?1 AND leaf=?2 ORDER BY reverse_rank DESC")?;
             let mut ranges=ranges.query(params![v.as_str(),leaf as i64])?;
@@ -116,6 +130,7 @@ impl Archive {
             };
             while let Some(run)=ranges.next()?{
                 let lo:i64=run.get(0)?;let end=lo+run.get::<i64>(1)?;
+                unread+=unread_in_range(s,&v,lo as u64,end as u64)?;
                 let mut events=s.prepare("SELECT ordinal,kind,role,timestamp,substr(text,1,1024),payload FROM ah_events WHERE session_id=?1 AND projection_id=?2 AND ordinal>=?3 AND ordinal<?4 ORDER BY ordinal")?;
                 let mut rows=events.query(params![src.as_str(),projection,lo,end])?;
                 while let Some(row)=rows.next()?{
@@ -136,7 +151,7 @@ impl Archive {
                 }
             }
             if let Some(t)=parser.turn.take(){save(t.finish(),&mut total)?}
-            s.execute("INSERT INTO ah_chat_line_stats VALUES(?1,?2,?3,0)",params![p,k,total.map(|t|serde_json::to_string(&t)).transpose().map_err(operation)?])?;
+            s.execute("INSERT INTO ah_chat_line_stats VALUES(?1,?2,?3,?4)",params![p,k,total.map(|t|serde_json::to_string(&t)).transpose().map_err(operation)?,unread])?;
             Ok(())
         })?;
         Ok(key)

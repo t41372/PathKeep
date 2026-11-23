@@ -59,7 +59,8 @@ fn parallel_response_blocks_branches_and_unknown_records_all_survive() {
         json!({"type":"future-event","newField":{"opaque":true}}),
     ];
     let (report, events) = parse(&rows, "projects/custom/s.jsonl");
-    assert!(report.complete);
+    assert!(!report.complete);
+    assert_eq!(report.unread_records, 1);
     assert_eq!(report.event_count, 7);
     assert_eq!(events.len(), rows.len());
     for (index, event) in events.iter().enumerate() {

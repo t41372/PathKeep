@@ -28,6 +28,54 @@ impl Archive {
         let _worker = self.jobs.enter_scan(&job.cancel)?;
         self.scan_revision_admitted(revision, context, job, visit)
     }
+    /// Supply the adapter contract with archive-bound locators, including native
+    /// frame restarts. A subsequent raw read needs only this revision and locator.
+    pub fn scan_interpreted_revision(
+        &self,
+        revision: i64,
+        context: &ParseContext,
+        job: &JobControl,
+        observe: &mut dyn FnMut(
+            crate::adapters::interpretation::RecordInterpretation,
+        ) -> Result<()>,
+    ) -> Result<crate::adapters::interpretation::InterpretationSummary> {
+        use crate::adapters::interpretation::{
+            Classifier, InterpretationSummary, RecordInterpretation, UnknownSuffix,
+        };
+        let source = self.source(&self.revision(revision)?.source_id)?;
+        if !crate::adapters::interpretation::supported(source.harness.parse()?) {
+            return Err(Error::Unsupported("authored records require a JSONL adapter".into()));
+        }
+        let mut classifier = Classifier::default();
+        let mut summary = InterpretationSummary::default();
+        let mut consumer_error = None;
+        let mut emit = |row: RecordInterpretation| {
+            summary.observe(&row);
+            observe(row).map_err(|e| {
+                consumer_error = Some(e);
+                Error::Cancelled
+            })
+        };
+        let mut end = 0;
+        let mut next = 0;
+        let result = self.scan_revision(revision, context, job, &mut |loc, ctx, value| {
+            end = loc.start.0 + loc.length;
+            next = loc.ordinal.0 + 1;
+            classifier.record(loc, ctx, value, &source.relative_path, &mut emit)
+        });
+        let suffix = match result {
+            Ok(_) => None,
+            Err(e) => match UnknownSuffix::from_error(&e, end, next) {
+                Some(s) => Some(s),
+                None => return Err(consumer_error.unwrap_or(e)),
+            },
+        };
+        if let Err(e) = classifier.finish(suffix.is_none(), &mut emit) {
+            return Err(consumer_error.unwrap_or(e));
+        }
+        summary.unknown_suffix = suffix;
+        Ok(summary)
+    }
     pub(super) fn scan_revision_admitted(
         &self,
         revision: i64,

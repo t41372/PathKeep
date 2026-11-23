@@ -10,6 +10,7 @@ pub mod codex;
 pub mod common;
 pub mod deepseek;
 pub mod identity;
+pub mod interpretation;
 pub mod pi;
 pub mod session_json;
 pub(crate) mod state;
@@ -102,6 +103,18 @@ pub trait Adapter: Send + Sync {
         context: &ParseContext,
         emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
     ) -> crate::Result<ParseReport>;
+
+    /// Deliver physical interpretation separately from the legacy event projection.
+    /// JSON document adapters retain their existing event-only interface.
+    fn parse_with_records(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        emit: &mut dyn FnMut(NativeEvent) -> crate::Result<()>,
+        _observe: &mut dyn FnMut(interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> crate::Result<ParseReport> {
+        self.parse(input, context, emit)
+    }
 }
 
 /// A single registry prevents discovery and parsing from choosing different readers.

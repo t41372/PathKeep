@@ -91,6 +91,20 @@ impl Archive {
             .map_err(Into::into)
     }
 
+    /// Drop a staged interpretation that could not establish a conversation identity.
+    pub(crate) fn discard_unpublished(&self, attempt: &ProjectionAttempt) -> Result<()> {
+        let attempt = attempt.clone();
+        Ok(self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
+            require_work(tx, &attempt)?;
+            retire(tx, &attempt.source_id, attempt.id)?;
+            tx.execute(
+                "DELETE FROM ah_projection_work WHERE session_id=?1 AND projection_id=?2",
+                params![attempt.source_id, attempt.id],
+            )?;
+            Ok(())
+        })?)
+    }
+
     /// The raw revision represented by the published interpretation. This does
     /// not identify a parser generation; use `current_projection_id` for cursors.
     pub fn current_projection(&self, source_id: &str) -> Result<Option<i64>> {

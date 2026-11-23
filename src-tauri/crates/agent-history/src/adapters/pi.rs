@@ -125,12 +125,24 @@ impl Adapter for PiAdapter {
         context: &ParseContext,
         emit: &mut dyn FnMut(NativeEvent) -> Result<()>,
     ) -> Result<ParseReport> {
+        self.parse_with_records(input, context, emit, &mut |_| Ok(()))
+    }
+
+    fn parse_with_records(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        emit: &mut dyn FnMut(NativeEvent) -> Result<()>,
+        observe: &mut dyn FnMut(super::interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> Result<ParseReport> {
         let mut state = ParseState::new(context);
         let mut read_issues = Vec::new();
-        let stats = common::records(
+        let stats = super::interpretation::records(
+            self.harness(),
             input,
             context,
             &mut |value, ordinal| emit(state.event(value, ordinal)),
+            observe,
             &mut read_issues,
         )?;
         if state.session.is_none() {
@@ -143,6 +155,8 @@ impl Adapter for PiAdapter {
         Ok(ParseReport {
             session: state.session,
             event_count: stats.emitted_records,
+            unread_records: stats.unread_records,
+            unknown_suffix: stats.unknown_suffix,
             diagnostics: state.diagnostics,
             references: state.references,
             complete: state.complete && stats.complete,

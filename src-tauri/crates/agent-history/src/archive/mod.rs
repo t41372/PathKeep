@@ -23,7 +23,7 @@ mod maintenance;
 mod membership_tests;
 pub mod move_import;
 mod observations;
-mod parse_gaps;
+pub(crate) mod parse_gaps;
 pub(crate) mod projection;
 #[cfg(test)]
 mod read_concurrency_tests;

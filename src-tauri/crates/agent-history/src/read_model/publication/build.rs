@@ -201,6 +201,9 @@ impl Archive {
         let mut lookup = super::lookup::SortedRuns::default();
         let unreadable = attempt.parser_version.starts_with("agent-history-unreadable/");
         let mut count = 0;
+        let mut decoded_end = 0;
+        let mut compressed = false;
+        let mut last_frame_end = 0;
         let mut max_frame = 0;
         let mut format_version = None;
         let mut pi = false;
@@ -219,6 +222,8 @@ impl Archive {
                 context,
                 job,
                 &mut |locator, ctx, value| {
+                    decoded_end = locator.start.0 + locator.length;
+                    compressed = locator.frame.is_some();
                     if first_object && value.is_some() {
                         if matches!(ctx, RecordContext::Pi { version: Some(_), .. })
                             && value.is_some_and(|v| v["type"] == "session")
@@ -252,6 +257,7 @@ impl Archive {
                     outline.push(self, token, &entry)
                 },
                 &mut |frame| {
+                    last_frame_end = frame.decoded_end.0;
                     max_frame = max_frame.max(frame.decoded_end.0 - frame.start.decoded.0);
                     frames.push(self, token, &frame)
                 },
@@ -264,13 +270,30 @@ impl Archive {
                     count = report.physical_records;
                     max_frame = report.max_frame_bytes;
                 }
+                Err(Error::LimitExceeded(_))
+                    if self
+                        .load_versioned_parse_report(attempt.revision_id, &attempt.parser_version)?
+                        .and_then(|r| r.unknown_suffix)
+                        .is_some_and(|s| {
+                            s.resource_limited
+                                && s.next_ordinal == outline.len()
+                                && s.decoded_offset == decoded_end
+                        }) =>
+                {
+                    count = outline.len();
+                }
                 Err(Error::NativeTransport(_)) => {
                     // A damaged transport suffix can leave a proven native prefix.
-                    // A resource limit aborts the attempt and cannot publish a shorter head.
+                    // A budget cutoff needs the matching parser boundary checked above.
                     count = outline.len();
                 }
                 Err(error) => return Err(error),
             }
+        }
+        // A record can cross frame boundaries. Only its bytes after the last
+        // closed frame belong to the unfinished frame's replay extent.
+        if compressed {
+            max_frame = max_frame.max(decoded_end.saturating_sub(last_frame_end));
         }
         let (blocks, visible, nonempty) = visibility.finish(self, token)?;
         outline.flush(self, token)?;
@@ -296,7 +319,8 @@ impl Archive {
             );
             match scan {
                 Ok(_) => {}
-                Err(Error::NativeTransport(_)) if rendered.len() == count => {}
+                Err(Error::NativeTransport(_) | Error::LimitExceeded(_))
+                    if rendered.len() == count => {}
                 Err(error) => return Err(error),
             }
             rendered.flush(self, token)?;

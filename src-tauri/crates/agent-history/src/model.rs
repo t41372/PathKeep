@@ -185,6 +185,10 @@ impl Default for ParseContext {
 pub struct ParseReport {
     pub session: Option<SessionMetadata>,
     pub event_count: u64,
+    #[serde(default)]
+    pub unread_records: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_suffix: Option<crate::adapters::interpretation::UnknownSuffix>,
     pub diagnostics: Vec<Diagnostic>,
     pub references: Vec<Reference>,
     pub complete: bool,
@@ -195,6 +199,8 @@ impl Default for ParseReport {
         Self {
             session: None,
             event_count: 0,
+            unread_records: 0,
+            unknown_suffix: None,
             diagnostics: Vec::new(),
             references: Vec::new(),
             complete: true,

@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    io::{self, BufReader, Read, Write},
+    io::{self, BufReader, Write},
     rc::Rc,
 };
 
@@ -40,30 +40,38 @@ pub(super) fn prepare(
     check_cancel(options)?;
     if adapter(source.harness).needs_first_line_end() {
         match super::readiness::first_record(archive, artifact, revision, options)? {
-            super::readiness::Readiness::Whole => {}
+            super::readiness::Readiness::Whole | super::readiness::Readiness::Unreadable => {}
             super::readiness::Readiness::Writing => {
                 failure(issues, artifact, "first_record_in_progress");
                 return Ok(Preparation::Writing);
             }
-            super::readiness::Readiness::Unreadable => {
-                failure(issues, artifact, "source_decompression_failed");
-                return Ok(Preparation::Unreadable);
-            }
         }
     }
-    // Cached Pi and DeepSeek reports from parser 4 lack the native format number.
-    let parser = match source.harness {
-        crate::Harness::Pi => 6,
-        crate::Harness::Deepseek => 5,
-        _ => 4,
-    };
+    // Revisit cached pre-contract reports even when the raw digest is unchanged.
+    let framed = crate::adapters::interpretation::supported(source.harness);
+    let parser = if framed { 7 } else { 4 };
     let parser_version = format!(
         "agent-history-parser/{parser}:record={}:decoded={}",
         options.max_record_bytes, options.max_decoded_bytes,
     );
+    let cached = if force {
+        None
+    } else {
+        archive.load_versioned_parse_report(revision, &parser_version)?
+    };
+    if framed
+        && cached
+            .as_ref()
+            .is_some_and(|r| r.session.as_ref().is_none_or(|s| s.native_id.is_empty()))
+    {
+        for issue in cached.expect("checked report").diagnostics {
+            common::push_diagnostic(issues, issue);
+        }
+        return Ok(Preparation::Unreadable);
+    }
     let mut attempt = archive.prepare_projection(source_id, revision, &parser_version, force)?;
     if attempt.is_none() {
-        if let Some(report) = archive.load_versioned_parse_report(revision, &parser_version)? {
+        if let Some(report) = cached {
             return Ok(Preparation::Ready(Box::new(Prepared { report, attempt: None })));
         }
         // Publication may have survived a crash before its interpretation report
@@ -72,36 +80,40 @@ pub(super) fn prepare(
     }
     let read_error = Rc::new(RefCell::new(None));
     let raw = RetainedInput { reader: archive.raw_reader(revision)?, error: read_error.clone() };
-    let decoded = common::decoded_reader(Box::new(raw), &artifact.relative_path);
-    let decoded = match decoded {
-        Ok(decoded) => decoded,
-        Err(_) => {
-            if let Some(error) = read_error.borrow_mut().take() {
-                return Err(error.into());
-            }
-            failure(issues, artifact, "source_decompression_failed");
-            return Ok(Preparation::Unreadable);
-        }
-    };
-    let limited = Rc::new(Cell::new(false));
-    let reader = DecodeBudget {
-        reader: decoded,
-        remaining: options.max_decoded_bytes,
+    let restart = Cell::new(None);
+    let job = crate::read_model::JobControl {
         cancel: options.cancel.clone(),
-        limited: limited.clone(),
+        max_decoded_bytes: options.max_decoded_bytes,
+        progress: None,
     };
-    let mut input = BufReader::with_capacity(64 * 1024, reader);
+    let decoded = crate::read_model::transport::Decoded::new(
+        Box::new(BufReader::new(raw)),
+        crate::read_model::Transport::from_path(&artifact.relative_path),
+        &restart,
+        &job,
+        crate::read_model::ReadPhase::Framing,
+    )?;
+    let mut input = BufReader::with_capacity(64 * 1024, decoded);
     let context = ParseContext {
         relative_path: artifact.relative_path.clone(),
         project_hint: artifact.project_hint.clone(),
         max_record_bytes: options.max_record_bytes,
     };
     let mut batch = EventBatch::new(archive, attempt.as_ref());
-    let mut parsed = adapter(source.harness).parse(&mut input, &context, &mut |event| {
-        check_cancel(options)?;
-        batch.push(event)
-    });
-    if parsed.is_ok()
+    let mut gaps = crate::archive::parse_gaps::UnreadBatch::new(archive, attempt.as_ref());
+    let mut parsed = adapter(source.harness).parse_with_records(
+        &mut input,
+        &context,
+        &mut |event| {
+            check_cancel(options)?;
+            batch.push(event)
+        },
+        &mut |row| {
+            check_cancel(options)?;
+            gaps.observe(&row)
+        },
+    );
+    if parsed.as_ref().is_ok_and(|r| r.unknown_suffix.is_none())
         && let Err(error) = io::copy(&mut input, &mut io::sink())
     {
         parsed = Err(error.into());
@@ -116,11 +128,16 @@ pub(super) fn prepare(
     let mut report = match parsed {
         Ok(report) => report,
         Err(error) => {
-            if matches!(error, Error::Store(_) | Error::Integrity(_)) {
+            // The four framed adapters already returned native decode limits in
+            // their reports. Any remaining failure came from the reader or sink.
+            if framed || matches!(error, Error::Store(_) | Error::Integrity(_)) {
                 return Err(error);
             }
-            let code =
-                if limited.get() { "decoded_byte_limit" } else { "source_interpretation_failed" };
+            let code = if matches!(error, Error::LimitExceeded(_)) {
+                "decoded_byte_limit"
+            } else {
+                "source_interpretation_failed"
+            };
             failure(issues, artifact, code);
             return Ok(Preparation::Unreadable);
         }
@@ -128,10 +145,37 @@ pub(super) fn prepare(
     if let Err(error) = batch.flush() {
         return Err(batch.destination_error.take().unwrap_or(error));
     }
-    if report.session.is_none() {
+    gaps.flush()?;
+    // The independent identity reader has a fixed budget. A skipped native
+    // header can still prove the same ID that a later full parse will publish.
+    if framed
+        && source.harness != crate::Harness::ClaudeCode
+        && report.session.is_none()
+        && report.diagnostics.iter().any(|d| d.ordinal == Some(0) && d.code == "record_too_large")
+    {
+        let mut metadata = crate::SessionMetadata::default();
+        let key = archive.conversation_key(source_id, revision, &metadata)?;
+        if !key.native_id.is_empty() {
+            metadata.native_id = key.native_id;
+            report.session = Some(metadata);
+        }
+    }
+    if !framed && report.session.is_none() {
         report.session = Some(crate::SessionMetadata::default());
         report.complete = false;
         failure(&mut report.diagnostics, artifact, "session_metadata_unavailable");
+    }
+    if framed && report.session.as_ref().is_none_or(|s| s.native_id.is_empty()) {
+        report.complete = false;
+        failure(&mut report.diagnostics, artifact, "session_metadata_unavailable");
+        archive.save_versioned_parse_report(revision, &parser_version, &report)?;
+        for issue in report.diagnostics {
+            common::push_diagnostic(issues, issue);
+        }
+        if let Some(attempt) = &attempt {
+            archive.discard_unpublished(attempt)?;
+        }
+        return Ok(Preparation::Unreadable);
     }
     let staged = if let Some(attempt) = attempt {
         archive.save_projection_gaps(&attempt, &report)?;
@@ -233,40 +277,10 @@ impl Write for JsonSize {
     }
 }
 
-struct DecodeBudget<R> {
-    reader: R,
-    remaining: u64,
-    cancel: vault_store::CancelToken,
-    limited: Rc<Cell<bool>>,
-}
-impl<R: Read> Read for DecodeBudget<R> {
-    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        if output.is_empty() {
-            return Ok(0);
-        }
-        if self.cancel.check().is_err() {
-            // Interrupted asks io::copy/read_to_end to retry. Cancellation is
-            // permanent for this operation; the caller maps it to Cancelled.
-            return Err(io::Error::other("capture cancelled"));
-        }
-        if self.remaining == 0 {
-            let mut probe = [0u8; 1];
-            if self.reader.read(&mut probe)? == 0 {
-                return Ok(0);
-            }
-            self.limited.set(true);
-            return Err(io::Error::other("decoded source exceeds the configured byte budget"));
-        }
-        let length = output.len().min(self.remaining.min(usize::MAX as u64) as usize);
-        let size = self.reader.read(&mut output[..length])?;
-        self.remaining -= size as u64;
-        Ok(size)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     // Failure mode: std::io stream consumers retry Interrupted forever. A
     // permanently cancelled source must terminate draining, not ask for retry.
@@ -274,12 +288,16 @@ mod tests {
     fn permanent_cancellation_is_terminal_for_standard_stream_consumers() {
         let cancel = vault_store::CancelToken::new();
         cancel.cancel();
-        let mut reader = DecodeBudget {
-            reader: io::Cursor::new(b"unread native bytes"),
-            remaining: 1024,
-            cancel,
-            limited: Rc::new(Cell::new(false)),
-        };
+        let job = crate::read_model::JobControl { cancel, ..Default::default() };
+        let restart = Cell::new(None);
+        let mut reader = crate::read_model::transport::Decoded::new(
+            Box::new(io::Cursor::new(b"unread native bytes")),
+            crate::read_model::Transport::Plain,
+            &restart,
+            &job,
+            crate::read_model::ReadPhase::Framing,
+        )
+        .unwrap();
         let error = reader.read(&mut [0u8; 1]).unwrap_err();
         assert_ne!(error.kind(), io::ErrorKind::Interrupted);
         assert!(io::copy(&mut reader, &mut io::sink()).is_err());

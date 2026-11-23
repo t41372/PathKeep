@@ -16,7 +16,7 @@ pub(crate) const REFERENCE_LIMIT: usize = 4096;
 pub(crate) const REFERENCE_TARGET_BYTES: usize = 64 * 1024;
 pub(crate) const REFERENCE_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 
-/// Counts physical input lines separately from successfully interpreted objects.
+/// Counts physical input lines separately from JSON objects delivered to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordStats {
     pub physical_records: u64,
@@ -66,7 +66,7 @@ pub fn records(
 pub(crate) struct Line {
     pub(crate) length: u64,
     oversized: bool,
-    terminated: bool,
+    pub(crate) terminated: bool,
 }
 
 impl Line {
@@ -146,7 +146,7 @@ pub(crate) fn record_issue(
 pub fn push_diagnostic(issues: &mut Vec<Diagnostic>, issue: Diagnostic) {
     if issue.omission() {
         let omitted = issue.detail.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(1);
-        add_omitted(issues, &issue.code, omitted);
+        add_omitted(issues, &issue.code, omitted, issue.ordinal);
         return;
     }
     let summary = issues.iter().position(Diagnostic::omission);
@@ -162,19 +162,23 @@ pub fn push_diagnostic(issues: &mut Vec<Diagnostic>, issue: Diagnostic) {
             issues,
             if issue.save_warning() { "capture_warnings_omitted" } else { "diagnostics_omitted" },
             1,
+            issue.ordinal,
         );
     }
 }
 
-fn add_omitted(issues: &mut Vec<Diagnostic>, code: &str, omitted: u64) {
+fn add_omitted(issues: &mut Vec<Diagnostic>, code: &str, omitted: u64, ordinal: Option<u64>) {
     if let Some(summary) = issues.iter_mut().find(|issue| issue.code == code) {
+        // A prefix ending before the earliest omitted issue can still be complete.
+        // A file-wide issue (no ordinal) keeps the conservative file-wide scope.
+        summary.ordinal = summary.ordinal.zip(ordinal).map(|(a, b)| a.min(b));
         let previous = summary.detail.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         summary.detail = Some(previous.saturating_add(omitted).to_string());
     } else {
         issues.push(Diagnostic {
             code: code.into(),
             path: None,
-            ordinal: None,
+            ordinal,
             detail: Some(omitted.to_string()),
         });
     }

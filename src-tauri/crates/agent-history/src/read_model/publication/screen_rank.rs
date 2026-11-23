@@ -95,6 +95,22 @@ impl Archive {
             let mirrors=s.query_one("SELECT EXISTS(SELECT 1 FROM ah_chat_mirror_rank WHERE publication=?1 AND branch=?2)",params![publication.as_str(),branch.as_str()],|r|Ok(r.get::<i64>(0)?!=0))?;
             let key=leaf.map_or_else(||branch.clone(),|n|super::line_facts::leaf_key(&branch,n));
             let extras=super::supplement::added_before_native(s,&publication,&key,i64::MAX)?!=0;
+            // Fetch semantic gaps for just this window. A Pi leaf may skip a large
+            // abandoned branch between two adjacent screen rows.
+            let mut ordinals=std::collections::BTreeMap::<&str,Vec<u64>>::new();
+            for (source,entry) in &entries {
+                ordinals.entry(&source.0).or_default().push(entry.locator.ordinal.0);
+            }
+            let mut unread=std::collections::HashMap::new();
+            for (source,ordinals) in ordinals {
+                let wanted=ordinals.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+                let sql=format!("SELECT g.ordinal,g.code FROM ah_reader_line l JOIN ah_reader_version v ON v.token=l.version
+                    JOIN ah_projection_gaps g ON g.projection_id=v.attempt WHERE l.publication=?1 AND l.branch=?2 AND l.source=?3
+                    AND g.ordinal IN ({wanted}) AND g.code IN ('opaque_object','limited_object','invalid_object')");
+                for (ordinal,code) in s.query(&sql,params![publication.as_str(),branch.as_str(),source],|r|Ok((r.get::<i64>(0)? as u64,r.get::<String>(1)?)))?{
+                    unread.insert((source.to_owned(),ordinal),code);
+                }
+            }
             let mut rows=Vec::with_capacity(entries.len());
             for (source,e) in entries {
                 if !source_info.contains_key(&source.0){
@@ -123,8 +139,14 @@ impl Archive {
                         None=>s.query_one("SELECT rank FROM ah_chat_insert_rank WHERE publication=?1 AND branch=?2 AND source=?3 AND ordinal=?4",params![publication.as_str(),key.as_str(),source.0.as_str(),n as i64],|r|Ok(r.get::<i64>(0)?)).optional()?,
                     };
                 }
+                let coverage=match unread.remove(&(source.0.clone(),n)).as_deref(){
+                    Some("opaque_object")=>serde_json::json!("Opaque"),
+                    Some("invalid_object")=>serde_json::json!("Malformed"),
+                    Some("limited_object")=>serde_json::json!("ResourceLimited"),
+                    _=>serde_json::json!(e.locator.coverage),
+                };
                 rows.push(serde_json::json!({"sourceId":source,"ordinal":n,"nativeId":e.id,"parentId":e.parent,"kind":e.kind,"role":e.role,"at":e.timestamp,
-                    "bytes":e.locator.length,"visible":displayed.is_some() && mirror.is_none(),"visibleRank":displayed,"mirrorOfOrdinal":mirror,"coverage":e.locator.coverage,"boundary":e.boundary}));
+                    "bytes":e.locator.length,"visible":displayed.is_some() && mirror.is_none(),"visibleRank":displayed,"mirrorOfOrdinal":mirror,"coverage":coverage,"boundary":e.boundary}));
             }
             Ok(rows)
         })?)

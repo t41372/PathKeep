@@ -8,7 +8,7 @@ pub use publication::{
 mod framing;
 mod interpreter;
 pub(crate) mod parts;
-mod transport;
+pub(crate) mod transport;
 pub(crate) mod usage;
 mod window;
 

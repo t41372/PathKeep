@@ -38,13 +38,11 @@ pub(super) fn first_record(
         super::check_cancel(options)?;
         let available = match reader.fill_buf() {
             Ok(available) => available,
-            Err(error) => {
+            Err(_) => {
                 if let Some(error) = raw_error.borrow_mut().take() {
                     return Err(error.into());
                 }
-                if error.kind() == std::io::ErrorKind::UnexpectedEof {
-                    return Ok(Readiness::Writing);
-                }
+
                 // Raw corruption must still abort rather than become a parser limitation.
                 if !archive.revision(revision)?.bytes_retained {
                     return Err(Error::NotFound("revision bytes expired by retention".into()));

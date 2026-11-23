@@ -54,7 +54,8 @@ fn preserves_compacted_branches_edits_and_extension_payloads() {
         json!({"type":"future_plugin_entry","id":"unknown","parentId":"title","timestamp":"2026-11-11T00:00:08Z","future":{"field":true}}),
     ];
     let (report, events) = parse(&rows);
-    assert!(report.complete);
+    assert!(!report.complete);
+    assert_eq!(report.unread_records, 1);
     assert_eq!(report.event_count, rows.len() as u64);
     assert_eq!(
         events.iter().map(|event| &event.payload).collect::<Vec<_>>(),

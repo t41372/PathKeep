@@ -81,13 +81,24 @@ impl Adapter for ClaudeAdapter {
         context: &ParseContext,
         emit: &mut dyn FnMut(NativeEvent) -> Result<()>,
     ) -> Result<ParseReport> {
+        self.parse_with_records(input, context, emit, &mut |_| Ok(()))
+    }
+
+    fn parse_with_records(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        emit: &mut dyn FnMut(NativeEvent) -> Result<()>,
+        observe: &mut dyn FnMut(super::interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> Result<ParseReport> {
         let mut facts = SessionFacts::new(context);
         let mut diagnostics = Vec::new();
         let mut semantic_issues = Vec::new();
         let mut references = Vec::new();
         let mut reference_keys = HashSet::new();
         let mut references_complete = true;
-        let stats = common::records(
+        let stats = super::interpretation::records(
+            self.harness(),
             input,
             context,
             &mut |payload, ordinal| {
@@ -129,6 +140,7 @@ impl Adapter for ClaudeAdapter {
                 event.references = event_references;
                 emit(event)
             },
+            observe,
             &mut diagnostics,
         )?;
         for issue in semantic_issues {
@@ -156,7 +168,8 @@ impl Adapter for ClaudeAdapter {
                 },
             );
         }
-        let session = (stats.emitted_records > 0).then(|| facts.finish(context));
+        let session =
+            (stats.understood_object || facts.native_id.is_some()).then(|| facts.finish(context));
         if let Some(parent) =
             session.as_ref().and_then(|session| session.parent_session_id.as_ref())
         {
@@ -174,6 +187,8 @@ impl Adapter for ClaudeAdapter {
         Ok(ParseReport {
             session,
             event_count: stats.emitted_records,
+            unread_records: stats.unread_records,
+            unknown_suffix: stats.unknown_suffix,
             diagnostics,
             references,
             complete: stats.complete && references_complete,
