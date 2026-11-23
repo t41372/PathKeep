@@ -518,6 +518,16 @@
 - [x] **WORK-AH-READ-MODEL-SIZE** — 對話的讀取模型比來源大很多（2026-11-20 量到，只記錄）
   - 2026-11-23 搬上 STATUS，成為 `WORK-AH-ARCHIVE-SIZE`。當時歸成「只記錄」是錯的：正常使用就會把磁碟寫滿。
 
+- [ ] **WORK-AH-CUSTOM-LOCATIONS** — 工具把對話存在預設以外的地方時，怎麼讓 PathKeep 找得到（用戶 2026-11-23 提出；要不要算進 v0.6.0 等用戶定）
+  - 用戶原話：「codex，claude code 這些 coding agent 實際上用戶可以改聊天記錄的儲存位置，pi agent 可以直接把當前項目的聊天記錄保存在項目目錄裡面。我們可能要考慮這些問題，並做出應對方案，比如讓用戶可以手動添加 project，添加自定義路徑的 codex / claude code 數據儲存點之類的。」
+  - 工具改位置的方式：Claude Code 的 `CLAUDE_CONFIG_DIR`；Codex 的 `CODEX_HOME`；pi 的 `PI_CODING_AGENT_DIR`，以及另指 session 目錄的 `--session-dir`、`PI_CODING_AGENT_SESSION_DIR`、設定裡的 `sessionDir`（可以指到專案資料夾裡）；pi 的 `--session <路徑>` 可以開任何地方的單一檔案（`docs/architecture/research/agent-history/pi-deepseek.md`）。從 Dock 或開始選單開的 app 看不到使用者 shell 裡設的環境變數，所以不能靠讀環境變數自動找到。
+  - 已經有的：備份頁來源卡的 `加入其他資料夾…`，先預覽、只數檔案，加入後下次備份才讀（`docs/features/agent-history.md` 來源卡那一段，`src/features/agent-backup/source-preview-dialog.tsx`）。要先查它做到哪：一個工具能不能加好幾個資料夾；認不認得 pi 存在專案資料夾裡的那種結構；有沒有 E2E。
+  - 還沒有的：
+    - 「加入專案資料夾」：pi 把對話存在各個專案裡時，對話散在很多資料夾，一個一個加很累。可能做法是選一個專案資料夾（或上層資料夾）讓 PathKeep 找出裡面各工具的對話。
+    - 新手引導和啟用預覽怎麼提示「你的工具可能把對話存在別處」。
+    - 讀工具自己的設定檔來找它改過的位置（例如 pi 的 `sessionDir`）。這跟目前「PathKeep 不讀、不改工具的設定」那條原則衝突，要做得先定原則。
+  - 生命週期要想清楚：加進來的資料夾被移走、改名、沒有權限（macOS 對「文件」等資料夾要另外授權）；搬家到新電腦時路徑不一樣；從來源移除一個資料夾時已存的對話怎麼辦（照現有規則應該留著）。
+
 - [ ] **WORK-AH-ARCHIVE-SIZE-EDGES** — 規劃 `WORK-AH-ARCHIVE-SIZE` 時看到、照 2026-11-20 的規則只記錄的極端情況（Codex 盤點 2026-11-23，未逐項重現）
   - 工具換了新的檔名或資料夾結構時，發現階段可能根本不收那個檔；備份報告分不出「檔案不見了」和「看不懂、沒收」。
   - SQLite 來源的唯讀快照沒有驗證過不會在工具資料夾留下 WAL／SHM 檔（只靠開檔旗標）。
