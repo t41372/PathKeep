@@ -1,12 +1,10 @@
 //! Responsibilities: publish only successfully captured generation gaps using retained metadata.
 //! Not responsible for: inventing an identity for a new undecodable source.
 use super::BackupOptions;
-use crate::{Archive, Artifact, Result, SourceRoot};
+use crate::{Archive, Diagnostic, ParseReport, Result, adapters::common};
 
 pub(super) fn publish(
     archive: &Archive,
-    _source: &SourceRoot,
-    _artifact: &Artifact,
     source_id: &str,
     revision: i64,
     options: &BackupOptions,
@@ -18,4 +16,25 @@ pub(super) fn publish(
         "agent-history-unreadable/1",
         &crate::read_model::JobControl { cancel: options.cancel.clone(), ..Default::default() },
     )
+}
+
+/// Replay file conditions even when the parse report came from a previous
+/// backup. Return whether the run should classify the file as unknown-format.
+/// Generation gaps and native decoder failures keep their existing classification.
+pub(super) fn record_notes(
+    issues: &mut Vec<Diagnostic>,
+    report: Option<Box<ParseReport>>,
+    path: &str,
+    identified: bool,
+) -> bool {
+    let Some(report) = report else { return true };
+    let unsupported = !identified && report.physical_records == Some(report.unread_records);
+    if unsupported {
+        // Reserve the file-level condition before bounded record samples.
+        super::issue(issues, Diagnostic::UNSUPPORTED_FORMAT, Some(path));
+    }
+    for issue in report.diagnostics {
+        common::push_diagnostic(issues, issue);
+    }
+    identified || unsupported
 }

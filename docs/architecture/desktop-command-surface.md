@@ -423,6 +423,7 @@ strings. Reports predating note accounting omit the counts. A successful task ma
 `attention: true` and `formatNotices` containing the first newly encountered tool/version
 pairs. Use `control_background_task` with `action:"dismiss-notice"` and `notice:{"tool":"pi","version":"1000"}` to dismiss one pair. On an Agent task, `dismiss` acknowledges a save failure. The finish event includes both
 note counts and the list of newly raised format notices.
+When a saved transcript yields neither an understood or ignorable record nor a conversation identity, the run counts it under `unknownFormat` and records an `unsupported-format` file note with null detail. The run detail and task expose `{"tool":"codex","version":null}` for Codex, with the corresponding tool name for other adapters. Pass that same object to `dismiss-notice`. Each run raises at most one version-less notice per tool. Later runs list the same file note again, and a newly encountered file can raise another notice.
 The legacy browsing backup command and its progress and report remain the
 browsing screen's entry point.
 

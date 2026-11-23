@@ -187,6 +187,10 @@ pub struct ParseReport {
     pub event_count: u64,
     #[serde(default)]
     pub unread_records: u64,
+    /// Framed record total. Older reports cannot distinguish zero recognized
+    /// records from omitted diagnostic samples.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_records: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_suffix: Option<crate::adapters::interpretation::UnknownSuffix>,
     pub diagnostics: Vec<Diagnostic>,
@@ -200,6 +204,7 @@ impl Default for ParseReport {
             session: None,
             event_count: 0,
             unread_records: 0,
+            physical_records: None,
             unknown_suffix: None,
             diagnostics: Vec::new(),
             references: Vec::new(),

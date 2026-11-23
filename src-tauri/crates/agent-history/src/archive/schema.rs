@@ -33,6 +33,29 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                 )?;
                 Ok(())
             }));
+            steps.push(Migration::rust(74, |tx| {
+                tx.execute(
+                    "CREATE TABLE ah_unversioned_format_notices(
+                        run_id INTEGER NOT NULL REFERENCES ah_backup_runs(id), tool TEXT NOT NULL,
+                        dismissed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id,tool))", (),
+                )?;
+                tx.execute(
+                    "CREATE INDEX ah_unversioned_pending ON ah_unversioned_format_notices(run_id)
+                     WHERE dismissed=0", (),
+                )?;
+                tx.execute(
+                    "CREATE TABLE ah_unversioned_notice_files(
+                        note_id INTEGER PRIMARY KEY REFERENCES ah_capture_notes(id),
+                        run_id INTEGER NOT NULL REFERENCES ah_backup_runs(id))", (),
+                )?;
+                tx.execute("CREATE INDEX ah_notice_files_run ON ah_unversioned_notice_files(run_id)", ())?;
+                tx.execute("DROP VIEW ah_pending_backup_attention", ())?;
+                tx.execute(
+                    &format!("{PENDING_BACKUP_ATTENTION}
+                        UNION SELECT run_id FROM ah_unversioned_format_notices WHERE dismissed=0"), (),
+                )?;
+                Ok(())
+            }));
             steps
         }
         Db::AgentHistoryReadModel => current_steps(
@@ -119,6 +142,11 @@ fn steps(statements: &[&str]) -> Vec<Migration> {
         .map(|(index, sql)| Migration::sql(index as i64 + 1, *sql))
         .collect()
 }
+
+const PENDING_BACKUP_ATTENTION: &str = "CREATE VIEW ah_pending_backup_attention AS
+        SELECT d.run_id FROM ah_desktop_backups d JOIN ah_backup_runs r ON r.id=d.run_id
+        WHERE r.status IN ('failed','partial') AND d.acknowledged=0
+        UNION SELECT run_id FROM ah_format_notices WHERE dismissed=0";
 
 const EVIDENCE: &[&str] = &[
     "CREATE TABLE ah_sources (
@@ -273,10 +301,7 @@ const EVIDENCE: &[&str] = &[
     "CREATE TABLE ah_format_notices(tool TEXT NOT NULL,version TEXT NOT NULL,run_id INTEGER NOT NULL,
         dismissed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(tool,version))",
     "CREATE INDEX ah_format_notices_run ON ah_format_notices(run_id,dismissed)",
-    "CREATE VIEW ah_pending_backup_attention AS
-        SELECT d.run_id FROM ah_desktop_backups d JOIN ah_backup_runs r ON r.id=d.run_id
-        WHERE r.status IN ('failed','partial') AND d.acknowledged=0
-        UNION SELECT run_id FROM ah_format_notices WHERE dismissed=0",
+    PENDING_BACKUP_ATTENTION,
     "ALTER TABLE ah_capture_selections ADD COLUMN first_task_id TEXT",
     "WITH timeline AS MATERIALIZED (
         SELECT s.id,MAX(CASE WHEN d.trigger='enable' THEN s.rowid END) OVER (ORDER BY s.rowid) origin

@@ -19,7 +19,9 @@ const BATCH_BYTES: usize = 4 * 1024 * 1024;
 pub(super) enum Preparation {
     Ready(Box<Prepared>),
     Writing,
-    Unreadable,
+    /// Framed input retains its identity-less report. A document decoder can
+    /// fail before it has a report to return.
+    Unreadable(Option<Box<ParseReport>>),
 }
 
 pub(super) struct Prepared {
@@ -63,15 +65,19 @@ pub(super) fn prepare(
     } else {
         archive.load_versioned_parse_report(revision, &parser_version)?
     };
+    // Old identity-less reports lack the physical count. Reparse only those
+    // revisions to distinguish a wholly unread file from a mixed one.
+    let cached = cached.filter(|r| {
+        !framed
+            || r.session.as_ref().is_some_and(|s| !s.native_id.is_empty())
+            || r.physical_records.is_some()
+    });
     if framed
         && cached
             .as_ref()
             .is_some_and(|r| r.session.as_ref().is_none_or(|s| s.native_id.is_empty()))
     {
-        for issue in cached.expect("checked report").diagnostics {
-            common::push_diagnostic(issues, issue);
-        }
-        return Ok(Preparation::Unreadable);
+        return Ok(Preparation::Unreadable(cached.map(Box::new)));
     }
     let mut attempt = archive.prepare_projection(source_id, revision, &parser_version, force)?;
     if attempt.is_none() {
@@ -143,7 +149,7 @@ pub(super) fn prepare(
                 "source_interpretation_failed"
             };
             failure(issues, artifact, code);
-            return Ok(Preparation::Unreadable);
+            return Ok(Preparation::Unreadable(None));
         }
     };
     if let Err(error) = batch.flush() {
@@ -173,13 +179,10 @@ pub(super) fn prepare(
         report.complete = false;
         failure(&mut report.diagnostics, artifact, "session_metadata_unavailable");
         archive.save_versioned_parse_report(revision, &parser_version, &report)?;
-        for issue in report.diagnostics {
-            common::push_diagnostic(issues, issue);
-        }
         if let Some(attempt) = &attempt {
             archive.discard_unpublished(attempt)?;
         }
-        return Ok(Preparation::Unreadable);
+        return Ok(Preparation::Unreadable(Some(Box::new(report))));
     }
     let staged = if let Some(attempt) = attempt {
         archive.save_projection_gaps(&attempt, &report)?;

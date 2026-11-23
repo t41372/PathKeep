@@ -99,17 +99,42 @@ pub(super) fn remember(
     hash: String,
     task: String,
     decision: &'static str,
-    notice: Option<(String, String)>,
+    notice: Option<(String, Option<String>)>,
 ) -> Result<()> {
-    vault.store().write(Db::AgentHistoryEvidence,Priority::Interactive,move |tx|{
-        tx.execute("INSERT INTO ah_backup_deliveries(request_id,request_hash,task_id,decision) VALUES(?1,?2,?3,?4)",
-            params![request,hash,task.clone(),decision])?;
-        if let Some((tool,version))=notice {
-            tx.execute("UPDATE ah_format_notices SET dismissed=1 WHERE tool=?2 AND version=?3 AND run_id=(SELECT run_id FROM ah_desktop_backups WHERE task_id=?1)",params![task,tool,version])?;
-        }else if decision=="dismiss" {
-            tx.execute("UPDATE ah_desktop_backups SET acknowledged=1 WHERE task_id=?1",[task])?;
-        }else if decision=="cancel" {
-            tx.execute("UPDATE ah_desktop_backups SET stop_reason='cancelled' WHERE task_id=?1",[task])?;
+    vault.store().write(Db::AgentHistoryEvidence, Priority::Interactive, move |tx| {
+        tx.execute(
+            "INSERT INTO ah_backup_deliveries(request_id,request_hash,task_id,decision)
+             VALUES(?1,?2,?3,?4)",
+            params![request, hash, task.as_str(), decision],
+        )?;
+        match notice {
+            Some((tool, Some(version))) => {
+                tx.execute(
+                    "UPDATE ah_format_notices SET dismissed=1 WHERE tool=?2 AND version=?3
+                     AND run_id=(SELECT run_id FROM ah_desktop_backups WHERE task_id=?1)",
+                    params![task, tool, version],
+                )?;
+            }
+            Some((tool, None)) => {
+                tx.execute(
+                    "UPDATE ah_unversioned_format_notices SET dismissed=1 WHERE tool=?2
+                     AND run_id=(SELECT run_id FROM ah_desktop_backups WHERE task_id=?1)",
+                    params![task, tool],
+                )?;
+            }
+            None if decision == "dismiss" => {
+                tx.execute(
+                    "UPDATE ah_desktop_backups SET acknowledged=1 WHERE task_id=?1",
+                    [task],
+                )?;
+            }
+            None if decision == "cancel" => {
+                tx.execute(
+                    "UPDATE ah_desktop_backups SET stop_reason='cancelled' WHERE task_id=?1",
+                    [task],
+                )?;
+            }
+            None => {}
         }
         Ok(())
     })?;

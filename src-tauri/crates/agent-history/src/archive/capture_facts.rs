@@ -13,16 +13,20 @@ pub(crate) fn file_commit(
 ) -> vault_store::Result<()> {
     let prior = tx
         .query_one(
-            "SELECT outcome,bytes FROM ah_run_files WHERE run_id=?1 AND source_id=?2",
+            "SELECT outcome,bytes,classified FROM ah_run_files WHERE run_id=?1 AND source_id=?2",
             params![run, source],
-            |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+            |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)? != 0)),
         )
         .optional()?;
-    if prior.as_ref().is_none_or(|(state, _)| state == "visited") {
+    let mut classified = prior.as_ref().is_some_and(|(_, _, classified)| *classified);
+    if prior.as_ref().is_none_or(|(state, _, _)| state == "visited") {
         tally(tx, run, source, if unchanged { "filesUnchanged" } else { "filesCaptured" }, 1)?;
         let kind: String =
             tx.query_one("SELECT kind FROM ah_sources WHERE id=?1", [source], |r| Ok(r.get(0)?))?;
-        if kind == "transcript" {
+        // Only a file counted in the pending transcript bucket may leave it,
+        // even if a later discovery promotes a reference in this same run.
+        classified = kind != "transcript";
+        if !classified {
             tally(tx, run, source, "unclassified", 1)?;
         }
         if !unchanged {
@@ -31,7 +35,7 @@ pub(crate) fn file_commit(
                 tally(tx, run, source, "attachmentsChanged", 1)?;
             }
         }
-    } else if let Some((state, previous_bytes)) = &prior
+    } else if let Some((state, previous_bytes, _)) = &prior
         && !unchanged
     {
         if state == "unchanged" {
@@ -42,11 +46,11 @@ pub(crate) fn file_commit(
             tally(tx, run, source, "sourceBytes", bytes as i64 - previous_bytes)?;
         }
     }
-    tx.execute("INSERT INTO ah_run_files(run_id,source_id,revision_id,bytes,outcome)
-        VALUES(?1,?2,?3,?4,?5) ON CONFLICT(run_id,source_id) DO UPDATE SET
-        revision_id=excluded.revision_id,bytes=excluded.bytes,
+    tx.execute("INSERT INTO ah_run_files(run_id,source_id,revision_id,bytes,outcome,classified)
+        VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(run_id,source_id) DO UPDATE SET
+        revision_id=excluded.revision_id,bytes=excluded.bytes,classified=excluded.classified,
         outcome=CASE WHEN ah_run_files.outcome='captured' THEN 'captured' ELSE excluded.outcome END",
-        params![run,source,revision,bytes as i64,if unchanged {"unchanged"} else {"captured"}])?;
+        params![run,source,revision,bytes as i64,if unchanged {"unchanged"} else {"captured"}, i64::from(classified)])?;
     Ok(())
 }
 
@@ -66,6 +70,18 @@ pub(super) fn tally(
     Ok(())
 }
 
+fn classify_file(tx: &Session<'_>, run: i64, source: &str) -> vault_store::Result<()> {
+    if tx.execute(
+        "UPDATE ah_run_files SET classified=1 WHERE run_id=?1 AND source_id=?2
+            AND classified=0 AND outcome IN ('captured','unchanged')",
+        params![run, source],
+    )? > 0
+    {
+        tally(tx, run, source, "unclassified", -1)?;
+    }
+    Ok(())
+}
+
 impl Archive {
     pub(crate) fn visit_file(&self, run: i64, source: &str) -> Result<()> {
         let source = source.to_owned();
@@ -78,9 +94,18 @@ impl Archive {
     }
     pub(crate) fn file_problem(&self, run: i64, source: &str, metric: &str) -> Result<()> {
         let (source, metric) = (source.to_owned(), metric.to_owned());
-        self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move |tx|{
-            let added=tx.execute("INSERT OR IGNORE INTO ah_run_file_problems(run_id,source_id,metric) VALUES(?1,?2,?3)",params![run,source.clone(),metric.clone()])?;
-            if added>0{tally(tx,run,&source,&metric,1)?;}
+        self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+            let added = tx.execute(
+                "INSERT OR IGNORE INTO ah_run_file_problems(run_id,source_id,metric)
+                 VALUES(?1,?2,?3)",
+                params![run, source.as_str(), metric.as_str()],
+            )?;
+            if added > 0 {
+                tally(tx, run, &source, &metric, 1)?;
+            }
+            if metric == "unknownFormat" {
+                classify_file(tx, run, &source)?;
+            }
             Ok(())
         })?;
         Ok(())
@@ -148,9 +173,7 @@ impl Archive {
         let Some((id, child)) = identity else { return Ok(None) };
         let source = source.to_owned();
         self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move |tx|{
-            if tx.execute("UPDATE ah_run_files SET classified=1 WHERE run_id=?1 AND source_id=?2 AND classified=0",params![run,source.clone()])?>0 {
-                tally(tx,run,&source,"unclassified",-1)?;
-            }
+            classify_file(tx,run,&source)?;
             let known=prior.as_deref()==Some(&id)||tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE conversation_id=?1)",
                 [id.as_str()],|r|Ok(r.get::<i64>(0)?!=0))?;
             tx.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,is_child,revision_id) VALUES(?1,?2,?3,?4)

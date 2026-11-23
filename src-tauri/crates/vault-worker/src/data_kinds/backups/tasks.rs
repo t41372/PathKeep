@@ -52,7 +52,8 @@ pub struct Control {
 #[serde(deny_unknown_fields)]
 struct Notice {
     tool: AgentTool,
-    version: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    version: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

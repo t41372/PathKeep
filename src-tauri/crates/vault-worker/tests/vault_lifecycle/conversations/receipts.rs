@@ -13,6 +13,11 @@ pub(super) fn seed(f: &Fixture) -> String {
 }
 
 fn seed_from(f: &Fixture, tool: &str, folder: &std::path::Path) {
+    let task = enable_from(f, tool, folder);
+    dismiss_task(f, &task);
+}
+
+fn enable_from(f: &Fixture, tool: &str, folder: &std::path::Path) -> serde_json::Value {
     let folder = folder.canonicalize().unwrap();
     let mut frames = preview::start(
         &f.session,
@@ -38,6 +43,10 @@ fn seed_from(f: &Fixture, tool: &str, folder: &std::path::Path) {
             .unwrap();
     let row = &tasks["items"][0];
     assert_eq!(row["taskId"], receipt["firstSave"]["taskId"]);
+    row.clone()
+}
+
+fn dismiss_task(f: &Fixture, row: &serde_json::Value) {
     let mut command = json!({"action":"dismiss","taskId":row["taskId"],"expectedToken":row["snapshotToken"],"requestId":uuid::Uuid::new_v4().to_string()});
     if let Some(notice) = row["formatNotices"].get(0) {
         command["action"] = json!("dismiss-notice");
@@ -137,4 +146,99 @@ fn retained_notes_and_dismissed_format_version_survive_archive_installation() {
         .unwrap();
     drop(maintenance);
     check(&f.vault());
+}
+
+#[test]
+fn unversioned_notice_and_its_originating_task_survive_move_import_and_safety_copy() {
+    use vault_store::{Config, Db, Session, Store};
+    let f = Fixture::new(false);
+    let folder = f.sandbox.path().join("codex");
+    fs::create_dir_all(folder.join("sessions")).unwrap();
+    let path = "sessions/rollout-future.jsonl";
+    fs::write(folder.join(path), b"{\"kind\":\"thread.opened\",\"body\":{}}\n").unwrap();
+    let task = enable_from(&f, "codex", &folder);
+    let notice = json!([{"tool":"codex","version":null}]);
+    assert_eq!(task["formatNotices"], notice);
+    let donor = f.vault();
+    let bundle = f.sandbox.path().join("pending-notice.pathkeep");
+    vault_worker::export_app_data(&donor, bundle.clone(), EXPORT_PASSWORD).unwrap();
+
+    fn receipt(s: &Session<'_>) -> vault_store::Result<(i64, String, String, i64)> {
+        s.query_one("SELECT f.run_id,d.task_id,n.subject,f.dismissed FROM ah_unversioned_format_notices f
+            JOIN ah_desktop_backups d ON d.run_id=f.run_id JOIN ah_run_notes o ON o.run_id=f.run_id
+            JOIN ah_capture_notes n ON n.id=o.note_id
+            JOIN ah_unversioned_notice_files claimed ON claimed.note_id=n.id AND claimed.run_id=f.run_id
+            WHERE n.code='unsupported-format' AND n.tool=f.tool",(),
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
+    }
+    let (old_run, task_id, subject, dismissed) =
+        donor.store().read(Db::AgentHistoryEvidence, receipt).unwrap();
+    assert_eq!(task["taskId"], task_id);
+    assert_eq!(subject, path);
+    assert_eq!(dismissed, 0);
+    dismiss_task(&f, &task);
+    let copy = f.sandbox.path().join("dismissed-copy");
+    vault_core::maintenance::snapshot(&donor, &copy).unwrap();
+    assert_eq!(
+        Store::inspect_existing(&Config::new(&copy), Db::AgentHistoryEvidence, receipt).unwrap(),
+        (old_run, task_id.clone(), subject.clone(), 1)
+    );
+
+    // Give the destination its own run before merging the exported receipt.
+    let dest = f.sandbox.path().join("destination");
+    fs::create_dir(&dest).unwrap();
+    unsafe {
+        std::env::set_var("CHB_PROJECT_ROOT", &dest);
+    }
+    let session = vault_worker::VaultSession::default();
+    vault_worker::initialize_archive_database_with_progress(
+        &session,
+        &vault_core::AppConfig {
+            initialized: true,
+            archive_mode: ArchiveMode::Plaintext,
+            ..Default::default()
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    let local = session.vault().unwrap();
+    let other = f.sandbox.path().join("local-pi");
+    fixtures::pi(&other, "/synthetic", "local", "destination");
+    local
+        .agent_history()
+        .unwrap()
+        .backup(
+            &[SourceRoot { harness: agent_history::Harness::Pi, root: other }],
+            &Default::default(),
+        )
+        .unwrap();
+    let lease = session.begin_maintenance().unwrap();
+    let (_, installed) = vault_worker::apply_import(
+        local.paths(),
+        Some(&local),
+        session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(EXPORT_PASSWORD.into()),
+        },
+    )
+    .unwrap();
+    session
+        .install_archive(
+            installed,
+            Some(EXPORT_PASSWORD.into()),
+            vault_worker::KeychainAfterInstall::AsSaved,
+        )
+        .unwrap();
+    drop(lease);
+    let (new_run, imported_task, imported_subject, dismissed) =
+        session.vault().unwrap().store().read(Db::AgentHistoryEvidence, receipt).unwrap();
+    assert_ne!(new_run, old_run);
+    assert_eq!((imported_task, imported_subject, dismissed), (task_id, subject, 0));
+    let detail =
+        backups::get_run(&session, from_value(json!({"runRef":task["runRef"]})).unwrap()).unwrap();
+    assert_eq!(detail["formatNotices"], notice);
+    session.close_vault().unwrap();
 }

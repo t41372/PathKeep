@@ -3229,3 +3229,5 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-23：Claude Code 與 Codex 解析器更新為第 8 版，例行狀態與注入內容不再增加未讀筆數。Claude 排隊提示保留唯一的原文，Codex 圖片提示按原生區塊配對。
 
 - 2026-11-23：CLI 搜尋驗收保留未知紀錄並核對解析涵蓋率。pi 的 `bashExecution.command` 歸為使用者文字，工具輸出維持冷資料。
+
+- 2026-11-23：整份讀不懂且沒有對話身分的 Agent 檔案照原樣保存，備份記錄檔案備註與無版本格式提醒。E74 保存每次提醒涵蓋的檔案及其收起狀態，隨安全副本與搬家檔攜帶。

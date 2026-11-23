@@ -128,6 +128,7 @@ impl Adapter for DeepseekAdapter {
             session: state.session,
             event_count: stats.emitted_records,
             unread_records: stats.unread_records,
+            physical_records: Some(stats.physical_records),
             unknown_suffix: stats.unknown_suffix,
             diagnostics: state.issues,
             references: state.references,

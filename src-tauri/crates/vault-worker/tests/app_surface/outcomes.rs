@@ -290,3 +290,90 @@ fn only_the_index_phase_can_wait_and_resume() {
     backups::control(&f.session, control(&paused["task"], "resume"), Arc::new(|_, _| {})).unwrap();
     assert_eq!(finished_rx.recv_timeout(Duration::from_secs(15)).unwrap()["result"], "success");
 }
+
+#[test]
+fn identityless_format_notices_are_per_tool_and_can_be_dismissed_without_a_version() {
+    let f = Fixture::new(true);
+    let root = f.temp.path().join("codex");
+    let put = |name: &str| {
+        write(
+            &root.join("sessions").join(format!("rollout-{name}.jsonl")),
+            b"{\"kind\":\"thread.opened\",\"body\":{}}\n",
+        )
+    };
+    put("one");
+    put("two");
+    let notice = json!({"tool":"codex","version":null});
+    let (task, run) = finished(&f, |e| {
+        backups::enable(&f.session, enable_request(&review(&f, &root, "codex")), e)
+    });
+    let check = |run: &Value, files: usize, fresh: usize| {
+        assert_eq!(run["result"], "success");
+        assert_eq!(run["warnings"], json!([]));
+        assert_eq!(run["summary"]["unclassified"], "0");
+        assert_eq!(run["summary"]["unknownFormat"], files.to_string());
+        let notes = run["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["code"] == "unsupported-format")
+            .collect::<Vec<_>>();
+        assert_eq!(notes.len(), files);
+        assert_eq!(notes.iter().filter(|n| n["isNew"] == true).count(), fresh);
+        assert!(notes.iter().all(|n| n["detail"].is_null()));
+    };
+    check(&run, 2, 2);
+    assert_eq!(run["formatNotices"], json!([notice]));
+    assert_eq!(task["formatNotices"], json!([notice]));
+    assert_eq!(task["actions"], json!(["dismiss-notice"]));
+    assert_eq!(count(&f), "1");
+    let dismiss = |task: &Value| {
+        let req = json!({"taskId":task["taskId"],"action":"dismiss-notice","notice":notice,"expectedToken":task["snapshotToken"],"requestId":uuid::Uuid::new_v4().to_string()});
+        let result =
+            backups::control(&f.session, from_value(req).unwrap(), Arc::new(|_, _| {})).unwrap();
+        assert_eq!(result["task"]["attention"], false);
+        let detail =
+            backups::get_run(&f.session, from_value(json!({"runRef":task["runRef"]})).unwrap())
+                .unwrap();
+        assert!(detail.get("formatNotices").is_none());
+    };
+    dismiss(&task);
+    f.session.close_vault().unwrap();
+    let (repeat, detail) = start(&f);
+    check(&detail, 2, 0);
+    assert_eq!(repeat["attention"], false);
+    assert_eq!(count(&f), "0");
+    put("three");
+    let (third, detail) = start(&f);
+    check(&detail, 3, 1);
+    assert_eq!(third["formatNotices"], json!([notice]));
+    put("four");
+    let (fourth, detail) = start(&f);
+    check(&detail, 4, 1);
+    assert_eq!(fourth["formatNotices"], json!([notice]));
+    assert_eq!(count(&f), "2");
+    dismiss(&third);
+    assert_eq!(count(&f), "1");
+    dismiss(&fourth);
+    assert_eq!(count(&f), "0");
+}
+
+#[test]
+fn dismissing_the_versionless_notice_keeps_a_numbered_notice_from_the_same_tool() {
+    let f = Fixture::new(true);
+    let folder = f.temp.path().join("pi");
+    pi(&folder.join("sessions/future-version.jsonl"), "future", 1001);
+    write(&folder.join("sessions/future-envelope.jsonl"), b"{\"kind\":\"thread.opened\"}\n");
+    let (task, run) = finished(&f, |e| {
+        backups::enable(&f.session, enable_request(&review(&f, &folder, "pi")), e)
+    });
+    let numbered = json!({"tool":"pi","version":"1001"});
+    let no_version = json!({"tool":"pi","version":null});
+    assert_eq!(run["formatNotices"], json!([no_version, numbered]));
+    let req = json!({"taskId":task["taskId"],"action":"dismiss-notice","notice":no_version,
+        "expectedToken":task["snapshotToken"],"requestId":uuid::Uuid::new_v4().to_string()});
+    let remaining =
+        backups::control(&f.session, from_value(req).unwrap(), Arc::new(|_, _| {})).unwrap();
+    assert_eq!(remaining["task"]["formatNotices"], json!([numbered]));
+    assert_eq!(remaining["task"]["attention"], true);
+}

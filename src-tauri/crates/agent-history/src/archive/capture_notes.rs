@@ -61,3 +61,44 @@ impl Archive {
         })?)
     }
 }
+
+/// Claim file conditions in the desktop run's terminal transaction. Earlier
+/// CLI observations and interrupted attempts leave them available for notice.
+pub(super) fn publish_format_notices(
+    tx: &vault_store::Session<'_>,
+    run: i64,
+) -> vault_store::Result<()> {
+    let desktop = tx.query_one(
+        "SELECT EXISTS(SELECT 1 FROM ah_desktop_backups WHERE run_id=?1)",
+        [run],
+        |r| Ok(r.get::<i64>(0)? != 0),
+    )?;
+    if !desktop {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO ah_format_notices(tool,version,run_id)
+         SELECT DISTINCT tool,version,run_id FROM ah_run_note_counts WHERE run_id=?1 AND version<>''",
+        [run],
+    )?;
+    let unsupported = tx.query_one(
+        "SELECT EXISTS(SELECT 1 FROM ah_run_note_counts WHERE run_id=?1 AND code=?2)",
+        params![run, Diagnostic::UNSUPPORTED_FORMAT],
+        |r| Ok(r.get::<i64>(0)? != 0),
+    )?;
+    if unsupported {
+        tx.execute(
+            "INSERT OR IGNORE INTO ah_unversioned_notice_files(note_id,run_id)
+             SELECT n.id,o.run_id FROM ah_run_notes o JOIN ah_capture_notes n ON n.id=o.note_id
+             WHERE o.run_id=?1 AND n.code=?2",
+            params![run, Diagnostic::UNSUPPORTED_FORMAT],
+        )?;
+        tx.execute(
+            "INSERT INTO ah_unversioned_format_notices(run_id,tool)
+             SELECT DISTINCT f.run_id,n.tool FROM ah_unversioned_notice_files f
+             JOIN ah_capture_notes n ON n.id=f.note_id WHERE f.run_id=?1",
+            [run],
+        )?;
+    }
+    Ok(())
+}

@@ -484,16 +484,17 @@ fn process_artifact(
             archive.file_problem(report.run_id, &source_id, "unstable")?;
             return Ok(());
         }
-        projection::Preparation::Unreadable => {
-            archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
-            unreadable::publish(
-                archive,
-                source,
-                artifact,
-                &source_id,
-                captured.revision_id,
-                options,
-            )?;
+        projection::Preparation::Unreadable(parsed) => {
+            let identified =
+                unreadable::publish(archive, &source_id, captured.revision_id, options)?;
+            if unreadable::record_notes(
+                &mut report.issues,
+                parsed,
+                &artifact.relative_path,
+                identified,
+            ) {
+                archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
+            }
             archive.unreadable_coverage(&source_id, captured.revision_id)?;
             return Ok(());
         }
@@ -504,14 +505,7 @@ fn process_artifact(
         }
     }
     if prepared.report.session.as_ref().is_some_and(|session| session.native_id.is_empty())
-        && unreadable::publish(
-            archive,
-            source,
-            artifact,
-            &source_id,
-            captured.revision_id,
-            options,
-        )?
+        && unreadable::publish(archive, &source_id, captured.revision_id, options)?
     {
         archive.unreadable_coverage(&source_id, captured.revision_id)?;
         return Ok(());

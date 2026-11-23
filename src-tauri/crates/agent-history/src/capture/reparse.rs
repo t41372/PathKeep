@@ -127,8 +127,14 @@ fn reparse(
     )? {
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => return Ok(()),
-        projection::Preparation::Unreadable => {
-            super::unreadable::publish(archive, source, artifact, &raw.source_id, raw.id, options)?;
+        projection::Preparation::Unreadable(parsed) => {
+            let identified = super::unreadable::publish(archive, &raw.source_id, raw.id, options)?;
+            super::unreadable::record_notes(
+                &mut report.issues,
+                parsed,
+                &artifact.relative_path,
+                identified,
+            );
             if !rebuild {
                 archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
             }

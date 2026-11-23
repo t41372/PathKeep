@@ -59,7 +59,9 @@ pub(super) fn page(items: Vec<Value>, next: Option<String>) -> Result<Value> {
 const AGENT_SELECT: &str = "SELECT r.id,r.public_id,r.status,r.started_at,r.finished_at,
     d.trigger,d.scope_json,d.retry_of,d.acknowledged,r.report_json,d.task_id,d.stop_reason,
     (SELECT json_group_array(json_object('tool',tool,'version',version))
-     FROM (SELECT tool,version FROM ah_format_notices WHERE run_id=r.id AND dismissed=0 ORDER BY tool,version))
+     FROM (SELECT tool,version FROM ah_format_notices WHERE run_id=r.id AND dismissed=0
+           UNION ALL SELECT tool,NULL AS version FROM ah_unversioned_format_notices WHERE run_id=r.id AND dismissed=0
+           ORDER BY tool,version))
     FROM ah_backup_runs r LEFT JOIN ah_desktop_backups d ON d.run_id=r.id";
 
 pub(super) struct Record {

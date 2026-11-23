@@ -88,6 +88,11 @@ SELECT r.new,t.root_id,t.tool,t.code,t.version,t.seen,t.fresh
 FROM incoming.ah_run_note_counts t JOIN move_run r ON r.old=t.run_id;
 INSERT OR IGNORE INTO main.ah_format_notices(tool, version, run_id, dismissed)
 SELECT t.tool,t.version,r.new,t.dismissed FROM incoming.ah_format_notices t JOIN move_run r ON r.old=t.run_id;
+INSERT OR IGNORE INTO main.ah_unversioned_format_notices(run_id,tool,dismissed)
+SELECT r.new,t.tool,t.dismissed FROM incoming.ah_unversioned_format_notices t JOIN move_run r ON r.old=t.run_id;
+INSERT OR IGNORE INTO main.ah_unversioned_notice_files(note_id,run_id)
+SELECT n.new,r.new FROM incoming.ah_unversioned_notice_files f
+JOIN move_note n ON n.old=f.note_id JOIN move_run r ON r.old=f.run_id;
 INSERT INTO main.ah_folder_observations(path,exists_on_disk,observed_at,git_json)
 SELECT t.path,t.exists_on_disk,t.observed_at,t.git_json FROM incoming.ah_folder_observations t
 WHERE NOT EXISTS(SELECT 1 FROM main.ah_folder_observations h WHERE h.path=t.path AND h.observed_at=t.observed_at);

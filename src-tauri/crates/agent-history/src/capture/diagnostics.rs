@@ -4,6 +4,8 @@ use crate::{Archive, Diagnostic, Harness, Result};
 use serde::Serialize;
 
 impl Diagnostic {
+    pub(crate) const UNSUPPORTED_FORMAT: &'static str = "unsupported-format";
+
     pub(crate) fn save_warning(&self) -> bool {
         match self.code.as_str() {
             // The selected scope or part of its enumeration was inaccessible.

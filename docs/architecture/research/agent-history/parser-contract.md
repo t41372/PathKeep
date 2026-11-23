@@ -59,6 +59,7 @@ pub struct ParseReport {
     pub session: Option<SessionMetadata>,
     pub event_count: u64,
     pub unread_records: u64,
+    pub physical_records: Option<u64>,
     pub unknown_suffix: Option<UnknownSuffix>,
     pub diagnostics: Vec<Diagnostic>,
     pub references: Vec<Reference>,
@@ -117,6 +118,8 @@ Claude Code, Codex, pi and DeepSeek implement `Adapter::parse_with_records`. Its
 The last three outcomes contribute one unread record each, regardless of the number of affected blocks. A decoder limit or invalid native compressed stream can leave an unframed suffix. Its boundary is the decoded end of the last proven record and the next physical ordinal. It contributes no record count. Evidence read failures, cancellation and consumer failures abort their operation.
 
 Starting with parser version 7, the adapter records `unread_records` and optional `unknown_suffix` in the existing versioned evidence report. Earlier reports deserialize with default values. Claude Code and Codex now use parser version 8 so the next backup revisits their previous format decisions even when the source digest is unchanged. The reader combines its existing framing coverage with exact object positions in the projection gap index. Prefix and leaf reads use the corresponding ordinal ranges. Diagnostic examples remain bounded. Backup notes count file conditions and keep the affected-object count as diagnostic detail. A source that supplies no defensible session identity remains available by physical source and revision. Existing generation rules still apply to DeepSeek.
+
+New framed reports also store `physical_records`, including blank and malformed records. When this total equals `unread_records` and the captured revision has no established conversation identity, backup records an `unsupported-format` note for the physical file. A cached identity-less report from before the total was recorded is reinterpreted once. A known-ignorable row counts toward the physical total and protects against a whole-file format alert.
 
 ## Authored parts
 

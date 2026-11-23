@@ -180,3 +180,87 @@ fn damaged_native_frame_and_callback_failure_have_different_results() {
         .unwrap_err();
     assert_eq!(error.code(), "integrity_error");
 }
+
+#[test]
+fn only_a_wholly_unread_identityless_file_moves_out_of_unclassified() {
+    use vault_store::{Config, Db, Store};
+    let (_tmp, archive, source) = setup(Harness::Codex);
+    let folder = source.root.join("sessions");
+    fs::create_dir_all(&folder).unwrap();
+    let unknown = b"{\"kind\":\"thread.opened\",\"body\":{\"schema\":\"fixture/2\"}}\n";
+    fs::write(folder.join("rollout-new.jsonl"), unknown).unwrap();
+    // Both files lack identity. The first has a recognized record, the second a known blank.
+    for (name, prefix) in [
+        ("recognized", b"{\"type\":\"turn_context\",\"payload\":{}}\n".as_slice()),
+        ("blank", b"\n"),
+    ] {
+        fs::write(folder.join(format!("rollout-{name}.jsonl")), [prefix, unknown].concat())
+            .unwrap();
+    }
+    let root = archive.root().to_owned();
+    let backup = || archive.backup(std::slice::from_ref(&source), &Default::default()).unwrap();
+    let first = backup();
+    let src = archive
+        .list_sources(&Default::default())
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|s| s.relative_path == "sessions/rollout-new.jsonl")
+        .unwrap();
+    // Reopen a report from a parser that stored the unread count but did
+    // not record how many physical rows it examined.
+    let revision = src.latest_revision_id.unwrap();
+    let version = Store::inspect_existing(&Config::new(&root), Db::AgentHistoryEvidence, |s| {
+        s.query_one(
+            "SELECT parser_version FROM ah_parse_reports WHERE revision_id=?1",
+            [revision],
+            |r| Ok(r.get::<String>(0)?),
+        )
+    })
+    .unwrap();
+    let mut old = archive.load_versioned_parse_report(revision, &version).unwrap().unwrap();
+    old.physical_records = None;
+    archive.save_versioned_parse_report(revision, &version, &old).unwrap();
+    let upgraded = backup();
+    assert_eq!(
+        archive.load_versioned_parse_report(revision, &version).unwrap().unwrap().physical_records,
+        Some(1)
+    );
+    let second = backup();
+    for report in [&first, &upgraded, &second] {
+        assert_eq!(report.status, "complete");
+        let notes =
+            report.issues.iter().filter(|n| n.code == "unsupported-format").collect::<Vec<_>>();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].path.as_deref(), Some("sessions/rollout-new.jsonl"));
+        assert!(notes[0].detail.is_none());
+    }
+    assert!(archive.list_sessions(&Default::default()).unwrap().items.is_empty());
+    let mut raw = Vec::new();
+    archive.write_raw(src.latest_revision_id.unwrap(), &mut raw).unwrap();
+    assert_eq!(raw, unknown);
+    drop(archive);
+    for (run, fresh) in [(first.run_id, 1), (upgraded.run_id, 0), (second.run_id, 0)] {
+        Store::inspect_existing(&Config::new(&root), Db::AgentHistoryEvidence, |s| {
+            let count = |metric: &str| {
+                s.query_one(
+                    "SELECT coalesce(sum(quantity),0) FROM ah_run_totals
+                 WHERE run_id=?1 AND metric=?2",
+                    vault_store::params![run, metric],
+                    |r| Ok(r.get::<i64>(0)?),
+                )
+            };
+            assert_eq!(count("unclassified")?, 2);
+            assert_eq!(count("unknownFormat")?, 1);
+            let note = s.query_one(
+                "SELECT seen,fresh FROM ah_run_note_counts
+                 WHERE run_id=?1 AND code='unsupported-format'",
+                [run],
+                |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)),
+            )?;
+            assert_eq!(note, (1, fresh));
+            Ok(())
+        })
+        .unwrap();
+    }
+}
