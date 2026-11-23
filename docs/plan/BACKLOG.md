@@ -539,6 +539,9 @@
   - 搜尋索引提交和 SQL 選擇器切換之間當機的重播，換位址後要再確認一次（現有保護不能退步這一點在 `WORK-AH-ARCHIVE-SIZE` 裡做）。
   - 閱讀器標頭「檔案結尾有一段沒整理進對話」那一行還沒有 E2E：合成資料裡沒有後半壞掉的壓縮檔（Rust 測試有涵蓋這個原因）。
   - 讀取模型的其他不完整原因（`lineage_cycle`、`unresolved_base`、`partial_source` 等）閱讀器都不顯示；只有「結尾讀不了」和「幾筆讀不懂」會說。
+  - 真實樣本（977 份 Claude Code、40 份 Codex）上，分類後只剩 2 筆 Codex 紀錄算讀不懂：模型收到的使用者文字和旁邊介面那份不一樣，證明不了是誰寫的。那兩段對話的標頭會說「1 筆沒整理進對話」。
+  - Codex 的 subagent 對話帶 `subagent_history_start_ordinal`，但現有的繼承前段規則沒用它；子對話裡實際抄進來的上層助手文字或指令，可能被算成子對話自己的內容（Codex 2b 的旁支發現）。
+  - Codex 新的 `token_usage_record` 和 `token_count` 記的是同一筆用量，兩個都加會重複計算；目前只用 `token_count`（Codex 2b 引用上游原始碼）。
   - Linux release 實測（`docs/architecture/research/agent-history/preview-growth.md`）：每位元組的工具原始檔，原始證據 0.29、讀取模型 4.1、搜尋索引 0.43；工具自己用 zstd 壓過的檔，讀取模型是壓縮後大小的 17.7 倍。2 GB 的 Claude Code 紀錄大約多出 9.7 GB。
   - 要查：讀取模型裡哪些欄位或索引佔最多、能不能壓縮或改成按需重建。正常使用就會碰到（磁碟），但不影響正確性；等 v0.6.0 功能做完、跟審查一起排。
 
