@@ -11,7 +11,7 @@
 mod real_shape;
 
 use agent_history::{Archive, Harness, SourceRoot};
-use real_shape::{CLAUDE_SHARES, CODEX_DECODED_PER_DISK, CODEX_SHARES, SUBAGENT_SHARE};
+use real_shape::{CLAUDE_SHARES, SUBAGENT_SHARE};
 use real_shape::{Corpus, Marker, Sizes, finder, measure, tiny};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -26,10 +26,9 @@ const CODEX_BUDGET: [f64; 3] = [1.15, 0.38, 0.08];
 /// A one-message backup must cost under this share of every budget, so the ratios
 /// measure the corpus and not the archive's fixed cost.
 const FIXED_SHARE: f64 = 0.05;
-/// Decoded bytes; the writer stops past each, at about 25 MB of Claude Code transcripts
-/// and 13.7 MB of Codex rollouts on disk (29 MB decoded). A one-message backup grows the
-/// roles by a few kilobytes at most, far under `FIXED_SHARE` of any budget at this size,
-/// and the run takes under a minute in a debug build.
+/// Minimum decoded bytes per cohort. The writer finishes the current session,
+/// so the last rollout can take the cohort past its target. The fixed-cost check
+/// below verifies that each role measures corpus growth at this size.
 const BUDGET_SIZES: Sizes = Sizes { claude: 24_000_000, codex: 26_000_000, other: 1_000_000 };
 /// The markers sit in each tool's first session, so a small corpus is enough.
 const SENTINEL_SIZES: Sizes = Sizes { claude: 4_000_000, codex: 3_000_000, other: 400_000 };
@@ -129,12 +128,7 @@ fn check_shape(corpus: &Corpus) {
     println!("Claude Code corpus: {}", claude.table());
     println!("Codex corpus: {}", codex.table());
     let mut drift = claude.drift(&CLAUDE_SHARES, Some(SUBAGENT_SHARE), 1.0);
-    drift.extend(
-        codex
-            .drift(&CODEX_SHARES, None, CODEX_DECODED_PER_DISK)
-            .into_iter()
-            .map(|d| format!("Codex: {d}")),
-    );
+    drift.extend(codex.codex_drift().into_iter().map(|d| format!("Codex: {d}")));
     assert!(
         drift.is_empty(),
         "the generator drifted from the measured shape; fix the generator, not the budget:\n{}",
@@ -142,6 +136,18 @@ fn check_shape(corpus: &Corpus) {
     );
     let unwritten = corpus.unwritten();
     assert!(unwritten.is_empty(), "the generator did not write these markers: {unwritten:?}");
+}
+
+/// Exercise the measured Codex shape even while the archive budgets are pending.
+#[test]
+fn codex_rollouts_match_the_measured_byte_and_record_distributions() {
+    let dir = tempfile::tempdir().unwrap();
+    let corpus =
+        Corpus::write(dir.path(), SEED, Sizes { claude: 0, codex: BUDGET_SIZES.codex, other: 0 });
+    let codex = measure(&corpus.codex.root, Harness::Codex);
+    println!("{}", codex.table());
+    let drift = codex.codex_drift();
+    assert!(drift.is_empty(), "{}", drift.join("\n"));
 }
 
 struct Group {

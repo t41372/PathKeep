@@ -32,7 +32,7 @@ What a Claude Code transcript holds (2.5 GB measured):
 | Attachment lines                                                          |   6 % |
 | Tool call input                                                           |   4 % |
 
-Subagent files are half the bytes. Codex rollouts look similar, and its assistant messages are 0.4 %.
+Subagent files are half the bytes. Across 40 Codex rollouts (311.1 MiB decoded), UI copies account for 30.7 %, tool output 28.4 %, encrypted reasoning 14.2 %, envelopes 13.9 %, compaction 8.0 %, tool input 3.6 % and injected text 0.8 %. Assistant replies account for 0.27 %, personal prompts 0.17 % and plaintext thinking 0.002 %. There are 257 records per decoded MiB. Median, p90 and p99 line lengths are 880, 8,442 and 36,377 bytes.
 
 ## 2. Options
 

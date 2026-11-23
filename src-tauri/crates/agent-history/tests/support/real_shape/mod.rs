@@ -6,9 +6,7 @@
 //! Not responsible for: backing up or measuring an archive (`size_budget.rs`), or a closed
 //! native schema. Measured shares: docs/architecture/agent-archive-size-tradeoff.md §1.
 //! Record shapes follow support/native.rs and docs/architecture/research/agent-history/.
-//! Two shapes are this module's assumption, because no document records them: the fields
-//! of Claude Code's logged request line beyond its `type` (see `Claude::request`), and
-//! how Codex bytes split between classes other than the assistant's text (`CODEX_SHARES`).
+//! Fields of Claude Code’s logged requests beyond the measured kind are synthetic.
 #![allow(dead_code)]
 
 mod claude;

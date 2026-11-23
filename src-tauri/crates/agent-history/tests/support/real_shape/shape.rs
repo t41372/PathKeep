@@ -76,20 +76,19 @@ pub const CLAUDE_SHARES: [(Class, f64); 11] = [
     (Class::ToolInput, 0.04),
 ];
 
-/// Codex decoded bytes by class. Only the assistant's 0.4 % was measured; the rest is
-/// this corpus's choice. Encrypted reasoning is the part zstd cannot shrink, and its share
-/// is set so the rollouts compress as the measured ones did (`CODEX_DECODED_PER_DISK`).
+/// Decoded byte shares measured with `codex_classes` on 40 real Codex rollouts
+/// (311.1 MiB decoded). Percentages retain the rounding of the census.
 pub const CODEX_SHARES: [(Class, f64); 10] = [
-    (Class::Person, 0.003),
-    (Class::Assistant, 0.004),
-    (Class::Thinking, 0.001),
-    (Class::Injected, 0.02),
-    (Class::ToolInput, 0.04),
-    (Class::ToolOutput, 0.15),
-    (Class::Mirror, 0.08),
-    (Class::Compaction, 0.03),
-    (Class::EncryptedReasoning, 0.52),
-    (Class::Envelope, 0.152),
+    (Class::Person, 0.0017),
+    (Class::Assistant, 0.0027),
+    (Class::Thinking, 0.00002),
+    (Class::Injected, 0.008),
+    (Class::ToolInput, 0.036),
+    (Class::ToolOutput, 0.284),
+    (Class::Mirror, 0.307),
+    (Class::Compaction, 0.080),
+    (Class::EncryptedReasoning, 0.142),
+    (Class::Envelope, 0.139),
 ];
 
 /// Decoded bytes per on-disk byte of the measured Codex rollouts: 311.1 MiB from 150.4.
@@ -98,9 +97,10 @@ pub const CODEX_DECODED_PER_DISK: f64 = 311.1 / 150.4;
 pub const SUBAGENT_SHARE: f64 = 0.5;
 
 /// A share may be off by a tenth of itself, or by 0.03 percentage points for the small
-/// conversation classes, which a single prompt moves; ratios by a tenth.
+/// conversation classes, which a single prompt moves. Cap the allowance at half
+/// the target so losing a rare class (especially Codex thinking) fails the check.
 pub fn close_enough(measured: f64, target: f64) -> bool {
-    (measured - target).abs() <= (0.1 * target).max(0.0003)
+    (measured - target).abs() <= (0.1 * target).max(0.0003).min(0.5 * target)
 }
 
 /// A word put in one kind of text of one tool's files, to look for in the archive.
@@ -120,6 +120,9 @@ pub struct Shape {
     pub decoded: u64,
     pub subagent: u64,
     pub classes: BTreeMap<Class, u64>,
+    /// Sorted physical Codex line lengths, including the JSONL terminator.
+    line_sizes: Vec<usize>,
+    kind_bytes: BTreeMap<String, u64>,
 }
 
 impl Shape {
@@ -162,6 +165,50 @@ impl Shape {
         drift
     }
 
+    /// Density uses the same 10% tolerance as compression. Allow 15% on
+    /// median and p90 and 20% on p99, which samples the few largest commands.
+    pub fn codex_drift(&self) -> Vec<String> {
+        let mut drift = self.drift(&CODEX_SHARES, None, CODEX_DECODED_PER_DISK);
+        if self.line_sizes.is_empty() {
+            drift.push("no Codex records".into());
+            return drift;
+        }
+        for (name, actual, target, tolerance) in [
+            ("records per decoded MiB", self.records_per_mib(), 257.0, 0.10),
+            ("median line bytes", self.percentile(50) as f64, 880.0, 0.15),
+            ("p90 line bytes", self.percentile(90) as f64, 8442.0, 0.15),
+            ("p99 line bytes", self.percentile(99) as f64, 36377.0, 0.20),
+        ] {
+            if (actual - target).abs() > tolerance * target {
+                drift.push(format!(
+                    "{name}: {actual:.1}, expected {target} ± {:.0}%",
+                    100.0 * tolerance
+                ));
+            }
+        }
+        for required in [
+            "event_msg/item_completed/UserMessage",
+            "event_msg/item_completed/AgentMessage",
+            "response_item/custom_tool_call",
+            "response_item/custom_tool_call_output",
+            "token_usage_record",
+            "world_state",
+        ] {
+            if !self.kind_bytes.contains_key(required) {
+                drift.push(format!("missing Codex kind {required}"));
+            }
+        }
+        drift
+    }
+
+    fn records_per_mib(&self) -> f64 {
+        self.line_sizes.len() as f64 * 1_048_576.0 / self.decoded as f64
+    }
+
+    fn percentile(&self, percent: usize) -> usize {
+        self.line_sizes[(self.line_sizes.len() * percent).div_ceil(100) - 1]
+    }
+
     pub fn table(&self) -> String {
         let mut out = format!(
             "{} bytes on disk, {} decoded, {:.1} % in subagent files\n",
@@ -169,8 +216,24 @@ impl Shape {
             self.decoded,
             self.subagent as f64 * 100.0 / self.decoded.max(1) as f64
         );
+        if !self.line_sizes.is_empty() {
+            out.push_str(&format!(
+                "  {} records, {:.1} per decoded MiB; line bytes p50 {}, p90 {}, p99 {}\n",
+                self.line_sizes.len(),
+                self.records_per_mib(),
+                self.percentile(50),
+                self.percentile(90),
+                self.percentile(99)
+            ));
+        }
         for (class, bytes) in &self.classes {
             out.push_str(&format!("  {class:?}: {bytes} ({:.3} %)\n", self.share(*class) * 100.0));
+        }
+        for (kind, bytes) in &self.kind_bytes {
+            out.push_str(&format!(
+                "  {kind} {:.2} %\n",
+                *bytes as f64 * 100.0 / self.decoded as f64
+            ));
         }
         out
     }
@@ -194,9 +257,21 @@ pub fn measure(root: &Path, harness: Harness) -> Shape {
         }
         for line in decoded.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             let value: Value = serde_json::from_slice(line).unwrap();
+            if harness == Harness::Codex {
+                shape.line_sizes.push(line.len() + 1);
+                let mut kind = value["type"].as_str().unwrap().to_owned();
+                for subtype in [&value["payload"]["type"], &value["payload"]["item"]["type"]] {
+                    if let Some(name) = subtype.as_str() {
+                        kind.push('/');
+                        kind.push_str(name);
+                    }
+                }
+                *shape.kind_bytes.entry(kind).or_default() += line.len() as u64 + 1;
+            }
             classify(harness, &value, line.len() as u64 + 1, &mut shape.classes);
         }
     }
+    shape.line_sizes.sort_unstable();
     shape
 }
 

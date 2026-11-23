@@ -36,7 +36,7 @@ fn project<'a>(list: &'a Value, path: &Path) -> &'a Value {
 #[test]
 fn project_pages_include_worktrees_and_archived_roots_and_remember_manual_moves() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path();
+    let base = tmp.path().canonicalize().unwrap();
     let native = base.join("pi");
     let archive = base.join("archive");
     let a = Archive::create_unencrypted(&archive).unwrap();
@@ -142,8 +142,9 @@ fn a_missing_cwd_is_unknown_and_a_move_requires_the_saved_decision() {
     let policy = Grouping { read_git: true, temporary: vec![], home: None };
     a.set_project_grouping(policy.clone());
     let native = t.path().join("pi");
-    let old = t.path().join("original/repo");
-    let new = t.path().join("replacement/repo");
+    let base = t.path().canonicalize().unwrap();
+    let old = base.join("original/repo");
+    let new = base.join("replacement/repo");
     git_repository(&old, "main", &[("origin", "https://example.invalid/renamed")]);
     pi(&native, old.to_str().unwrap(), "before", "before move");
     fs::write(
@@ -322,8 +323,9 @@ fn renaming_a_repository_folder_preserves_both_locations_for_review() {
     let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
     a.set_project_grouping(Grouping { read_git: true, home: None, temporary: vec![] });
     let native = t.path().join("pi");
-    let old = t.path().join("old-name");
-    let renamed = t.path().join("new-name");
+    let base = t.path().canonicalize().unwrap();
+    let old = base.join("old-name");
+    let renamed = base.join("new-name");
     git_repository(&old, "main", &[("origin", "https://example.invalid/team/project")]);
     let roots = [SourceRoot { harness: Harness::Pi, root: native.clone() }];
     pi(&native, old.to_str().unwrap(), "one", "before rename");
