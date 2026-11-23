@@ -257,8 +257,12 @@ export function noteText(
   return t(key)
 }
 
-/** A format version of a tool that this PathKeep cannot read yet. */
+/** A format version of a tool, or files of it, this PathKeep cannot read yet. */
 export function formatNoticeText(t: Translator, notice: FormatNotice) {
+  if (notice.version === null)
+    return t('agentTasks.formatNoticeUnversioned', {
+      tool: t(toolName(notice.tool)),
+    })
   return t('agentTasks.formatNotice', {
     tool: t(toolName(notice.tool)),
     version: notice.version,

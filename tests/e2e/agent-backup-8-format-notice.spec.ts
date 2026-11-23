@@ -41,6 +41,16 @@
  * - Original files gives the transcript byte for byte;
  * - every other conversation reads as it did before.
  *
+ * And a newer Codex that changed its format altogether
+ * (`writeUnreadableAgentFile`: one rollout, no record of a kind PathKeep
+ * knows, nothing that says its thread):
+ * - the backup succeeds and leaves the file as it was;
+ * - it raises a notice for Codex with no version, notes the file as in a
+ *   form PathKeep can't read yet, and adds no conversation; every other
+ *   conversation reads as before;
+ * - the backup page, the run's details and the background tasks page say
+ *   so in plain words, and the notice's own Dismiss puts it away.
+ *
  * Pi is switched off again at the end, so the specs after this one back up
  * the tools they expect. agent-backup-restart.spec checks the dismissals
  * hold across a restart.
@@ -53,6 +63,7 @@ import {
   addAgentConversation,
   changeAgentFormat,
   setAgentToolReadable,
+  writeUnreadableAgentFile,
   type AgentConversation,
 } from '../../scripts/fixtures/synthetic-agents.mjs'
 import {
@@ -533,3 +544,91 @@ async function checkChanged(
   expect(member, `${relative} in Original files`).toBeDefined()
   expect(sha256(member![1])).toBe(sha256(readFileSync(file)))
 }
+
+const CHANGED_NOTICE =
+  'PathKeep can’t read some Codex files yet. They are saved as they are and will be readable after an update.'
+const DISMISS_CHANGED =
+  'Dismiss the notice about Codex files PathKeep can’t read'
+
+// Red until a file no record of which PathKeep knows is said so
+// (`@archive-size`, see playwright.config.ts).
+test(
+  'a file in a format changed altogether is saved as it is and said so, though no conversation holds it',
+  {
+    tag: '@archive-size',
+  },
+  async ({ page }, testInfo) => {
+    const attentionBefore = (await agentTasks('attention')).length
+    const before = await readings()
+
+    const agents = writeUnreadableAgentFile(fixture().agents)
+    replaceAgents(agents)
+    const [unreadable] = agents.unreadableFiles!
+    const was = onDisk(unreadable.file)
+
+    await openBackupPage(page)
+    const run = await backUpNow(page)
+    const detail = await agentRunWhole(run.runRef)
+    await testInfo.attach('the backup that met the file', {
+      body: JSON.stringify(detail, null, 2),
+      contentType: 'application/json',
+    })
+    // Saved, and not a failure: the bytes are kept as the tool wrote them.
+    expect(run.result).toBe('success')
+    expect(detail.warnings).toEqual([])
+    expect(onDisk(unreadable.file), 'the file as Codex left it').toEqual(was)
+
+    // Said three ways: a notice with no version, the file's note, the count.
+    expect(detail.formatNotices).toEqual([{ tool: 'codex', version: null }])
+    const noted = detail.notes.filter((note) =>
+      noteIsAbout(note, unreadable.file),
+    )
+    expect(
+      noted.map((note) => [note.code, note.isNew]),
+      'the file’s note',
+    ).toContainEqual([expect.stringMatching(/unsupported/), true])
+
+    // No conversation holds it, and every other one reads as before.
+    const after = await readings()
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
+    for (const [id, reading] of before)
+      expect(after.get(id), id).toEqual(reading)
+
+    // The backup page and the run's details say it in plain words.
+    const card = page.locator('[data-format-notice-task]')
+    await expect(card).toContainText(CHANGED_NOTICE)
+    await page.getByRole('button', { name: /^Recent backups/ }).click()
+    await page
+      .locator(`li[data-run-ref="${run.runRef}"]`)
+      .getByRole('button', { name: /^Details of the backup at / })
+      .click()
+    const sheet = page.getByRole('dialog')
+    await expect(
+      sheet.getByRole('region', { name: 'Formats PathKeep can’t read yet' }),
+    ).toContainText(CHANGED_NOTICE)
+    await expect(sheet.getByRole('region', { name: 'Notes' })).toContainText(
+      'Codex: In a form PathKeep can’t read yet; it will be readable after an update.',
+    )
+    await testInfo.attach('the run’s details', {
+      body: await sheet.screenshot(),
+      contentType: 'image/png',
+    })
+    await page.keyboard.press('Escape')
+
+    // One more needs a look, put away by the notice's own Dismiss.
+    expect(await agentTasks('attention')).toHaveLength(attentionBefore + 1)
+    await page.goto('/#/tasks')
+    await unlockIfLocked(page)
+    const row = page
+      .locator('section[data-task-group="attention"]')
+      .locator(`li[data-run-ref="${run.runRef}"]`)
+    await expect(row).toContainText(CHANGED_NOTICE)
+    await testInfo.attach('the notice on the background tasks page', {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: 'image/png',
+    })
+    await row.getByRole('button', { name: DISMISS_CHANGED }).click()
+    await expect(row).toHaveCount(0)
+    expect(await agentTasks('attention')).toHaveLength(attentionBefore)
+  },
+)

@@ -114,6 +114,8 @@ export const agentTasks = defineMessages({
     },
     formatNotice:
       'PathKeep can’t read {tool} format {version} yet. Its files are saved as they are and will be readable after an update.',
+    formatNoticeUnversioned:
+      'PathKeep can’t read some {tool} files yet. They are saved as they are and will be readable after an update.',
     states: {
       queued: 'Starting',
       running: 'Running',
@@ -141,6 +143,8 @@ export const agentTasks = defineMessages({
       dismiss: 'Dismiss',
       dismissLabel: 'Dismiss “{name}” from Needs a look',
       dismissNoticeLabel: 'Dismiss the notice about {tool} format {version}',
+      dismissUnversionedNoticeLabel:
+        'Dismiss the notice about {tool} files PathKeep can’t read',
     },
     control: {
       failed: 'Couldn’t do that',
@@ -263,6 +267,8 @@ export const agentTasks = defineMessages({
     },
     formatNotice:
       'PathKeep 还读不懂 {tool} 的格式 {version}。它的文件照原样存下了，更新 PathKeep 之后就能读。',
+    formatNoticeUnversioned:
+      'PathKeep 还读不懂一些 {tool} 文件的格式。它们照原样存下了，更新 PathKeep 之后就能读。',
     states: {
       queued: '正在开始',
       running: '正在跑',
@@ -290,6 +296,7 @@ export const agentTasks = defineMessages({
       dismiss: '收起',
       dismissLabel: '从「需要你看一下」收起「{name}」',
       dismissNoticeLabel: '收起 {tool} 格式 {version} 的提醒',
+      dismissUnversionedNoticeLabel: '收起 {tool} 读不懂的文件的提醒',
     },
     control: {
       failed: '没能做到',
@@ -408,6 +415,8 @@ export const agentTasks = defineMessages({
     },
     formatNotice:
       'PathKeep 還讀不懂 {tool} 的格式 {version}。它的檔案照原樣存下了，更新 PathKeep 之後就能讀。',
+    formatNoticeUnversioned:
+      'PathKeep 還讀不懂一些 {tool} 檔案的格式。它們照原樣存下了，更新 PathKeep 之後就能讀。',
     states: {
       queued: '正在開始',
       running: '正在跑',
@@ -435,6 +444,7 @@ export const agentTasks = defineMessages({
       dismiss: '收起',
       dismissLabel: '從「需要你看一下」收起「{name}」',
       dismissNoticeLabel: '收起 {tool} 格式 {version} 的提醒',
+      dismissUnversionedNoticeLabel: '收起 {tool} 讀不懂的檔案的提醒',
     },
     control: {
       failed: '沒能做到',

@@ -354,6 +354,12 @@ export interface SyntheticAgents {
   removed: AgentConversation[]
   /** Roots `setAgentToolReadable` made unreadable. */
   unreadable: AgentRoot[]
+  /**
+   * Files `writeUnreadableAgentFile` wrote: no record in them is of a kind
+   * PathKeep knows, so they belong to no conversation. `word` is in them
+   * only.
+   */
+  unreadableFiles?: { tool: AgentTool; file: string; word: string }[]
   scenes: AgentScenes
 }
 
@@ -407,6 +413,15 @@ export function addAgentConversation(
  * turn with a new word in `words`. Once per fixture.
  */
 export function changeAgentFormat(agents: SyntheticAgents): SyntheticAgents
+
+/**
+ * Writes one Codex rollout in a format changed altogether: no record of a
+ * kind PathKeep knows, nothing that says its thread. Listed in
+ * `unreadableFiles`; no conversation is added.
+ */
+export function writeUnreadableAgentFile(
+  agents: SyntheticAgents,
+): SyntheticAgents
 
 /** Deletes a conversation's files; its facts move to `removed`. */
 export function deleteAgentConversation(

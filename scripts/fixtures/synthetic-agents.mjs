@@ -46,4 +46,5 @@ export {
   changeAgentFormat,
   deleteAgentConversation,
   setAgentToolReadable,
+  writeUnreadableAgentFile,
 } from './synthetic-agents/mutators.mjs'

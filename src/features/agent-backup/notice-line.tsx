@@ -40,10 +40,16 @@ export function NoticeLine({
           size="sm"
           variant="outline"
           className="h-7"
-          aria-label={t('agentTasks.actions.dismissNoticeLabel', {
-            tool: t(toolName(notice.tool)),
-            version: notice.version,
-          })}
+          aria-label={
+            notice.version === null
+              ? t('agentTasks.actions.dismissUnversionedNoticeLabel', {
+                  tool: t(toolName(notice.tool)),
+                })
+              : t('agentTasks.actions.dismissNoticeLabel', {
+                  tool: t(toolName(notice.tool)),
+                  version: notice.version,
+                })
+          }
           disabled={control.busy !== null}
           aria-busy={
             control.busy === actionKey(task, 'dismiss-notice', notice) ||

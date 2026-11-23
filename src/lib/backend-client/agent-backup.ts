@@ -200,7 +200,11 @@ export interface LedgerRunSummary {
  */
 export interface FormatNotice {
   tool: AgentToolId
-  version: string
+  /**
+   * The format version PathKeep can't read yet; `null` for files in which
+   * PathKeep knows no record at all, so there is no version to name.
+   */
+  version: string | null
 }
 
 export interface ArchiveRun {

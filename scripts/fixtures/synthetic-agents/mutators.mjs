@@ -33,12 +33,13 @@ import {
 import {
   begin,
   createContext,
+  put,
   toolFacts,
   unreadWord,
   word,
 } from './context.mjs'
 import { claudeTurns, claudeUsage } from './formats/claude-code.mjs'
-import { codexTurns } from './formats/codex.mjs'
+import { codexFile, codexTurns } from './formats/codex.mjs'
 import { deepseekTurns } from './formats/deepseek.mjs'
 import { piTurns } from './formats/pi.mjs'
 import { WRITERS, agentConversation } from './generate.mjs'
@@ -390,6 +391,45 @@ export function changeAgentFormat(agents) {
     conversation.appendedTurns += 1
   }
   return settle(agents, ctx, conversations)
+}
+
+/**
+ * Writes one rollout of a Codex that changed its format altogether: every
+ * record is of a kind no reader knows, and none says which thread it
+ * belongs to. A word only its records hold goes in the facts with the file
+ * (`unreadableFiles`); no conversation is added, because PathKeep can't
+ * tell which one it would be.
+ */
+export function writeUnreadableAgentFile(agents) {
+  const ctx = reopen(agents)
+  const random = seeded(agents.seed, 'unreadable-file')
+  const state = { at: mutationTime(agents, agents.now - 86_400_000), random }
+  const value = newWord(ctx.taken, random)
+  const file = codexFile(ctx, state.at, `t2-${hex(random, 16)}`)
+  const rows = [
+    {
+      at: iso(state.at),
+      kind: 'thread.opened',
+      body: { schema: 'rollout/2', model: 'gpt-6.4' },
+    },
+    {
+      at: iso(later(state, 2, 20)),
+      kind: 'turn.input',
+      body: { parts: [{ say: `Plan the archive storage move (${value})` }] },
+    },
+    {
+      at: iso(later(state, 5, 60)),
+      kind: 'turn.output',
+      body: { parts: [{ say: 'Start with the read-only snapshot.' }] },
+    },
+  ]
+  put(ctx, 'codex', 'conversation', file, jsonl(rows), state.at)
+  const next = settle(agents, ctx, structuredClone(agents.conversations))
+  next.unreadableFiles = [
+    ...(agents.unreadableFiles ?? []),
+    { tool: 'codex', file, word: value },
+  ]
+  return next
 }
 
 /**
