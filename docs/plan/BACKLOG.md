@@ -543,6 +543,7 @@
   - Codex 的 subagent 對話帶 `subagent_history_start_ordinal`，但現有的繼承前段規則沒用它；子對話裡實際抄進來的上層助手文字或指令，可能被算成子對話自己的內容（Codex 2b 的旁支發現）。
   - MCP 的 `search-conversations` 沒有回傳「有紀錄沒讀懂、搜尋涵蓋不完整」的旗標，外部 app 從成功的回應看不出來（Codex 2c 的旁支發現；app 內的搜尋也沒有讀這個旗標）。
   - 專案分組比對的是兩種寫法可能不同的路徑：git 資訊從資料夾的實際路徑讀（macOS 的 `/var` 會變成 `/private/var`），對話記下的工作資料夾照工具寫的。2026-11-23 查過：Claude Code 記的是實際路徑（PathKeep 專案的對話裡 `/private/tmp` 2 個、`/tmp` 0 個），pi 和 Codex 照理也是取系統的目前資料夾（實際路徑），但沒有用真實資料驗過；所以正常使用應該不會重複。只有工具記下捷徑寫法時，同一個專案才會分成兩個；要修就在觀察資料夾時記下實際路徑，分組用它比對。
+  - 整份讀不懂的 Codex 檔，備份詳情的備註可能同一句話出現兩次：缺 session 資訊（`session_metadata_unavailable`）和新的「格式讀不懂」兩個代碼都對應「格式 PathKeep 還讀不懂」（Codex 2e 的旁支發現）。只是重複，不會誤導。
   - Codex 新的 `token_usage_record` 和 `token_count` 記的是同一筆用量，兩個都加會重複計算；目前只用 `token_count`（Codex 2b 引用上游原始碼）。
   - Linux release 實測（`docs/architecture/research/agent-history/preview-growth.md`）：每位元組的工具原始檔，原始證據 0.29、讀取模型 4.1、搜尋索引 0.43；工具自己用 zstd 壓過的檔，讀取模型是壓縮後大小的 17.7 倍。2 GB 的 Claude Code 紀錄大約多出 9.7 GB。
   - 要查：讀取模型裡哪些欄位或索引佔最多、能不能壓縮或改成按需重建。正常使用就會碰到（磁碟），但不影響正確性；等 v0.6.0 功能做完、跟審查一起排。
