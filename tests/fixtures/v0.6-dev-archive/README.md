@@ -42,6 +42,6 @@ PATHKEEP_DEV_ARCHIVE_FACTS="$work/facts.json" cargo test -p vault-worker --test 
 rm -rf "$work"
 ```
 
-The maker backs the histories up through the archive's own backup, sets each choice the way the app's commands do, closes the owner, and writes `data.tar.gz` and `expected.json` here.
+The maker backs the histories up through the archive's own backup, sets each choice the way the app's commands do, closes the owner, and writes `data.tar.gz` and `expected.json` here. Run `bun run format` afterwards: the gate checks `expected.json` with Prettier.
 
 This one was made on 2026-11-23 on macOS with Node 26.13.1 and Rust 1.96.0.

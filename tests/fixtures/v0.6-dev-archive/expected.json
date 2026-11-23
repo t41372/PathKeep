@@ -82,12 +82,7 @@
   "search": [
     {
       "nativeId": "c1387339-0a9a-4c7d-9898-cb7f18dbdc9a",
-      "allowed": [
-        "zokuzimus",
-        "tubigumuk",
-        "kodolidel",
-        "zupufovar"
-      ],
+      "allowed": ["zokuzimus", "tubigumuk", "kodolidel", "zupufovar"],
       "excluded": [
         "lonebenos",
         "vafeguven",
@@ -99,12 +94,7 @@
     },
     {
       "nativeId": "01a1fae2-57a0-7aac-a7f4-aed1f4fe11dd",
-      "allowed": [
-        "buzebizin",
-        "sogefomen",
-        "fabakagos",
-        "nuzudarek"
-      ],
+      "allowed": ["buzebizin", "sogefomen", "fabakagos", "nuzudarek"],
       "excluded": [
         "ferudaror",
         "lonogokuk",
@@ -132,12 +122,7 @@
     },
     {
       "nativeId": "01a1f143-92e0-71dd-8287-626f6246c7b3",
-      "allowed": [
-        "lubozemak",
-        "zevotarek",
-        "bikuvemal",
-        "tapedogul"
-      ],
+      "allowed": ["lubozemak", "zevotarek", "bikuvemal", "tapedogul"],
       "excluded": [
         "satemabel",
         "fekilofis",

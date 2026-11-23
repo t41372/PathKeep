@@ -12,36 +12,36 @@ The onboarding step for Agent conversations said 17.3 GB of transcripts would be
 
 **The archive was too big anyway.** We backed up real Claude Code and Codex conversations with the release CLI and measured each store. Sizes are in MiB.
 
-| Sample | Source | Evidence | Read model | of which `ah_events` | Search | Total |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Claude Code, 20 sessions | 667.5 | 176.2 | 1,152.2 | 918.7 | 128.3 | 2.18× |
-| Codex, 40 rollouts (zstd on disk) | 150.4 | 96.3 | 527.0 | 471.0 | 66.5 | 4.59× |
+| Sample                            | Source | Evidence | Read model | of which `ah_events` | Search | Total |
+| --------------------------------- | -----: | -------: | ---------: | -------------------: | -----: | ----: |
+| Claude Code, 20 sessions          |  667.5 |    176.2 |    1,152.2 |                918.7 |  128.3 | 2.18× |
+| Codex, 40 rollouts (zstd on disk) |  150.4 |     96.3 |      527.0 |                471.0 |   66.5 | 4.59× |
 
 The read model's `ah_events` table is two thirds of the archive. It is the old per-record projection. It holds every native record's full JSON and its text, uncompressed. §6 of the product design had already decided to remove it, but the work was never done.
 
 What a Claude Code transcript holds (2.5 GB measured):
 
-| Part | Share |
-| --- | ---: |
+| Part                                                                      | Share |
+| ------------------------------------------------------------------------- | ----: |
 | Conversation (what the person typed, the assistant's text, thinking text) | 1.2 % |
-| Tool output, and Claude Code's structured copy of it | 35 % |
-| Logged API requests | 18 % |
-| Envelopes and message metadata | 18 % |
-| Images | 9 % |
-| Encrypted thinking signatures | 7 % |
-| Attachment lines | 6 % |
-| Tool call input | 4 % |
+| Tool output, and Claude Code's structured copy of it                      |  35 % |
+| Logged API requests                                                       |  18 % |
+| Envelopes and message metadata                                            |  18 % |
+| Images                                                                    |   9 % |
+| Encrypted thinking signatures                                             |   7 % |
+| Attachment lines                                                          |   6 % |
+| Tool call input                                                           |   4 % |
 
 Subagent files are half the bytes. Codex rollouts look similar, and its assistant messages are 0.4 %.
 
 ## 2. Options
 
-| Option | Result | Verdict |
-| --- | --- | --- |
-| Drop tool output, images and metadata from the backup | Smallest archive | Rejected. Claude Code deletes its own transcripts after 30 days, so PathKeep's copy may be the only one. The backup stays lossless. |
-| Compress `ah_events` in place | About a third of today's read model | Rejected. It is still a second and third copy of the content, and it keeps every consumer on the old table. |
-| Raise evidence compression (zstd 19, long window) | Evidence 0.26× → about 0.15× | Not the lever: evidence is already about a quarter of the source. It may be revisited later on its own measurements. |
-| **Remove the content copies; the index holds the conversation only** | Measured lower bound 0.64× (Claude) and 1.37× (Codex, of its compressed size) before the replacement adds bytes back | **Chosen.** |
+| Option                                                               | Result                                                                                                               | Verdict                                                                                                                             |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Drop tool output, images and metadata from the backup                | Smallest archive                                                                                                     | Rejected. Claude Code deletes its own transcripts after 30 days, so PathKeep's copy may be the only one. The backup stays lossless. |
+| Compress `ah_events` in place                                        | About a third of today's read model                                                                                  | Rejected. It is still a second and third copy of the content, and it keeps every consumer on the old table.                         |
+| Raise evidence compression (zstd 19, long window)                    | Evidence 0.26× → about 0.15×                                                                                         | Not the lever: evidence is already about a quarter of the source. It may be revisited later on its own measurements.                |
+| **Remove the content copies; the index holds the conversation only** | Measured lower bound 0.64× (Claude) and 1.37× (Codex, of its compressed size) before the replacement adds bytes back | **Chosen.**                                                                                                                         |
 
 ## 3. Decisions
 
@@ -65,10 +65,10 @@ Subagent files are half the bytes. Codex rollouts look similar, and its assistan
 
 These are acceptance ceilings for the synthetic corpus, in bytes of growth per on-disk source byte. They are not forecasts for any one person's archive.
 
-| Corpus | Evidence | Read model | Search |
-| --- | ---: | ---: | ---: |
-| Claude Code shaped | 0.35 | 0.24 | 0.04 |
-| Codex shaped (zstd on disk) | 1.15 | 0.38 | 0.08 |
+| Corpus                      | Evidence | Read model | Search |
+| --------------------------- | -------: | ---------: | -----: |
+| Claude Code shaped          |     0.35 |       0.24 |   0.04 |
+| Codex shaped (zstd on disk) |     1.15 |       0.38 |   0.08 |
 
 Evidence for a compressed source can cost about its own size, because the source is stored as it is. Read model and search ceilings sit above the measured remainder once `ah_events` is gone (0.19 and 0.28), leaving room for the outline and the conversation pages. Today the search index is 0.19 and 0.44.
 
