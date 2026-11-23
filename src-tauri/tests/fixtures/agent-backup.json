@@ -99,8 +99,8 @@
         "attachmentsChanged": "0"
       },
       "reasonCodes": [],
-      "noteCount": "1",
-      "newNoteCount": "1",
+      "noteCount": "2",
+      "newNoteCount": "2",
       "formatNotices": [
         {
           "tool": "pi",
@@ -133,8 +133,8 @@
           "order": 1,
           "state": "on",
           "availability": "available",
-          "readerRebuildRequired": false,
           "hasSavedData": true,
+          "readerRebuildRequired": false,
           "archiveCount": "1",
           "hasBackupSource": true,
           "countUnit": "conversations",
@@ -198,11 +198,16 @@
           },
           "sourceBytes": "64",
           "autoDeletesByDefault": false,
-          "noteCount": "1",
-          "newNoteCount": "1",
+          "noteCount": "2",
+          "newNoteCount": "2",
           "notes": [
             {
               "code": "pi-unsupported-version",
+              "count": "1",
+              "newCount": "1"
+            },
+            {
+              "code": "record-unrecognized",
               "count": "1",
               "newCount": "1"
             }
@@ -283,8 +288,8 @@
           "attachmentsChanged": "0"
         },
         "warningCount": "0",
-        "noteCount": "1",
-        "newNoteCount": "1",
+        "noteCount": "2",
+        "newNoteCount": "2",
         "formatNotices": [
           {
             "tool": "pi",
@@ -323,11 +328,16 @@
           },
           "sourceBytes": "64",
           "autoDeletesByDefault": false,
-          "noteCount": "1",
-          "newNoteCount": "1",
+          "noteCount": "2",
+          "newNoteCount": "2",
           "notes": [
             {
               "code": "pi-unsupported-version",
+              "count": "1",
+              "newCount": "1"
+            },
+            {
+              "code": "record-unrecognized",
               "count": "1",
               "newCount": "1"
             }
@@ -411,8 +421,8 @@
             "attachmentsChanged": "0"
           },
           "warningCount": "0",
-          "noteCount": "1",
-          "newNoteCount": "1",
+          "noteCount": "2",
+          "newNoteCount": "2",
           "formatNotices": [
             {
               "tool": "pi",
@@ -462,8 +472,8 @@
         "attachmentsChanged": "0"
       },
       "warningCount": "0",
-      "noteCount": "1",
-      "newNoteCount": "1",
+      "noteCount": "2",
+      "newNoteCount": "2",
       "formatNotices": [
         {
           "tool": "pi",
@@ -501,6 +511,15 @@
           "path": "sessions/project/session.jsonl",
           "ordinal": "0",
           "detail": "1000",
+          "rootId": "f144a959ccf23d8d2a2d36ebe5fa634c730dd387ccc92246355f9fd0bf577afe",
+          "tool": "pi",
+          "isNew": true
+        },
+        {
+          "code": "record-unrecognized",
+          "path": "sessions/project/session.jsonl",
+          "ordinal": "0",
+          "detail": "1",
           "rootId": "f144a959ccf23d8d2a2d36ebe5fa634c730dd387ccc92246355f9fd0bf577afe",
           "tool": "pi",
           "isNew": true
@@ -698,8 +717,8 @@
           "order": 1,
           "state": "paused",
           "availability": "available",
-          "readerRebuildRequired": false,
           "hasSavedData": true,
+          "readerRebuildRequired": false,
           "archiveCount": "1",
           "hasBackupSource": true,
           "countUnit": "conversations",
