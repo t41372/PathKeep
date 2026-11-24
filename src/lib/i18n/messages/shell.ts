@@ -156,11 +156,6 @@ export const shell = defineMessages({
       errorTitle: 'PathKeep could not start',
       retry: 'Try again',
       revealLogs: 'Show logs',
-      /** An open stopped before rebuilding the Agent conversations: too little free space. */
-      space: {
-        title: 'Not enough free space to update the archive',
-        body: 'Updating the archive needs {needed} of free space on its disk; {free} is free now. Nothing in the archive was changed. Free up some space, then try again.',
-      },
     },
     upgrade: {
       title: 'Updating your archive',
@@ -187,9 +182,6 @@ export const shell = defineMessages({
         continue: 'Update without them',
       },
       progress: '{done} of {total}',
-      /** The conversations' rebuild counts their source files. */
-      progressFiles_one: '{done} of {count} file',
-      progressFiles_other: '{done} of {count} files',
       /** A newer version updating the archive's databases as it opens. */
       schema: {
         title: 'Updating your archive',
@@ -202,8 +194,6 @@ export const shell = defineMessages({
         schemaMigration: 'Updating the archive',
         registrableDomainBackfill: 'Updating site names',
         searchReprojection: 'Building the search index',
-        conversationRebuild: 'Rebuilding the agent conversations',
-        conversationSearch: 'Building the search index of the conversations',
         intelligence: 'Preparing Insights',
         finalizing: 'Finishing',
       },
@@ -375,10 +365,6 @@ export const shell = defineMessages({
       errorTitle: 'PathKeep 无法启动',
       retry: '重试',
       revealLogs: '查看日志',
-      space: {
-        title: '空间不够，无法更新存档',
-        body: '更新存档需要它所在的磁盘有 {needed} 可用空间，现在只有 {free}。存档没有任何改动。腾出一些空间后再试一次。',
-      },
     },
     upgrade: {
       title: '正在更新存档',
@@ -405,8 +391,6 @@ export const shell = defineMessages({
         continue: '不带上它们，继续更新',
       },
       progress: '{done} / {total}',
-      progressFiles_one: '{done} / {count} 个文件',
-      progressFiles_other: '{done} / {count} 个文件',
       schema: {
         title: '正在更新存档',
         body: '这个版本用新的方式保存存档的一部分，所以打开时会更新一次存档。你存下和标记的东西都不会丢。存档很大时需要一段时间；如果关掉 PathKeep，下次打开会接着做。',
@@ -418,8 +402,6 @@ export const shell = defineMessages({
         schemaMigration: '正在更新存档',
         registrableDomainBackfill: '正在更新网站名称',
         searchReprojection: '正在建立搜索索引',
-        conversationRebuild: '正在重建 Agent 对话',
-        conversationSearch: '正在建立对话的搜索索引',
         intelligence: '正在准备智能分析',
         finalizing: '即将完成',
       },
@@ -590,10 +572,6 @@ export const shell = defineMessages({
       errorTitle: 'PathKeep 無法啟動',
       retry: '再試一次',
       revealLogs: '查看日誌',
-      space: {
-        title: '空間不夠，無法更新存檔',
-        body: '更新存檔需要它所在的磁碟有 {needed} 可用空間，現在只有 {free}。存檔沒有任何改動。騰出一些空間後再試一次。',
-      },
     },
     upgrade: {
       title: '正在更新存檔',
@@ -620,8 +598,6 @@ export const shell = defineMessages({
         continue: '不帶上它們，繼續更新',
       },
       progress: '{done} / {total}',
-      progressFiles_one: '{done} / {count} 個檔案',
-      progressFiles_other: '{done} / {count} 個檔案',
       schema: {
         title: '正在更新存檔',
         body: '這個版本用新的方式保存存檔的一部分，所以打開時會更新一次存檔。你存下和標記的東西都不會遺失。存檔很大時需要一段時間；如果關掉 PathKeep，下次打開會接著做。',
@@ -633,8 +609,6 @@ export const shell = defineMessages({
         schemaMigration: '正在更新存檔',
         registrableDomainBackfill: '正在更新網站名稱',
         searchReprojection: '正在建立搜尋索引',
-        conversationRebuild: '正在重建 Agent 對話',
-        conversationSearch: '正在建立對話的搜尋索引',
         intelligence: '正在準備智慧分析',
         finalizing: '即將完成',
       },

@@ -67,8 +67,6 @@ export type SessionPhase =
 interface SessionValue {
   phase: SessionPhase
   error: string | null
-  /** What stopped the start, as the backend reported it; `error` describes it. */
-  failure: unknown
   buildInfo: AppBuildInfo | null
   recovery: ArchiveRecoveryReport | null
   upgrade: ArchiveUpgradeAssessment | null
@@ -138,7 +136,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [t])
   const [phase, setPhase] = useState<SessionPhase>('booting')
   const [error, setError] = useState<string | null>(null)
-  const [failure, setFailure] = useState<unknown>(null)
   const [buildInfo, setBuildInfo] = useState<AppBuildInfo | null>(null)
   const [recovery, setRecovery] = useState<ArchiveRecoveryReport | null>(null)
   const [upgrade, setUpgrade] = useState<ArchiveUpgradeAssessment | null>(null)
@@ -182,7 +179,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // One pass through the gates below; `refresh` runs them one at a time.
   const gate = useCallback(async () => {
     setError(null)
-    setFailure(null)
     try {
       // First of all: may this build open the archive? When it may not, the
       // desktop answers only the recovery commands, so nothing below may run.
@@ -296,7 +292,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (bootError) {
       if (isLockRequiredError(bootError)) return toLocked()
       setError(describeError(bootError, 'boot'))
-      setFailure(bootError)
       setPhase('error')
     }
   }, [enter, toLocked])
@@ -415,7 +410,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       phase,
       error,
-      failure,
       buildInfo,
       recovery,
       upgrade,
@@ -433,7 +427,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [
       phase,
       error,
-      failure,
       buildInfo,
       recovery,
       upgrade,
