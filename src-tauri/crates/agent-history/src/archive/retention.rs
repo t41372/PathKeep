@@ -68,6 +68,7 @@ pub(super) fn retain_latest_state(
          AND r.state='complete' AND r.bytes_retained=1
          AND r.state_format=(SELECT state_format FROM ah_revisions
                              WHERE id=?2 AND source_id=?1 AND state='complete' AND bytes_retained=1)
+         AND NOT EXISTS (SELECT 1 FROM ah_reference_bindings b WHERE b.target_revision=r.id)
          AND NOT EXISTS (SELECT 1 FROM ah_revisions p WHERE p.manifest_revision_id=r.id
                          AND p.bytes_retained=1)",
         params![source, selected],

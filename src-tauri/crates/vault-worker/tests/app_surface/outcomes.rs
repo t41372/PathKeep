@@ -344,8 +344,22 @@ fn identityless_format_notices_are_per_tool_and_can_be_dismissed_without_a_versi
     assert_eq!(repeat["attention"], false);
     assert_eq!(count(&f), "0");
     put("three");
+    // A CLI capture records the file note. Only the following desktop run can claim it.
+    f.session
+        .vault()
+        .unwrap()
+        .agent_history()
+        .unwrap()
+        .backup(
+            &[agent_history::SourceRoot {
+                harness: agent_history::Harness::Codex,
+                root: root.clone(),
+            }],
+            &Default::default(),
+        )
+        .unwrap();
     let (third, detail) = start(&f);
-    check(&detail, 3, 1);
+    check(&detail, 3, 0);
     assert_eq!(third["formatNotices"], json!([notice]));
     put("four");
     let (fourth, detail) = start(&f);
@@ -356,6 +370,36 @@ fn identityless_format_notices_are_per_tool_and_can_be_dismissed_without_a_versi
     assert_eq!(count(&f), "1");
     dismiss(&fourth);
     assert_eq!(count(&f), "0");
+}
+
+#[test]
+fn an_interrupted_desktop_run_leaves_its_file_notice_for_the_next_run() {
+    let f = Fixture::new(true);
+    let root = f.temp.path().join("codex");
+    write(&root.join("sessions/rollout-future.jsonl"), b"{\"kind\":\"thread.opened\"}\n");
+    let request = enable_request(&review(&f, &root, "codex"));
+    let session = f.session.clone();
+    let (_, run) = finished(&f, |forward| {
+        backups::enable(
+            &f.session,
+            request,
+            Arc::new(move |name, row| {
+                // Indexing starts after the file note has been committed.
+                if name == "pathkeep://background-task-changed" && row["phase"] == "index" {
+                    backups::control(&session, control(&row, "cancel"), Arc::new(|_, _| {}))
+                        .unwrap();
+                }
+                forward(name, row);
+            }),
+        )
+    });
+    assert_eq!(run["result"], "interrupted");
+    assert!(run.get("formatNotices").is_none());
+    assert_eq!(run["notes"][0]["code"], "unsupported-format");
+
+    let (_, next) = start(&f);
+    assert_eq!(next["notes"][0]["isNew"], false);
+    assert_eq!(next["formatNotices"], json!([{"tool":"codex","version":null}]));
 }
 
 #[test]

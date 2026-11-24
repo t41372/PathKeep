@@ -123,9 +123,8 @@ fn repeated_references_count_as_occurrences_while_capture_stays_deduplicated() {
     case.equal("its own records are complete", conversation["complete"].clone(), json!(true));
 }
 
-// The binding still identifies the captured SQLite snapshot after retention expires its bytes.
 #[test]
-fn offline_reparse_classifies_an_expired_attachment_as_missing() {
+fn a_bound_state_snapshot_stays_readable_after_a_newer_snapshot() {
     use agent_history::{Archive, Harness, SourceRoot};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("codex");
@@ -140,6 +139,9 @@ fn offline_reparse_classifies_an_expired_attachment_as_missing() {
     let target = archive.list_sources(&Default::default()).unwrap().items.remove(0);
     assert_eq!(target.retention, "state");
     let revision = target.latest_revision_id.unwrap();
+    let mut original = Vec::new();
+    archive.write_raw(revision, &mut original).unwrap();
+    assert!(!original.is_empty());
     let thread = "11111111-1111-4111-8111-111111111111";
     let attachment = json!({"type":"event_msg","payload":{"type":"user_message",
         "local_images":[state],"message":"snapshot"}});
@@ -156,14 +158,27 @@ fn offline_reparse_classifies_an_expired_attachment_as_missing() {
     db.execute("INSERT INTO threads VALUES('thread-2','later title')", []).unwrap();
     drop(db);
     backup();
-    assert!(!archive.revision(revision).unwrap().bytes_retained);
+    assert_ne!(archive.source(&target.id).unwrap().latest_revision_id.unwrap(), revision);
     std::fs::remove_dir_all(root).unwrap();
     let report = archive.reparse_source(&item.source_id, &Default::default()).unwrap();
-    let issue = report.issues.iter().find(|issue| issue.code == "attachment_not_retained").unwrap();
-    assert_eq!(issue.detail.as_deref(), Some("missing"));
-    assert!(issue.path.is_none());
+    let header = archive.chat_header(&item.id).unwrap();
+    let window = archive
+        .chat_window(&serde_json::from_value(json!({"id":item.id})).unwrap(), &Default::default())
+        .unwrap();
+    let chip = &window["rows"][0]["attachments"][0];
+    let bytes = archive
+        .chat_attachment(
+            &serde_json::from_value(json!({"id":item.id,"publication":header["publication"],
+            "sourceId":chip["sourceId"],"ordinal":chip["ordinal"],"key":chip["key"],
+            "offset":0,"limit":original.len()}))
+            .unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(serde_json::from_value::<Vec<u8>>(bytes["bytes"].clone()).unwrap(), original);
+    assert!(!report.issues.iter().any(|issue| issue.code == "attachment_not_retained"));
     let after = archive.session(&item.id).unwrap();
-    assert_eq!(after.attachments_not_kept, 1);
+    assert_eq!(after.attachments_not_kept, 0);
     assert!(after.complete);
 }
 

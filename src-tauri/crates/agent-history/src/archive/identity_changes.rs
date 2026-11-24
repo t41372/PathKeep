@@ -252,9 +252,6 @@ fn carry_conversation(tx: &Session<'_>, x: &str, y: &str) -> vault_store::Result
         params![x,y],
     )?;
     if copied > 0 {
-        tx.execute("INSERT INTO ah_imported_mark_fields(conversation_id,import_id,fields)
-                    SELECT ?2,import_id,fields FROM ah_imported_mark_fields WHERE conversation_id=?1 AND fields<>0",
-                    params![x,y])?;
         tx.execute("INSERT INTO ah_identity_copies(from_id,to_id) VALUES(?1,?2)", params![x, y])?;
         tx.execute("UPDATE ah_state_generation SET generation=generation+1 WHERE id=1", ())?;
         tx.execute(

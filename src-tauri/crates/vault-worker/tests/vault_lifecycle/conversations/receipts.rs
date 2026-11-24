@@ -164,12 +164,14 @@ fn unversioned_notice_and_its_originating_task_survive_move_import_and_safety_co
     vault_worker::export_app_data(&donor, bundle.clone(), EXPORT_PASSWORD).unwrap();
 
     fn receipt(s: &Session<'_>) -> vault_store::Result<(i64, String, String, i64)> {
-        s.query_one("SELECT f.run_id,d.task_id,n.subject,f.dismissed FROM ah_unversioned_format_notices f
+        s.query_one(
+            "SELECT f.run_id,d.task_id,n.subject,f.dismissed FROM ah_unversioned_format_notices f
             JOIN ah_desktop_backups d ON d.run_id=f.run_id JOIN ah_run_notes o ON o.run_id=f.run_id
-            JOIN ah_capture_notes n ON n.id=o.note_id
-            JOIN ah_unversioned_notice_files claimed ON claimed.note_id=n.id AND claimed.run_id=f.run_id
-            WHERE n.code='unsupported-format' AND n.tool=f.tool",(),
-            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
+            JOIN ah_capture_notes n ON n.id=o.note_id AND n.first_notice_run=f.run_id
+            WHERE n.code='unsupported-format' AND n.tool=f.tool",
+            (),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
     }
     let (old_run, task_id, subject, dismissed) =
         donor.store().read(Db::AgentHistoryEvidence, receipt).unwrap();
@@ -184,7 +186,7 @@ fn unversioned_notice_and_its_originating_task_survive_move_import_and_safety_co
         (old_run, task_id.clone(), subject.clone(), 1)
     );
 
-    // Give the destination its own run before merging the exported receipt.
+    // A CLI backup at the destination observes the same file without claiming its desktop notice.
     let dest = f.sandbox.path().join("destination");
     fs::create_dir(&dest).unwrap();
     unsafe {
@@ -209,7 +211,10 @@ fn unversioned_notice_and_its_originating_task_survive_move_import_and_safety_co
         .agent_history()
         .unwrap()
         .backup(
-            &[SourceRoot { harness: agent_history::Harness::Pi, root: other }],
+            &[
+                SourceRoot { harness: agent_history::Harness::Pi, root: other },
+                SourceRoot { harness: agent_history::Harness::Codex, root: folder },
+            ],
             &Default::default(),
         )
         .unwrap();

@@ -33,10 +33,6 @@ SELECT p.new,o.reference_key,o.reason,o.observed_at FROM incoming.ah_reference_o
 JOIN move_revision p ON p.old=o.parent_revision WHERE NOT EXISTS(SELECT 1 FROM main.ah_reference_observations h
  WHERE h.parent_revision=p.new AND h.reference_key=o.reference_key AND h.observed_at=o.observed_at);
 
-INSERT OR IGNORE INTO main.ah_imported_mark_fields(conversation_id,import_id,fields)
-SELECT u.conversation_id,?1,15 FROM incoming.ah_user_state u
-WHERE NOT EXISTS(SELECT 1 FROM main.ah_user_state l WHERE l.conversation_id=u.conversation_id)
-AND NOT EXISTS(SELECT 1 FROM main.ah_source_conversations l WHERE l.conversation_id=u.conversation_id);
 INSERT OR IGNORE INTO main.ah_identity_copies(from_id,to_id)
 SELECT from_id,to_id FROM incoming.ah_identity_copies;
 INSERT OR IGNORE INTO main.ah_user_state(conversation_id, starred, put_away, trashed_at, title)
@@ -84,9 +80,12 @@ SELECT r.new,s.new,t.seen,t.observed_at FROM incoming.ah_source_observations t
 JOIN move_run r ON r.old=t.run_id JOIN move_source s ON s.old=t.source_id;
 INSERT OR IGNORE INTO main.ah_root_state(harness, root, state, run_id)
 SELECT t.harness,t.root,t.state,r.new FROM incoming.ah_root_state t JOIN move_run r ON r.old=t.run_id;
-INSERT OR IGNORE INTO main.ah_capture_notes(id, root_id, tool, subject, code, qualifier, first_run)
-SELECT n.new,t.root_id,t.tool,t.subject,t.code,t.qualifier,r.new FROM incoming.ah_capture_notes t
-JOIN move_note n ON n.old=t.id JOIN move_run r ON r.old=t.first_run;
+INSERT INTO main.ah_capture_notes(id, root_id, tool, subject, code, qualifier, first_run, first_notice_run)
+SELECT n.new,t.root_id,t.tool,t.subject,t.code,t.qualifier,r.new,f.new FROM incoming.ah_capture_notes t
+JOIN move_note n ON n.old=t.id JOIN move_run r ON r.old=t.first_run
+LEFT JOIN move_run f ON f.old=t.first_notice_run WHERE true
+ON CONFLICT(id) DO UPDATE SET first_notice_run=excluded.first_notice_run
+WHERE first_notice_run IS NULL AND excluded.first_notice_run IS NOT NULL;
 INSERT OR IGNORE INTO main.ah_run_notes(run_id, note_id, path, ordinal, detail)
 SELECT r.new,n.new,t.path,t.ordinal,t.detail FROM incoming.ah_run_notes t JOIN move_run r ON r.old=t.run_id JOIN move_note n ON n.old=t.note_id;
 INSERT OR IGNORE INTO main.ah_run_note_counts(run_id, root_id, tool, code, version, seen, fresh)
@@ -96,9 +95,6 @@ INSERT OR IGNORE INTO main.ah_format_notices(tool, version, run_id, dismissed)
 SELECT t.tool,t.version,r.new,t.dismissed FROM incoming.ah_format_notices t JOIN move_run r ON r.old=t.run_id;
 INSERT OR IGNORE INTO main.ah_unversioned_format_notices(run_id,tool,dismissed)
 SELECT r.new,t.tool,t.dismissed FROM incoming.ah_unversioned_format_notices t JOIN move_run r ON r.old=t.run_id;
-INSERT OR IGNORE INTO main.ah_unversioned_notice_files(note_id,run_id)
-SELECT n.new,r.new FROM incoming.ah_unversioned_notice_files f
-JOIN move_note n ON n.old=f.note_id JOIN move_run r ON r.old=f.run_id;
 INSERT INTO main.ah_folder_observations(path,exists_on_disk,observed_at,git_json)
 SELECT t.path,t.exists_on_disk,t.observed_at,t.git_json FROM incoming.ah_folder_observations t
 WHERE NOT EXISTS(SELECT 1 FROM main.ah_folder_observations h WHERE h.path=t.path AND h.observed_at=t.observed_at);

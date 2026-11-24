@@ -27,8 +27,6 @@ SELECT u.conversation_id,u.starred,u.put_away,u.trashed_at,u.title FROM main.ah_
 JOIN incoming.copy_mark_ids a ON a.id=u.conversation_id;
 INSERT INTO incoming.ah_identity_copies(from_id,to_id)
 SELECT c.from_id,c.to_id FROM main.ah_identity_copies c JOIN incoming.copy_mark_ids a ON a.id=c.to_id;
-INSERT INTO incoming.ah_imported_mark_fields(conversation_id,import_id,fields)
-SELECT f.conversation_id,f.import_id,f.fields FROM main.ah_imported_mark_fields f JOIN incoming.copy_mark_ids a ON a.id=f.conversation_id;
 DROP TABLE incoming.copy_mark_ids;
 INSERT INTO incoming.ah_conversation_digests(conversation_id, digest)
 SELECT d.conversation_id, d.digest

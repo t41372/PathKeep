@@ -81,23 +81,18 @@ pub(super) fn publish_format_notices(
          SELECT DISTINCT tool,version,run_id FROM ah_run_note_counts WHERE run_id=?1 AND version<>''",
         [run],
     )?;
-    let unsupported = tx.query_one(
-        "SELECT EXISTS(SELECT 1 FROM ah_run_note_counts WHERE run_id=?1 AND code=?2)",
+    let raised = tx.execute(
+        "INSERT INTO ah_unversioned_format_notices(run_id,tool)
+         SELECT DISTINCT o.run_id,n.tool FROM ah_run_notes o JOIN ah_capture_notes n ON n.id=o.note_id
+         WHERE o.run_id=?1 AND n.code=?2 AND n.first_notice_run IS NULL",
         params![run, Diagnostic::UNSUPPORTED_FORMAT],
-        |r| Ok(r.get::<i64>(0)? != 0),
     )?;
-    if unsupported {
+    if raised > 0 {
         tx.execute(
-            "INSERT OR IGNORE INTO ah_unversioned_notice_files(note_id,run_id)
-             SELECT n.id,o.run_id FROM ah_run_notes o JOIN ah_capture_notes n ON n.id=o.note_id
-             WHERE o.run_id=?1 AND n.code=?2",
+            "UPDATE ah_capture_notes SET first_notice_run=?1
+             WHERE id IN (SELECT note_id FROM ah_run_notes WHERE run_id=?1)
+             AND code=?2 AND first_notice_run IS NULL",
             params![run, Diagnostic::UNSUPPORTED_FORMAT],
-        )?;
-        tx.execute(
-            "INSERT INTO ah_unversioned_format_notices(run_id,tool)
-             SELECT DISTINCT f.run_id,n.tool FROM ah_unversioned_notice_files f
-             JOIN ah_capture_notes n ON n.id=f.note_id WHERE f.run_id=?1",
-            [run],
         )?;
     }
     Ok(())

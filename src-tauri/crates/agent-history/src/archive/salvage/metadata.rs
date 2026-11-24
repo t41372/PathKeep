@@ -223,7 +223,7 @@ fn salvage_identity_history(
     cancel: &CancelToken,
     diag: &mut Diagnostics,
 ) -> Result<()> {
-    // Pre-E75 inputs have no copy receipts or mark ownership facts.
+    // Pre-E75 inputs have no mark-copy receipts.
     for (table, fields) in [
         ("ah_identity_copies", "from_id,to_id"),
         ("ah_conversation_digests", "conversation_id,digest"),
@@ -269,31 +269,6 @@ fn salvage_identity_history(
             },
         )?;
         diag.skipped_records += invalid;
-    }
-    let table = "ah_imported_mark_fields";
-    if columns(s, table, &["conversation_id", "import_id", "fields"]) {
-        let mut skipped = 0;
-        scan(
-            s,
-            table,
-            "conversation_id,import_id,fields",
-            diag,
-            |r| Ok((r.get::<String>(1)?, r.get::<String>(2)?, r.get::<i64>(3)?)),
-            |rows| {
-                cancel.check()?;
-                skipped+=archive.store.write(EVIDENCE,Priority::Batch,move|tx|{
-                    let mut invalid=0;
-                    for (id,owner,fields) in rows {
-                        if !id.is_empty() && !owner.is_empty() && (0..=15).contains(&fields) {
-                            tx.execute("INSERT INTO ah_imported_mark_fields(conversation_id,import_id,fields) VALUES(?1,?2,?3)",params![id,owner,fields])?;
-                        } else {invalid+=1;}
-                    }
-                    Ok(invalid)
-                })?;
-                Ok(())
-            },
-        )?;
-        diag.skipped_records += skipped;
     }
     Ok(())
 }

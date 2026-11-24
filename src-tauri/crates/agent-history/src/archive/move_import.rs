@@ -35,14 +35,6 @@ pub fn record_new(s: &Session<'_>, id: &str, date: &str, fresh: bool) -> Result<
         &format!("INSERT INTO ah_import_conversations(import_id,conversation_id) {select}"),
         [id],
     )?;
-    if fresh {
-        s.execute(
-            "INSERT INTO ah_imported_mark_fields(conversation_id,import_id,fields)
-            SELECT conversation_id,?1,15 FROM ah_user_state WHERE true ON CONFLICT(conversation_id)
-            DO UPDATE SET import_id=excluded.import_id,fields=15",
-            [id],
-        )?;
-    }
     if inserted > 0 {
         s.execute("INSERT INTO ah_move_imports(id,imported_at) VALUES(?1,?2)", params![id, date])?;
     }
@@ -83,11 +75,7 @@ pub fn merge(
         include_str!("move_evidence.sql").split(';').map(str::trim).filter(|s| !s.is_empty())
     {
         cancel.check()?;
-        if stmt.contains("?1") {
-            s.execute(stmt, [id])?;
-        } else {
-            s.execute(stmt, ())?;
-        }
+        s.execute(stmt, ())?;
     }
     Ok(())
 }

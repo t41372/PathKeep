@@ -20,7 +20,5 @@ SELECT u.conversation_id,u.starred,u.put_away,u.trashed_at,u.title FROM incoming
 JOIN incoming.ah_identity_copies c ON c.to_id=u.conversation_id;
 INSERT OR IGNORE INTO main.ah_identity_copies(from_id,to_id)
 SELECT from_id,to_id FROM incoming.ah_identity_copies;
-INSERT OR IGNORE INTO main.ah_imported_mark_fields(conversation_id,import_id,fields)
-SELECT conversation_id,import_id,fields FROM incoming.ah_imported_mark_fields;
 UPDATE main.ah_state_generation SET generation=(SELECT generation FROM incoming.ah_state_generation WHERE id=1)
 WHERE id=1;

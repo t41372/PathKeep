@@ -208,8 +208,7 @@ fn imported_copy(before_export: bool, local_mark: bool) {
         })
     };
     assert_eq!(v.store().read(Db::AgentHistoryEvidence, count).unwrap(), 1);
-    // An edit to a single imported field belongs to this computer. Other
-    // copied fields can still be unwound with this receipt.
+    // Undo takes both the copied marks and any subsequent local edits into Trash.
     if before_export {
         a.mark_conversation(
             &y,
@@ -242,16 +241,16 @@ fn imported_copy(before_export: bool, local_mark: bool) {
     assert!(saved.session(&y).unwrap().starred);
     let live = a.session(&y).unwrap();
     assert!(live.trashed);
-    assert_eq!(live.starred, local_mark);
-    assert!(!live.put_away);
+    assert!(live.starred);
+    assert_eq!(live.put_away, !local_mark);
     if local_mark {
         assert_eq!(live.title.as_deref(), Some("Local title"));
     } else if before_export {
         assert_eq!(live.title.as_deref(), Some("Edited here"));
     } else {
-        assert_ne!(live.title.as_deref(), Some("Saved title"));
+        assert_eq!(live.title.as_deref(), Some("Saved title"));
     }
-    assert_eq!(v.store().read(Db::AgentHistoryEvidence, count).unwrap(), i64::from(local_mark));
+    assert_eq!(v.store().read(Db::AgentHistoryEvidence, count).unwrap(), 1);
 }
 #[test]
 fn undo_follows_a_parser_change_during_move_import() {
