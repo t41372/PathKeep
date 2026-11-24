@@ -157,4 +157,5 @@ fn branch_cards_use_the_matching_launch_type_when_the_child_has_none() {
         assert_eq!(card["agentType"], kind, "{call}");
         assert_eq!(archive.chat_info(card["id"].as_str().unwrap()).unwrap()["agentType"], kind);
     }
+    super::fact_parity::compare(&archive, "launch-types");
 }

@@ -260,6 +260,8 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
         return;
     }
     let Some(blocks) = content.as_array() else { return row.invalid(0) };
+    row.media_only_prompt =
+        !assistant && !suppressed && only_media(blocks, &["image", "document"], &["text"]);
     for (n, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("text") if suppressed => row.cold(n),

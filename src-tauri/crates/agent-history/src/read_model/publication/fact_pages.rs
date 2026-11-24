@@ -1,0 +1,503 @@
+//! Sparse publication inputs owned by one immutable reader version. The outline
+//! supplies physical identity and time; only payload-dependent observations live here.
+use super::{
+    authored::Span,
+    pages::{self, Buffer},
+    *,
+};
+use crate::{
+    Archive, NativeEvent,
+    adapters::interpretation::AuthoredClass,
+    chats::{
+        attachments,
+        record_facts::{Checkpoint, RecordFacts},
+    },
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::VecDeque;
+use vault_store::{Session, params};
+
+pub(super) const FACTS: i64 = 4000 + RENDERER;
+pub(super) const CHECKPOINTS: i64 = 5000 + RENDERER;
+
+#[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Launch {
+    pub id: String,
+    pub description: Option<String>,
+    pub agent_type: Option<String>,
+}
+#[derive(Default, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Observations {
+    pub facts: RecordFacts,
+    prompt: Option<(u64, u64)>,
+    pub assignment: Option<String>,
+    pub envelope_session: Option<String>,
+    pub seeded: bool,
+    pub end_seed: bool,
+    pub mirror: bool,
+    pub launches: Vec<Launch>,
+    pub images: Vec<attachments::Descriptor>,
+    pub filename: Option<String>,
+}
+
+pub(super) struct Writer {
+    records: Buffer,
+    checkpoints: Buffer,
+    previous: Option<(u64, String, Option<String>, bool)>,
+    child: bool,
+    named: bool,
+}
+
+impl Writer {
+    pub fn new(child: bool) -> Self {
+        Self {
+            records: Buffer::new(FACTS, pages::META_BYTES),
+            checkpoints: Buffer::new(CHECKPOINTS, pages::META_BYTES),
+            previous: None,
+            child,
+            named: false,
+        }
+    }
+    pub fn extract(
+        &mut self,
+        a: &Archive,
+        owner: &str,
+        harness: &str,
+        event: &NativeEvent,
+    ) -> Result<Observations> {
+        let v = &event.payload;
+        let prefix = if event.text.len() > 1024 {
+            &event.text[..event.text.char_indices().nth(1024).map_or(event.text.len(), |(i, _)| i)]
+        } else {
+            &event.text
+        };
+        let (facts, sample) =
+            RecordFacts::extract(harness, &event.kind, event.role.as_deref(), prefix, v);
+        if let Some(sample) = sample {
+            self.checkpoints.push(a, owner, &(event.ordinal, sample))?;
+        }
+        let mut obs = Observations { facts, ..Default::default() };
+        if harness == "codex" {
+            let p = &v["payload"];
+            if event.kind == "session_meta" {
+                self.child |= p["parent_thread_id"].is_string()
+                    || p.pointer("/source/subagent/thread_spawn/parent_thread_id")
+                        .is_some_and(serde_json::Value::is_string);
+            }
+            if let Some((n, text, id, user)) = self.previous.take() {
+                let matching_kind = if user {
+                    matches!(
+                        event.kind.as_str(),
+                        "event_msg.item_completed.UserMessage" | "event_msg.user_message"
+                    )
+                } else {
+                    matches!(
+                        event.kind.as_str(),
+                        "event_msg.item_completed.AgentMessage" | "event_msg.agent_message"
+                    )
+                };
+                obs.mirror = n + 1 == event.ordinal
+                    && matching_kind
+                    && event.text == text
+                    && (id.is_none() || event.native_id.is_none() || id == event.native_id);
+            }
+            if event.kind == "response_item.message"
+                && matches!(event.role.as_deref(), Some("user" | "assistant"))
+                && !event.text.is_empty()
+            {
+                self.previous = Some((
+                    event.ordinal,
+                    event.text.clone(),
+                    event.native_id.clone(),
+                    event.role.as_deref() == Some("user"),
+                ));
+            }
+        }
+        if harness == "deepseek" {
+            obs.seeded = event.kind == "session" && v["isSeeded"] == true;
+            obs.end_seed = event.kind == "session/end-seed" && v["data"]["inherited"] == true;
+            self.child |= event.kind == "session"
+                && v["origin"] == "subagent"
+                && v["parentSession"].is_string();
+        }
+        if harness == "claude-code" {
+            obs.envelope_session = v["sessionId"].as_str().map(str::to_owned);
+            if let Some(blocks) =
+                v.pointer("/message/content").and_then(serde_json::Value::as_array)
+            {
+                for block in blocks.iter().filter(|b| {
+                    b["type"] == "tool_use" && matches!(b["name"].as_str(), Some("Task" | "Agent"))
+                }) {
+                    if let Some(id) = block["id"].as_str() {
+                        let label = |key: &str| {
+                            block["input"][key].as_str().map(str::trim).filter(|s| !s.is_empty())
+                        };
+                        obs.launches.push(Launch {
+                            id: id.into(),
+                            description: label("description")
+                                .map(|s| s.chars().take(160).collect()),
+                            agent_type: label("subagent_type").map(str::to_owned),
+                        });
+                    }
+                }
+            }
+        }
+        if self.child
+            && !self.named
+            && obs.facts.prompt_like
+            && !prefix.trim().is_empty()
+            && !(harness == "codex" && crate::adapters::interpretation::codex_injected(&event.text))
+        {
+            obs.assignment = Some(event.text.chars().take(160).collect());
+            self.named = true;
+        }
+        obs.images = attachments::inline(v).into_iter().map(|i| i.typed()).collect();
+        obs.filename = v
+            .pointer("/attachment/filename")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        Ok(obs)
+    }
+    pub fn write(
+        &mut self,
+        a: &Archive,
+        owner: &str,
+        n: u64,
+        mut obs: Observations,
+        prompt: bool,
+        first: u64,
+        end: u64,
+    ) -> Result<()> {
+        obs.facts.prompt_like = false;
+        if prompt {
+            obs.prompt = Some((first, end));
+        }
+        if obs != Observations::default() {
+            self.records.push(a, owner, &(n, obs))?;
+        }
+        Ok(())
+    }
+    pub fn finish(mut self, a: &Archive, owner: &str) -> Result<()> {
+        self.records.flush(a, owner)?;
+        self.checkpoints.flush(a, owner)?;
+        let owner = owner.to_owned();
+        a.store.write(DB, vault_store::Priority::Batch, move |tx| {
+            tx.execute(
+                "UPDATE ah_reader_version SET fact_count=?2,checkpoint_count=?3 WHERE token=?1",
+                params![owner, self.records.len() as i64, self.checkpoints.len() as i64],
+            )
+        })?;
+        Ok(())
+    }
+}
+
+struct Cursor<T> {
+    family: i64,
+    next: u64,
+    count: u64,
+    rows: VecDeque<(u64, T)>,
+}
+impl<T: DeserializeOwned> Cursor<T> {
+    fn new(
+        tx: &Session<'_>,
+        owner: &str,
+        family: i64,
+        count: u64,
+        start: u64,
+    ) -> vault_store::Result<Self> {
+        let mut lo = 0;
+        let mut hi = count;
+        while start != 0 && lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (base, rows) = pages::in_snapshot::<(u64, T)>(tx, owner, family, mid)?;
+            let split = rows.partition_point(|(n, _)| *n < start);
+            if split == rows.len() {
+                lo = base + split as u64;
+            } else if split == 0 {
+                hi = base;
+            } else {
+                lo = base + split as u64;
+                break;
+            }
+        }
+        Ok(Self { family, next: lo, count, rows: VecDeque::new() })
+    }
+    fn at(&mut self, tx: &Session<'_>, owner: &str, n: u64) -> vault_store::Result<Option<T>> {
+        loop {
+            if let Some((ordinal, _)) = self.rows.front() {
+                if *ordinal > n {
+                    return Ok(None);
+                }
+                let (ordinal, value) = self.rows.pop_front().unwrap();
+                if ordinal == n {
+                    return Ok(Some(value));
+                }
+            } else if self.next < self.count {
+                let (first, rows) = pages::in_snapshot(tx, owner, self.family, self.next)?;
+                self.rows = rows.into_iter().skip((self.next - first) as usize).collect();
+                self.next += self.rows.len() as u64;
+            } else {
+                return Ok(None);
+            }
+        }
+    }
+}
+pub(crate) struct Reader {
+    pub version: String,
+    records: Cursor<Observations>,
+    checkpoints: Cursor<Checkpoint>,
+    spans: (u64, Vec<Span>),
+}
+impl Reader {
+    pub fn new(tx: &Session<'_>, version: String, start: u64) -> vault_store::Result<Self> {
+        let (facts, samples) = extents(tx, &version)?;
+        Ok(Self {
+            records: Cursor::new(tx, &version, FACTS, facts, start)?,
+            checkpoints: Cursor::new(tx, &version, CHECKPOINTS, samples, start)?,
+            version,
+            spans: (0, vec![]),
+        })
+    }
+    pub fn at(
+        &mut self,
+        tx: &Session<'_>,
+        n: u64,
+    ) -> vault_store::Result<(Observations, Option<String>, Option<Checkpoint>)> {
+        let obs = self.records.at(tx, &self.version, n)?.unwrap_or_default();
+        let prompt = obs.prompt.map(|(first, end)| self.preview(tx, first, end)).transpose()?;
+        let sample = self.checkpoints.at(tx, &self.version, n)?;
+        Ok((obs, prompt, sample))
+    }
+    fn preview(&mut self, tx: &Session<'_>, first: u64, end: u64) -> vault_store::Result<String> {
+        let mut text = String::new();
+        let mut previous = None;
+        for rank in first..end {
+            if rank < self.spans.0 || rank - self.spans.0 >= self.spans.1.len() as u64 {
+                self.spans = pages::in_snapshot(tx, &self.version, SPANS, rank)?;
+            }
+            let part = &self.spans.1[(rank - self.spans.0) as usize];
+            if part.class != AuthoredClass::User {
+                continue;
+            }
+            if previous.is_some_and(|b| b != part.block) {
+                text.push('\n');
+            }
+            previous = Some(part.block);
+            text.extend(part.text.chars().take(241));
+            if text.chars().count() > 240 || text.matches('\n').count() >= 2 {
+                break;
+            }
+        }
+        Ok(text.lines().take(2).collect::<Vec<_>>().join("\n").chars().take(240).collect())
+    }
+}
+fn extents(tx: &Session<'_>, owner: &str) -> vault_store::Result<(u64, u64)> {
+    super::manifest::verify_version(tx, owner)?;
+    tx.query_one(
+        "SELECT fact_count,checkpoint_count FROM ah_reader_version WHERE token=?1",
+        [owner],
+        |r| Ok((r.get::<i64>(0)? as u64, r.get::<i64>(1)? as u64)),
+    )
+}
+
+/// A bounded outline batch joined to sparse facts and the origin's same-ordinal IDs.
+pub(crate) struct Physical {
+    pub entry: OutlineEntry,
+    pub obs: Observations,
+    pub prompt: Option<String>,
+    pub sample: Option<Checkpoint>,
+    pub copied: bool,
+    pub refs: Vec<(String, Option<String>, Option<String>, Option<String>)>,
+}
+pub(crate) struct VersionInput {
+    pub owner: String,
+    pub records: u64,
+    pub projection: i64,
+    pub revision: i64,
+}
+impl VersionInput {
+    pub(crate) fn member(
+        tx: &Session<'_>,
+        publication: &str,
+        source: &str,
+    ) -> vault_store::Result<Self> {
+        tx.query_one("SELECT v.token,v.records,v.attempt,v.revision FROM ah_reader_member m JOIN ah_reader_version v ON v.token=m.version AND v.source=m.source WHERE m.publication=?1 AND m.source=?2", params![publication, source], |r| {
+            Ok(Self {
+                owner: r.get(0)?,
+                records: r.get::<i64>(1)? as u64,
+                projection: r.get(2)?,
+                revision: r.get(3)?,
+            })
+        })
+    }
+    pub(crate) fn seed_cut(&self, tx: &Session<'_>) -> vault_store::Result<(i64, bool)> {
+        let (count, _) = extents(tx, &self.owner)?;
+        let mut rank = 0;
+        let mut after = -1;
+        let mut seeded = false;
+        while rank < count {
+            let (first, rows) =
+                pages::in_snapshot::<(u64, Observations)>(tx, &self.owner, FACTS, rank)?;
+            rank = first + rows.len() as u64;
+            for (n, obs) in rows {
+                seeded |= obs.seeded;
+                if obs.end_seed {
+                    after = n as i64;
+                }
+            }
+        }
+        Ok((after, seeded && after < 0))
+    }
+    pub(crate) fn visit(
+        &self,
+        a: &Archive,
+        range: std::ops::Range<u64>,
+        origins: &[(String, u64)],
+        references: bool,
+        cancel: &CancelToken,
+        mut visit: impl FnMut(Physical) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let end = range.end.min(self.records);
+        let mut at = range.start;
+        let owner = self.owner.clone();
+        let mut reader = a.store.read(DB, move |tx| Reader::new(tx, owner, at))?;
+        let mut origins = origins.to_vec();
+        let (attempt, revision) = (self.projection, self.revision);
+        while at < end {
+            cancel.check()?;
+            let (next, returned, versions, rows) = a.store.read(DB, move |tx| {
+                let (first, entries) =
+                    pages::in_snapshot::<OutlineEntry>(tx, &reader.version, OUTLINE, at)?;
+                let next = end.min(first + entries.len() as u64);
+                let entries = entries
+                    .into_iter()
+                    .skip((at - first) as usize)
+                    .take((next - at) as usize)
+                    .collect::<Vec<_>>();
+                let mut copied = vec![false; entries.len()];
+                for (version, count) in &origins {
+                    let mut n = at;
+                    while n < next.min(*count) {
+                        let (base, page) =
+                            pages::in_snapshot::<OutlineEntry>(tx, version, OUTLINE, n)?;
+                        for old in page
+                            .into_iter()
+                            .skip((n - base) as usize)
+                            .take((next.min(*count) - n) as usize)
+                        {
+                            let i = (n - at) as usize;
+                            copied[i] |= old.id.is_some() && old.id == entries[i].id;
+                            n += 1;
+                        }
+                    }
+                }
+                let mut refs = std::collections::BTreeMap::<u64, Vec<_>>::new();
+                if references {
+                    tx.for_each(
+                        "SELECT r.ordinal,r.reference_key,r.display_name,r.display_kind,o.reason FROM ah_event_references r LEFT JOIN ah_reference_outcomes o ON o.parent_revision=?1 AND o.reference_key=r.reference_key WHERE r.projection_id=?2 AND r.ordinal>=?3 AND r.ordinal<?4",
+                        params![revision, attempt, at as i64, next as i64],
+                        |r| {
+                            refs.entry(r.get::<i64>(0)? as u64).or_default().push((
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                            ));
+                            Ok(())
+                        },
+                    )?;
+                }
+                let mut rows = Vec::new();
+                for (entry, copied) in entries.into_iter().zip(copied) {
+                    let n = entry.locator.ordinal.0;
+                    if entry.locator.coverage != RecordCoverage::Object {
+                        continue;
+                    }
+                    let (obs, prompt, sample) = reader.at(tx, n)?;
+                    rows.push(Physical {
+                        entry,
+                        obs,
+                        prompt,
+                        sample,
+                        copied,
+                        refs: refs.remove(&n).unwrap_or_default(),
+                    });
+                }
+                Ok((next, reader, origins, rows))
+            })?;
+            at = next;
+            reader = returned;
+            origins = versions;
+            for row in rows {
+                cancel.check()?;
+                visit(row)?;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn variants(
+        &self,
+        a: &Archive,
+        mut emit: impl FnMut(i64, String, Option<String>, i64) -> vault_store::Result<()>,
+        cancel: &CancelToken,
+    ) -> crate::Result<()> {
+        let mut latest = std::collections::HashMap::<String, i64>::new();
+        let mut end = self.records;
+        while end > 0 {
+            cancel.check()?;
+            let (base, page) = pages::load::<OutlineEntry>(
+                a,
+                &self.owner,
+                OUTLINE,
+                end - 1,
+                &JobControl { cancel: cancel.clone(), ..Default::default() },
+            )?;
+            for entry in page.into_iter().take((end - base) as usize).rev() {
+                let Some(id) = entry.id else { continue };
+                if entry.kind == "session" {
+                    continue;
+                }
+                let n = entry.locator.ordinal.0 as i64;
+                let tip = latest.remove(&id).unwrap_or(n);
+                if let Some(parent) = &entry.parent {
+                    latest.entry(parent.clone()).and_modify(|v| *v = (*v).max(tip)).or_insert(tip);
+                }
+                if entry.role.as_deref() == Some("user") {
+                    emit(n, id, entry.parent, tip)?;
+                }
+            }
+            end = base;
+        }
+        Ok(())
+    }
+}
+
+/// A continuation starts at the latest physical sample strictly inside the inherited prefix.
+pub(crate) fn initial_counter(
+    tx: &Session<'_>,
+    publication: &str,
+    m: &SourceMember,
+) -> vault_store::Result<crate::read_model::usage::Counter> {
+    use crate::read_model::usage::Counter;
+    if m.relation.base_native_id.is_none() {
+        return Ok(Counter { from_start: true, reasoning: Some(0), ..Default::default() });
+    }
+    let segments = tx.query("SELECT version,records FROM ah_reader_line WHERE publication=?1 AND branch=?2 AND source<>?2 ORDER BY first_rank DESC", params![publication, m.source_id.as_str()], |r| {
+        Ok((r.get::<String>(0)?, r.get::<i64>(1)? as u64))
+    })?;
+    for (owner, cut) in segments {
+        let (_, count) = extents(tx, &owner)?;
+        let cursor = Cursor::<Checkpoint>::new(tx, &owner, CHECKPOINTS, count, cut)?;
+        if let Some(i) = cursor.next.checked_sub(1) {
+            let (first, page) =
+                pages::in_snapshot::<(u64, Checkpoint)>(tx, &owner, CHECKPOINTS, i)?;
+            let sample = &page[(i - first) as usize].1;
+            return Ok(Counter {
+                tokens: sample.total,
+                reasoning: sample.reasoning,
+                from_start: false,
+            });
+        }
+    }
+    Ok(Counter::default())
+}

@@ -50,6 +50,7 @@ impl DisplayRow {
         }
         parts.shrink_to_fit();
         Self {
+            diffs: vec![],
             source_id: source.into(),
             ordinal: loc.ordinal,
             native_id: id,
@@ -373,6 +374,28 @@ impl Archive {
             return Err(Error::NotFound("revision bytes expired by retention".into()));
         }
         Ok((info, selective))
+    }
+    /// Resolves an inline attachment against the issued version under the caller's decoder permit.
+    pub(crate) fn attachment_record(
+        &self,
+        owner: &str,
+        ordinal: u64,
+        job: &JobControl,
+    ) -> Result<serde_json::Value> {
+        let (info, _) = self.version_info(owner)?;
+        let entry = self
+            .source_outline(owner, &info, ordinal, 1, job)?
+            .pop()
+            .filter(|e| e.locator.coverage == RecordCoverage::Object)
+            .ok_or_else(|| Error::NotFound("inline record".into()))?;
+        let loc = entry.locator;
+        let raw = self.read_record_range(&info, &loc, 0, loc.length, job)?;
+        let bytes = if loc.start.0 == 0 {
+            raw.bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw.bytes)
+        } else {
+            &raw.bytes
+        };
+        Ok(serde_json::from_slice(bytes)?)
     }
     pub(super) fn source_outline(
         &self,

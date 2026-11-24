@@ -1,4 +1,6 @@
 //! The screens consume the same four native transcripts as the public CLI.
+#[path = "support/fact_parity.rs"]
+mod fact_parity;
 #[allow(dead_code)]
 #[path = "support/fixtures.rs"]
 mod fixtures;
@@ -43,6 +45,7 @@ fn native_conversations_open_page_and_edit() {
             _ => panic!("unexpected tool"),
         }
     }
+    fact_parity::compare(&a, "four-tools");
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) {
@@ -79,6 +82,10 @@ fn streamed_responses_are_charged_once_children_roll_up_and_forks_own_only_their
         call["message"]["id"] = json!("response");
         call["message"]["content"][0]["name"] = json!(tool);
         call["message"]["usage"] = json!({"input_tokens":20,"output_tokens":5});
+        if *tool == "Agent" {
+            call["message"]["content"][0]["input"] =
+                json!({"description":"Inspect changes","subagent_type":"reviewer"});
+        }
         prefix.push(call);
     }
     prefix.push(json!({"type":"system","subtype":"turn_duration","durationMs":60000,"sessionId":name,"timestamp":native::EPOCH+60000}));
@@ -89,11 +96,13 @@ fn streamed_responses_are_charged_once_children_roll_up_and_forks_own_only_their
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
+    sub[0]["sourceToolUseID"] = json!("call-a2");
     sub[1]["message"]["usage"] = json!({"input_tokens":5,"output_tokens":1});
     write(&child, &fixtures::jsonl(&sub));
     let mut fork = prefix.clone();
     fork.push(native::claude_user("fork", "fork-u", Some("a2"), cwd, "fork question"));
     fork.push(native::claude_reply("fork", "fork-a", "fork-u", cwd, "fork answer"));
+    fork.push(json!({"type":"pr-link","uuid":"a1","sessionId":"fork","prNumber":9,"prRepository":"example/repo"}));
     native::claude_main(&root, "fork", &fork);
     capture(&a, agent_history::Harness::ClaudeCode, &root);
     let rows = all(&a);
@@ -108,6 +117,7 @@ fn streamed_responses_are_charged_once_children_roll_up_and_forks_own_only_their
     assert_eq!(info["subagentTokens"], 6);
     assert_eq!(info["own"]["agentMs"], 60000);
     assert_eq!(rows.iter().find(|r| r["id"] != parent["id"]).unwrap()["tokensTotal"], 12);
+    fact_parity::compare(&a, "fork-and-launch");
 }
 
 fn insights_tokens(a: &Archive) -> Value {
@@ -143,7 +153,6 @@ fn codex_cumulative_usage_follows_the_retained_cut_and_counts_abandoned_work_onc
         native::codex_user("abandoned"),
         usage(160, 60, 18),
     ];
-    native::codex_rollout(&root, "2026-11-10T12-00-00", thread, &base);
     let mut meta = native::codex_meta_at(thread, "/p", "2026-11-10T13:00:00Z");
     meta["payload"]["history_base"] = json!({"thread_id":thread,"end_ordinal_exclusive":3,"end_byte_offset":fixtures::jsonl(&base[..3]).len()});
     native::codex_rollout(
@@ -152,12 +161,15 @@ fn codex_cumulative_usage_follows_the_retained_cut_and_counts_abandoned_work_onc
         &format!("{thread}_22222222-2222-4222-8222-222222222222"),
         &[
             meta,
-            native::codex_user("replacement"),
+            native::codex_user_at("2026-11-10T13:00:01Z", "replacement"),
             usage(100, 40, 10),
             usage(130, 50, 14),
             usage(130, 50, 14),
+            usage(10, 2, 1), // reset after the measured work
         ],
     );
+    capture(&a, agent_history::Harness::Codex, &root);
+    native::codex_rollout(&root, "2026-11-10T12-00-00", thread, &base);
     capture(&a, agent_history::Harness::Codex, &root);
     let rows = all(&a);
     assert_eq!(rows.len(), 1);
@@ -169,6 +181,7 @@ fn codex_cumulative_usage_follows_the_retained_cut_and_counts_abandoned_work_onc
         i["currentLineTokens"],
         json!({"input":80,"cacheRead":50,"cacheWrite":0,"output":14})
     );
+    fact_parity::compare(&a, "cut-and-reset");
 }
 
 #[test]
@@ -192,6 +205,56 @@ fn pi_leaf_footers_and_toc_follow_the_selected_reply() {
     let row = &all(&a)[0];
     let id = &row["id"];
     assert_eq!(row["tokensTotal"], 22);
+    // Force a prompt-rank conflict after the install has moved the staged turns.
+    // Every public row must roll back with that marker. Two retries can share the winner.
+    let path = a.root().to_owned();
+    let header = a.reader_header(id.as_str().unwrap()).unwrap();
+    drop(a);
+    let database = || {
+        rusqlite::Connection::open(vault_layout::path(
+            &path,
+            vault_layout::ArtifactId::AgentHistoryReadModel,
+        ))
+        .unwrap()
+    };
+    let db = database();
+    let branch = format!("leaf/{}/2", header.current_source);
+    let request = || serde_json::from_value(json!({"id":id,"leaf":2,"view":"prompts"})).unwrap();
+    db.execute(
+        "INSERT INTO ah_chat_prompt(publication,branch,rank,source,ordinal,visible_rank,preview)
+        VALUES(?1,?2,0,?3,1,0,'simulated conflict')",
+        rusqlite::params![header.publication.0, branch, header.current_source],
+    )
+    .unwrap();
+    drop(db);
+    let a = Archive::open(&path, b"").unwrap();
+    assert!(a.chat_window(&request(), &Default::default()).is_err());
+    drop(a);
+    let db = database();
+    db.execute("DELETE FROM ah_chat_prompt WHERE publication=?1 AND branch=?2 AND preview='simulated conflict'",
+        rusqlite::params![header.publication.0, branch]).unwrap();
+    for (table, key) in [
+        ("ah_chat_turn", "source"),
+        ("ah_chat_prompt", "branch"),
+        ("ah_chat_insert_rank", "branch"),
+        ("ah_chat_line_stats", "branch"),
+    ] {
+        let count: i64 = db
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE publication=?1 AND {key}=?2"),
+                rusqlite::params![header.publication.0, branch],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    drop(db);
+    let a = Archive::open(&path, b"").unwrap();
+    std::thread::scope(|threads| {
+        let retry = || a.chat_window(&request(), &Default::default()).unwrap();
+        let other = threads.spawn(retry);
+        assert_eq!(retry(), other.join().unwrap());
+    });
     for (leaf, text, tokens) in [(None, "replacement", 2), (Some(2), "earlier", 0)] {
         let response = a
             .chat_window(
@@ -214,6 +277,7 @@ fn pi_leaf_footers_and_toc_follow_the_selected_reply() {
         assert_eq!(prompts["total"], 1);
         assert_eq!(prompts["rows"][0]["visibleRank"], 0);
     }
+    fact_parity::compare(&a, "selected-leaves");
 }
 
 #[test]
@@ -253,6 +317,7 @@ fn deepseek_seeded_child_owns_only_work_after_the_last_inherited_marker() {
     let info = a.chat_info(rows[0]["id"].as_str().unwrap()).unwrap();
     assert_eq!(info["subagentTokens"], 7);
     assert_eq!(info["own"]["messages"], 1);
+    fact_parity::compare(&a, "seed");
 }
 
 #[test]
@@ -335,6 +400,7 @@ fn a_codex_prompt_and_its_ui_completion_share_one_display_rank() {
         )["rows"][0]["ordinal"],
         1
     );
+    fact_parity::compare(&a, "mirror");
 }
 
 #[test]
@@ -361,6 +427,8 @@ fn attachments_edit_results_and_pr_filters_use_structured_native_evidence() {
             native::claude_attachment(name, "attachment", &file),
             call,
             json!({"type":"user","uuid":"result","parentUuid":"editor","sessionId":name,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-editor","content":"done","is_error":false}]}, "toolUseResult":{"durationMs":75}}),
+            json!({"type":"assistant","uuid":"bad-edit","sessionId":name,"message":{"role":"assistant","content":[{"type":"tool_use","id":"bad","name":"Edit","input":{"file_path":"bad.rs","old_string":"old","new_string":"new"}}]}}),
+            json!({"type":"user","uuid":"denied","sessionId":name,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"bad","is_error":true,"content":"failed"}]}}),
             json!({"type":"pr-link","sessionId":name,"prNumber":42,"prRepository":"example/repo","prUrl":"https://github.com/example/repo/pull/42"}),
         ],
     );
@@ -387,6 +455,7 @@ fn attachments_edit_results_and_pr_filters_use_structured_native_evidence() {
     assert_eq!(info["total"]["addedLines"], 1);
     assert_eq!(info["total"]["removedLines"], 1);
     assert_eq!(info["estimatedUsd"], 0.000060);
+    fact_parity::compare(&a, "edit-and-failure");
 }
 
 #[test]
@@ -428,6 +497,7 @@ fn pi_prompt_versions_select_different_suffixes() {
             .unwrap();
         assert_eq!(w["rows"][0]["parts"][0]["text"], text);
     }
+    fact_parity::compare(&a, "variants");
 }
 
 #[test]
@@ -465,6 +535,28 @@ fn image_only_prompt_has_a_seekable_display_row() {
             0
         );
     }
+    fact_parity::compare(&a, "image");
+    // The attachment reader can page the original even after its event copy is gone.
+    let path = a.root().to_owned();
+    drop(a);
+    rusqlite::Connection::open(vault_layout::path(
+        &path,
+        vault_layout::ArtifactId::AgentHistoryReadModel,
+    ))
+    .unwrap()
+    .execute("DELETE FROM ah_events", [])
+    .unwrap();
+    let a = Archive::open(&path, b"").unwrap();
+    let src = a.reader_header(id.as_str().unwrap()).unwrap().current_source;
+    let bytes = a
+        .chat_attachment(
+            &serde_json::from_value(json!({"id":id,"publication":h["publication"],"sourceId":src,
+        "ordinal":1,"key":"inline-0","offset":1,"limit":3}))
+            .unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(bytes, json!({"bytes":[80,78,71],"totalBytes":8,"next":4}));
 }
 
 #[test]
@@ -635,3 +727,61 @@ fn embedding_inputs_and_semantic_hits_use_the_same_native_speaker_and_part() {
 
 #[path = "chat_screens/capture_fixtures.rs"]
 mod capture_fixtures;
+
+#[test]
+fn classified_prompt_names_the_chat_after_reopen_and_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive");
+    let root = dir.path().join("codex");
+    let a = Archive::create_unencrypted(&path).unwrap();
+    drop(a);
+    let model = vault_layout::path(&path, vault_layout::ArtifactId::AgentHistoryReadModel);
+    let empty = std::fs::read(&model).unwrap();
+    let a = Archive::open(&path, b"").unwrap();
+    native::codex_rollout(
+        &root,
+        "2026-11-10T12-00-00",
+        "title",
+        &[
+            native::codex_meta("title", "/p"),
+            json!({"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"developerword"}]}}),
+            native::codex_user(
+                "# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nagentword\n</INSTRUCTIONS>",
+            ),
+            native::codex_user("<environment_context>contextword</environment_context>"),
+            native::codex_user("The real prompt"),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"The real prompt"}}),
+            native::codex_reply("title", "answer", "hello"),
+        ],
+    );
+    capture(&a, agent_history::Harness::Codex, &root);
+    let check = |a: &Archive| {
+        let list = a.list_sessions(&Default::default()).unwrap();
+        assert_eq!(list.items[0].title.as_deref(), Some("The real prompt"));
+        let card = &all(a)[0];
+        assert_eq!(card["title"], "The real prompt");
+        assert_eq!(card["messages"], 1);
+        let prompts = a
+            .chat_window(
+                &serde_json::from_value(json!({"id":card["id"],"view":"prompts"})).unwrap(),
+                &Default::default(),
+            )
+            .unwrap();
+        assert_eq!(prompts["total"], 1);
+        assert_eq!(prompts["rows"][0]["ordinal"], 4);
+        assert_eq!(prompts["rows"][0]["preview"], "The real prompt");
+    };
+    check(&a);
+    drop(a);
+    std::fs::remove_dir_all(root).unwrap();
+    let a = Archive::open(&path, b"").unwrap();
+    check(&a);
+    drop(a);
+    std::fs::write(&model, empty).unwrap();
+    let a = Archive::open(&path, b"").unwrap();
+    a.rebuild_from_retained_evidence(&Default::default()).unwrap();
+    check(&a);
+}
+
+#[path = "chat_screens/prompt_rule.rs"]
+mod prompt_rule;

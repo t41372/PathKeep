@@ -69,7 +69,7 @@ This covers pages, scratch rows and retired generations in R.
 Step C removes two existing copies:
 
 - `ah_chat_turn.facts.prompt` and `ah_chat_prompt.preview` take their text from the classifier's text for that prompt.
-- `ah_chat_operation.facts` keeps edit paths and counts and drops the diff. Expansion and export read the diff from E.
+- `ah_chat_operation.facts` keeps edit paths and counts and drops the diff. The ordinary window computes the excerpt during evidence replay. A giant-frame page carries the counts and paths. Its excerpt arrives on a window read with `fromEvidence: true`. Export moves in step D.
 
 ### Tables that stay (user, 2026-11-24)
 
@@ -125,7 +125,9 @@ Replace the `RENDERED` family (`read_model/publication/{build,pages,window}.rs`)
 
 The publication flow is unchanged. Pages are built in the existing version build (`build.rs`) and published through the existing flow. There are two changes:
 
-- **Step C:** decoding and fact computation move out of the R writer transaction, so a large source doesn't hold the writer.
+- **Step C:** the outline scan writes two version-owned page families. Record facts describe observations that cannot be recovered from the outline, including structured operations, usage, launch labels, inline image descriptors and the span range for a prompt. The second family holds cumulative Codex usage samples. Both are ordered by physical ordinal and omit records without an observation.
+- Publication walks the immutable facts and outline in R. A Codex continuation takes its meter baseline from the last sample strictly inside the inherited prefix. Claude forks compare native IDs at matching physical ordinals in their origin. DeepSeek seed boundaries and Pi reply ancestry select the records charged to the conversation.
+- The interpreter reduces these inputs outside the R writer. Private publication rows are inserted in bounded batches. A selected Pi leaf stages its own turns, prompt directory and extra ranks under the existing publication lifetime protection. One transaction installs the rows and the readiness marker.
 - **Step B:** a version whose pages are still being built counts as index lag, like a dirty search entry today. Search reports itself incomplete for it rather than silently missing it.
 
 The three callback boundaries (`raw_committed`, `projection_staged`, `projection_published`) and their fault injection stay.
@@ -261,7 +263,8 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
 - **Change:**
   - Decoding moves outside the R writer.
   - Typed facts replace what readers take from `ah_events` payloads, such as Codex usage checkpoints at an inherited cut and subagent launch details.
-  - Previews come from the classifier, and the diff copy goes.
+  - Desktop and CLI use the same published first-prompt fallback. Prompt previews take up to two lines and 240 characters of classified User text. Across all four tools, a user message opens a turn when the classifier finds the person’s text or identifies a message containing only their images, audio or files. A media-only prompt has an empty preview. Claude Code’s `<bash-input>` contributes the command as the person’s text. Slash-command envelopes, command output, task notifications and injected context do not open turns.
+  - Window diff excerpts and inline attachment bytes come from the selected evidence revision. The retained attachment reference and outcome tables continue to supply external bindings.
   - The content-exclusion test lists the three label exceptions.
 - **Acceptance:**
   - `chat_screens`, `project_screens`, `insights_screen`, and the agent-chats and agent-insights E2Es pass.

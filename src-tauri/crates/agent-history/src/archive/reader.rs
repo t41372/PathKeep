@@ -287,6 +287,10 @@ impl Read for RawReader {
             ));
         }
         let result = self.read_checked(output);
+        #[cfg(test)]
+        if let Ok(n) = &result {
+            jobs.evidence_bytes.fetch_add(*n as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Err(e) = &result
             && e.kind() == io::ErrorKind::InvalidData
         {

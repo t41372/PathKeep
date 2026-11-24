@@ -23,6 +23,8 @@ struct State {
 }
 
 pub(crate) struct Jobs {
+    #[cfg(test)]
+    pub(crate) evidence_bytes: std::sync::atomic::AtomicU64,
     store: Arc<vault_store::Store>,
     epochs: Mutex<std::collections::BTreeMap<i64, usize>>,
     state: Mutex<State>,
@@ -49,6 +51,8 @@ impl Jobs {
     pub fn new(store: Arc<vault_store::Store>) -> Self {
         Self {
             store,
+            #[cfg(test)]
+            evidence_bytes: Default::default(),
             epochs: Default::default(),
             state: Default::default(),
             idle: Default::default(),

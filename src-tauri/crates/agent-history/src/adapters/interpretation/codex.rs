@@ -10,7 +10,7 @@ pub(super) enum Producer {
     Ui,
 }
 
-fn injected(text: &str) -> bool {
+pub(crate) fn injected(text: &str) -> bool {
     let s = text.trim_start();
     [
         "environment_context",
@@ -53,6 +53,21 @@ fn image_envelope(blocks: &[Value]) -> bool {
 
 fn content(row: &mut RecordInterpretation, v: &Value, role: AuthoredClass, model: bool) {
     let Some(blocks) = v.as_array() else { return row.invalid(0) };
+    if role == User {
+        let text_types: &[&str] = if model { &["input_text"] } else { &["Text", "text"] };
+        // Native image delimiters are structural. A lone literal tag is still user text.
+        let content = blocks.iter().enumerate().filter_map(|(n, block)| {
+            let delimiter = model
+                && block["type"] == "input_text"
+                && (image_envelope(&blocks[n..]) || (n >= 2 && image_envelope(&blocks[n - 2..])));
+            (!delimiter).then_some(block)
+        });
+        row.media_only_prompt = only_media(
+            content,
+            &["image", "input_image", "local_image", "input_audio", "local_audio", "audio"],
+            text_types,
+        );
+    }
     let mut n = 0;
     while n < blocks.len() {
         if model && role == User && image_envelope(&blocks[n..]) {
@@ -189,6 +204,22 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
         ) => row.cold(0),
         (Some("event_msg"), Some("user_message")) if child => row.cold(0),
         (Some("event_msg"), Some("user_message")) => {
+            row.media_only_prompt = p.get("source").is_none()
+                && p.get("provenance").is_none()
+                && (p["message"].is_null() || p["message"] == "")
+                && (["images", "audio", "local_images", "local_audio", "file_ids"].iter().any(
+                    |key| {
+                        p[key].as_array().is_some_and(|a| {
+                            a.iter().any(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                        })
+                    },
+                ) || p["audio_references"].as_array().is_some_and(|refs| {
+                    refs.iter().any(|v| {
+                        ["file_id", "audio_url"]
+                            .iter()
+                            .any(|key| v[key].as_str().is_some_and(|s| !s.is_empty()))
+                    })
+                }));
             row.text(0, User, &p["message"]);
             return Some(Producer::Ui);
         }
@@ -202,6 +233,8 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                 Some("UserMessage") if child => row.cold_content(&item["content"]),
                 Some("UserMessage") => {
                     content(row, &item["content"], User, false);
+                    row.media_only_prompt &=
+                        item.get("source").is_none() && item.get("provenance").is_none();
                     return Some(Producer::Ui);
                 }
                 Some("AgentMessage") => content(row, &item["content"], Agent, false),
@@ -359,6 +392,7 @@ impl UserInputs {
 }
 
 fn withhold(row: &mut RecordInterpretation, uncertain: bool) {
+    row.media_only_prompt = false;
     for p in &mut row.parts {
         if p.class == User {
             p.class = Cold;

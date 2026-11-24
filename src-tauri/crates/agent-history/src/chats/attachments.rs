@@ -20,12 +20,30 @@ pub struct AttachmentQuery {
     pub limit: usize,
 }
 
-pub(super) struct Image<'a> {
+pub(crate) struct Image<'a> {
     key: String,
     data: &'a str,
     mime: Option<&'a str>,
 }
+#[derive(Default, Debug, PartialEq, Clone, serde::Serialize, Deserialize)]
+pub(crate) struct Descriptor {
+    key: String,
+    mime: Option<String>,
+    bytes: u64,
+}
+impl Descriptor {
+    pub(crate) fn wire(&self) -> Value {
+        json!({"kind":"attachment","availability":"inline","key":self.key,"mimeType":self.mime,"bytes":self.bytes})
+    }
+}
 impl Image<'_> {
+    pub(crate) fn typed(&self) -> Descriptor {
+        Descriptor {
+            key: self.key.clone(),
+            mime: self.mime.map(str::to_owned),
+            bytes: self.size() as u64,
+        }
+    }
     fn size(&self) -> usize {
         (self.data.len() / 4) * 3
             - self
@@ -37,11 +55,8 @@ impl Image<'_> {
                 .count()
                 .min(self.data.len() / 4 * 3)
     }
-    pub fn descriptor(&self) -> Value {
-        json!({"kind":"attachment","availability":"inline","key":self.key,"mimeType":self.mime,"bytes":self.size()})
-    }
 }
-pub(super) fn inline(v: &Value) -> Vec<Image<'_>> {
+pub(crate) fn inline(v: &Value) -> Vec<Image<'_>> {
     let mut images = vec![];
     for pointer in [
         "/message/content",
@@ -83,19 +98,10 @@ impl Archive {
         if q.ordinal >= end {
             return Err(Error::NotFound("attachment record".into()));
         }
-        let (attempt, revision) = self.store.read(Db::AgentHistoryReadModel, move |s| {
-            s.query_one(
-                "SELECT attempt,revision FROM ah_reader_version WHERE token=?1",
-                [version],
-                |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)),
-            )
-        })?;
         let ordinal = q.ordinal as i64;
         let key = q.key.clone();
         let (total, bytes) = if key.starts_with("inline-") {
-            let source = q.source_id.clone();
-            let payload=self.store.read(Db::AgentHistoryReadModel,move|s|s.query_one("SELECT payload FROM ah_events WHERE session_id=?1 AND projection_id=?2 AND ordinal=?3",params![source,attempt,ordinal],|r|Ok(r.get::<String>(0)?)).optional())?.ok_or_else(||Error::NotFound("inline record".into()))?;
-            let parsed = serde_json::from_str(&payload)?;
+            let parsed = self.attachment_record(&version, q.ordinal, job)?;
             let image = inline(&parsed)
                 .into_iter()
                 .find(|img| img.key == key)
@@ -109,6 +115,13 @@ impl Archive {
             let skip = start % 3;
             (size as u64, decoded.into_iter().skip(skip).take(end - start).collect::<Vec<_>>())
         } else {
+            let (attempt, revision) = self.store.read(Db::AgentHistoryReadModel, move |s| {
+                s.query_one(
+                    "SELECT attempt,revision FROM ah_reader_version WHERE token=?1",
+                    [version],
+                    |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)),
+                )
+            })?;
             let check = key.clone();
             let known=self.store.read(Db::AgentHistoryReadModel,move|s|s.query_one("SELECT EXISTS(SELECT 1 FROM ah_event_references WHERE projection_id=?1 AND ordinal=?2 AND reference_key=?3)",params![attempt,ordinal,check],|r|Ok(r.get::<i64>(0)?!=0)))?;
             if !known {
@@ -126,6 +139,7 @@ impl Archive {
             }
             (info.byte_len, bytes)
         };
+        self.screen_head(&q.id, Some(&q.publication))?;
         let end = q.offset.saturating_add(bytes.len() as u64);
         Ok(json!({"bytes":bytes,"totalBytes":total,"next":(end<total).then_some(end)}))
     }

@@ -20,7 +20,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::io::BufRead;
 
-const CURRENT_VERSION: u64 = 4;
+pub(crate) const CURRENT_VERSION: u64 = 4;
 
 /// Keeps the default JSONL/Zstandard provider separate from retired SQLite stores.
 pub struct DeepseekAdapter;

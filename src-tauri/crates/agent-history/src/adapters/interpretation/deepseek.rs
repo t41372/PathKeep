@@ -79,6 +79,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) {
         row.meter(crate::adapters::deepseek::usage(&d["usage"]), false);
     }
     let Some(blocks) = m["content"].as_array() else { return row.invalid(0) };
+    row.media_only_prompt = role == User && only_media(blocks, &["image", "file"], &["text"]);
     for (n, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("text") => row.text(n, role, &b["text"]),

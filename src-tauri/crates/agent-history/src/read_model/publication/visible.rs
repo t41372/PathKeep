@@ -113,6 +113,7 @@ impl Archive {
             if let Some(n) = marker {
                 let (info, _) = self.version_info(&owner)?;
                 window.marker(DisplayRow {
+                    diffs: vec![],
                     source_id: info.source_id,
                     ordinal: PhysicalOrdinal(n),
                     native_id: None,

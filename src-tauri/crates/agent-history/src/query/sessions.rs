@@ -18,9 +18,7 @@ fn columns(include_user_title: bool) -> String {
     format!(
         "s.conversation_id,s.source_id,s.native_id,s.harness,s.project_path,
          coalesce({user_title},
-           s.title,(SELECT substr(e.text,1,160) FROM ah_events e
-           WHERE e.session_id=s.id AND e.projection_id=s.projection_id
-             AND e.role='user' AND e.text<>'' ORDER BY e.ordinal LIMIT 1)),
+           s.title,(SELECT c.title FROM ah_chat_summary c WHERE c.id=s.conversation_id AND c.live=1)),
          s.created_at,s.updated_at,s.origin,s.harness_version,s.parent_session_id,s.model,
          s.revision_id,CASE WHEN s.complete=1 AND coalesce(
            (SELECT complete FROM ah_coverage WHERE source_id=s.source_id),1)=1

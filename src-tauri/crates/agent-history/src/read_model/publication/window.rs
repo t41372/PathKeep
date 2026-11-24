@@ -66,7 +66,7 @@ impl Window {
                         selective,
                         &budget,
                         &mut |r| {
-                            rows.push(r.preview.unwrap_or_else(|| {
+                            let mut row = r.preview.unwrap_or_else(|| {
                                 let mut display = DisplayRow::from_event(
                                     &r.source_id.0,
                                     &r.record,
@@ -76,7 +76,9 @@ impl Window {
                                 );
                                 display.truncated |= r.raw.next.is_some();
                                 display
-                            }));
+                            });
+                            row.diffs = r.diffs;
+                            rows.push(row);
                             Ok(())
                         },
                     )?;

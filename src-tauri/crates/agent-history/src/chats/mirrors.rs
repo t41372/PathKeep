@@ -6,23 +6,6 @@ use crate::{
 };
 use vault_store::{Db, OptionalRow, Session, params};
 
-pub(super) fn publish(
-    s: &Session<'_>,
-    publication: &str,
-    source: &str,
-    projection: i64,
-) -> vault_store::Result<()> {
-    s.execute("INSERT INTO ah_chat_mirror(publication,source,ordinal,original)
-        SELECT ?1,?2,ui.ordinal,item.ordinal FROM ah_events ui JOIN ah_events item
-        ON item.session_id=ui.session_id AND item.projection_id=ui.projection_id AND item.ordinal=ui.ordinal-1
-        WHERE ui.session_id=?2 AND ui.projection_id=?3 AND item.kind='response_item.message'
-        AND ((item.role='user' AND ui.kind IN ('event_msg.item_completed.UserMessage','event_msg.user_message'))
-        OR (item.role='assistant' AND ui.kind IN ('event_msg.item_completed.AgentMessage','event_msg.agent_message')))
-        AND ui.text=item.text AND item.text<>'' AND (item.native_id IS NULL OR ui.native_id IS NULL OR item.native_id=ui.native_id)",
-        params![publication,source,projection])?;
-    Ok(())
-}
-
 /// Number of extra native-visible ranks up to a screen rank.
 fn skipped(s: &Session<'_>, p: &str, b: &str, rank: i64) -> vault_store::Result<i64> {
     Ok(s.query_one("SELECT skipped FROM ah_chat_mirror_rank WHERE publication=?1 AND branch=?2 AND screen_rank<=?3 ORDER BY screen_rank DESC,skipped DESC LIMIT 1",

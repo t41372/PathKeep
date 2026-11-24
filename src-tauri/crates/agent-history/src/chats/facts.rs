@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::{
+    operations::Operation,
+    record_facts::{Checkpoint, Detail, Notice, RecordFacts},
+};
 use crate::read_model::usage::Counter;
 pub(crate) use crate::read_model::usage::Tokens;
 fn add_known<T: std::ops::AddAssign + Default>(to: &mut Option<T>, v: Option<T>) {
@@ -11,14 +15,14 @@ fn add_known<T: std::ops::AddAssign + Default>(to: &mut Option<T>, v: Option<T>)
         *to.get_or_insert_with(Default::default) += v
     }
 }
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct PullRequest {
     pub repository: Option<String>,
     pub number: Option<u64>,
     pub url: Option<String>,
 }
 impl PullRequest {
-    fn from_record(v: &Value) -> Option<Self> {
+    pub(super) fn from_record(v: &Value) -> Option<Self> {
         let url = v["prUrl"].as_str().and_then(|raw| url::Url::parse(raw).ok()).filter(|u| {
             u.scheme() == "https"
                 && u.host_str().is_some()
@@ -222,15 +226,13 @@ pub(crate) struct Interpreter {
     pub assignment: Option<String>,
     pub structure: Totals,
     child: bool,
-    context: crate::read_model::RecordContext,
+    deep_version: Option<u64>,
     pending_start: Option<i64>,
 }
 impl Interpreter {
     pub fn new(harness: String, child: bool, counter: Counter) -> Self {
-        let context =
-            crate::read_model::RecordContext::new(harness.parse().expect("published harness"));
         Self {
-            context,
+            deep_version: None,
             harness,
             child,
             pending_start: None,
@@ -242,48 +244,21 @@ impl Interpreter {
             assignment: None,
         }
     }
-    pub fn record(
+    pub fn reduce(
         &mut self,
         n: i64,
         kind: &str,
         role: Option<&str>,
         time: Option<i64>,
-        text: &str,
-        v: &Value,
+        prompt_text: Option<&str>,
+        f: &RecordFacts,
+        checkpoint: Option<&Checkpoint>,
     ) -> (Option<Turn>, Vec<Value>) {
-        let codex = self.harness == "codex";
-        let deep = self.harness == "deepseek";
-        let p = &v["payload"];
-        let m = if deep {
-            &v["data"]["message"]
-        } else if codex {
-            p
-        } else {
-            &v["message"]
-        };
-        let content = m.get("content").unwrap_or(&v["content"]);
-        let tool_result =
-            content.as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "tool_result"));
-        let prompt = role == Some("user")
-            && !tool_result
-            && match self.harness.as_str() {
-                "codex" => matches!(
-                    kind,
-                    "response_item.message"
-                        | "event_msg.user_message"
-                        | "event_msg.item_completed.UserMessage"
-                ),
-                "deepseek" => kind == "user/message" && v["data"]["source"]["kind"] == "user",
-                "claude-code" => {
-                    v["isMeta"] != true && !text.trim_start().starts_with("[Request interrupted")
-                }
-                _ => true,
-            };
-        // A parent's assignment names the child without counting as a human message.
-        if self.child && prompt && self.assignment.is_none() && !text.trim().is_empty() {
-            self.assignment = Some(text.chars().take(160).collect());
+        if self.child && self.assignment.is_none() {
+            self.assignment =
+                prompt_text.filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(160).collect());
         }
-        let prompt = prompt && !self.child;
+        let prompt = prompt_text.is_some() && !self.child;
         let mut finished = None;
         if kind == "turn/start" {
             self.pending_start = time;
@@ -302,7 +277,15 @@ impl Interpreter {
                 footer_ordinal: n,
                 prompt_at: if prompt { time } else { None },
                 prompt: prompt.then(|| {
-                    text.lines().take(2).collect::<Vec<_>>().join("\n").chars().take(240).collect()
+                    prompt_text
+                        .unwrap_or_default()
+                        .lines()
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        .chars()
+                        .take(240)
+                        .collect()
                 }),
                 native_turn: true,
                 started_at: self.pending_start.take().or(time),
@@ -311,56 +294,34 @@ impl Interpreter {
                 ..Default::default()
             });
         }
-        if matches!(kind, "session_meta" | "turn_context" | "model_change" | "request/header") {
-            self.model = p
-                .get("model")
-                .or(v.get("modelId"))
-                .or(v.pointer("/data/header/config/model"))
-                .and_then(Value::as_str)
-                .map(String::from)
-                .or(self.model.take());
+        if let Some(model) = &f.set_model {
+            self.model = Some(model.clone());
         }
-        for (field, path) in [
-            ("startCommit", "/payload/git/commit_hash"),
-            ("effort", "/payload/effort"),
-            ("permissionMode", "/permissionMode"),
-            ("launchCallId", "/sourceToolUseID"),
-            ("launchAssistantId", "/sourceToolAssistantUUID"),
-            ("agentType", "/agentType"),
-            ("agentId", "/agentId"),
-            ("agentType", "/subagentType"),
-        ] {
-            if let Some(s) = v.pointer(path).and_then(Value::as_str)
-                && (field != "startCommit" || self.details[field].is_null())
-            {
-                self.details[field] = json!(s);
+        for (key, value) in &f.detail {
+            if *key != Detail::Commit || self.details[key.name()].is_null() {
+                self.details[key.name()] = json!(value);
             }
         }
-        if kind == "pr-link"
-            && let Some(pr) = PullRequest::from_record(v)
-        {
-            self.structure.pull_requests.insert(pr);
+        if let Some(pr) = &f.pr {
+            self.structure.pull_requests.insert(pr.clone());
         }
-        if kind == "session"
-            && let crate::read_model::RecordContext::Deepseek { version } = &mut self.context
-        {
-            *version = v["version"].as_u64();
+        if self.harness == "deepseek" && kind == "session" {
+            self.deep_version = f.deep_version;
         }
-        if self
-            .context
-            .boundary(kind, v)
-            .is_some_and(|b| b.kind == crate::read_model::BoundaryKind::Compaction)
+        if f.compaction
+            && (self.harness != "deepseek"
+                || self
+                    .deep_version
+                    .is_some_and(|v| v <= crate::adapters::deepseek::CURRENT_VERSION))
         {
             self.structure.compactions += 1;
         }
-        if matches!(super::operations::notice(kind, v), Some(("apiError", _))) {
+        if f.notice == Some(Notice::ApiError) {
             self.structure.api_errors += 1;
-            match v.get("retried").or(v.pointer("/payload/retried")).and_then(Value::as_bool) {
-                Some(true) => self.structure.retried_errors += 1,
-                None => self.structure.retry_unknown += 1,
-                _ => {}
-            }
+            self.structure.retried_errors += i64::from(f.retried == Some(true));
+            self.structure.retry_unknown += i64::from(f.retried.is_none());
         }
+        let deep = self.harness == "deepseek";
         let assistant = role == Some("assistant") && (!deep || kind == "assistant/message");
         let work = assistant
             || role == Some("tool")
@@ -382,16 +343,13 @@ impl Interpreter {
             });
         }
         let Some(t) = self.turn.as_mut() else { return (finished, vec![]) };
-        if role.is_some() && (!text.is_empty() || content.is_array()) {
+        if f.footer {
             t.footer_ordinal = n;
         }
         let ended =
             matches!(kind, "turn/end" | "event_msg.task_complete" | "event_msg.turn_complete");
-        let interrupted = matches!(kind, "event_msg.turn_aborted" | "turn/abort")
-            || v.pointer("/data/reason/kind") == Some(&json!("interrupted"))
-            || text.starts_with("[Request interrupted");
-        let duration =
-            (v["subtype"] == "turn_duration").then(|| v["durationMs"].as_i64()).flatten();
+        let interrupted = matches!(kind, "event_msg.turn_aborted" | "turn/abort") || f.interrupted;
+        let duration = f.duration;
         if prompt || work || ended || interrupted || duration.is_some() || kind == "tool/call" {
             t.last_ordinal = n;
             t.ended_at = time;
@@ -402,74 +360,23 @@ impl Interpreter {
         if interrupted {
             t.footer_ordinal = n;
             t.end_reason = "interrupted";
-        } else if ended
-            || duration.is_some()
-            || assistant
-                && (matches!(
-                    m["stopReason"].as_str().or(m["stop_reason"].as_str()),
-                    Some("stop" | "end_turn")
-                ) || p.pointer("/item/phase").and_then(Value::as_str) == Some("final_answer")
-                    || !matches!(
-                        m["stopReason"].as_str().or(m["stop_reason"].as_str()),
-                        Some("toolUse" | "tool_use")
-                    ) && (content.is_string()
-                        || content.as_array().is_some_and(|blocks| {
-                            blocks.iter().any(|b| {
-                                matches!(b["type"].as_str(), Some("text" | "output_text" | "Text"))
-                            })
-                        })))
-        {
+        } else if ended || duration.is_some() || assistant && f.completed {
             t.end_reason = "completed";
         }
-        let model = m
-            .get("model")
-            .or(m.pointer("/source/model"))
-            .and_then(Value::as_str)
-            .map(String::from)
-            .or_else(|| self.model.clone());
-        let response_key = || {
-            m["responseId"]
-                .as_str()
-                .or(m["id"].as_str())
-                .map(str::to_owned)
-                .unwrap_or_else(|| n.to_string())
-        };
+        let model = f.model.clone().or_else(|| self.model.clone());
+        let response_key = || f.response.clone().unwrap_or_else(|| n.to_string());
         if assistant && let Some(m) = &model {
             t.answering_models.insert(response_key(), (time, m.clone()));
             t.model = Some(m.clone());
             t.facts.models.entry(m.clone()).or_default();
         }
-        let u = if deep { &v["data"]["usage"] } else { &m["usage"] };
-        let (amount, reasoning) = match &self.context {
-            crate::read_model::RecordContext::Codex if kind == "event_msg.token_count" => {
-                crate::adapters::codex::usage(&mut self.counter, &p["info"])
-            }
-            crate::read_model::RecordContext::Pi { .. } if assistant => {
-                crate::adapters::pi::usage(u)
-            }
-            crate::read_model::RecordContext::Claude if assistant => {
-                crate::adapters::claude::usage(u)
-            }
-            crate::read_model::RecordContext::Deepseek { .. } if assistant => {
-                crate::adapters::deepseek::usage(u)
-            }
-            _ => (None, None),
-        };
+        let (amount, reasoning) =
+            checkpoint.map_or((f.tokens, f.reasoning), |sample| sample.apply(&mut self.counter));
         if let Some(tokens) = amount {
             let key = response_key();
-            let usd = u.pointer("/cost/total").and_then(Value::as_f64).or(v["costUSD"].as_f64());
-            let local = m["provider"]
-                .as_str()
-                .or(m.pointer("/source/provider").and_then(Value::as_str))
-                .is_some_and(|p| matches!(p, "ollama" | "local" | "llama.cpp" | "lmstudio"));
-            let estimated_usd = if usd.is_none() && !local {
-                super::pricing::estimate(
-                    model.as_deref(),
-                    tokens,
-                    u.pointer("/cache_creation/ephemeral_1h_input_tokens")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0),
-                )
+            let usd = f.usd;
+            let estimated_usd = if usd.is_none() && !f.local {
+                super::pricing::estimate(model.as_deref(), tokens, f.hour_write)
             } else {
                 None
             };
@@ -479,7 +386,7 @@ impl Interpreter {
                     tokens,
                     ordinal: n,
                     at: time,
-                    duration_ms: m["durationMs"].as_i64(),
+                    duration_ms: f.response_ms,
                     estimated_usd,
                     usd,
                     reasoning,
@@ -487,7 +394,14 @@ impl Interpreter {
                 },
             );
         }
-        let ops = super::operations::record(&mut t.facts, kind, v, content, codex, deep);
+        for op in &f.ops {
+            match op {
+                Operation::Call { .. } => t.facts.calls += 1,
+                Operation::Result { failed: true, .. } => t.facts.failed_calls += 1,
+                _ => {}
+            }
+        }
+        let ops: Vec<_> = f.ops.iter().map(Operation::wire).collect();
         for op in &ops {
             if op["kind"] == "call"
                 && let Some(name) = op["name"].as_str()

@@ -2,6 +2,7 @@
 //! materialized here. Display, raw export and search own their separate lifetimes.
 mod claude;
 mod codex;
+pub(crate) use codex::injected as codex_injected;
 mod deepseek;
 mod pi;
 mod queued_prompts;
@@ -116,12 +117,32 @@ pub struct RecordInterpretation {
     pub context: RecordContext,
     pub outcome: Outcome,
     pub parts: Vec<AuthoredPart>,
+    /// A human message made entirely of native media has no authored text span.
+    pub(crate) media_only_prompt: bool,
     pub native_id: Option<String>,
     pub parent_id: Option<String>,
     /// Native response identity when multiple envelopes carry the same usage sample.
     pub response_id: Option<String>,
     pub accounting: Option<Accounting>,
     pub turn_id: Option<String>,
+}
+
+/// Empty text blocks may accompany media. An empty message by itself is not a prompt.
+fn only_media<'a>(
+    blocks: impl IntoIterator<Item = &'a Value>,
+    media_types: &[&str],
+    text_types: &[&str],
+) -> bool {
+    let mut has_media = false;
+    for block in blocks {
+        let Some(kind) = block["type"].as_str() else { return false };
+        if media_types.contains(&kind) {
+            has_media = true;
+        } else if !(text_types.contains(&kind) && block["text"].as_str() == Some("")) {
+            return false;
+        }
+    }
+    has_media
 }
 
 impl RecordInterpretation {

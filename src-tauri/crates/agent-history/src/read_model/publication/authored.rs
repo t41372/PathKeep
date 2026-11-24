@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub(crate) struct Span {
     pub ordinal: u64,
     pub class: AuthoredClass,
-    block: usize,
+    pub(super) block: usize,
     pub position: usize,
     pub text: String,
     first: u64,
@@ -93,8 +93,12 @@ pub(super) struct Builder {
     source: crate::archive::SourceInfo,
     supported: bool,
     possible_display: bool,
-    pending: BTreeMap<u64, Option<DisplayRow>>,
-    ready: BTreeMap<u64, (Option<DisplayRow>, Vec<AuthoredPart>)>,
+    facts: super::fact_pages::Writer,
+    pending: BTreeMap<u64, (Option<DisplayRow>, super::fact_pages::Observations)>,
+    ready: BTreeMap<
+        u64,
+        (Option<DisplayRow>, Vec<AuthoredPart>, super::fact_pages::Observations, bool),
+    >,
     settled: u64,
     spans: Buffer,
     chunks: Buffer,
@@ -105,6 +109,7 @@ impl Builder {
         Ok(Self {
             possible_display,
             supported: supported(source.harness.parse()?),
+            facts: super::fact_pages::Writer::new(source.relative_path.contains("/subagents/")),
             source,
             classifier: Classifier::default(),
             pending: BTreeMap::new(),
@@ -125,6 +130,11 @@ impl Builder {
         mut event: Option<InterpretedRecord>,
     ) -> Result<()> {
         let n = loc.ordinal.0;
+        let facts = event
+            .as_ref()
+            .map(|r| self.facts.extract(archive, owner, &self.source.harness, &r.event))
+            .transpose()?
+            .unwrap_or_default();
         let display = if self.possible_display && loc.frame.is_some() {
             let parts = event.as_mut().map(|e| std::mem::take(&mut e.parts)).unwrap_or_default();
             let mut row = DisplayRow::from_event(&self.source.id, &loc, event, TEXT_BYTES, true);
@@ -135,7 +145,7 @@ impl Builder {
         } else {
             None
         };
-        self.pending.insert(n, display);
+        self.pending.insert(n, (display, facts));
         if self.supported {
             let mut emitted = Vec::new();
             self.classifier.record(loc, ctx, value, &self.source.relative_path, &mut |row| {
@@ -143,23 +153,27 @@ impl Builder {
                 Ok(())
             })?;
             for row in emitted {
-                self.settle(row.locator.ordinal.0, row.parts)?;
+                self.settle(row.locator.ordinal.0, row.parts, row.media_only_prompt)?;
             }
         } else {
-            self.settle(n, vec![])?;
+            self.settle(n, vec![], false)?;
         }
         self.write_ready(archive, owner)
     }
 
-    fn settle(&mut self, n: u64, parts: Vec<AuthoredPart>) -> Result<()> {
-        let display = self
-            .pending
-            .remove(&n)
-            .ok_or(Error::ReaderRebuildRequired)?
-            .map(|row| classify_display(row, &parts));
-        if display.is_some() || parts.iter().any(|p| p.text.as_ref().is_some_and(|s| !s.is_empty()))
+    fn settle(&mut self, n: u64, parts: Vec<AuthoredPart>, media_only: bool) -> Result<()> {
+        let (display, facts) = self.pending.remove(&n).ok_or(Error::ReaderRebuildRequired)?;
+        let display = display.map(|row| classify_display(row, &parts));
+        let has_user = parts.iter().any(|p| {
+            p.class == AuthoredClass::User
+                && p.text.as_deref().is_some_and(|s| !s.trim().is_empty())
+        });
+        let prompt = facts.facts.prompt_like && (!self.supported || has_user || media_only);
+        if display.is_some()
+            || facts != super::fact_pages::Observations::default()
+            || parts.iter().any(|p| p.text.as_ref().is_some_and(|s| !s.is_empty()))
         {
-            self.ready.insert(n, (display, parts));
+            self.ready.insert(n, (display, parts, facts, prompt));
         }
         self.settled += 1;
         Ok(())
@@ -171,10 +185,12 @@ impl Builder {
             if n >= frontier {
                 break;
             }
-            let (_, (row, parts)) = self.ready.pop_first().expect("first key exists");
+            let (_, (row, parts, facts, prompt)) =
+                self.ready.pop_first().expect("first key exists");
             if let Some(row) = row {
                 self.display.push(archive, owner, &row)?;
             }
+            let first_span = self.spans.len();
             for (position, part) in parts.into_iter().enumerate() {
                 let Some(text) = part.text.filter(|s| !s.is_empty()) else { continue };
                 if !matches!(
@@ -204,6 +220,7 @@ impl Builder {
                     },
                 )?;
             }
+            self.facts.write(archive, owner, n, facts, prompt, first_span, self.spans.len())?;
         }
         Ok(())
     }
@@ -221,7 +238,7 @@ impl Builder {
             Ok(())
         })?;
         for row in emitted {
-            self.settle(row.locator.ordinal.0, row.parts)?;
+            self.settle(row.locator.ordinal.0, row.parts, row.media_only_prompt)?;
         }
         self.write_ready(archive, owner)?;
         if self.settled != count || giant && self.display.len() != count {
@@ -234,6 +251,7 @@ impl Builder {
         } else if self.display.len() > 0 {
             archive.discard_private_display(owner)?;
         }
+        self.facts.finish(archive, owner)?;
         Ok(self.spans.len())
     }
 }

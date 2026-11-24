@@ -104,8 +104,15 @@ pub(super) fn annotate(
             annotations.remove(&(r.source_id.clone(), r.ordinal.0 as i64)).unwrap_or_default();
         let mut chips =
             attachments.remove(&(r.source_id.clone(), r.ordinal.0 as i64)).unwrap_or_default();
+        let mut diffs = r.diffs.into_iter().peekable();
         let mut operations = vec![];
-        for mut op in ops.as_array().cloned().unwrap_or_default() {
+        for (i, mut op) in ops.as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+            if let Some(edit) = op.get_mut("edit") {
+                let diff = diffs.next_if(|(index, _, _)| *index == i);
+                edit["truncated"] =
+                    json!(diff.as_ref().is_some_and(|(_, _, truncated)| *truncated));
+                edit["diff"] = json!(diff.map(|(_, text, _)| text));
+            }
             if op["kind"] == "attachment" {
                 op["sourceId"] = json!(r.source_id);
                 op["ordinal"] = json!(r.ordinal);

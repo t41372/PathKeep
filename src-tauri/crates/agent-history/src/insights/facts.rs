@@ -4,7 +4,7 @@ use super::clock::{Cluster, Span, merge_clusters, union};
 use crate::{chats::facts::Turn, query::operation, read_model::usage::Tokens};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use vault_store::{Session, params};
+use vault_store::params;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(super) enum DurationKind {
@@ -163,7 +163,11 @@ impl<'a> Writer<'a> {
     pub fn new(publication: &'a str, source: &'a str) -> Self {
         Self { publication, source, page: 0, lo: None, hi: None, undated: false, events: vec![] }
     }
-    fn push(&mut self, s: &Session<'_>, f: Fact) -> vault_store::Result<()> {
+    fn push(
+        &mut self,
+        s: &mut crate::chats::inserts::Inserts<'_>,
+        f: Fact,
+    ) -> vault_store::Result<()> {
         let (lo, hi) = f.extent();
         if self.events.len() >= 512
             || self.lo.map(|n| n.div_euclid(3600000)) != lo.map(|n| n.div_euclid(3600000))
@@ -176,7 +180,11 @@ impl<'a> Writer<'a> {
         self.events.push(f);
         Ok(())
     }
-    pub fn turn(&mut self, s: &Session<'_>, t: &Turn) -> vault_store::Result<()> {
+    pub fn turn(
+        &mut self,
+        s: &mut crate::chats::inserts::Inserts<'_>,
+        t: &Turn,
+    ) -> vault_store::Result<()> {
         let duration = match t.duration_source {
             "recorded" => DurationKind::Recorded,
             "derived" => DurationKind::Derived,
@@ -242,7 +250,7 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
-    pub fn flush(&mut self, s: &Session<'_>) -> vault_store::Result<()> {
+    pub fn flush(&mut self, s: &mut crate::chats::inserts::Inserts<'_>) -> vault_store::Result<()> {
         if self.events.is_empty() {
             return Ok(());
         }

@@ -141,8 +141,19 @@ impl Archive {
     ) -> Result<BytePage> {
         job.checkpoint(ReadPhase::Reading, 0)?;
         page_limit(limit)?;
+        self.read_record_range(revision, record, offset, limit as u64, job)
+    }
+
+    pub(super) fn read_record_range(
+        &self,
+        revision: &RevisionInfo,
+        record: &RecordLocator,
+        offset: u64,
+        limit: u64,
+        job: &JobControl,
+    ) -> Result<BytePage> {
         let remaining = record.length.checked_sub(offset).ok_or_else(invalid_span)?;
-        let count = remaining.min(limit as u64);
+        let count = remaining.min(limit);
         let start = record.start.0.checked_add(offset).ok_or_else(invalid_span)?;
         let end = start.checked_add(count).ok_or_else(invalid_span)?;
         let info = self.checked_revision(revision)?;
@@ -266,6 +277,11 @@ impl Archive {
             } else {
                 None
             };
+            let diffs = interpretation
+                .as_ref()
+                .filter(|r| r.parts.iter().any(|p| p.kind == PartKind::CallInput))
+                .map(|r| crate::chats::operations::evidence_diffs(context, &r.event))
+                .unwrap_or_default();
             let preview = if clipped {
                 bytes.truncate(preview_bytes);
                 bytes.shrink_to_fit();
@@ -282,6 +298,7 @@ impl Archive {
                 None
             };
             visit(ReaderRow {
+                diffs,
                 preview,
                 source_id: SourceId(revision.source_id.clone()),
                 revision_digest: revision.digest.clone(),

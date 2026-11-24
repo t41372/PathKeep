@@ -438,6 +438,31 @@ fn ready_version_publishes_while_scan_slot_is_busy() {
     });
 }
 #[test]
+fn republishing_existing_pages_reads_zero_evidence_bytes() {
+    use std::sync::atomic::Ordering;
+    let (_dir, archive, old) = large_frame();
+    let src = old.current_source.clone();
+    archive
+        .store
+        .write(DB, Priority::Batch, move |tx| {
+            tx.execute("DELETE FROM ah_reader_head WHERE current_source=?1", [src.as_str()])?;
+            tx.execute("DELETE FROM ah_events WHERE session_id=?1", [src.as_str()])?;
+            refresh(tx, &src, None)
+        })
+        .unwrap();
+    let before = archive.jobs.evidence_bytes.load(Ordering::Relaxed);
+    assert!(before > 0);
+    archive.flush_reader_heads().unwrap();
+    let head = archive.reader_header(&old.conversation_id).unwrap();
+    assert_ne!(head.publication, old.publication);
+    assert_eq!(
+        archive.chat_header(&old.conversation_id).unwrap()["summary"]["title"],
+        "exact tail"
+    );
+    assert_eq!(archive.jobs.evidence_bytes.load(Ordering::Relaxed) - before, 0);
+}
+
+#[test]
 fn missing_published_version_remains_an_expected_member() {
     let (temp, a, h) = large_frame();
     let copy = temp.path().join("copy");

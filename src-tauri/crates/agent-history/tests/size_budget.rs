@@ -86,7 +86,7 @@ fn free_bytes(db: &Path) -> Option<u64> {
 
 /// Compact a private copy after dropping the event table (SQLite drops its
 /// indexes with it). Keep the cohort's page encryption for the measured copy.
-fn without_events(root: &Path, encrypted: bool) -> (u64, String) {
+fn without_events(root: &Path, encrypted: bool, markers: &[Marker], codex: bool) -> (u64, String) {
     use vault_store::{Config, Db, Priority, Store};
     let copy = tempfile::tempdir().unwrap();
     let role = Db::AgentHistoryReadModel;
@@ -145,7 +145,7 @@ fn without_events(root: &Path, encrypted: bool) -> (u64, String) {
                 .unwrap();
         }
     }
-    let spans = format!(
+    let mut spans = format!(
         "{stored} unique compressed span and continuation bytes, {:.3} per physical record ({records}), {:.3} per eligible record ({eligible_records}), {:.3} per eligible text byte ({text})",
         stored as f64 / records.max(1) as f64,
         stored as f64 / eligible_records.max(1) as f64,
@@ -158,6 +158,47 @@ fn without_events(root: &Path, encrypted: bool) -> (u64, String) {
         .unwrap()
         .copy_database(role, compact.clone(), key, Default::default(), |_| {})
         .unwrap();
+    if records > 0 {
+        let words = markers
+            .iter()
+            .filter(|m| m.class.kept_out_of_read_model())
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>();
+        let forbidden = finder(&words, false);
+        let (facts,checkpoints)=store.read(role,move|s|{
+            let bytes=|family:i64|s.query_one("SELECT coalesce(sum(length(data)),0) FROM ah_reader_blob WHERE hash IN
+                (SELECT p.hash FROM ah_reader_page p JOIN ah_reader_version v ON v.token=p.owner WHERE v.state='published' AND p.family=?1+v.renderer)",[family],|r|Ok(r.get::<i64>(0)?));
+            let mut page=Vec::new();
+            let mut previous=None;
+            s.for_each("SELECT p.owner,p.family,p.first_rank,b.data FROM ah_reader_page p JOIN ah_reader_version v ON v.token=p.owner JOIN ah_reader_blob b ON b.hash=p.hash WHERE p.family IN (4000+v.renderer,5000+v.renderer) ORDER BY p.owner,p.family,p.first_rank,p.part",(),|r|{
+                let address=(r.get::<String>(0)?,r.get::<i64>(1)?,r.get::<i64>(2)?);
+                if previous.as_ref()!=Some(&address){assert!(!forbidden.is_match(&page),"cold sentinel in fact pages");page.clear();previous=Some(address);}
+                page.extend(zstd::stream::decode_all(r.get::<Vec<u8>>(3)?.as_slice()).unwrap());
+                Ok(())
+            })?;
+            assert!(!forbidden.is_match(&page),"cold sentinel in last fact page");
+            Ok((bytes(4000)?,bytes(5000)?))
+        }).unwrap();
+        store.write(role,Priority::Batch,|s|{
+            s.execute("DELETE FROM ah_reader_blob WHERE hash IN (SELECT p.hash FROM ah_reader_page p JOIN ah_reader_version v ON v.token=p.owner WHERE p.family IN (4000+v.renderer,5000+v.renderer)) AND NOT EXISTS(SELECT 1 FROM ah_reader_page q JOIN ah_reader_version v ON v.token=q.owner WHERE q.hash=ah_reader_blob.hash AND q.family NOT IN (4000+v.renderer,5000+v.renderer))",())?;
+            s.execute("DELETE FROM ah_reader_page WHERE EXISTS(SELECT 1 FROM ah_reader_version v WHERE v.token=owner AND family IN (4000+v.renderer,5000+v.renderer))",())
+        }).unwrap();
+        let stripped = copy.path().join("without-facts.db");
+        store
+            .pause()
+            .unwrap()
+            .copy_database(role, stripped.clone(), key, Default::default(), |_| {})
+            .unwrap();
+        let extra = tree(&compact).saturating_sub(tree(&stripped));
+        let per = |bytes: u64| bytes as f64 / records as f64;
+        spans.push_str(&format!(", record facts {facts} ({:.3} B/record), checkpoints {checkpoints} ({:.3} B/record), compacted family cost {extra} ({:.3} B/record)",per(facts as u64),per(checkpoints as u64),per(extra)));
+        if codex {
+            assert!(
+                per(extra) * 80_110.0 <= 4.82 * 1_048_576.0,
+                "Codex exceeds §8 remaining headroom: {spans}"
+            );
+        }
+    }
     (tree(&compact), spans)
 }
 
@@ -282,7 +323,7 @@ fn run_budget(encrypted: bool) {
     for group in &mut groups {
         create(&group.archive, encrypted);
         group.before = sizes(&group.archive);
-        group.before_without_events = without_events(&group.archive, encrypted).0;
+        group.before_without_events = without_events(&group.archive, encrypted, &[], false).0;
         group.before_all = tree(&group.archive);
     }
     // The first backup, then one per round of appends: a transcript that grows across
@@ -327,7 +368,12 @@ fn run_budget(encrypted: bool) {
                 }
             }
             if id == 1 {
-                let (compacted, spans) = without_events(&group.archive, encrypted);
+                let (compacted, spans) = without_events(
+                    &group.archive,
+                    encrypted,
+                    &corpus.markers,
+                    group.name == "Codex",
+                );
                 let remainder = compacted - group.before_without_events;
                 line.push_str(&format!(", {spans}"));
                 line.push_str(&format!(

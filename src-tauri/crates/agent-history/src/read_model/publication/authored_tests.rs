@@ -50,6 +50,8 @@ fn rollout() -> (tempfile::TempDir, Archive, ReaderPublication) {
     item(
         json!({"type":"message","role":"assistant","content":[{"type":"image"},{"type":"input_text","text":"sameword"},{"type":"output_text","text":"sameword"}]}),
     );
+    item(json!({"type":"custom_tool_call","name":"apply_patch","call_id":"edit",
+        "input":format!("*** Update File: demo.rs\n{}\n-coldpatchword\n+{}"," ".repeat(270_000),"x".repeat(9000))}));
     for _ in 0..34 {
         item(
             json!({"type":"function_call_output","call_id":"b","output":"outputword".repeat(100_000)}),
@@ -140,7 +142,31 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
     let mixed = &pages.iter().find(|p| p["ordinal"] == 9).unwrap()["parts"];
     assert_eq!(mixed[0]["omitted"]["bytes"], 8);
     assert_eq!(mixed[1]["text"], "sameword");
-    assert_eq!(part(10)["omitted"]["bytes"], 1_000_000);
+    assert_eq!(part(11)["omitted"]["bytes"], 1_000_000);
+    let edit = |rows: &[Value]| {
+        rows.iter().find(|p| p["ordinal"] == 10).unwrap()["operations"][0]["edit"].clone()
+    };
+    let counts = edit(&pages);
+    assert_eq!(
+        counts,
+        json!({"files":["demo.rs"],"addedLines":1,"removedLines":1,"diff":null,"truncated":false})
+    );
+    let publication = head.publication.0.clone();
+    let stored = archive
+        .store
+        .read(DB, move |s| {
+            s.query_one(
+                "SELECT facts FROM ah_chat_operation WHERE publication=?1 AND ordinal=10",
+                [publication],
+                |r| Ok(r.get::<String>(0)?),
+            )
+        })
+        .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored[0]["edit"], json!({"files":["demo.rs"], "addedLines":1, "removedLines":1}));
+    let expanded = edit(&evidence);
+    assert!(expanded["diff"].as_str().unwrap().starts_with("-coldpatchword\n+x"));
+    assert_eq!(expanded["truncated"], true);
     assert_physical_parts_match(&archive, &head, &owner);
     assert_complete_reply(&archive, &owner);
     // Hold both decoders until the producer has delivered its first frame.
@@ -214,6 +240,7 @@ fn assert_pages_exclude_cold_content(archive: &Archive, owner: &str) {
         for word in [
             "untrustedsummary",
             "cipherword",
+            "coldpatchword",
             "argword",
             "inputword",
             "developerword",

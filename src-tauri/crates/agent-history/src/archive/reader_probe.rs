@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn inspect_current_and_legacy_readers_without_changing_them() {
         let current = super::super::schema::READER_BASELINE;
-        for version in [42, 174, 191, 1000, 1001, current] {
+        for version in [42, 174, 191, 1000, 1001, 1002, current] {
             let temp = tempfile::tempdir().unwrap();
             let mut cfg = Config::new(temp.path());
             cfg.databases = vec![Db::Scratch, R];

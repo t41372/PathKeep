@@ -167,7 +167,7 @@ fn version_fields(
         "SELECT attempt,source,revision,digest,byte_len,codec,records,record_limit,decoded_limit,
                 max_frame,format_version,header_ordinal,leaf_count,visible_total,rank_pages,
                 nonempty_blocks,lookup_pages,directory_pages,postings,ambiguous_edges,pieces,
-                repair_generation,span_count,stamp FROM ah_reader_version WHERE token=?1",
+                repair_generation,span_count,fact_count,checkpoint_count,stamp FROM ah_reader_version WHERE token=?1",
         [token],
         |row| {
             let mut hash = Sha256::new();

@@ -56,6 +56,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value) {
         return row.text(0, role, c);
     }
     let Some(blocks) = c.as_array() else { return row.invalid(0) };
+    row.media_only_prompt = role == User && only_media(blocks, &["image"], &["text"]);
     for (n, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("text") => row.text(n, role, &b["text"]),

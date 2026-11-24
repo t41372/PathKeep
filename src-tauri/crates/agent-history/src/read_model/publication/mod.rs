@@ -6,6 +6,7 @@ mod build;
 mod catalog;
 mod cleanup;
 mod evidence;
+pub(crate) mod fact_pages;
 mod leaves;
 mod line_facts;
 mod lookup;
@@ -127,6 +128,8 @@ pub struct SourceMember {
 /// Bounded reader parts with a physical address for exact expansion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayRow {
+    #[serde(skip)]
+    pub(crate) diffs: Vec<(usize, String, bool)>,
     pub boundary: Option<StructuralBoundary>,
     pub source_id: String,
     pub ordinal: PhysicalOrdinal,

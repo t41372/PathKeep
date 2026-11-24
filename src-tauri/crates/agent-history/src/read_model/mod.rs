@@ -194,6 +194,8 @@ pub struct BytePage {
 /// Supplies exact bytes even for oversized records and unsupported native input.
 #[derive(Debug, Serialize)]
 pub struct ReaderRow {
+    #[serde(skip)]
+    pub(crate) diffs: Vec<(usize, String, bool)>,
     pub source_id: SourceId,
     pub revision_digest: String,
     pub record: RecordLocator,
