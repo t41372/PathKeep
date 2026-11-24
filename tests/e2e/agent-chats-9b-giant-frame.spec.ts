@@ -10,13 +10,13 @@
  * Backs up the fixture's giant Codex conversation (`scenes.giantFrame`,
  * written here by `addGiantCodexConversation`), then proves:
  * - on the wire, the window from the pages leaves out every call's input
- *   and output and the permissions text (`omitted`, with their sizes and the
+ *   and output and the AGENTS.md text (`omitted`, with their sizes and the
  *   call's command as its label) and keeps the prompt, the reply and the
  *   reasoning; read `fromEvidence`, the same rows have the same parts in
  *   the same places, all with their text;
  * - the reader opens at the reply; the folded calls say their commands;
  *   opening a call reads its output from the backup and shows it;
- * - the permissions text folds to "Text the tool added" and shows once
+ * - the AGENTS.md text folds to "Text the tool added" and shows once
  *   opened;
  * - ⌘F still finds a word that only one call's output holds: it opens that
  *   call, reads the output and lights the word.
@@ -124,7 +124,7 @@ test('its pages keep what was said and leave the rest to the backup', async () =
   expect(sections).toHaveLength(2)
   for (const part of sections ?? []) expect(part.omitted ?? null).toBeNull()
 
-  // Calls, outputs and the permissions text are left out, with their sizes.
+  // Calls, outputs and the AGENTS.md text are left out, with their sizes.
   const inputs = partsOf(paged).filter((part) => part.kind === 'callInput')
   const outputs = partsOf(paged).filter((part) => part.kind === 'callResult')
   expect(inputs).toHaveLength(scene.calls)
@@ -144,7 +144,7 @@ test('its pages keep what was said and leave the rest to the backup', async () =
     partsOf(paged).some(
       (part) => part.kind === 'text' && part.omitted && !part.omitted.label,
     ),
-    'the permissions text is left out',
+    'the AGENTS.md text is left out',
   ).toBe(true)
 
   // Read from the backup, the same parts are in the same places.
@@ -230,7 +230,7 @@ test('the reader shows it, and an opened call reads its output from the backup',
   await expect(view.getByText(scene.injected, { exact: false })).toBeVisible({
     timeout: 30_000,
   })
-  await testInfo.attach('the permissions text, opened', {
+  await testInfo.attach('the AGENTS.md text, opened', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })
