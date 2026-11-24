@@ -131,7 +131,8 @@ test('its pages keep what was said and leave the rest to the backup', async () =
   expect(outputs).toHaveLength(scene.calls)
   for (const [index, part] of inputs.entries()) {
     expect(part.text).toBe('')
-    expect(part.omitted?.label).toBe(command(index + 1))
+    // The shell's argv joined, as the reader shows any call's argument.
+    expect(part.omitted?.label).toBe(`bash -lc ${command(index + 1)}`)
   }
   for (const part of outputs) {
     expect(part.text).toBe('')
