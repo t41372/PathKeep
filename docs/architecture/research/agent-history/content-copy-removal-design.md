@@ -254,7 +254,7 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
   - Report the find measurements (§6).
 - **Acceptance:**
   - The red search-scope test turns green, and `agent-chats-4-search` and `agent-chats-5-find` pass.
-  - The target measurement is `cargo test --manifest-path src-tauri/Cargo.toml -p agent-history --release --test size_budget find_latency_at_target_size -- --ignored --nocapture`. It reports first-match and full-scan times for three positions on each transport. The Linux measurements and frontend acceptance are pending. The find numbers go to the user, who decides whether v0.6.0 gets a faster order.
+  - The target measurement is `cargo test --manifest-path src-tauri/Cargo.toml -p agent-history --release --test size_budget find_latency_at_target_size -- --ignored --nocapture`. It reports first-match and full-scan times for three positions on each transport. On the 4-vCPU Linux gate machine (release, 2026-11-24), a 264 MB decoded conversation shows progress within 5 µs. A word near the start is found in 83 ms, near the middle in 1.7–1.9 s, and near the end in 3.4–3.5 s. A full scan takes 3.4–3.5 s, with one zstd frame or many. That is about 75 MB/s, so a conversation under about 7 MB decoded is scanned whole within 100 ms. The find numbers go to the user, who decides whether v0.6.0 gets a faster order.
 
 **C. Facts and copies**
 
