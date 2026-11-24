@@ -510,8 +510,9 @@ function exportLog(file, word) {
   const lines = []
   let size = 0
   for (let n = 1; size < GIANT_OUTPUT; n += 1) {
+    // About 150 KB in: within the 256 KiB the reader shows of one output.
     const line =
-      n === 7000 && word
+      n === 2000 && word
         ? `2026-03-02T01:14:07Z WARN export: batch ${n} skipped rows with a null region (${word})`
         : `2026-03-02T01:${String(Math.floor(n / 600) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}Z INFO export: ${file} batch ${n} wrote ${(n * 37) % 5000} rows`
     lines.push(line)
@@ -567,7 +568,7 @@ export function addGiantCodexConversation(agents) {
     lines: [
       '# Export skips',
       '',
-      'Batch 7000 of export 20 drops rows whose region is null.',
+      'Batch 2000 of export 20 drops rows whose region is null.',
     ],
   }
   steps.push(
@@ -578,7 +579,7 @@ export function addGiantCodexConversation(agents) {
       out: `Success. Updated the following files:\nA ${edit.file}`,
     },
     {
-      text: `Batch 7000 of export 20 drops every row whose region is null; the job skips them instead of failing (${reply}).`,
+      text: `Batch 2000 of export 20 drops every row whose region is null; the job skips them instead of failing (${reply}).`,
     },
   )
   const turns = [
