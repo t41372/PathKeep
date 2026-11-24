@@ -21,13 +21,13 @@ pub struct EmbeddingRow {
     pub chunks: Vec<Chunk>,
 }
 pub struct Chunk {
-    pub role: crate::search::Role,
+    pub role: Option<crate::search::Role>,
     pub part: usize,
     pub start: usize,
     pub text: String,
 }
 
-// Use exactly the same native content slots and speaker rules as lexical Records search.
+// Semantic retrieval still chunks the display parts. Its address migration belongs to step D.
 const BODY:&str="m.harness,e.kind,e.role,e.text,e.payload,CASE WHEN m.harness='deepseek' THEN
     (SELECT json_extract(header.payload,'$.version') FROM ah_events header WHERE header.session_id=m.id
     AND header.projection_id=m.projection_id AND header.ordinal=0) END";
@@ -95,6 +95,26 @@ impl Archive {
             Ok(page)
         })?)
     }
+    /// Ask journals a legacy negative event ID alongside its physical citation.
+    pub fn citation_event_id(
+        &self,
+        source: &str,
+        projection: i64,
+        ordinal: u64,
+    ) -> Result<Option<i64>> {
+        let source = source.to_owned();
+        let sql = format!(
+            "SELECT e.id FROM ah_sessions s JOIN ah_events e
+            ON e.session_id=s.id AND e.projection_id=s.projection_id WHERE s.id=?1
+            AND e.projection_id=?2 AND e.ordinal=?3 AND s.conversation_id NOT IN ({})",
+            hidden_query()
+        );
+        Ok(self.store.read(Db::AgentHistoryReadModel, move |tx| {
+            tx.query_one(&sql, params![source, projection, ordinal as i64], |r| Ok(r.get(0)?))
+                .optional()
+        })?)
+    }
+
     pub fn ai_passage(&self, id: i64, chunk: u32) -> Result<Option<Passage>> {
         let sql=format!("SELECT m.conversation_id,m.id,e.ordinal,coalesce(e.role,'system'),substr(e.text,?2,?3)
             FROM ah_events e JOIN ah_sessions m ON m.id=e.session_id AND m.projection_id=e.projection_id
@@ -155,7 +175,7 @@ impl Archive {
             let mut out=Vec::new();
             s.for_each(&sql,filter.args,|r|{
                 let chunk=r.get::<i64>(9)? as usize;
-                if let Some(p)=chunks(r,13)?.into_iter().nth(chunk) && roles.contains(&p.role){
+                if let Some(p)=chunks(r,13)?.into_iter().nth(chunk) && p.role.is_some_and(|r|roles.contains(&r)){
                     out.push((r.get::<i64>(0)? as usize,json!({"id":r.get::<String>(1)?,"title":r.get::<Option<String>>(2)?,"harness":r.get::<String>(3)?,
                         "address":{"conversationId":r.get::<String>(4)?,"sourceId":r.get::<String>(5)?,"ordinal":r.get::<i64>(6)?,"nativeId":r.get::<Option<String>>(7)?,"publication":r.get::<String>(8)?},
                         "role":p.role,"part":p.part,"start":p.start,"text":p.text,"lastActivityAt":r.get::<Option<i64>>(10)?,"archived":r.get::<i64>(11)?!=0,"onlyInPathKeep":r.get::<i64>(12)?!=0})));
@@ -196,7 +216,7 @@ impl Archive {
             .into_iter()
             .skip(first)
             .take(limit)
-            .map(|c| json!({"role":c.role,"part":c.part,"start":c.start,"text":c.text}))
+            .map(|c| json!({"role":c.role.map_or_else(||json!("tool"),|r|json!(r)),"part":c.part,"start":c.start,"text":c.text}))
             .collect::<Vec<_>>();
         let end = first + items.len();
         self.screen_head(id, Some(&head.publication.0))?;

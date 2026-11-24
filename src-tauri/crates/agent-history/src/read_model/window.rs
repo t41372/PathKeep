@@ -76,7 +76,7 @@ impl Archive {
         summary.unknown_suffix = suffix;
         Ok(summary)
     }
-    pub(super) fn scan_revision_admitted(
+    pub(crate) fn scan_revision_admitted(
         &self,
         revision: i64,
         context: &ParseContext,

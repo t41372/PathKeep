@@ -338,7 +338,7 @@ impl Archive {
             })?)
         })
     }
-    pub(super) fn version_info(&self, owner: &str) -> Result<(RevisionInfo, bool)> {
+    pub(crate) fn version_info(&self, owner: &str) -> Result<(RevisionInfo, bool)> {
         let key = owner.to_owned();
         let (source, id, digest, selective, codec, renderer) = self
             .store

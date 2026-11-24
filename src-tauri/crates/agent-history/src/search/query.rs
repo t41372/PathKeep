@@ -12,7 +12,7 @@ use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{IndexReader, TantivyDocument, Term};
-use vault_store::{Db, params};
+use vault_store::{Db, OptionalRow};
 
 impl Archive {
     /// Searches the whole synchronized corpus. Terms are literal, case-insensitive
@@ -53,11 +53,19 @@ impl Archive {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = terms
             .iter()
             .map(|term| {
-                let query = TermQuery::new(
-                    Term::from_field_text(opened.fields.text, term),
-                    IndexRecordOption::WithFreqs,
-                );
-                (Occur::Must, Box::new(query) as Box<dyn Query>)
+                let fields = opened
+                    .fields
+                    .readable
+                    .iter()
+                    .map(|&field| {
+                        let term = TermQuery::new(
+                            Term::from_field_text(field, term),
+                            IndexRecordOption::WithFreqs,
+                        );
+                        (Occur::Should, Box::new(term) as Box<dyn Query>)
+                    })
+                    .collect();
+                (Occur::Must, Box::new(BooleanQuery::new(fields)) as Box<dyn Query>)
             })
             .collect();
         if let Some(harness) = query.harness {
@@ -99,22 +107,51 @@ impl Archive {
                 &opened.directory,
             )?
         };
-        let mut items = Vec::with_capacity(top.len());
-        for (score, address) in top {
-            let document: TantivyDocument =
-                index::checked(searcher.doc(address), &opened.directory)?;
-            let event = document
-                .get_first(opened.fields.event_id)
-                .and_then(|value| value.as_u64())
-                .and_then(|value| i64::try_from(value).ok())
-                .ok_or(Error::IndexBehind)?;
-            let projection = document
-                .get_first(opened.fields.projection_id)
-                .and_then(|value| value.as_u64())
-                .and_then(|value| i64::try_from(value).ok())
-                .ok_or(Error::IndexBehind)?;
-            items.push(self.search_hit(event, projection, score, &query.text)?);
+        let _pin = self.jobs.pin_publication()?;
+        let mut groups = std::collections::BTreeMap::<i64, Vec<(i64, usize, f32)>>::new();
+        let mut items = vec![None; top.len()];
+        for (i, (score, address)) in top.into_iter().enumerate() {
+            let doc: TantivyDocument = index::checked(searcher.doc(address), &opened.directory)?;
+            let number = |field| {
+                doc.get_first(field)
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| i64::try_from(v).ok())
+                    .ok_or(Error::IndexBehind)
+            };
+            groups.entry(number(opened.fields.projection_id)?).or_default().push((
+                number(opened.fields.ordinal)?,
+                i,
+                score,
+            ));
         }
+        for (projection, mut hits) in groups {
+            let (id,conversation,version,put_away)=self.store.read(Db::AgentHistoryReadModel, move|s| {
+                s.query_one(
+                    "SELECT s.id,s.conversation_id,v.token,coalesce(u.put_away,0)
+                     FROM ah_reader_version v JOIN ah_sessions s ON s.id=v.source AND s.projection_id=v.attempt
+                     LEFT JOIN ah_user_state u ON u.conversation_id=s.conversation_id
+                     WHERE v.attempt=?1 AND v.state='published'",
+                    [projection],|r|Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<i64>(3)?!=0))
+                ).optional()
+            })?.ok_or(Error::IndexBehind)?;
+            hits.sort_by_key(|h| h.0);
+            let wanted = hits.iter().map(|h| h.0).collect::<Vec<_>>();
+            self.visit_search_records(&version, Some(&wanted), &Default::default(), |record| {
+                let at = wanted.binary_search(&record.ordinal).map_err(|_| Error::IndexBehind)?;
+                let (_, slot, score) = hits[at];
+                items[slot] = Some(SearchHit {
+                    session_id: id.clone(),
+                    conversation_id: conversation.clone(),
+                    projection_id: projection,
+                    ordinal: record.ordinal as u64,
+                    text: excerpt(&record.parts, &terms),
+                    score,
+                    put_away,
+                });
+                Ok(())
+            })?;
+        }
+        let items = items.into_iter().collect::<Option<Vec<_>>>().ok_or(Error::IndexBehind)?;
         let complete = self.search_coverage()?;
         if self.projection_generation()? != target {
             return Err(Error::IndexBehind);
@@ -122,40 +159,9 @@ impl Archive {
         Ok(SearchPage { items, next_cursor: None, total: total as u64, complete })
     }
 
-    fn search_hit(
-        &self,
-        event: i64,
-        projection: i64,
-        score: f32,
-        needle: &str,
-    ) -> Result<SearchHit> {
-        let needle = needle.trim().to_owned();
-        let rows = self.store.read(Db::AgentHistoryReadModel, move |database| {
-            database.query(
-                "SELECT s.conversation_id, e.ordinal, substr(e.text, CASE WHEN
-                    instr(lower(e.text), lower(?2))>0 THEN max(1, instr(lower(e.text),
-                    lower(?2))-120) ELSE 1 END, 480), coalesce(u.put_away, 0) FROM ah_events e
-                    JOIN ah_sessions s ON s.id=e.session_id AND s.projection_id=e.projection_id
-                    LEFT JOIN ah_user_state u ON u.conversation_id=s.conversation_id WHERE e.id=?1
-                    AND e.projection_id=?3 LIMIT 1",
-                params![event, needle, projection],
-                |row| {
-                    Ok(SearchHit {
-                        session_id: row.get(0)?,
-                        event_id: event,
-                        ordinal: row.get::<i64>(1)? as u64,
-                        text: row.get(2)?,
-                        score,
-                        put_away: row.get::<i64>(3)? != 0,
-                    })
-                },
-            )
-        })?;
-        rows.into_iter().next().ok_or(Error::IndexBehind)
-    }
-
     fn search_coverage(&self) -> Result<bool> {
-        self.normalization_complete()
+        Ok(self.normalization_complete()? && !self.store.read(Db::AgentHistoryReadModel, |s|s.query_one(
+            "SELECT EXISTS(SELECT 1 FROM ah_projection_work) OR EXISTS(SELECT 1 FROM ah_reader_head WHERE awaiting_rebuild=1)",(),|r|Ok(r.get::<i64>(0)?!=0)))?)
     }
 }
 
@@ -167,4 +173,21 @@ fn exact(field: tantivy::schema::Field, value: &str) -> (Occur, Box<dyn Query>) 
             IndexRecordOption::Basic,
         )),
     )
+}
+
+fn excerpt(parts: &[super::expression::Part], terms: &[String]) -> String {
+    use tantivy::tokenizer::{TokenStream, Tokenizer};
+    for part in parts {
+        let mut analyzer = tokenizer::HistoryTokenizer;
+        let mut tokens = analyzer.token_stream(&part.text);
+        while tokens.advance() {
+            let t = tokens.token();
+            if terms.contains(&t.text) {
+                let start =
+                    part.text[..t.offset_from].char_indices().rev().nth(119).map_or(0, |(i, _)| i);
+                return part.text[start..].chars().take(480).collect();
+            }
+        }
+    }
+    String::new()
 }

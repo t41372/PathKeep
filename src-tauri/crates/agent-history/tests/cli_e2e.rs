@@ -79,7 +79,15 @@ fn four_native_harnesses_remain_separate_and_export_their_exact_evidence() {
         args(&["--query", "sharedprojectneedle", "--project", &fixture.project, "--limit", "100"]),
     );
     let found = items(&search).iter().map(|hit| string(hit, "session_id")).collect::<BTreeSet<_>>();
-    case.equal("project search spans all harnesses", json!(found), json!(ids));
+    let sources = sessions
+        .iter()
+        .map(|s| string(support_current_source(s), "source_id"))
+        .collect::<BTreeSet<_>>();
+    case.equal("project search names physical sources", json!(found), json!(sources));
+    case.truth(
+        "hits address ordinals without an event ID",
+        items(&search).iter().all(|h| h["ordinal"].is_u64() && h.get("event_id").is_none()),
+    );
     case.equal(
         "search reports the incomplete normalization of the Claude transcript",
         search["complete"].clone(),

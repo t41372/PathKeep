@@ -62,6 +62,9 @@ pub fn small(
                     mark(&mut r, Class::ToolOutput, "bashExecution.output").unwrap(),
                 ));
             }
+            if !pi {
+                marks.attachment = mark(&mut r, Class::Attachment, "retained CSV bytes");
+            }
             marks.injected = mark(
                 &mut r,
                 Class::Injected,
@@ -164,10 +167,24 @@ pub fn small(
                         "role":"developer","source":{"kind":"runtime-context"},
                         "content":[{"type":"text","text":tagged(prose(&mut r, 200), Some(word))}]}})));
                 }
+                let mut content = vec![json!({"type":"text","text":prompt})];
+                if let Some(word) = marks.attachment.take() {
+                    use sha2::{Digest, Sha256};
+                    let csv = format!("name,value\n{word},1\n");
+                    let hash = hex::encode(Sha256::digest(csv.as_bytes()));
+                    write(
+                        &root.join("attachments/v1/file-objects").join(&hash[..2]).join(&hash),
+                        csv.as_bytes(),
+                    );
+                    content.push(
+                        json!({"type":"file","attachment":{"attachmentId":format!("sha256:{hash}"),
+                        "bytes":csv.len(),"name":"statement.csv","mediaType":"text/csv"}}),
+                    );
+                }
                 frame.push(event(
                     "user/message",
                     json!({"id":format!("msg_{}", r.hex(16)),"role":"user",
-                    "source":{"kind":"user"},"content":[{"type":"text","text":prompt}]}),
+                    "source":{"kind":"user"},"content":content}),
                 ));
                 frame.push(event("request/header", json!({"reason":"initial","header":{"config":{"provider":"deepseek","model":"deepseek-v4"}}})));
                 let arguments = json!({"command":command}).to_string();

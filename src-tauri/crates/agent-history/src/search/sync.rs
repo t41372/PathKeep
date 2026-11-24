@@ -11,8 +11,6 @@ use vault_crypto::EncryptedDirectory;
 use vault_store::{Db, params};
 
 const WRITER_MEMORY_BYTES: usize = 32 * 1024 * 1024;
-const PAGE_BYTES: usize = 4 * 1024 * 1024;
-const PAGE_RECORDS: i64 = 128;
 
 impl Archive {
     /// Explicitly brings searchable events to the current canonical generation.
@@ -50,6 +48,7 @@ impl Archive {
         if cancel() {
             return Err(Error::Cancelled);
         }
+        let _pin = self.jobs.pin_publication()?;
         let target = self.projection_generation()?;
         let (opened, rebuilt) = match index::open(self) {
             Ok(index) => {
@@ -70,8 +69,8 @@ impl Archive {
         if rebuilt {
             index::checked(writer.delete_all_documents(), &opened.directory)?;
         }
-        let result =
-            self.index_changes(&opened, &mut writer, target, rebuilt, cancel).and_then(|count| {
+        let result = self.index_changes(&opened, &mut writer, target, rebuilt, cancel).and_then(
+            |(count, watermark)| {
                 if cancel() {
                     return Err(Error::Cancelled);
                 }
@@ -80,16 +79,17 @@ impl Archive {
                 }
                 self.index_titles(&opened, &writer, rebuilt, cancel)?;
                 let _switch = self.search_switch.lock().unwrap();
-                commit(&mut writer, &opened.directory, target, self.reader_instance())?;
+                commit(&mut writer, &opened.directory, watermark, self.reader_instance())?;
                 self.publish_search_sources(opened.watermark, target, rebuilt)?;
-                Ok(count)
-            });
+                Ok((count, watermark))
+            },
+        );
         // Wait for background segment merges before releasing the archive lease.
         let joined = index::checked(writer.wait_merging_threads(), &opened.directory);
-        let indexed_events = result?;
+        let (indexed_events, watermark) = result?;
         joined?;
         self.collect_search_selectors()?;
-        Ok(SearchSyncReport { indexed_events, watermark: target, rebuilt })
+        Ok(SearchSyncReport { indexed_events, watermark, rebuilt })
     }
 
     fn index_titles(
@@ -132,7 +132,8 @@ impl Archive {
         target: i64,
         rebuilt: bool,
         cancel: &dyn Fn() -> bool,
-    ) -> Result<u64> {
+    ) -> Result<(u64, i64)> {
+        let mut acknowledged = target;
         let mut last_session = String::new();
         let mut count = 0;
         let queue = std::sync::Arc::new(Queue::default());
@@ -152,8 +153,7 @@ impl Archive {
                         )
                     } else {
                         database.query(
-                            "SELECT DISTINCT session_id FROM ah_outbox WHERE seq > ?1 AND seq <= ?2
-                            AND session_id > ?3 ORDER BY session_id LIMIT 64",
+                            "SELECT DISTINCT session_id FROM ah_outbox WHERE seq>?1 AND seq<=?2 AND session_id>?3 ORDER BY session_id LIMIT 64",
                             params![watermark, target, after],
                             |row| Ok(row.get(0)?),
                         )
@@ -174,46 +174,51 @@ impl Archive {
                     last_session = session;
                     continue;
                 };
-                let mut after_ordinal = -1;
-                loop {
+                if source.version.is_empty() {
+                    // A deferred reader has no spans yet. Keep these outbox entries
+                    // replayable even if repair finishes while this index commits.
+                    acknowledged = if rebuilt { 0 } else { watermark };
+                    last_session = session;
+                    continue;
+                }
+                self.visit_search_records(&source.version, None, &Default::default(), |event| {
                     if cancel() {
                         return Err(Error::Cancelled);
                     }
-                    let page = self.index_event_page(&source, after_ordinal)?;
-                    if page.is_empty() {
-                        break;
-                    }
-                    for event in page {
-                        after_ordinal = event.ordinal;
-                        if event.text.is_empty() && event.parts.is_empty() {
-                            continue;
-                        }
-                        let bytes = event.byte_len();
-                        index::checked(
-                            writer.add_document(queue.wrap(opened.fields.document(event), bytes)),
-                            &opened.directory,
-                        )?;
-                        count += 1;
-                    }
-                }
+                    let bytes = event.byte_len()
+                        + source.session_id.len()
+                        + source.harness.len()
+                        + source.project.len();
+                    index::checked(
+                        writer.add_document(
+                            queue.wrap(opened.fields.document(&source, event), bytes),
+                        ),
+                        &opened.directory,
+                    )?;
+                    count += 1;
+                    Ok(())
+                })?;
                 last_session = session;
             }
             if self.projection_generation()? != target {
                 return Err(Error::IndexBehind);
             }
         }
-        Ok(count)
+        Ok((count, acknowledged))
     }
 
-    fn index_source(&self, session: &str) -> Result<Option<schema::EventSource>> {
+    pub(super) fn index_source(&self, session: &str) -> Result<Option<schema::EventSource>> {
         let session = session.to_owned();
         let rows = self.store.read(Db::AgentHistoryReadModel, move |database| {
             database.query(
-                "SELECT id, projection_id, harness, coalesce(project_path, '' ), CASE WHEN harness='deepseek' THEN (SELECT json_extract(payload,'$.version') FROM ah_events WHERE session_id=ah_sessions.id AND projection_id=ah_sessions.projection_id AND ordinal=0) END,(SELECT publication FROM ah_chat_summary c WHERE c.id=ah_sessions.conversation_id AND c.live=1) FROM
-                    ah_sessions WHERE id=?1 AND (current_only=0 OR conversation_current=1) LIMIT 1",
+                "SELECT s.id,s.projection_id,s.harness,coalesce(s.project_path,''),CAST(v.format_version AS INTEGER),
+                    (SELECT publication FROM ah_chat_summary c WHERE c.id=s.conversation_id AND c.live=1),coalesce(v.token,'')
+                    FROM ah_sessions s LEFT JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.state='published'
+                    WHERE s.id=?1 AND (s.current_only=0 OR s.conversation_current=1) LIMIT 1",
                 [session],
                 |row| {
                     Ok(schema::EventSource {
+                        version:row.get(6)?,end:None,
                         session_id: row.get(0)?,
                         projection_id: row.get(1)?,
                         harness: row.get(2)?,
@@ -225,90 +230,6 @@ impl Archive {
             )
         })?;
         Ok(rows.into_iter().next())
-    }
-
-    pub(super) fn index_event_page(
-        &self,
-        source: &schema::EventSource,
-        after_ordinal: i64,
-    ) -> Result<Vec<schema::EventDocument>> {
-        self.search_record_page(source, after_ordinal, &[])
-    }
-    pub(super) fn search_record_page(
-        &self,
-        source: &schema::EventSource,
-        after_ordinal: i64,
-        ordinals: &[i64],
-    ) -> Result<Vec<schema::EventDocument>> {
-        let restrict = if ordinals.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " AND ordinal IN ({})",
-                ordinals.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
-            )
-        };
-        let bound = source.clone();
-        let raw = self.store.read(Db::AgentHistoryReadModel, move |database| {
-            let mut statement = database.prepare(&format!(
-                "SELECT id,ordinal,text,native_id,kind,role,payload,
-                CASE WHEN ?5 IS NOT NULL THEN EXISTS(SELECT 1 FROM ah_chat_mirror m WHERE m.publication=?5 AND m.source=?1 AND m.ordinal=e.ordinal) ELSE 0 END
-                FROM ah_events e WHERE session_id=?1 AND projection_id=?2 AND ordinal>?3 {restrict} ORDER BY ordinal LIMIT ?4"
-            ))?;
-            let publication = if bound.harness == "codex" { bound.publication } else { None };
-            let mut rows = statement.query(params![
-                bound.session_id,
-                bound.projection_id,
-                after_ordinal,
-                PAGE_RECORDS,
-                publication
-            ])?;
-            let mut page = Vec::new();
-            let mut bytes = 0;
-            while let Some(row) = rows.next()? {
-                let text: String = row.get(2)?;
-                let payload: String = row.get(6)?;
-                bytes += text.len() + payload.len();
-                let native = crate::NativeEvent {
-                    references: vec![],
-                    ordinal: row.get::<i64>(1)? as u64,
-                    native_id: row.get(3)?,
-                    parent_id: None,
-                    kind: row.get(4)?,
-                    role: row.get(5)?,
-                    timestamp: None,
-                    text,
-                    payload: serde_json::Value::Null,
-                };
-                page.push((row.get::<i64>(0)?, native, payload, row.get::<i64>(7)? != 0));
-                if bytes >= PAGE_BYTES {
-                    break;
-                }
-            }
-            Ok(page)
-        })?;
-        let harness = source.harness.parse()?;
-        raw.into_iter()
-            .map(|(event_id, mut native, payload, mirror)| {
-                let parts = if mirror {
-                    vec![]
-                } else {
-                    native.payload = serde_json::from_str(&payload)?;
-                    super::expression::readable(&native, harness, source.format)
-                };
-                Ok(schema::EventDocument {
-                    parts,
-                    event_id,
-                    ordinal: native.ordinal as i64,
-                    native_id: native.native_id,
-                    projection_id: source.projection_id,
-                    session_id: source.session_id.clone(),
-                    harness: source.harness.clone(),
-                    project: source.project.clone(),
-                    text: native.text,
-                })
-            })
-            .collect()
     }
 }
 

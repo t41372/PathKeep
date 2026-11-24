@@ -97,7 +97,7 @@ Replace the `RENDERED` family (`read_model/publication/{build,pages,window}.rs`)
 
 **The page invariant.** Every text byte in a page comes from a classifier span of class User, Agent or Thinking. `parts::render` contributes kinds, sizes and labels only. When the two walks disagree, the part becomes a stub, never stored text. A fixture test asserts that the prompts, replies and reasoning of each harness's fixtures come out with their text, so a disagreement shows up as a failure rather than as folded text.
 
-**Storage of the text.** Store each eligible text once. The index (step B) reads the spans with their class, native block number and span position, and the display reads the same text.
+**Storage of the text (step B).** Every version has an ordinal-ordered sparse span family. Each entry has its class, native block number, span position, text prefix and continuation range. The giant-frame display duplicates only the shown prefix and carries no index spans. Ordinary windows replay E.
 
 **Continuations.** `Buffer::push` serializes a whole entry before cutting it into 256 KiB pieces, so one 5 MB reply in one entry would make every read of it decode 5 MB. Split a long span into continuation entries of at most 256 KiB, at a UTF-8 boundary, before serialization. Nothing is cut in the pages. The window still delivers at most 256 KiB per row, as today.
 
@@ -195,9 +195,9 @@ Keep supported legacy spellings in the adapter, with literal native fixtures for
 
 - **Fields.** v3 without `text`, the `tool` role field and `event_id`. Keep `projection_id`, `session_id`, `harness`, `project`, `ordinal`, `title`, `card_id`, and the `user`, `agent` and `thinking` fields. Bump `search/schema.rs::VERSION` to 4 so an existing v3 index is rebuilt.
 - **Documents.** One per record with eligible text, built from the authored pages. They are never built from `ah_events.text` or from a recursive walk of native JSON. Title documents are unchanged.
-- **Hits.** A hit resolves through `projection_id` and `ordinal`, as v3's hits can without `event_id`. Where a wire contract returns an event ID today (CLI `search`, Ask's citations), it returns the projection and ordinal instead. There is no new address codec and no numeric handle range.
+- **Hits.** The index resolves a hit through `projection_id` and `ordinal`. The step B CLI wire names the physical source and ordinal. Ask keeps its existing citation journal representation until step D.
 - **Records.** Hit checks (terms, phrases, regex, occurrence counts and snippets) read the pages instead of `ah_events`. Records search loses its "tool output" choice.
-- **Before step B,** check which fields `search_current` queries. The Codex review says it queries the flattened `text`.
+- **CLI.** Each query word must match at least one of the three role fields in a record. The result identifies the physical source and ordinal. Records and CLI excerpts read the sparse spans. Reader find reports display-part positions from E. Ask still translates a physical hit to its existing citation journal ID until step D.
 
 ### Find in one conversation
 
@@ -247,13 +247,14 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
 **B. Every version, index v4, find**
 
 - **Change:**
-  - Pages for every version, with index v4 and Records hit checks built from them.
+  - Renderer 6 builds the outline and sparse spans in one scan. Complete capture passes the maximum frame extent measured by its parser. During a repair or low-level build without that measurement, compressed records can have private display pages until the final extent is known. An ordinary version discards those pages and their unreferenced pieces before publication.
+  - Index v4 and Records hit checks read those spans. A deferred or building publication counts toward lag. When a published source still awaits pages, the sync serves the available spans and leaves its prior complete watermark in place. The existing outbox then replays that source after repair.
   - Find in one pass over E, and CLI search without event IDs.
   - Records loses its "tool output" choice (Claude does the screen).
   - Report the find measurements (§6).
 - **Acceptance:**
   - The red search-scope test turns green, and `agent-chats-4-search` and `agent-chats-5-find` pass.
-  - The find numbers go to the user.
+  - The target measurement is `cargo test --manifest-path src-tauri/Cargo.toml -p agent-history --release --test size_budget find_latency_at_target_size -- --ignored --nocapture`. It reports first-match and full-scan times for three positions on each transport. The Linux measurements and frontend acceptance are pending. The find numbers go to the user, who decides whether v0.6.0 gets a faster order.
 
 **C. Facts and copies**
 

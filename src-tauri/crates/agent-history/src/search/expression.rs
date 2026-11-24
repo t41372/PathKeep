@@ -13,7 +13,7 @@ use tantivy::tokenizer::{TokenStream, Tokenizer};
 use vault_store::CancelToken;
 
 pub(crate) struct Part {
-    pub role: Role,
+    pub role: Option<Role>,
     pub kind: PartKind,
     pub text: String,
 }
@@ -28,16 +28,22 @@ pub(crate) fn readable(
     } else {
         RecordContext::new(harness)
     };
-    parts::render(&context, event)
+    readable_parts(parts::render(&context, event), event.role.as_deref())
+}
+pub(crate) fn readable_parts(
+    parts: Vec<crate::read_model::RecordPart>,
+    role: Option<&str>,
+) -> Vec<Part> {
+    parts
         .into_iter()
         .map(|p| {
             let role = match p.kind {
-                PartKind::Thinking => Role::Thinking,
-                PartKind::CallInput | PartKind::CallResult => Role::Tool,
-                PartKind::Text if event.role.as_deref() == Some("user") => Role::User,
-                PartKind::Text => Role::Agent,
+                PartKind::Thinking => Some(Role::Thinking),
+                PartKind::CallInput | PartKind::CallResult => None,
+                PartKind::Text if role == Some("user") => Some(Role::User),
+                PartKind::Text => Some(Role::Agent),
             };
-            let text = if role == Role::Agent { markdown(&p.text) } else { p.text };
+            let text = if role == Some(Role::Agent) { markdown(&p.text) } else { p.text };
             Part { role, kind: p.kind, text }
         })
         .collect()

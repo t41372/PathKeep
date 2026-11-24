@@ -471,7 +471,7 @@ fn round3_current_evidence_after_retry_includes_later_backup() {
         .unwrap()
         .items
         .into_iter()
-        .find(|s| s.id == saved_id)
+        .find(|s| s.source_id == saved_id)
         .expect("the later backup was lost");
     let mut raw = Vec::new();
     archive.write_raw(late.revision_id, &mut raw).unwrap();

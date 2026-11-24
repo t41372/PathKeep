@@ -69,7 +69,7 @@ fn codex_find_addresses_each_displayed_reasoning_summary() {
 }
 
 #[test]
-fn search_and_find_use_the_same_native_parts_and_addresses() {
+fn records_match_authored_spans_and_find_addresses_display_parts() {
     let tmp = tempfile::tempdir().unwrap();
     let a = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
     let root = tmp.path().join("claude");
@@ -100,7 +100,7 @@ fn search_and_find_use_the_same_native_parts_and_addresses() {
         frames
     };
     let frames = search(json!({"query":"needle"}), None);
-    assert_eq!(frames.last().unwrap().1["hits"], 4);
+    assert_eq!(frames.last().unwrap().1["hits"], 3);
     assert_eq!(frames.last().unwrap().1["conversations"], 1);
     let group = &frames.iter().rev().find(|(ty, _)| ty == "groups").unwrap().1["items"][0];
     let id = group["id"].as_str().unwrap();
@@ -120,7 +120,7 @@ fn search_and_find_use_the_same_native_parts_and_addresses() {
     assert_eq!(assistant["address"]["nativeId"], "a");
     for (q, count) in [
         (json!({"query":"\"go go\""}), 1),
-        (json!({"query":"needle","roles":["tool"]}), 2),
+        (json!({"query":"argument","roles":["agent"]}), 1),
         (json!({"query":"umbrella","roles":["thinking"]}), 1),
         (json!({"query":"go absent"}), 0),
         (json!({"query":"bluecipher redcipher"}), 2),
@@ -128,7 +128,7 @@ fn search_and_find_use_the_same_native_parts_and_addresses() {
         (json!({"query":"bluecipher","roles":["thinking"]}), 1),
         (
             json!({"query":"needle","filters":{"projectId":"/project","day":"2026-11-10","timeZone":"UTC"}}),
-            4,
+            3,
         ),
         (json!({"query":"needle","filters":{"day":"2026-11-09","timeZone":"UTC"}}), 0),
     ] {
@@ -189,7 +189,7 @@ fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_c
         let text = if n < 128 || n == 131 { "amber needle" } else { "question" };
         let mut rows = vec![claude_user(&id, "u", None, "/bench", text), claude_title(&id, title)];
         if n == 128 {
-            rows.push(claude_tool_call(&id, "t", "u", "/bench", json!({"cmd":"amber needle"})))
+            rows.push(claude_tool_call(&id, "t", "u", "/bench", json!({"command":"amber needle"})))
         }
         if n == 129 {
             claude_subagent(&root, &id, "agent-child.jsonl", "child", "/bench", "amber needle");
@@ -219,7 +219,7 @@ fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_c
         )
         .unwrap(),
     );
-    // The child contributes both its assignment and the title derived from it.
+    // The child assignment contributes only its title. The Bash command belongs to the agent.
     assert_eq!(scoped["hits"], 131);
     add(131);
     let previous = archive.clone();
@@ -232,7 +232,7 @@ fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_c
                 progress: Some(Arc::new(move |p| {
                     if p.phase == "index" {
                         let end = count(&previous, query());
-                        assert_eq!(end["hits"], 132);
+                        assert_eq!(end["hits"], 131);
                         assert_eq!(end["conversations"], 131);
                         assert_eq!(end["indexLag"], 1);
                         flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -244,7 +244,7 @@ fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_c
         .unwrap();
     assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
     let end = count(&archive, query());
-    assert_eq!(end["hits"], 133);
+    assert_eq!(end["hits"], 132);
     assert_eq!(end["indexLag"], 0);
     let mut marked = false;
     let error = archive
@@ -276,7 +276,7 @@ fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_c
 }
 
 #[test]
-fn search_uses_current_deepseek_generation_and_codex_tool_output() {
+fn records_searches_current_deepseek_generation_and_find_reads_codex_tool_output() {
     let t = tempfile::tempdir().unwrap();
     let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
     let deep = t.path().join("deep");
@@ -306,9 +306,8 @@ fn search_uses_current_deepseek_generation_and_codex_tool_output() {
         &Default::default(),
     )
     .unwrap();
-    for (word, role, harness) in
-        [("generationneedle", "user", "deepseek"), ("toolneedle", "tool", "codex")]
     {
+        let (word, role, harness) = ("generationneedle", "user", "deepseek");
         let q = serde_json::from_value(
             json!({"query":word,"roles":[role],"filters":{"harnesses":[harness]}}),
         )
@@ -326,6 +325,37 @@ fn search_uses_current_deepseek_generation_and_codex_tool_output() {
         })
         .unwrap();
         assert_eq!(body, Some(1), "exactly one producing generation for {word}");
+    }
+    let id = a
+        .list_sessions(&Default::default())
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|s| s.harness == Harness::Codex)
+        .unwrap()
+        .id;
+    for scope in [None, Some(id.as_str())] {
+        let mut progress = false;
+        a.stream_conversations(
+            scope,
+            &ScreenQuery::all("toolneedle".into()),
+            &Default::default(),
+            |ty, p| {
+                if ty == "progress" {
+                    progress = true;
+                }
+                if ty == "matches" {
+                    assert!(progress);
+                    assert_eq!(p["items"][0]["part"], 0);
+                    assert_eq!(p["items"][0]["address"]["ordinal"], 2);
+                }
+                if ty == "finished" {
+                    assert_eq!(p["hits"], u64::from(scope.is_some()));
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
     }
 }
 
@@ -432,9 +462,10 @@ fn a_pi_hit_outside_the_default_leaf_opens_at_its_record() {
     )
     .unwrap();
     let address = address.unwrap();
-    assert_eq!(address["nativeId"], "old");
+    assert_eq!(address["ordinal"], 2);
     let window=serde_json::from_value(json!({"id":address["conversationId"],"publication":address["publication"],"branch":address["sourceId"],"leaf":address["ordinal"],
         "anchor":{"kind":"record","sourceId":address["sourceId"],"ordinal":address["ordinal"]},"before":0,"limit":1})).unwrap();
     let page = a.chat_window(&window, &Default::default()).unwrap();
+    assert_eq!(page["rows"][0]["nativeId"], "old");
     assert_eq!(page["rows"][0]["parts"][0]["text"], "earlierneedle");
 }

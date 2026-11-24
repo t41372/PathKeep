@@ -143,6 +143,49 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
     assert_eq!(part(10)["omitted"]["bytes"], 1_000_000);
     assert_physical_parts_match(&archive, &head, &owner);
     assert_complete_reply(&archive, &owner);
+    // Hold both decoders until the producer has delivered its first frame.
+    // Keep one occupied during the scan: a nested window permit would deadlock.
+    std::thread::scope(|threads| {
+        let cancel = vault_store::CancelToken::new();
+        let first_slot = archive.jobs.enter_window(&cancel).unwrap();
+        let second_slot = archive.jobs.enter_window(&cancel).unwrap();
+        let (send, first) = std::sync::mpsc::channel();
+        let (done, finished) = std::sync::mpsc::channel();
+        let archive = &archive;
+        let id = &head.conversation_id;
+        threads.spawn(move || {
+            let mut sent = false;
+            let mut matches = 0;
+            let mut total = None;
+            archive
+                .stream_conversations(
+                    Some(id),
+                    &crate::search::ScreenQuery::all("thinkingword".into()),
+                    &Default::default(),
+                    |kind, frame| {
+                        if !sent {
+                            send.send(kind.to_owned()).unwrap();
+                            sent = true;
+                        }
+                        if kind == "matches" {
+                            matches += frame["items"].as_array().unwrap().len();
+                        }
+                        if kind == "finished" {
+                            total = frame["hits"].as_u64();
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            done.send((matches, total)).unwrap();
+        });
+        let progress = first.recv_timeout(std::time::Duration::from_secs(5));
+        drop(second_slot);
+        let result = finished.recv_timeout(std::time::Duration::from_secs(60));
+        drop(first_slot);
+        assert_eq!(progress.unwrap(), "progress");
+        assert_eq!(result.unwrap(), (1, Some(1)));
+    });
     for from_evidence in [false, true] {
         let now = Instant::now();
         let tail = query(json!({"kind":"end"}), from_evidence);
@@ -188,26 +231,34 @@ fn assert_pages_exclude_cold_content(archive: &Archive, owner: &str) {
 
 fn assert_complete_reply(archive: &Archive, owner: &str) {
     let job = JobControl::default();
-    let (start, records) = pages::load::<Record>(archive, owner, AUTHORED, 2, &job).unwrap();
-    let record = &records[(2 - start) as usize];
-    assert!(record.row.truncated);
-    let span = &record.spans[0];
-    assert_eq!((span.class, span.block), (AuthoredClass::Agent, 0));
-    let Prefix::Display(index) = span.prefix else { panic!("reply must be displayed") };
-    let mut restored = record.row.parts[index].text.clone();
-    for rank in span.first..span.first + span.chunks {
+    let (start, records) = pages::load::<DisplayRow>(archive, owner, AUTHORED, 2, &job).unwrap();
+    assert!(records[(2 - start) as usize].truncated);
+    // The first prompt occupies span rank zero even though it is classified at EOF.
+    let (first, page) = pages::load::<Span>(archive, owner, SPANS, 1, &job).unwrap();
+    let reply = &page[(1 - first) as usize];
+    assert_eq!((reply.ordinal, reply.block, reply.position), (2, 0, 0));
+    assert!(reply.text.len() <= TEXT_BYTES && reply.chunks > 0);
+    for rank in reply.first..reply.first + reply.chunks {
         let (first, chunks) =
             pages::load::<String>(archive, owner, CONTINUATION, rank, &job).unwrap();
         let chunk = &chunks[(rank - first) as usize];
         assert!(!chunk.is_empty() && chunk.len() <= TEXT_BYTES);
-        restored.push_str(chunk);
     }
-    assert_eq!(restored, long_reply());
-
-    let (start, records) = pages::load::<Record>(archive, owner, AUTHORED, 4, &job).unwrap();
-    let command = &records[(4 - start) as usize].spans[0];
-    assert_eq!(command.class, AuthoredClass::Agent);
-    assert!(matches!(&command.prefix,Prefix::Inline(s) if s=="echo  shellword"));
+    let mut spans = vec![];
+    archive
+        .visit_authored_spans(owner, Some(&[2, 4]), &job, |span| {
+            spans.push((span.ordinal, span.block, span.class, span.text));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        spans,
+        vec![
+            (2, 0, AuthoredClass::Agent, long_reply()),
+            (2, 1, AuthoredClass::Agent, "secondreplyword".into()),
+            (4, 0, AuthoredClass::Agent, "echo  shellword".into())
+        ]
+    );
 }
 
 fn assert_physical_parts_match(archive: &Archive, head: &ReaderPublication, owner: &str) {

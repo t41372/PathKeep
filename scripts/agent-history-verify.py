@@ -435,6 +435,11 @@ def exercise(runner: Runner, roots: dict[str, Path], copied: list[dict], synthet
     runner.report["search"] = {"matches": search["total"], "complete": search["complete"],
                                "private_query_used": False}
     if synthetic:
+        expected_source = sessions["items"][0]["sources"][0]["source_id"]
+        expected_ordinal = last_searched_index(runner.report["records"]) + 1  # session header
+        require(len(search["items"]) == 1 and search["items"][0]["session_id"] == expected_source
+                and search["items"][0]["ordinal"] == expected_ordinal
+                and "event_id" not in search["items"][0], "synthetic_tail_address_mismatch")
         unicode_search = runner.call("search", "--query", "歷史備份", "--limit", "5", operation="search_unicode")
         shell = runner.call("search", "--query", SHELL_COMMAND, "--limit", "5", operation="search_shell_command")
         tool_input = runner.call("search", "--query", TOOL_INPUT, "--limit", "5", operation="search_tool_input")

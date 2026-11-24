@@ -56,8 +56,25 @@ fn publish_with_empty_prefix(
         generation: None,
         current: true,
     };
-    let payload = serde_json::json!({"type":"message","role":"user","text":text});
-    let mut bytes = b"{\"type\":\"metadata\"}\n".repeat(empty_prefix);
+    use serde_json::json;
+    let (header, payload) = match harness {
+        Harness::Codex => (
+            json!({"type":"session_meta","payload":{"id":id}}),
+            json!({"type":"event_msg","payload":{"type":"agent_message","message":text}}),
+        ),
+        Harness::Pi => (
+            json!({"type":"session","version":3,"id":id}),
+            json!({"type":"message","id":"a","parentId":null,"message":{"role":"user","content":text}}),
+        ),
+        Harness::Deepseek => (
+            json!({"type":"session","version":4,"id":id,"createdAt":0,"isSeeded":false,"delegationDepth":0}),
+            json!({"type":"user/message","seq":0,"time":1,"surfaceOp":"append","data":{"id":"a","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":text}]}}),
+        ),
+        _ => unreachable!(),
+    };
+    let mut bytes = serde_json::to_vec(&header).unwrap();
+    bytes.push(b'\n');
+    bytes.extend(b"{\"type\":\"metadata\"}\n".repeat(empty_prefix));
     bytes.extend(serde_json::to_vec(&payload).unwrap());
     let revision = archive.begin_revision(id, &source, &artifact).unwrap();
     for (ordinal, chunk) in bytes.chunks(256 * 1024).enumerate() {
@@ -88,7 +105,7 @@ fn publish_with_empty_prefix(
             &attempt_revision_revision_id,
             vec![NativeEvent {
                 references: Vec::new(),
-                ordinal: empty_prefix as u64,
+                ordinal: 1 + empty_prefix as u64,
                 native_id: Some("same-native-event-id".into()),
                 parent_id: None,
                 kind: "message".into(),
@@ -132,6 +149,24 @@ fn publication_ahead_of_search_is_explicit_and_replacement_removes_old_text() {
 
     archive.synchronize_search().unwrap();
     assert_eq!(archive.search(&query("obsoleteword")).unwrap().total, 1);
+    // A private build is lag even before it replaces the published projection.
+    let previous = archive.current_projection("codex-a").unwrap().unwrap();
+    archive.prepare_projection("codex-a", previous, "pending", true).unwrap().unwrap();
+    let mut pending = None;
+    archive
+        .stream_conversations(
+            None,
+            &agent_history::search::ScreenQuery::all("obsoleteword".into()),
+            &Default::default(),
+            |kind, frame| {
+                if kind == "finished" {
+                    pending = Some((frame["indexLag"].clone(), frame["complete"].clone()));
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(pending, Some((serde_json::json!(1), serde_json::json!(false))));
     publish(&archive, "codex-a", Harness::Codex, "/work/a", "replacementword", true);
     assert!(matches!(archive.search(&query("obsoleteword")), Err(Error::IndexBehind)));
 
@@ -139,7 +174,7 @@ fn publication_ahead_of_search_is_explicit_and_replacement_removes_old_text() {
     assert_eq!(archive.search(&query("obsoleteword")).unwrap().total, 0);
     let replacement = archive.search(&query("replacementword")).unwrap();
     assert_eq!(replacement.total, 1);
-    assert_eq!(replacement.items[0].session_id, conversation(&archive, "codex-a"));
+    assert_eq!(replacement.items[0].session_id, "codex-a");
     archive.synchronize_search().unwrap();
     assert_eq!(archive.search(&query("replacementword")).unwrap().total, 1);
 }
@@ -159,7 +194,7 @@ fn native_ids_do_not_merge_harnesses_and_unicode_filters_are_exact() {
     filtered.project_path = Some("/work/shared".into());
     let page = archive.search(&filtered).unwrap();
     assert_eq!(page.total, 1);
-    assert_eq!(page.items[0].session_id, conversation(&archive, "pi-a"));
+    assert_eq!(page.items[0].session_id, "pi-a");
 }
 
 #[test]
@@ -180,7 +215,7 @@ fn long_utf8_project_paths_remain_filterable_without_losing_matches() {
 }
 
 #[test]
-fn native_records_without_search_text_still_have_bounded_cancellation_points() {
+fn sparse_replay_can_cancel_and_indexes_only_the_authored_tail() {
     let temporary = TempDir::new().unwrap();
     let archive = archive(&temporary.path().join("archive"));
     publish_with_empty_prefix(
@@ -195,11 +230,11 @@ fn native_records_without_search_text_still_have_bounded_cancellation_points() {
     let checks = std::cell::Cell::new(0);
     let result = archive.synchronize_search_with_cancel(&|| {
         checks.set(checks.get() + 1);
-        checks.get() == 8
+        checks.get() >= 4
     });
     assert!(matches!(result, Err(Error::Cancelled)));
     assert!(matches!(archive.search(&query("tailneedle")), Err(Error::IndexBehind)));
-    archive.synchronize_search().unwrap();
+    assert_eq!(archive.synchronize_search().unwrap().indexed_events, 1);
     assert_eq!(archive.search(&query("tailneedle")).unwrap().total, 1);
 }
 
@@ -235,7 +270,7 @@ fn a_large_message_keeps_terms_after_eight_mebibytes_and_index_stays_encrypted()
     archive.synchronize_search().unwrap();
     let result = archive.search(&query("tailneedle")).unwrap();
     assert_eq!(result.total, 1, "the entire message is indexed, not an 8 MiB prefix");
-    assert_eq!(result.items[0].session_id, conversation(&archive, "deepseek-a"));
+    assert_eq!(result.items[0].session_id, "deepseek-a");
     assert!(result.items[0].text.contains("tailneedle"));
 
     for entry in std::fs::read_dir(root.join("derived/agent-history-search")).unwrap() {
@@ -311,15 +346,4 @@ fn rebuilding_rejects_a_search_parent_redirected_outside_the_archive() {
 
     assert!(matches!(archive.synchronize_search(), Err(Error::InvalidInput(_))));
     assert_eq!(std::fs::read(&sentinel).unwrap(), b"must survive");
-}
-
-fn conversation(archive: &Archive, source: &str) -> String {
-    archive
-        .list_sessions(&agent_history::query::SessionQuery::default())
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|item| item.sources.iter().any(|member| member.source_id == source))
-        .unwrap()
-        .id
 }

@@ -98,7 +98,7 @@ impl Archive {
         Ok(())
     }
 
-    pub(super) fn selected_visible_ranges(
+    pub(crate) fn selected_visible_ranges(
         &self,
         owner: &str,
         lo: u64,

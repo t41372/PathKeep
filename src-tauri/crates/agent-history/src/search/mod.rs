@@ -4,7 +4,9 @@
 mod candidates;
 mod catalog;
 mod delivery;
+mod evidence;
 mod expression;
+mod spans;
 pub(crate) use expression::readable;
 mod publication;
 mod queue;
@@ -35,7 +37,10 @@ pub struct SearchQuery {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchHit {
     pub session_id: String,
-    pub event_id: i64,
+    #[serde(skip)]
+    pub projection_id: i64,
+    #[serde(skip)]
+    pub conversation_id: String,
     pub ordinal: u64,
     pub text: String,
     pub score: f32,

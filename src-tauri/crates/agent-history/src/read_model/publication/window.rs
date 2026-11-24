@@ -35,13 +35,14 @@ impl Window {
             ordinals.dedup();
             let (info, selective) = a.version_info(&owner)?;
             let rows = if selective && !from_evidence {
-                match selected::<authored::Record>(a, &owner, AUTHORED, &ordinals, &budget) {
+                match selected::<DisplayRow>(a, &owner, AUTHORED, &ordinals, &budget) {
                     Ok(rows)
-                        if rows.iter().zip(&ordinals).all(|(r, n)| {
-                            r.row.ordinal.0 == *n && r.row.source_id == info.source_id
-                        }) =>
+                        if rows
+                            .iter()
+                            .zip(&ordinals)
+                            .all(|(r, n)| r.ordinal.0 == *n && r.source_id == info.source_id) =>
                     {
-                        Some(rows.into_iter().map(|record| record.row).collect())
+                        Some(rows)
                     }
                     Ok(_) | Err(Error::Integrity(_)) => None,
                     Err(e) => return Err(e),

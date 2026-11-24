@@ -177,11 +177,7 @@ fn prune_version(tx: &Session<'_>, row: i64, limit: i64) -> vault_store::Result<
         params![owner.clone(), limit],
         |r| Ok((r.get::<i64>(0)?, r.get_value(1)?)),
     )?;
-    for (page, hash) in pages {
-        changed += tx.execute("DELETE FROM ah_reader_page WHERE rowid=?1", [page])?;
-        // Compare the stored value verbatim. An obsolete malformed hash does not identify a live blob.
-        tx.execute("DELETE FROM ah_reader_blob WHERE hash=?1 AND NOT EXISTS(SELECT 1 FROM ah_reader_page WHERE hash=?1)",params![hash])?;
-    }
+    changed += delete_pieces(tx, pages)?;
     for table in [
         "ah_reader_sort",
         "ah_reader_ambiguous_stage",
@@ -207,4 +203,17 @@ fn delete_batch(
     limit: i64,
 ) -> vault_store::Result<u64> {
     tx.execute(&format!("DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {column}=?1 LIMIT ?2)"),params![owner.clone(),limit])
+}
+
+pub(super) fn delete_pieces(
+    tx: &Session<'_>,
+    pages: Vec<(i64, Value)>,
+) -> vault_store::Result<u64> {
+    let mut changed = 0;
+    for (page, hash) in pages {
+        changed += tx.execute("DELETE FROM ah_reader_page WHERE rowid=?1", [page])?;
+        // Compare the stored value verbatim. An obsolete malformed hash does not identify a live blob.
+        tx.execute("DELETE FROM ah_reader_blob WHERE hash=?1 AND NOT EXISTS(SELECT 1 FROM ah_reader_page WHERE hash=?1)",params![hash])?;
+    }
+    Ok(changed)
 }

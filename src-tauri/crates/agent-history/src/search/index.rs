@@ -164,8 +164,7 @@ pub(super) fn superseded_generation(archive: &Archive) -> Result<bool> {
     let commit = meta.payload.and_then(|payload| serde_json::from_str::<Commit>(&payload).ok());
     Ok(commit.is_some_and(|commit| {
         commit.watermark >= 0
-            && index.schema().get_field("text").is_ok()
-            && ((commit.version == 2 && index.schema().get_field("card_id").is_err())
+            && ((matches!(commit.version, 2 | 3) && index.schema().get_field("text").is_ok())
                 || (commit.version == schema::VERSION
                     && commit.reader_instance != archive.reader_instance()))
     }))

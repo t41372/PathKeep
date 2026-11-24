@@ -34,15 +34,25 @@ impl Entry {
         run_start: &mut u64,
     ) -> Result<Self> {
         let event = value.map(|v| ctx.interpret(locator.ordinal, v.clone())).transpose()?;
-        let boundary = event.as_ref().and_then(|r| r.boundary.clone());
-        let visible = boundary.is_some() || event.as_ref().is_some_and(|r| !r.parts.is_empty());
+        Ok(Self::from_record(locator, ctx, value, event.as_ref(), previous, run_start))
+    }
+    fn from_record(
+        locator: RecordLocator,
+        ctx: &RecordContext,
+        value: Option<&serde_json::Value>,
+        event: Option<&InterpretedRecord>,
+        previous: &mut Option<String>,
+        run_start: &mut u64,
+    ) -> Self {
+        let boundary = event.and_then(|r| r.boundary.clone());
+        let visible = boundary.is_some() || event.is_some_and(|r| !r.parts.is_empty());
         let (id, parent, kind, role, timestamp) = event
             .map(|r| {
                 (
-                    r.event.native_id,
-                    r.event.parent_id,
-                    r.event.kind,
-                    r.event.role,
+                    r.event.native_id.clone(),
+                    r.event.parent_id.clone(),
+                    r.event.kind.clone(),
+                    r.event.role.clone(),
                     r.event.timestamp,
                 )
             })
@@ -55,7 +65,7 @@ impl Entry {
         let declared_root = matches!(ctx, RecordContext::Pi { version: Some(1), .. })
             || value.is_some_and(|v| v.get("parentId").is_some_and(serde_json::Value::is_null));
         previous.clone_from(&id);
-        Ok(Self {
+        Self {
             visible,
             boundary,
             locator,
@@ -69,7 +79,7 @@ impl Entry {
             timestamp,
             first_kept,
             tokens_before,
-        })
+        }
     }
 }
 impl Archive {
@@ -81,9 +91,10 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
         expected_head: i64,
+        measured_frame: Option<u64>,
     ) -> Result<crate::archive::projection::ReaderStage> {
         use crate::archive::projection::ReaderStage;
-        match self.stage_reader_at_head(attempt, context, job, expected_head) {
+        match self.stage_reader_at_head(attempt, context, job, expected_head, measured_frame) {
             Ok(()) => Ok(ReaderStage::Ready),
             Err(error) if can_defer_reader_work(&error) => {
                 eprintln!(
@@ -102,7 +113,7 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
     ) -> Result<()> {
-        self.stage_reader_at_head(attempt, context, job, attempt.revision_id)
+        self.stage_reader_at_head(attempt, context, job, attempt.revision_id, None)
     }
 
     /// An offline rebuild can interpret the last published revision while
@@ -113,6 +124,7 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
         expected_head: i64,
+        measured_frame: Option<u64>,
     ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
         let revision = self.revision(attempt.revision_id)?;
@@ -172,9 +184,13 @@ impl Archive {
             Ok(Some(token))
         })?;
         let Some(token) = token else { return Ok(()) };
-        let (count, max_frame, format_version) = match self
-            .build_reader_pages(&token, attempt, context, job)
-        {
+        let (count, max_frame, format_version) = match self.build_reader_pages(
+            &token,
+            attempt,
+            context,
+            job,
+            measured_frame,
+        ) {
             Ok(built) => built,
             Err(error) => {
                 self.store.write(DB, Priority::Batch, move |tx| {
@@ -208,6 +224,7 @@ impl Archive {
         attempt: &ProjectionAttempt,
         context: &ParseContext,
         job: &JobControl,
+        measured_frame: Option<u64>,
     ) -> Result<(u64, u64, Option<String>)> {
         let mut outline = Buffer::new(OUTLINE, pages::META_BYTES);
         let mut visibility = visible::Builder::default();
@@ -226,6 +243,11 @@ impl Archive {
         let mut first_object = true;
         let mut previous = None;
         let mut run_start = 0;
+        let mut authored = authored::Builder::new(
+            self.source(&attempt.source_id)?,
+            measured_frame.is_none_or(|n| n > REPLAY_LIMIT),
+        )?;
+        let mut complete = true;
         if !unreadable {
             let mut frames = Buffer::new(FRAMES, pages::META_BYTES);
             #[cfg(test)]
@@ -251,8 +273,17 @@ impl Archive {
                         };
                     }
                     pi = matches!(ctx, RecordContext::Pi { .. });
-                    let entry =
-                        Entry::interpret(locator, ctx, value, &mut previous, &mut run_start)?;
+                    let event =
+                        value.map(|v| ctx.interpret(locator.ordinal, v.clone())).transpose()?;
+                    let entry = Entry::from_record(
+                        locator.clone(),
+                        ctx,
+                        value,
+                        event.as_ref(),
+                        &mut previous,
+                        &mut run_start,
+                    );
+                    authored.record(self, token, locator, ctx, value, event)?;
                     let n = entry.locator.ordinal.0;
                     if pi && entry.id.is_none() && entry.visible {
                         last_visible_orphan = Some(n);
@@ -293,11 +324,13 @@ impl Archive {
                                 && s.decoded_offset == decoded_end
                         }) =>
                 {
+                    complete = false;
                     count = outline.len();
                 }
                 Err(Error::NativeTransport(_)) => {
                     // A damaged transport suffix can leave a proven native prefix.
                     // A budget cutoff needs the matching parser boundary checked above.
+                    complete = false;
                     count = outline.len();
                 }
                 Err(error) => return Err(error),
@@ -319,11 +352,9 @@ impl Archive {
             )
         })?;
         lookup.finish(self, token, job, pi, header, (last_entry, last_visible_orphan))?;
-        if max_frame > REPLAY_LIMIT {
-            self.build_authored_pages(token, attempt, context, job, count)?;
-        }
+        let span_count = authored.finish(self, token, complete, max_frame > REPLAY_LIMIT, count)?;
         let owner = token.to_owned();
-        self.store.write(DB,Priority::Batch,move|tx|tx.execute("UPDATE ah_reader_version SET pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",[owner]))?;
+        self.store.write(DB,Priority::Batch,move|tx|tx.execute("UPDATE ah_reader_version SET span_count=?2,pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",params![owner,span_count as i64]))?;
         Ok((count, max_frame, format_version))
     }
 
@@ -461,7 +492,7 @@ impl Archive {
             Ok(token)
         })?;
         let (records, max_frame, format_version) =
-            self.build_reader_pages(&token, attempt, &context, &job)?;
+            self.build_reader_pages(&token, attempt, &context, &job, None)?;
         let attempt_id = attempt.id;
         let staged = token.clone();
         let prior_source = attempt.source_id.clone();

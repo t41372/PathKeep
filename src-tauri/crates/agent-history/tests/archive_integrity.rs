@@ -249,7 +249,11 @@ fn publishing_new_raw_bytes_invalidates_old_search_coverage_before_any_parser_ru
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("archive");
     let archive = create(&root);
-    let original = retain(&archive, b"original native evidence");
+    let original = retain(
+        &archive,
+        br#"{"type":"session","version":1,"id":"fixture"}
+{"type":"message","message":{"role":"user","content":"retained searchable text"}}"#,
+    );
     let attempt_original =
         archive.prepare_projection(SOURCE, original, "fixture-v1", false).unwrap().unwrap();
     archive

@@ -17,7 +17,7 @@ pub(crate) struct Decoded<'a> {
     input: Box<dyn BufRead + 'a>,
     decoder: Option<Decoder<'static>>,
     native: u64,
-    pub(super) max_frame_bytes: u64,
+    pub(crate) max_frame_bytes: u64,
     pub(super) on_frame: Option<Box<dyn FnMut(TransportFrame) -> Result<()> + 'a>>,
     decoded: u64,
     pub(super) prior_work: u64,

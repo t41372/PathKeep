@@ -234,6 +234,16 @@ impl Corpus {
         totals.into()
     }
 
+    fn searchable_sources(&self, archive: &Archive) -> BTreeSet<String> {
+        ["claude-code", "deepseek", "pi"]
+            .into_iter()
+            .map(|harness| {
+                // A merge keeps the conversation ID and can remap its physical source.
+                archive.session(self.sessions[harness]["id"].as_str().unwrap()).unwrap().source_id
+            })
+            .collect()
+    }
+
     pub(super) fn check(&self, vault: &Vault, password: Option<&str>) {
         self.check_content(vault, password, false)
     }
@@ -299,12 +309,7 @@ impl Corpus {
             .into_iter()
             .map(|hit| hit.session_id)
             .collect::<BTreeSet<_>>();
-        assert_eq!(
-            found,
-            ["claude-code", "deepseek", "pi"]
-                .map(|name| self.sessions[name]["id"].as_str().unwrap().to_owned())
-                .into()
-        );
+        assert_eq!(found, self.searchable_sources(&archive));
         let root = &vault.paths().app_root;
         assert!(!root.join("agent-history-format").exists());
         assert!(!root.join("agent-history-key.envelope").exists());
@@ -370,12 +375,7 @@ impl Corpus {
             .into_iter()
             .map(|h| h.session_id)
             .collect::<BTreeSet<_>>();
-        assert_eq!(
-            hits,
-            ["claude-code", "deepseek", "pi"]
-                .map(|h| self.sessions[h]["id"].as_str().unwrap().to_owned())
-                .into()
-        );
+        assert_eq!(hits, self.searchable_sources(&archive));
         let captured = captured_units(vault);
         assert!(self.capture_facts.iter().all(|f| captured.contains(f)));
         assert_eq!(receipts::fingerprint(vault), self.receipt_fingerprint);

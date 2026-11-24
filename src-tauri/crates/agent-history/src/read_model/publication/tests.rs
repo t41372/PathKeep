@@ -34,7 +34,7 @@ fn authored_pages_refuse_old_renderers_and_recover_missing_text_from_evidence() 
     assert_eq!(a.reader_window(&h, None, 5, 1, &small).unwrap()[0].parts[0].text, "exact tail");
     a.store
         .write(DB, Priority::Batch, |tx| {
-            tx.execute("UPDATE ah_reader_version SET renderer=4", ())?;
+            tx.execute("UPDATE ah_reader_version SET renderer=5", ())?;
             Ok(())
         })
         .unwrap();
@@ -67,7 +67,7 @@ fn authored_pages_refuse_old_renderers_and_recover_missing_text_from_evidence() 
     // when the old native-event projection already has a complete parse report.
     a.store
         .write(DB, Priority::Batch, |tx| {
-            tx.execute("UPDATE ah_reader_version SET renderer=4", ())?;
+            tx.execute("UPDATE ah_reader_version SET renderer=5", ())?;
             Ok(())
         })
         .unwrap();
@@ -465,6 +465,10 @@ fn missing_published_version_remains_an_expected_member() {
     assert_eq!(a.reader_sources(&head, None, 10).unwrap().len(), 2);
     assert!(!head.complete);
     assert_eq!(head.coverage_reason.as_deref(), Some("awaiting_rebuild"));
+    let target = a.projection_generation().unwrap();
+    assert!(a.rebuild_search().unwrap().watermark < target);
+    a.rebuild_reader_catalog(&Default::default()).unwrap();
+    assert_eq!(a.index_lag().unwrap().indexed_through, Some(target));
 }
 #[test]
 fn expiry_uses_source_index() {

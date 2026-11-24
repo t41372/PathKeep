@@ -82,7 +82,7 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
 
 /// Fresh-only initializer for one development reader generation.
 pub(super) fn reader_baseline(version: i64) -> Migration {
-    Migration::rust(version, |tx| {
+    Migration::rust(version, move |tx| {
         // The migration runner creates its ledger first. Refuse a missing
         // ledger on an existing application database just as a legacy one.
         if tx.schema_version()? != 0
@@ -97,6 +97,12 @@ pub(super) fn reader_baseline(version: i64) -> Migration {
         for sql in reader_statements() {
             tx.execute(sql, ())?;
         }
+        if version >= 1002 {
+            tx.execute(
+                "ALTER TABLE ah_reader_version ADD COLUMN span_count INTEGER NOT NULL DEFAULT 0",
+                (),
+            )?;
+        }
         tx.execute(INSTANCE_TABLE, ())?;
         tx.execute(TRANSITIONS, ())?;
         tx.execute(
@@ -110,7 +116,7 @@ pub(super) fn reader_baseline(version: i64) -> Migration {
     })
 }
 
-pub const READER_BASELINE: i64 = 1001;
+pub const READER_BASELINE: i64 = 1002;
 pub(super) const INSTANCE_TABLE: &str = "CREATE TABLE ah_reader_instance(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL,input_evidence_version INTEGER,
     recover_attempts INTEGER NOT NULL DEFAULT 0 CHECK(recover_attempts IN (0,1)))";
 // Retain the registered R1000 catalog. Older development writers used these

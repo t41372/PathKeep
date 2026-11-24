@@ -7,9 +7,55 @@ use std::{
     time::Instant,
 };
 
-#[path = "support/search_corpus.rs"]
-mod corpus;
-use corpus::seed;
+// Populate the same 120-record workload using the reader that owns the span format.
+fn seed(root: &std::path::Path, roots: i64) {
+    use std::{fs, io::Write};
+    let native = tempfile::tempdir().unwrap();
+    fs::create_dir_all(native.path().join("sessions")).unwrap();
+    for n in 0..roots {
+        let id = format!("pi-{n:06}");
+        let mut file = std::io::BufWriter::new(
+            fs::File::create(native.path().join("sessions").join(format!("{id}.jsonl"))).unwrap(),
+        );
+        let timestamp =
+            chrono::DateTime::from_timestamp_millis(1_794_312_000_000 + n).unwrap().to_rfc3339();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"session","version":3,"id":id,"timestamp":timestamp,"cwd":"/bench"})
+        )
+        .unwrap();
+        for rank in 0..120 {
+            let role = match rank % 4 {
+                0 => "user",
+                2 => "toolResult",
+                _ => "assistant",
+            };
+            let text = if n == 0 && rank == 119 {
+                "the singularneedle at the oldest tail"
+            } else if role == "user" {
+                "please inspect the commonword in this saved conversation"
+            } else {
+                "synthetic response with a reproducible transcript body"
+            };
+            let mut message = json!({"role":role,"content":[{"type":"text","text":text}]});
+            if role == "toolResult" {
+                message["toolName"] = json!("bash");
+                message["toolCallId"] = json!(format!("call-{rank}"));
+            }
+            writeln!(file,"{}",json!({"type":"message","id":format!("entry-{rank}"),
+                "parentId":(rank>0).then(||format!("entry-{}",rank-1)),"timestamp":timestamp,"message":message})).unwrap();
+        }
+        writeln!(file,"{}",json!({"type":"session_info","id":"name","parentId":"entry-119","name":id,"timestamp":timestamp})).unwrap();
+    }
+    let archive = Archive::create_unencrypted(root).unwrap();
+    archive
+        .backup(
+            &[SourceRoot { harness: Harness::Pi, root: native.path().to_owned() }],
+            &Default::default(),
+        )
+        .unwrap();
+}
 #[test]
 #[ignore = "Linux release conversation search, 120,000 roots x 120 records"]
 fn global_stream_at_scale() {
@@ -24,7 +70,7 @@ fn global_stream_at_scale() {
     let a = Arc::new(Archive::open(&root, b"").unwrap());
     let started = Instant::now();
     let built = a.rebuild_search().unwrap();
-    assert_eq!(built.indexed_events, (roots * 120) as u64);
+    assert_eq!(built.indexed_events, (roots * 90) as u64);
     println!(
         "{}",
         json!({"operation":"indexBuild","roots":roots,"records":built.indexed_events,"elapsedMs":started.elapsed().as_millis()})
@@ -46,12 +92,12 @@ fn global_stream_at_scale() {
                         let id = card["id"].as_str().unwrap();
                         if previous.as_deref() != Some(id) {
                             let rank = if groups == 1 { 0 } else { groups - distinct - 1 };
-                            assert_eq!(id, format!("pi-{rank:06}"));
+                            assert_eq!(card["title"], format!("pi-{rank:06}"));
                             distinct += 1;
                             previous = Some(id.to_owned());
                         }
                         if groups == 1 {
-                            assert_eq!(card["snippets"][0]["address"]["ordinal"], 119);
+                            assert_eq!(card["snippets"][0]["address"]["ordinal"], 120);
                         }
                     }
                 }
@@ -73,7 +119,7 @@ fn global_stream_at_scale() {
     }
     let path = tmp.path().join("pi");
     std::fs::create_dir_all(path.join("sessions")).unwrap();
-    std::fs::write(path.join("sessions/new.jsonl"),b"{\"type\":\"session\",\"id\":\"added\",\"version\":3}\n{\"type\":\"message\",\"id\":\"u\",\"parentId\":null,\"message\":{\"role\":\"user\",\"content\":\"a new question\"}}\n{\"type\":\"message\",\"id\":\"a\",\"parentId\":\"u\",\"message\":{\"role\":\"assistant\",\"content\":\"deltaonly\"}}\n").unwrap();
+    std::fs::write(path.join("sessions/new.jsonl"),b"{\"type\":\"session\",\"id\":\"added\",\"version\":3}\n{\"type\":\"message\",\"id\":\"u\",\"parentId\":null,\"message\":{\"role\":\"user\",\"content\":\"a new question\"}}\n{\"type\":\"message\",\"id\":\"a\",\"parentId\":\"u\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"deltaonly\"}]}}\n").unwrap();
     let elapsed = Arc::new(Mutex::new(None));
     let observed = elapsed.clone();
     let owner = a.clone();

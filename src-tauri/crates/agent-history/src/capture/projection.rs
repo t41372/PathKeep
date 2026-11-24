@@ -193,12 +193,15 @@ pub(super) fn prepare(
             max_decoded_bytes: options.max_decoded_bytes,
             progress: None,
         };
+        // The parser already drained this decoder on a complete transport. Pass
+        // its measured extent to the outline scan so ordinary builds skip display pages.
+        let max_frame = report.unknown_suffix.is_none().then_some(input.get_ref().max_frame_bytes);
         let reader = if let Some(head) = reparse_at_head {
             // Explicit reparse must report a failure to rebuild the requested source.
-            archive.stage_reader_at_head(&attempt, &context, &job, head)?;
+            archive.stage_reader_at_head(&attempt, &context, &job, head, max_frame)?;
             ReaderStage::Ready
         } else {
-            archive.stage_capture_reader(&attempt, &context, &job, revision)?
+            archive.stage_capture_reader(&attempt, &context, &job, revision, max_frame)?
         };
         Some((attempt, reader))
     } else {

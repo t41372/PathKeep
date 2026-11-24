@@ -106,21 +106,21 @@ inside source/archive roots.
 
 ## What the data means
 
-| Result            | Guarantee and boundary                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Raw revision      | Exact captured bytes for ordinary files, including compression and malformed tails. Historical revisions survive source deletion.                                  |
-| SQLite evidence   | A committed read-transaction snapshot in `pathkeep-sqlite-evidence-v2`, with schema and typed rows. It is not a native SQLite/WAL byte copy or a restore database. |
-| Native event      | A source ordinal, interpreted fields and untouched parsed JSON payload. Unknown fields remain available. It is not necessarily one distinct human message.         |
-| Normalized export | JSONL or Markdown containing session provenance and native events. Codex inherited segments form the current line; native branch/mirror payloads remain evidence.  |
-| Search result     | Literal, case-insensitive token AND search of projected text, with exact harness/project filters. Top-k only; no search continuation cursor.                       |
-| Integrity report  | Checks retained bytes and database integrity, plus search freshness. Intact bytes do not imply complete normalization or all remote attachments captured.          |
+| Result            | Guarantee and boundary                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Raw revision      | Exact captured bytes for ordinary files, including compression and malformed tails. Historical revisions survive source deletion.                                                                      |
+| SQLite evidence   | A committed read-transaction snapshot in `pathkeep-sqlite-evidence-v2`, with schema and typed rows. It is not a native SQLite/WAL byte copy or a restore database.                                     |
+| Native event      | A source ordinal, interpreted fields and untouched parsed JSON payload. Unknown fields remain available. It is not necessarily one distinct human message.                                             |
+| Normalized export | JSONL or Markdown containing session provenance and native events. Codex inherited segments form the current line; native branch/mirror payloads remain evidence.                                      |
+| Search result     | Literal, case-insensitive token AND search across user, agent and thinking spans, with exact harness/project filters. Each hit gives the physical source in `session_id` and its zero-based `ordinal`. |
+| Integrity report  | Checks retained bytes and database integrity, plus search freshness. Intact bytes do not imply complete normalization or all remote attachments captured.                                              |
 
-`SearchPage.total` counts matching native events, not distinct sessions. CJK
+Each matching physical record contributes one to `SearchPage.total`. Shell commands run by the agent count as agent text. A command run by the person counts as user text. The excerpt comes from an eligible span. CJK
 characters are individual tokens; there is no phrase, regex, fuzzy or semantic
 search. An index behind canonical publication returns `IndexBehind`; ordinary
 search does not secretly rebuild it. Use `sync-search` to synchronize it.
 Use `sync-search --rebuild` to explicitly recreate a damaged derived index from
-canonical projections; ordinary synchronization does not mask corruption.
+the published span pages.
 
 All export reports set `native_resume_ready: false`. Markdown includes literal
 text and native JSON evidence; it is not an executable document or a rendered

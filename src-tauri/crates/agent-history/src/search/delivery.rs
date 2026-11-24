@@ -90,8 +90,8 @@ impl<'a> Delivery<'a> {
             PartKind::Text => None,
         };
         let (text, highlight) = snippet(&part.text, &range);
-        let value = json!({"text":text,"highlight":highlight,"range":[range.start,range.end],"role":part.role,"part":i,
-            "address":{"conversationId":id,"publication":source.publication,"sourceId":record.session_id,"ordinal":record.ordinal,"nativeId":record.native_id},
+        let value = json!({"text":text,"highlight":highlight,"range":[range.start,range.end],"role":part.role.map_or_else(||json!("tool"),|r|json!(r)),"part":self.find.then_some(i),
+            "address":{"conversationId":id,"publication":source.publication,"sourceId":source.session_id,"ordinal":record.ordinal,"nativeId":record.native_id},
             "subagentId":path.last(),"path":path,"fold":fold,"occurrence":group.hits});
         if self.find {
             self.push_match(group, value)?

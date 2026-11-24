@@ -9,7 +9,7 @@ use vault_crypto::KdfParams;
 use vault_store::Db;
 
 #[test]
-fn event_index_pages_seek_the_published_projection_without_a_sorter() {
+fn span_index_pages_seek_the_published_version_without_a_sorter() {
     let temporary = tempfile::tempdir().unwrap();
     let archive = Archive::create_with_params(
         &temporary.path().join("archive"),
@@ -17,7 +17,7 @@ fn event_index_pages_seek_the_published_projection_without_a_sorter() {
         KdfParams { memory_kib: 8, iterations: 1, lanes: 1 },
     )
     .unwrap();
-    let source = SourceRoot { harness: Harness::Pi, root: temporary.path().join("pi") };
+    let source = SourceRoot { harness: Harness::Codex, root: temporary.path().join("pi") };
     let artifact = Artifact {
         path: source.root.join("session.jsonl"),
         relative_path: "session.jsonl".into(),
@@ -26,7 +26,7 @@ fn event_index_pages_seek_the_published_projection_without_a_sorter() {
         generation: None,
         current: true,
     };
-    let raw = b"{\"type\":\"message\",\"text\":\"plan fixture\"}\n".repeat(512);
+    let raw = b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"plan fixture\"}}\n".repeat(512);
     let revision = archive.begin_revision("source-a", &source, &artifact).unwrap();
     archive.append_chunk(revision, 0, raw.clone()).unwrap();
     let revision = archive
@@ -59,18 +59,44 @@ fn event_index_pages_seek_the_published_projection_without_a_sorter() {
         )
         .unwrap();
     let source = archive.index_source("source-a").unwrap().unwrap();
+    archive
+        .store
+        .write(Db::AgentHistoryReadModel, vault_store::Priority::Batch, |s| {
+            s.execute("DELETE FROM ah_events", ())
+        })
+        .unwrap();
+    assert_eq!(archive.rebuild_search().unwrap().indexed_events, 512);
+    let id = archive.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+    archive
+        .stream_conversations(
+            Some(&id),
+            &crate::search::ScreenQuery::all("fixture".into()),
+            &Default::default(),
+            |kind, frame| {
+                if kind == "finished" {
+                    assert_eq!(frame["hits"], 512);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
     archive.store.capture_query_plans(Db::AgentHistoryReadModel, true).unwrap();
-    let page = archive.index_event_page(&source, 127).unwrap();
-    assert_eq!(page.len(), 128);
-    assert_eq!(page[0].ordinal, 128);
-    assert_eq!(page[127].ordinal, 255);
+    let wanted = (128..256).collect::<Vec<_>>();
+    let mut seen = vec![];
+    archive
+        .visit_search_records(&source.version, Some(&wanted), &Default::default(), |r| {
+            seen.push(r.ordinal);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, wanted);
     let plans = archive.store.take_query_plans(Db::AgentHistoryReadModel).unwrap();
     let ephemeral = archive.store.take_ephemeral_tables(Db::AgentHistoryReadModel).unwrap();
     eprintln!("event indexing plans: {plans:#?}\nephemeral tables: {ephemeral:#?}");
     assert!(ephemeral.is_empty(), "an ordinal page must not materialize temporary tables");
     let events = plans
         .iter()
-        .find(|plan| plan.sql.contains("FROM ah_events") || plan.sql.contains("JOIN ah_events"))
+        .find(|plan| plan.sql.contains("SELECT first_rank FROM ah_reader_page"))
         .unwrap();
     assert!(
         events.steps.iter().all(|step| {
@@ -81,10 +107,10 @@ fn event_index_pages_seek_the_published_projection_without_a_sorter() {
     );
     assert!(
         events.steps.iter().any(|step| {
-            step.contains("ah_events_session_projection")
-                && step.contains("session_id=?")
-                && step.contains("projection_id=?")
-                && step.contains("ordinal>?")
+            step.contains("ah_reader_page")
+                && step.contains("owner=?")
+                && step.contains("family=?")
+                && step.contains("first_rank<")
         }),
         "the event page must seek its complete projection/ordinal key: {events:#?}"
     );

@@ -30,7 +30,7 @@ fn search_cannot_mix_old_trash_filter_with_new_hit_state() {
         generation: None,
         current: true,
     };
-    let bytes = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"state-race\"}}\n";
+    let bytes = b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"statevisibilityneedle\"}}\n";
     let raw = archive.begin_revision("source", &source, &artifact).unwrap();
     archive.append_chunk(raw, 0, bytes.to_vec()).unwrap();
     let raw = archive

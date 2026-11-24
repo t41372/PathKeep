@@ -28,8 +28,8 @@ impl Archive {
             let mut retire = String::from("UPDATE ah_search_source SET retired=?1 WHERE retired IS NULL");
             let mut insert = String::from(
                 "INSERT INTO ah_search_source SELECT id,projection_id,conversation_id,harness,
-                CASE WHEN harness='deepseek' THEN (SELECT json_extract(payload,'$.version') FROM ah_events WHERE session_id=s.id AND projection_id=s.projection_id AND ordinal=0) END,
-                ?1,NULL FROM ah_sessions s WHERE (current_only=0 OR conversation_current=1)",
+                CAST(v.format_version AS INTEGER),
+                ?1,NULL FROM ah_sessions s JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.state='published' WHERE (current_only=0 OR conversation_current=1)",
             );
             if rebuilt {
                 tx.execute(&retire, [epoch])?;

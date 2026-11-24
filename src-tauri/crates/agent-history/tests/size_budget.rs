@@ -86,7 +86,7 @@ fn free_bytes(db: &Path) -> Option<u64> {
 
 /// Compact a private copy after dropping the event table (SQLite drops its
 /// indexes with it). Keep the cohort's page encryption for the measured copy.
-fn without_events(root: &Path, encrypted: bool) -> u64 {
+fn without_events(root: &Path, encrypted: bool) -> (u64, String) {
     use vault_store::{Config, Db, Priority, Store};
     let copy = tempfile::tempdir().unwrap();
     let role = Db::AgentHistoryReadModel;
@@ -106,6 +106,51 @@ fn without_events(root: &Path, encrypted: bool) -> u64 {
     });
     cfg.keys[role as usize] = key;
     let store = Store::open(cfg).unwrap();
+    // Charge each compressed span/continuation blob once across published owners.
+    let (stored,versions)=store.read(role,|s| {
+        let bytes=s.query_one("SELECT coalesce(sum(length(data)),0) FROM ah_reader_blob WHERE hash IN (
+            SELECT p.hash FROM ah_reader_page p JOIN ah_reader_version v ON v.token=p.owner
+            WHERE v.state='published' AND p.family IN (3000+v.renderer,2000+v.renderer))",(),|r|Ok(r.get::<i64>(0)?))?;
+        let versions=s.query("SELECT revision,records,record_limit,decoded_limit FROM ah_reader_version WHERE state='published'",(),|r|
+            Ok((r.get::<i64>(0)?,r.get::<i64>(1)? as u64,r.get::<i64>(2)? as usize,r.get::<i64>(3)? as u64)))?;
+        Ok((bytes,versions))
+    }).unwrap();
+    let mut text = 0;
+    let mut records = 0;
+    let mut eligible_records = 0;
+    if !versions.is_empty() {
+        let archive = Archive::open(root, if encrypted { PASSWORD } else { b"" }).unwrap();
+        for (id, count, limit, decoded) in versions {
+            records += count;
+            archive
+                .scan_interpreted_revision(
+                    id,
+                    &agent_history::ParseContext { max_record_bytes: limit, ..Default::default() },
+                    &agent_history::read_model::JobControl {
+                        max_decoded_bytes: decoded,
+                        ..Default::default()
+                    },
+                    &mut |r| {
+                        let bytes = r
+                            .parts
+                            .iter()
+                            .filter_map(|p| p.text.as_ref())
+                            .map(String::len)
+                            .sum::<usize>();
+                        text += bytes;
+                        eligible_records += usize::from(bytes != 0);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+    }
+    let spans = format!(
+        "{stored} unique compressed span and continuation bytes, {:.3} per physical record ({records}), {:.3} per eligible record ({eligible_records}), {:.3} per eligible text byte ({text})",
+        stored as f64 / records.max(1) as f64,
+        stored as f64 / eligible_records.max(1) as f64,
+        stored as f64 / text.max(1) as f64
+    );
     store.write(role, Priority::Batch, |s| s.execute("DROP TABLE ah_events", ())).unwrap();
     let compact = copy.path().join("compacted.db");
     store
@@ -113,7 +158,7 @@ fn without_events(root: &Path, encrypted: bool) -> u64 {
         .unwrap()
         .copy_database(role, compact.clone(), key, Default::default(), |_| {})
         .unwrap();
-    tree(&compact)
+    (tree(&compact), spans)
 }
 
 fn create(root: &Path, encrypted: bool) {
@@ -237,7 +282,7 @@ fn run_budget(encrypted: bool) {
     for group in &mut groups {
         create(&group.archive, encrypted);
         group.before = sizes(&group.archive);
-        group.before_without_events = without_events(&group.archive, encrypted);
+        group.before_without_events = without_events(&group.archive, encrypted).0;
         group.before_all = tree(&group.archive);
     }
     // The first backup, then one per round of appends: a transcript that grows across
@@ -282,8 +327,9 @@ fn run_budget(encrypted: bool) {
                 }
             }
             if id == 1 {
-                let remainder =
-                    without_events(&group.archive, encrypted) - group.before_without_events;
+                let (compacted, spans) = without_events(&group.archive, encrypted);
+                let remainder = compacted - group.before_without_events;
+                line.push_str(&format!(", {spans}"));
                 line.push_str(&format!(
                     ", {remainder} bytes of compacted growth without ah_events and its indexes"
                 ));
@@ -481,4 +527,76 @@ fn only_what_was_said_reaches_the_read_model_and_the_index() {
         }
     }
     assert!(failures.is_empty(), "{} problems:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn records_search_reads_only_authored_spans_in_each_harness() {
+    use agent_history::search::ScreenQuery;
+    use real_shape::Class;
+    let dir = tempfile::tempdir().unwrap();
+    let corpus = Corpus::write(dir.path(), SEED, SENTINEL_SIZES);
+    assert!(corpus.unwritten().is_empty());
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    archive
+        .backup(&[corpus.claude, corpus.codex, corpus.pi, corpus.deepseek], &Default::default())
+        .unwrap();
+    for marker in corpus.markers {
+        let role = match marker.class {
+            Class::ShellCommand if marker.place == "bashExecution.command" => "user",
+            Class::Person => "user",
+            Class::Thinking => "thinking",
+            _ => "agent",
+        };
+        let mut q = ScreenQuery::all(marker.text.clone());
+        if marker.class.searchable() {
+            q.roles = serde_json::from_value(serde_json::json!([role])).unwrap();
+        }
+        let mut body_hit = false;
+        let mut hits = 0;
+        archive
+            .stream_conversations(None, &q, &Default::default(), |kind, frame| {
+                if kind == "groups" {
+                    for card in frame["items"].as_array().unwrap() {
+                        assert_eq!(card["harness"], marker.harness.as_str());
+                        body_hit |=
+                            card["snippets"].as_array().unwrap().iter().any(|p| p["role"] == role);
+                    }
+                }
+                if kind == "finished" {
+                    hits = frame["hits"].as_u64().unwrap();
+                    assert_eq!(
+                        frame["conversations"],
+                        u64::from(marker.class.searchable()),
+                        "{}",
+                        marker.place
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(body_hit, marker.class.searchable(), "{}", marker.place);
+        if marker.class == Class::ShellCommand {
+            q.roles = if role == "user" {
+                vec![agent_history::search::Role::Agent, agent_history::search::Role::Thinking]
+            } else {
+                vec![agent_history::search::Role::User, agent_history::search::Role::Thinking]
+            };
+            archive
+                .stream_conversations(None, &q, &Default::default(), |kind, frame| {
+                    if kind == "finished" {
+                        assert_eq!(frame["hits"], 0, "{}", marker.place);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            hits > 0,
+            marker.class.searchable(),
+            "{:?} {:?} {}",
+            marker.harness,
+            marker.class,
+            marker.place
+        );
+    }
 }

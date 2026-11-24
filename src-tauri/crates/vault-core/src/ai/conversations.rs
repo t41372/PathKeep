@@ -34,7 +34,7 @@ pub struct Evidence {
     pub passage: String,
     pub url: String,
     #[serde(skip)]
-    event_id: i64,
+    projection_id: i64,
     pub score: f32,
 }
 #[derive(Serialize)]
@@ -68,22 +68,20 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
     )?;
     let mut items = vec![];
     for hit in page.items {
-        if let Some(p) = archive.ai_passage(hit.event_id, 0)? {
-            let mut link = reqwest::Url::parse("pathkeep://conversation/open")?;
-            link.query_pairs_mut()
-                .append_pair("conversationId", &p.conversation_id)
-                .append_pair("sourceId", &p.source_id)
-                .append_pair("ordinal", &p.ordinal.to_string());
-            items.push(Evidence {
-                conversation_id: p.conversation_id,
-                source_id: p.source_id,
-                ordinal: hit.ordinal,
-                passage: hit.text,
-                url: link.into(),
-                event_id: hit.event_id,
-                score: hit.score,
-            });
-        }
+        let mut link = reqwest::Url::parse("pathkeep://conversation/open")?;
+        link.query_pairs_mut()
+            .append_pair("conversationId", &hit.conversation_id)
+            .append_pair("sourceId", &hit.session_id)
+            .append_pair("ordinal", &hit.ordinal.to_string());
+        items.push(Evidence {
+            conversation_id: hit.conversation_id,
+            source_id: hit.session_id,
+            ordinal: hit.ordinal,
+            passage: hit.text,
+            url: link.into(),
+            projection_id: hit.projection_id,
+            score: hit.score,
+        });
     }
     consent(vault, cap)?;
     Ok(EvidencePage {
@@ -111,14 +109,20 @@ impl AgentTool for ConversationSearchTool {
         let page = search(&context.vault, AiCapability::Assistant, q)?;
         let mut citations = Vec::new();
         let mut passages = Vec::new();
+        let archive = context.vault.agent_history()?;
         for e in page.items {
+            let Some(event_id) =
+                archive.citation_event_id(&e.source_id, e.projection_id, e.ordinal)?
+            else {
+                continue;
+            };
             citations.push(AiCitation {
                 target: Some(crate::ConversationCitation::Conversation {
                     conversation_id: e.conversation_id,
                     source_id: e.source_id,
                     ordinal: e.ordinal,
                 }),
-                history_id: -e.event_id,
+                history_id: -event_id,
                 profile_id: "agent-history".into(),
                 url: e.url.clone(),
                 canonical_url: None,

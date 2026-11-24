@@ -139,7 +139,7 @@ fn a_cowork_main_transcript_retires_its_audit_fallback_without_erasing_bytes() {
         })
         .unwrap();
     assert_eq!(search.total, 1);
-    assert_eq!(search.items[0].session_id, rows[0].id);
+    assert_eq!(search.items[0].session_id, rows[0].source_id);
     evidence.0["rebuilt_search_hits"] = json!(search.total);
     let mut bytes = Vec::new();
     rebuilt.write_raw(raw_revision, &mut bytes).unwrap();
@@ -209,7 +209,7 @@ fn seeing_an_unreadable_cowork_main_keeps_the_saved_audit_searchable() {
             })
             .unwrap();
         assert_eq!(found.total, 1);
-        assert_eq!(found.items[0].session_id, saved.id);
+        assert_eq!(found.items[0].session_id, saved.source_id);
     };
     archive.reparse_source(&saved.source_id, &Default::default()).unwrap();
     assert_published(&archive);

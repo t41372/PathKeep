@@ -80,7 +80,8 @@ impl Archive {
                 let lag = tx.query_one(
                     "SELECT count(*) FROM (SELECT id FROM ah_search_dirty UNION
                 SELECT coalesce(s.conversation_id,i.conversation,o.session_id) FROM ah_outbox o
-                LEFT JOIN ah_sessions s ON s.id=o.session_id LEFT JOIN ah_search_source i ON i.source=o.session_id AND i.retired IS NULL WHERE o.seq>?1)",
+                LEFT JOIN ah_sessions s ON s.id=o.session_id LEFT JOIN ah_search_source i ON i.source=o.session_id AND i.retired IS NULL WHERE o.seq>?1 UNION SELECT coalesce(s.conversation_id,w.session_id) FROM ah_projection_work w LEFT JOIN ah_sessions s ON s.id=w.session_id
+                UNION SELECT conversation FROM ah_reader_head WHERE awaiting_rebuild=1)",
                     [watermark],
                     |r| Ok(r.get(0)?),
                 )?;
@@ -196,15 +197,16 @@ fn load_members(
     )?;
     tx.for_each(
         &format!(
-            "{tree} SELECT i.conversation,i.source,i.projection,i.harness,i.format,c.publication FROM tree JOIN ah_search_source i ON i.conversation=tree.id JOIN ah_search_card c ON c.id=tree.id AND {cards}
-        WHERE {} AND NOT EXISTS(SELECT 1 FROM ah_reader_member m WHERE m.publication=c.publication AND m.source=i.source AND json_extract(m.descriptor,'$.copy_of') IS NOT NULL) ORDER BY i.conversation,i.source",
+            "{tree} SELECT i.conversation,i.source,i.projection,i.harness,i.format,c.publication,m.version FROM tree JOIN ah_search_source i ON i.conversation=tree.id JOIN ah_search_card c ON c.id=tree.id AND {cards}
+        JOIN ah_reader_member m ON m.publication=c.publication AND m.source=i.source
+        JOIN ah_reader_version v ON v.token=m.version AND v.source=i.source AND v.attempt=i.projection WHERE {} AND json_extract(m.descriptor,'$.copy_of') IS NULL ORDER BY i.conversation,i.source",
             selected("i", epoch),
             cards = selected("c", epoch)
         ),
         args,
         |r| {
             batch.sources.entry(r.get(0)?).or_default().push(EventSource {
-                session_id: r.get(1)?,
+                version:r.get(6)?,end:None,session_id: r.get(1)?,
                 projection_id: r.get(2)?,
                 harness: r.get(3)?,
                 format: r.get(4)?,
@@ -223,6 +225,7 @@ impl Archive {
         use vault_store::OptionalRow;
         let root = self.reader_header(id)?;
         let publication = root.publication.0;
+        let current = root.current_source;
         Ok(self.store.read(DB, move |tx| {
             let card = tx
                 .query_one(
@@ -234,16 +237,16 @@ impl Archive {
                 .optional()?
                 .ok_or_else(|| crate::query::operation(Error::ReaderRebuildRequired))?;
             let mut batch = Batch { roots: vec![card], ..Default::default() };
-            let tree = "WITH RECURSIVE tree(id,pub) AS (
-                SELECT id,publication FROM ah_chat_summary WHERE publication=?1
-                UNION SELECT c.id,c.publication FROM tree JOIN ah_chat_summary c ON c.parent=tree.id AND c.live=1
+            let tree = "WITH RECURSIVE tree(id,pub,branch) AS (
+                SELECT id,publication,?2 FROM ah_chat_summary WHERE publication=?1
+                UNION SELECT c.id,c.publication,h.current_source FROM tree JOIN ah_chat_summary c ON c.parent=tree.id AND c.live=1 JOIN ah_reader_head h ON h.publication=c.publication
                 WHERE NOT EXISTS(SELECT 1 FROM ah_user_state u WHERE u.conversation_id=c.id AND u.trashed_at IS NOT NULL))";
             tx.for_each(
                 &format!(
                     "{tree} SELECT s.parent,s.id,coalesce(u.title,s.title) FROM tree JOIN ah_chat_summary s ON s.publication=tree.pub
                 LEFT JOIN ah_user_state u ON u.conversation_id=s.id WHERE s.publication<>?1 ORDER BY s.started,s.id"
                 ),
-                [publication.as_str()],
+                [publication.as_str(),current.as_str()],
                 |r| {
                     batch.children.entry(r.get(0)?).or_default().push((r.get(1)?, r.get(2)?));
                     Ok(())
@@ -252,26 +255,29 @@ impl Archive {
             let mut complete = root.complete;
             tx.for_each(
                 &format!(
-                    "{tree} SELECT tree.id,m.source,v.attempt,s.harness,CAST(v.format_version AS INTEGER),tree.pub,m.complete
-                FROM tree JOIN ah_chat_summary s ON s.publication=tree.pub JOIN ah_reader_head h ON h.conversation=tree.id
-                JOIN ah_reader_member m ON m.publication=tree.pub LEFT JOIN ah_reader_version v ON v.token=m.version
-                WHERE json_extract(m.descriptor,'$.copy_of') IS NULL AND (s.harness<>'deepseek' OR m.source=h.current_source)
-                ORDER BY tree.id,m.source"
+                    "{tree} SELECT l.branch,l.first_rank,l.version,l.source,l.records,l.first_visible,l.visible,l.stamp,
+                        tree.pub,tree.id,s.harness,v.attempt,CAST(v.format_version AS INTEGER),m.complete
+                     FROM tree JOIN ah_chat_summary s ON s.publication=tree.pub
+                     JOIN ah_reader_member m ON m.publication=tree.pub AND m.source=tree.branch
+                     LEFT JOIN ah_reader_line l ON l.publication=tree.pub AND l.branch=tree.branch
+                     LEFT JOIN ah_reader_version v ON v.token=l.version AND v.source=l.source
+                     ORDER BY tree.id,l.first_rank"
                 ),
-                [publication.as_str()],
+                [publication.as_str(), current.as_str()],
                 |r| {
-                    complete &= r.get::<i64>(6)? != 0;
-                    let Some(attempt) = r.get::<Option<i64>>(2)? else {
-                        complete = false;
-                        return Ok(());
-                    };
-                    batch.sources.entry(r.get(0)?).or_default().push(EventSource {
-                        session_id: r.get(1)?,
-                        projection_id: attempt,
-                        harness: r.get(3)?,
-                        format: r.get(4)?,
-                        publication: r.get(5)?,
-                        project: String::new(),
+                    complete &= r.get::<i64>(13)? != 0;
+                    if r.get::<Option<String>>(0)?.is_none() { return Ok(()); }
+                    let publication:String=r.get(8)?;
+                    let (_,_,version,source,records,_,_)=crate::read_model::publication::decode_line(r,&publication)?;
+                    batch.sources.entry(r.get(9)?).or_default().push(EventSource {
+                        session_id:source,
+                        version,
+                        end:Some(u64::try_from(records).map_err(|_|crate::query::operation(Error::ReaderRebuildRequired))?),
+                        projection_id:r.get::<Option<i64>>(11)?.ok_or_else(||crate::query::operation(Error::ReaderRebuildRequired))?,
+                        harness:r.get(10)?,
+                        format:r.get(12)?,
+                        publication:Some(publication),
+                        project:String::new(),
                     });
                     Ok(())
                 },

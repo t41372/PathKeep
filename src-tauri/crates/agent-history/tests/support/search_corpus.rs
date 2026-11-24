@@ -1,10 +1,5 @@
-//! Synthetic post-backup projection shared by lexical and semantic Linux measurements.
-use agent_history::Archive;
+//! Synthetic normalized inputs for the semantic Linux measurement.
 use std::path::Path;
-pub fn seed(root: &Path, roots: i64) {
-    drop(Archive::create_unencrypted(root).unwrap());
-    seed_projection(root, roots, false);
-}
 pub fn seed_projection(root: &Path, roots: i64, distinct_prompts: bool) {
     let db = rusqlite::Connection::open(vault_layout::path(
         root,

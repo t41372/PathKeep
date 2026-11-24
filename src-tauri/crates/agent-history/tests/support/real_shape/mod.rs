@@ -11,6 +11,7 @@
 
 mod claude;
 mod codex;
+mod find;
 mod shape;
 mod small;
 mod text;

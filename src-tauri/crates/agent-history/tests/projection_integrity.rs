@@ -166,7 +166,12 @@ fn bounded_cleanup_preserves_current_projection_and_all_raw_revisions() {
 #[test]
 fn a_failed_newer_parse_keeps_prior_results_but_marks_their_coverage_incomplete() {
     let (_temp, archive) = archive();
-    let old = revision(&archive, "chat", b"old evidence");
+    let old = revision(
+        &archive,
+        "chat",
+        br#"{"type":"session","version":1,"id":"fixture"}
+{"type":"message","message":{"role":"user","content":"preserve exactly"}}"#,
+    );
     let attempt_old =
         archive.prepare_projection("chat", old, "fixture-v1", false).unwrap().unwrap();
     archive.append_projection_events(&attempt_old, vec![event(0)]).unwrap();
@@ -268,7 +273,13 @@ fn parser_identity_changes_reparse_while_an_identical_complete_version_is_idempo
 #[test]
 fn retiring_a_generation_removes_search_and_invalidates_staging_without_removing_raw_bytes() {
     let (_temp, archive) = archive();
-    let revision = revision(&archive, "chat", b"raw bytes must remain");
+    let revision = revision(
+        &archive,
+        "chat",
+        br#"{"type":"session","version":1,"id":"fixture"}
+{"type":"message","message":{"role":"user","content":"retirementneedle"}}
+{"type":"message","message":{"role":"user","content":"retirementneedle"}}"#,
+    );
     publish_attempt(&archive, revision, "fixture-v1", "retirementneedle");
     archive.synchronize_search().unwrap();
     let query = agent_history::search::SearchQuery {

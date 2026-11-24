@@ -1,5 +1,5 @@
-//! Stream search over the serving index and find over the open reader publication. Both
-//! match complete readable parts. The delivery module owns previews and frame batching.
+//! Verify Records candidates against authored spans and find occurrences against displayed
+//! evidence parts. Delivery owns previews and frame batching for both streams.
 use super::{
     candidates::{self, Selection, Selections},
     catalog::{Batch, Card},
@@ -22,11 +22,10 @@ use vault_store::CancelToken;
 pub enum Role {
     User,
     Agent,
-    Tool,
     Thinking,
 }
 fn all_roles() -> Vec<Role> {
-    vec![Role::User, Role::Agent, Role::Tool, Role::Thinking]
+    vec![Role::User, Role::Agent, Role::Thinking]
 }
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -101,13 +100,12 @@ impl Archive {
         mut send: impl FnMut(&str, Value) -> Result<()>,
     ) -> Result<()> {
         let expr = q.expression()?;
-        self.ensure_state_visible()?;
         let check = || cancel.check().map_err(|_| Error::Cancelled);
         send("progress", json!({"scanned":0,"total":null,"conversations":0,"hits":0}))?;
+        self.ensure_state_visible()?;
         let _worker = self.jobs.enter_window(cancel)?;
         check()?;
         self.ensure_projects()?;
-        let _pin = self.search_reads.read().unwrap();
         let marks = self.search_marks_generation()?;
         let mut deliver = |ty: &str, p: Value| {
             check()?;
@@ -128,6 +126,7 @@ impl Archive {
             scan.group(&tree.roots[0], &tree, None, &mut out)?;
             return out.end(q.filtered(), 0, complete);
         }
+        let _pin = self.search_reads.read().unwrap();
         let (opened, searcher, mut catalog) = {
             let _switch = self.search_switch.lock().unwrap();
             let opened = index::open(self)?;
@@ -149,7 +148,7 @@ impl Archive {
             json!({"total":total,"indexLag":catalog.lag,"indexedThrough":opened.watermark,"filtered":q.filtered()}),
         )?;
         let required = candidates::RequiredWord::choose(&searcher, &opened, &expr, &q.roles)?;
-        let mut selective = required
+        let selective = required
             .as_ref()
             .filter(|word| !word.common())
             .map(|word| word.postings(&searcher, &opened, cancel))
@@ -164,14 +163,9 @@ impl Archive {
         while let Some(batch) = catalog.next(self)? {
             for root in &batch.roots {
                 scan.group(root, &batch, selective.as_ref(), &mut delivery)?;
-                if delivery.scanned == 1
-                    && let Some(word) = required.as_ref().filter(|w| w.common() && w.selectable())
-                {
-                    selective = Some(word.postings(&searcher, &opened, cancel)?);
-                }
             }
         }
-        delivery.end(q.filtered(), catalog.lag, self.normalization_complete()?)
+        delivery.end(q.filtered(), catalog.lag, catalog.lag == 0 && self.normalization_complete()?)
     }
 }
 
@@ -222,44 +216,31 @@ impl Scan<'_> {
         group: &mut Hits,
         out: &mut Delivery,
     ) -> Result<()> {
-        let final_count = selection.and_then(|s| s.occurrences).map(|n| group.hits + n);
-        let mut after = -1;
-        loop {
+        let job =
+            crate::read_model::JobControl { cancel: self.cancel.clone(), ..Default::default() };
+        let mut consume = |record: super::schema::EventDocument| {
             self.cancel.check().map_err(|_| Error::Cancelled)?;
-            if final_count.is_some() && group.snippets.len() == 3 {
-                break;
-            }
-            let wanted = if let Some(sel) = selection {
-                let rest = &sel.ordinals[sel.ordinals.partition_point(|n| *n <= after)..];
-                if rest.is_empty() {
-                    break;
-                }
-                &rest[..rest.len().min(128)]
-            } else {
-                &[][..]
-            };
-            let page = self.archive.search_record_page(source, after, wanted)?;
-            if page.is_empty() {
-                break;
-            }
-            for record in page {
-                after = record.ordinal;
-                let parts: Vec<_> = record
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| self.roles.contains(&p.role))
-                    .map(|(i, p)| (i, p.text.as_str()))
-                    .collect();
-                self.expr.visit(&parts, self.cancel, |i, range| {
-                    out.record(group, source, path, &record, i, range)
-                })?;
-            }
-            out.progress(Some(group))?;
+            let parts: Vec<_> = record
+                .parts
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.role.map_or(out.find, |r| self.roles.contains(&r)))
+                .map(|(i, p)| (i, p.text.as_str()))
+                .collect();
+            self.expr.visit(&parts, self.cancel, |i, range| {
+                out.record(group, source, path, &record, i, range)
+            })?;
+            out.progress(Some(group))
+        };
+        if source.end.is_some() {
+            self.archive.visit_find_records(source, &job, consume)
+        } else {
+            self.archive.visit_search_records(
+                &source.version,
+                selection.map(|s| s.ordinals.as_slice()),
+                &job,
+                &mut consume,
+            )
         }
-        if let Some(total) = final_count {
-            group.hits = total
-        }
-        Ok(())
     }
 }

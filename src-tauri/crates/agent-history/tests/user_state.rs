@@ -334,7 +334,7 @@ fn a_trashed_conversation_and_its_subagent_leave_list_and_search_until_restored(
     case.truth("--trash only shows it", bin.contains(&id));
     let shown_1 = listed(&mut case, &["--trash", "only", "--put-away", "exclude"]);
     case.truth("--trash only ignores --put-away", shown_1.contains(&id));
-    for word in ["trashedmainneedle", "trashedsubagentneedle"] {
+    for word in ["trashedmainneedle", "subagent finished"] {
         let found = hits(&mut case, word);
         case.equal("search returns nothing of it", json!(found), json!([]));
     }
@@ -359,7 +359,7 @@ fn a_trashed_conversation_and_its_subagent_leave_list_and_search_until_restored(
     );
     let back = listed(&mut case, &["--put-away", "include"]);
     case.truth("it and its subagent are listed again", back.contains(&id) && back.contains(&child));
-    let found = hits(&mut case, "trashedsubagentneedle");
+    let found = hits(&mut case, "subagent finished");
     case.truth("and searchable again", !found.is_empty());
 }
 
