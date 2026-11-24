@@ -181,9 +181,9 @@ export interface SemanticPassage {
   /** The record; its `conversationId` differs from `id` for a subagent's. */
   address: MatchAddress
   role: PartRole
-  /** Which readable part of the record. */
+  /** Which span of what was said in the record (its position among them). */
   part: number
-  /** Where the passage starts in that part, in Unicode scalars. */
+  /** Where the passage starts in that span, in Unicode scalars. */
   start: number
   text: string
   /** Which passage of the record, counted from its start. */

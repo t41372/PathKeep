@@ -375,6 +375,44 @@ impl Archive {
         }
         Ok((info, selective))
     }
+    pub(crate) fn version_has_objects(&self, owner: String, job: &JobControl) -> Result<bool> {
+        let control = job.cancel.clone();
+        Ok(self.store.read(DB, move |tx| {
+            manifest::verify_version(tx, &owner)?;
+            let count = tx.query_one(
+                "SELECT records FROM ah_reader_version WHERE token=?1",
+                [owner.as_str()],
+                |r| Ok(r.get::<i64>(0)? as u64),
+            )?;
+            let mut rank = 0;
+            while rank < count {
+                control.check()?;
+                let (first, page) = pages::in_snapshot::<Entry>(tx, &owner, OUTLINE, rank)?;
+                if page.iter().any(|e| e.locator.coverage == RecordCoverage::Object) {
+                    return Ok(true);
+                }
+                rank = first + page.len() as u64;
+            }
+            Ok(false)
+        })?)
+    }
+    /// Reinterpret the whole native object, including document-format and legacy Pi context.
+    pub(crate) fn evidence_record(
+        &self,
+        owner: &str,
+        ordinal: u64,
+        job: &JobControl,
+    ) -> Result<InterpretedRecord> {
+        let _permit = self.jobs.enter_window(&job.cancel)?;
+        let (info, _) = self.version_info(owner)?;
+        let entry = self
+            .source_outline(owner, &info, ordinal, 1, job)?
+            .pop()
+            .filter(|e| e.locator.coverage == RecordCoverage::Object)
+            .ok_or_else(|| Error::NotFound("record".into()))?;
+        let value = self.object_at(&info, &entry.locator, job)?;
+        entry.context.interpret(entry.locator.ordinal, value)
+    }
     /// Resolves an inline attachment against the issued version under the caller's decoder permit.
     pub(crate) fn attachment_record(
         &self,
@@ -388,8 +426,15 @@ impl Archive {
             .pop()
             .filter(|e| e.locator.coverage == RecordCoverage::Object)
             .ok_or_else(|| Error::NotFound("inline record".into()))?;
-        let loc = entry.locator;
-        let raw = self.read_record_range(&info, &loc, 0, loc.length, job)?;
+        self.object_at(&info, &entry.locator, job)
+    }
+    fn object_at(
+        &self,
+        info: &RevisionInfo,
+        loc: &RecordLocator,
+        job: &JobControl,
+    ) -> Result<serde_json::Value> {
+        let raw = self.read_record_range(info, loc, 0, loc.length, job)?;
         let bytes = if loc.start.0 == 0 {
             raw.bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw.bytes)
         } else {
@@ -397,7 +442,7 @@ impl Archive {
         };
         Ok(serde_json::from_slice(bytes)?)
     }
-    pub(super) fn source_outline(
+    pub(crate) fn source_outline(
         &self,
         owner: &str,
         info: &RevisionInfo,

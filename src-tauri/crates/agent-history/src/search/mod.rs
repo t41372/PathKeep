@@ -7,10 +7,9 @@ mod delivery;
 mod evidence;
 mod expression;
 mod fast_find;
-mod spans;
-pub(crate) use expression::readable;
 mod publication;
 mod queue;
+mod spans;
 mod stream;
 pub use stream::{Role, ScreenQuery, SearchMode};
 mod index;
@@ -37,6 +36,8 @@ pub struct SearchQuery {
 /// A matching native event, with a bounded plain-text excerpt from canonical data.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchHit {
+    #[serde(skip)]
+    pub chunk: u32,
     pub session_id: String,
     #[serde(skip)]
     pub projection_id: i64,

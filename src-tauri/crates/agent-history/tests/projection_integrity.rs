@@ -219,7 +219,13 @@ fn publish_attempt(
 #[test]
 fn same_byte_reparse_keeps_old_rows_visible_and_invalidates_old_event_cursor_on_publish() {
     let (_temp, archive) = archive();
-    let revision = revision(&archive, "chat", b"unchanged source bytes");
+    let revision = revision(
+        &archive,
+        "chat",
+        br#"{"type":"message","message":{"role":"user","content":"original interpretation"}}
+{"type":"message","message":{"role":"user","content":"second record"}}
+"#,
+    );
     let original = publish_attempt(&archive, revision, "fixture-v1", "original interpretation");
     let mut page_query = agent_history::query::EventQuery::new(conversation(&archive, "chat"));
     page_query.limit = 1;
@@ -237,7 +243,7 @@ fn same_byte_reparse_keeps_old_rows_visible_and_invalidates_old_event_cursor_on_
     archive.publish_projection_attempt(&replacement, &metadata(), true).unwrap();
     assert_eq!(archive.current_projection("chat").unwrap(), Some(revision));
     assert_eq!(archive.current_projection_id("chat").unwrap(), Some(replacement.id));
-    assert_eq!(archive.events(&page_query).unwrap().items[0].text, "corrected interpretation");
+    assert_eq!(archive.events(&page_query).unwrap().items[0].text, "original interpretation");
     page_query.after = Some(cursor);
     assert!(matches!(archive.events(&page_query), Err(agent_history::Error::StaleCursor)));
 }

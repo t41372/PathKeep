@@ -1065,6 +1065,11 @@ fn identical_pi_content_is_whole_when_either_physical_revision_is_damaged() {
         assert_eq!(row.sources.len(), 2);
         let source = row.sources.iter().find(|s| s.current == damage_current).unwrap();
         let bad = archive.latest_revision(&source.source_id).unwrap().unwrap().id;
+        v.store()
+            .write(Db::AgentHistoryReadModel, vault_store::Priority::Batch, |s| {
+                s.execute("DELETE FROM ah_events", ())
+            })
+            .unwrap();
         f.session.close_vault().unwrap();
         rusqlite::Connection::open(evidence(&f))
             .unwrap()

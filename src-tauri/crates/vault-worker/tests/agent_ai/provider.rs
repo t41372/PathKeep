@@ -49,6 +49,8 @@ impl Drop for Provider {
     }
 }
 fn serve(mut socket: TcpStream, log: &Mutex<Vec<(String, Value)>>, hook: &Hook) {
+    // The listener polls for shutdown. Read an accepted HTTP request in blocking mode.
+    socket.set_nonblocking(false).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut input = BufReader::new(&socket);
     let mut request = String::new();

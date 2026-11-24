@@ -139,7 +139,7 @@ pub(in crate::data_kinds) fn search(
         let mut next = None;
         'scan: for (block, batch) in remaining.chunks(PAGE_SIZE + 1).enumerate() {
             check()?;
-            let addresses = batch.iter().map(|h| (h.event, h.chunk)).collect::<Vec<_>>();
+            let addresses = batch.iter().map(|h| (h.record, h.chunk)).collect::<Vec<_>>();
             for (i, mut item) in a.semantic_page(&addresses, &q)? {
                 let hit = &batch[i];
                 if !ranking.matches(hit, item["text"].as_str().context("missing passage text")?) {

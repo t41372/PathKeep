@@ -30,6 +30,9 @@ fn prefs(f: &support::Fixture, v: Value) {
     kinds::viewer::set(&f.session, from_value(v).unwrap(), events()).unwrap();
 }
 fn configure(f: &support::Fixture, p: &provider::Provider) {
+    configure_with_prefix(f, p, "");
+}
+fn configure_with_prefix(f: &support::Fixture, p: &provider::Provider, prefix: &str) {
     let paths = f.paths();
     let mut c = load_config(&paths).unwrap();
     c.ai.enabled = true;
@@ -54,14 +57,17 @@ fn configure(f: &support::Fixture, p: &provider::Provider) {
         [("one", "A kitten purred. CITED_MARKER"), ("two", "UNRELATED_MARKER network firewall")]
     {
         let text = if name == "one" {
-            format!("{text} {} TAIL_PRIVATE_DETAILS", "long result ".repeat(1400))
+            format!("{prefix}{text} {} TAIL_PRIVATE_DETAILS", "long result ".repeat(1400))
         } else {
             text.to_owned()
         };
-        let rows = [
+        let mut rows = vec![
             json!({"type":"session","version":3,"id":name,"timestamp":"2026-11-10T12:00:00Z","cwd":"/PRIVATE_PATH_MARKER"}),
             fixtures::pi_message("u", None, "user", &text),
         ];
+        if name == "one" {
+            rows.push(json!({"type":"message","id":"result","parentId":"u","message":{"role":"toolResult","toolCallId":"fixture","content":[{"type":"text","text":"tooloutputonlyword"}]}}));
+        }
         write(&root.join(format!("sessions/{name}.jsonl")), &fixtures::jsonl(&rows));
     }
     f.vault()
@@ -304,6 +310,16 @@ fn mcp_checks_each_switch_and_lock_on_the_same_stdio_connection() {
     prefs(&f, json!({"assistantMayRead":true}));
     assert!(refused(&call("search-conversations", json!({"query":"kitten"}))));
     prefs(&f, json!({"assistantMayRead":false,"mcpMayRead":true}));
+    f.vault()
+        .store()
+        .write(vault_store::Db::AgentHistoryReadModel, vault_store::Priority::Batch, |s| {
+            s.execute("DELETE FROM ah_events", ())
+        })
+        .unwrap();
+    let cold = call("search-conversations", json!({"query":"tooloutputonlyword","limit":1}));
+    let cold: Value =
+        serde_json::from_str(cold["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(cold["total"], 0);
     let searched = call("search-conversations", json!({"query":"kitten","limit":1}));
     assert!(!refused(&searched), "{searched}");
     let body: Value =
@@ -314,6 +330,13 @@ fn mcp_checks_each_switch_and_lock_on_the_same_stdio_connection() {
     assert!(!read.to_string().contains("UNRELATED_MARKER"));
     let page: Value =
         serde_json::from_str(read["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let full = call("read-conversation", json!({"id":id,"limit":10}));
+    assert!(full.to_string().contains("tooloutputonlyword"));
+    let output = call(
+        "read-conversation",
+        json!({"id":id,"record":{"sourceId":page["rows"][0]["sourceId"],"ordinal":2},"limit":1}),
+    );
+    assert!(output.to_string().contains("tooloutputonlyword"));
     let record = &page["rows"][0];
     let tail = call(
         "read-conversation",
@@ -472,7 +495,7 @@ fn encrypted_build_can_pause_and_cancel_while_the_previous_generation_serves() {
 fn a_saved_citation_reopens_at_the_record_and_revocation_excludes_its_reply_from_replay() {
     let f = support::Fixture::new(true);
     let p = provider::Provider::new();
-    configure(&f, &p);
+    configure_with_prefix(&f, &p, &"界".repeat(1024));
     f.vault().store().write(vault_store::Db::Agent,vault_store::Priority::Interactive,|s|{
         s.execute("INSERT INTO conversations(id,title,created_at,updated_at,message_count) VALUES('chat','','2026-11-10','2026-11-10',1)",())?;
         s.execute("INSERT INTO messages(id,conversation_id,seq,role,content,created_at) VALUES('answer','chat',1,'assistant','CITED_MARKER reply','2026-11-10')",())?;
@@ -490,8 +513,21 @@ fn a_saved_citation_reopens_at_the_record_and_revocation_excludes_its_reply_from
         "{encoded}"
     );
     let citation = saved.messages.iter().flat_map(|m| &m.citations).next().unwrap();
-    let vault_core::ConversationCitation::Conversation { conversation_id, .. } =
-        citation.target.as_ref().unwrap();
+    let vault_core::ConversationCitation::Conversation {
+        conversation_id,
+        source_id,
+        ordinal,
+        chunk,
+    } = citation.target.as_ref().unwrap();
+    assert_eq!(*chunk, 1);
+    assert!(citation.url.contains("chunk=1"));
+    let opened = f
+        .vault()
+        .agent_history()
+        .unwrap()
+        .ai_record_chunks(conversation_id, None, source_id, *ordinal, *chunk as usize, 1)
+        .unwrap();
+    assert!(opened["chunks"][0]["text"].as_str().unwrap().contains("CITED_MARKER"));
     kinds::chats::edit(
         &f.session,
         from_value(json!({"action":"rename","id":conversation_id,"title":"[Feline] care"}))

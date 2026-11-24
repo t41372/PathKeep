@@ -142,6 +142,23 @@ fn d_unreadable_higher_generation_has_no_inherited_rendering() {
     );
     capture(&a, Harness::Deepseek, &root);
     let first = head(&a);
+    let path = a.root().to_owned();
+    drop(a);
+    rusqlite::Connection::open(vault_layout::path(
+        &path,
+        vault_layout::ArtifactId::AgentHistoryReadModel,
+    ))
+    .unwrap()
+    .execute("DELETE FROM ah_events", [])
+    .unwrap();
+    let a = Archive::open(&path, b"").unwrap();
+    let original = std::fs::read(folder.join("session.jsonl")).unwrap();
+    // At the same generation the previous readable view remains available.
+    write(&folder.join("session.jsonl"), b"not a native object\n");
+    capture(&a, Harness::Deepseek, &root);
+    assert_eq!(a.reader_header(&first.conversation_id).unwrap().physical_records, 1);
+    write(&folder.join("session.jsonl"), &original);
+    capture(&a, Harness::Deepseek, &root);
     write(&folder.join("session.v5.jsonl.zstd"), b"broken");
     capture(&a, Harness::Deepseek, &root);
     let h = a.reader_header(&first.conversation_id).unwrap();

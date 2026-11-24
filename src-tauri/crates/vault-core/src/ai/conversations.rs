@@ -33,8 +33,7 @@ pub struct Evidence {
     pub ordinal: u64,
     pub passage: String,
     pub url: String,
-    #[serde(skip)]
-    projection_id: i64,
+    pub chunk: u32,
     pub score: f32,
 }
 #[derive(Serialize)]
@@ -68,18 +67,25 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
     )?;
     let mut items = vec![];
     for hit in page.items {
+        let address = agent_history::chats::passages::RecordAddress {
+            projection: hit.projection_id,
+            ordinal: hit.ordinal,
+        };
+        let passage =
+            archive.ai_passage(address, hit.chunk)?.ok_or(agent_history::Error::StaleCursor)?;
         let mut link = reqwest::Url::parse("pathkeep://conversation/open")?;
         link.query_pairs_mut()
             .append_pair("conversationId", &hit.conversation_id)
             .append_pair("sourceId", &hit.session_id)
-            .append_pair("ordinal", &hit.ordinal.to_string());
+            .append_pair("ordinal", &hit.ordinal.to_string())
+            .append_pair("chunk", &hit.chunk.to_string());
         items.push(Evidence {
             conversation_id: hit.conversation_id,
             source_id: hit.session_id,
             ordinal: hit.ordinal,
-            passage: hit.text,
+            passage: passage.text,
             url: link.into(),
-            projection_id: hit.projection_id,
+            chunk: hit.chunk,
             score: hit.score,
         });
     }
@@ -109,20 +115,16 @@ impl AgentTool for ConversationSearchTool {
         let page = search(&context.vault, AiCapability::Assistant, q)?;
         let mut citations = Vec::new();
         let mut passages = Vec::new();
-        let archive = context.vault.agent_history()?;
         for e in page.items {
-            let Some(event_id) =
-                archive.citation_event_id(&e.source_id, e.projection_id, e.ordinal)?
-            else {
-                continue;
-            };
             citations.push(AiCitation {
                 target: Some(crate::ConversationCitation::Conversation {
                     conversation_id: e.conversation_id,
                     source_id: e.source_id,
                     ordinal: e.ordinal,
+                    chunk: e.chunk,
                 }),
-                history_id: -event_id,
+                // The journal assigns a run-local negative key to this physical citation.
+                history_id: 0,
                 profile_id: "agent-history".into(),
                 url: e.url.clone(),
                 canonical_url: None,
@@ -150,5 +152,6 @@ pub(crate) fn citation_target(url: &str) -> Option<crate::ConversationCitation> 
         conversation_id: field("conversationId")?,
         source_id: field("sourceId")?,
         ordinal: field("ordinal")?.parse().ok()?,
+        chunk: field("chunk").map(|n| n.parse()).transpose().ok()?.unwrap_or(0),
     })
 }

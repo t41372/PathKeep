@@ -1,9 +1,6 @@
 //! Match readable parts, preserving their UTF-8 coordinates. Index terms are only candidates.
 use super::{stream::Role, tokenizer::HistoryTokenizer};
-use crate::{
-    Error, Result,
-    read_model::{PartKind, RecordContext, parts},
-};
+use crate::{Error, Result, read_model::PartKind};
 use regex::{Regex, RegexBuilder};
 use std::{
     collections::{HashSet, VecDeque},
@@ -18,18 +15,6 @@ pub(crate) struct Part {
     pub text: String,
 }
 
-pub(crate) fn readable(
-    event: &crate::NativeEvent,
-    harness: crate::Harness,
-    format: Option<i64>,
-) -> Vec<Part> {
-    let context = if harness == crate::Harness::Deepseek {
-        RecordContext::Deepseek { version: format.and_then(|v| v.try_into().ok()) }
-    } else {
-        RecordContext::new(harness)
-    };
-    readable_parts(parts::render(&context, event), event.role.as_deref())
-}
 pub(crate) fn readable_parts(
     parts: Vec<crate::read_model::RecordPart>,
     role: Option<&str>,

@@ -711,11 +711,15 @@ fn embedding_inputs_and_semantic_hits_use_the_same_native_speaker_and_part() {
         &[native::claude_user(id, "prompt", None, "/project", "question"), reply],
     );
     capture(&a, agent_history::Harness::ClaudeCode, &dir);
-    let records = a.embedding_rows(0).unwrap();
+    let records = a.embedding_rows(&mut Default::default()).unwrap();
     let record =
         records.iter().find(|r| r.chunks.iter().any(|c| c.text == "visible answer")).unwrap();
-    let addresses =
-        record.chunks.iter().enumerate().map(|(i, _)| (record.id, i as u32)).collect::<Vec<_>>();
+    let addresses = record
+        .chunks
+        .iter()
+        .enumerate()
+        .map(|(i, _)| (record.record, i as u32))
+        .collect::<Vec<_>>();
     let q =
         serde_json::from_value(json!({"query":"reasoning","mode":"semantic","roles":["thinking"]}))
             .unwrap();

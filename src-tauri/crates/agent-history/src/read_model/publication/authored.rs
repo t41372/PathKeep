@@ -347,6 +347,30 @@ impl Archive {
         }
     }
 
+    pub(crate) fn span_batch(&self, owner: &str, rank: u64, job: &JobControl) -> Result<Vec<Span>> {
+        let (first, spans) = pages::load::<Span>(self, owner, SPANS, rank, job)?;
+        Ok(spans.into_iter().skip((rank - first) as usize).collect())
+    }
+
+    pub(crate) fn complete_span(
+        &self,
+        owner: &str,
+        span: &mut Span,
+        job: &JobControl,
+    ) -> Result<()> {
+        let end = span.first.checked_add(span.chunks).ok_or(Error::ReaderRebuildRequired)?;
+        let mut pos = span.first;
+        while pos < end {
+            let (first, chunks) = pages::load::<String>(self, owner, CONTINUATION, pos, job)?;
+            for chunk in chunks.into_iter().skip((pos - first) as usize).take((end - pos) as usize)
+            {
+                span.text.push_str(&chunk);
+                pos += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Walk sparse spans in native order, rebuilding continuations only for requested records.
     pub(crate) fn visit_authored_spans(
         &self,
@@ -417,19 +441,7 @@ impl Archive {
                         continue;
                     }
                 }
-                let end =
-                    span.first.checked_add(span.chunks).ok_or(Error::ReaderRebuildRequired)?;
-                let mut pos = span.first;
-                while pos < end {
-                    let (first, chunks) =
-                        pages::load::<String>(self, owner, CONTINUATION, pos, job)?;
-                    for chunk in
-                        chunks.into_iter().skip((pos - first) as usize).take((end - pos) as usize)
-                    {
-                        span.text.push_str(&chunk);
-                        pos += 1;
-                    }
-                }
+                self.complete_span(owner, &mut span, job)?;
                 visit(span)?;
             }
         }

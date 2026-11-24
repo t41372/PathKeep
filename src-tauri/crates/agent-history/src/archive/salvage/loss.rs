@@ -157,7 +157,7 @@ pub fn compare(
         )?;
         Ok(())
     })?;
-    let comparable = compare_changed_lines(config, target, trust_model, cancel, diag)?;
+    let comparable = compare_published_lines(config, target, trust_model, cancel, diag)?;
     target.read(Db::Scratch, move |s| {
         let number = |sql| s.query_one(sql, (), |row| Ok(row.get::<i64>(0)? as u64));
         let returned = number("SELECT count(DISTINCT id) FROM repair_view")?;
@@ -200,7 +200,7 @@ pub fn compare(
 
 /// Only a source whose latest raw head was published can use that publication
 /// as proof of its contents. An unreadable comparison leaves the count unknown.
-fn compare_changed_lines(
+fn compare_published_lines(
     config: &Config,
     target: &Store,
     trust_model: bool,
@@ -213,7 +213,7 @@ fn compare_changed_lines(
                 Ok(r.get::<i64>(0)? != 0)
             })
         })?;
-    if !any || !trust_model {
+    if !trust_model {
         return Ok(!any);
     }
     let mut known = true;
@@ -225,22 +225,25 @@ fn compare_changed_lines(
             cancel.check()?;
             let ids = target.read(Db::Scratch, move |s| {
                 s.query(
-                    "SELECT p.id FROM repair_partial p WHERE p.id>?1 AND NOT EXISTS (
+                    "SELECT p.id,EXISTS(SELECT 1 FROM repair_partial changed WHERE changed.id=p.id) FROM repair_view p WHERE p.id>?1 AND EXISTS(SELECT 1 FROM repair_original o WHERE o.id=p.id) AND NOT EXISTS (
                     SELECT 1 FROM repair_original o JOIN repair_head h ON h.src=o.src
                     WHERE o.id=p.id AND h.rev<>o.rev AND NOT EXISTS (
                         SELECT 1 FROM repair_raw r WHERE r.src=h.src AND r.rev=h.rev))
                  ORDER BY p.id LIMIT 64",
                     [after],
-                    |r| Ok(r.get::<String>(0)?),
+                    |r| Ok((r.get::<String>(0)?,r.get::<i64>(1)?!=0)),
                 )
             })?;
             let Some(last) = ids.last() else { break };
-            after = last.clone();
+            after = last.0.clone();
+            let mut partial = Vec::new();
             let mut whole = Vec::new();
-            for id in ids {
+            for (id, changed) in ids {
                 cancel.check()?;
-                let original =
-                    metadata::optional(|| crate::query::content_digest(old, &id, cancel)).flatten();
+                let original = metadata::optional(|| {
+                    crate::read_model::publication::salvage_line(old, &id, cancel)
+                })
+                .flatten();
                 cancel.check()?;
                 let Some(original) = original else {
                     known = false;
@@ -250,13 +253,20 @@ fn compare_changed_lines(
                 let conversation = id.clone();
                 let token = cancel.clone();
                 let recovered = target.read(Db::AgentHistoryReadModel, move |s| {
-                    crate::query::content_digest(s, &conversation, &token)
+                    crate::read_model::publication::salvage_line(s, &conversation, &token)
                 })?;
-                if recovered == Some(original) {
-                    whole.push(id);
+                if recovered.as_ref().is_some_and(|new| original.recovered_by(new)) {
+                    if changed {
+                        whole.push(id);
+                    }
+                } else {
+                    partial.push(id);
                 }
             }
             target.write(Db::Scratch, Priority::Batch, move |s| {
+                for id in partial {
+                    s.execute("INSERT OR IGNORE INTO repair_partial VALUES(?1)", [id])?;
+                }
                 for id in whole {
                     s.execute("DELETE FROM repair_partial WHERE id=?1", [id])?;
                 }

@@ -139,12 +139,14 @@ impl Archive {
             self.visit_search_records(&version, Some(&wanted), &Default::default(), |record| {
                 let at = wanted.binary_search(&record.ordinal).map_err(|_| Error::IndexBehind)?;
                 let (_, slot, score) = hits[at];
+                let (text, chunk) = excerpt(&record.parts, &terms).ok_or(Error::IndexBehind)?;
                 items[slot] = Some(SearchHit {
+                    chunk,
                     session_id: id.clone(),
                     conversation_id: conversation.clone(),
                     projection_id: projection,
                     ordinal: record.ordinal as u64,
-                    text: excerpt(&record.parts, &terms),
+                    text,
                     score,
                     put_away,
                 });
@@ -175,7 +177,8 @@ fn exact(field: tantivy::schema::Field, value: &str) -> (Occur, Box<dyn Query>) 
     )
 }
 
-fn excerpt(parts: &[super::expression::Part], terms: &[String]) -> String {
+fn excerpt(parts: &[super::expression::Part], terms: &[String]) -> Option<(String, u32)> {
+    let mut chunks = 0;
     use tantivy::tokenizer::{TokenStream, Tokenizer};
     for part in parts {
         let mut analyzer = tokenizer::HistoryTokenizer;
@@ -185,9 +188,15 @@ fn excerpt(parts: &[super::expression::Part], terms: &[String]) -> String {
             if terms.contains(&t.text) {
                 let start =
                     part.text[..t.offset_from].char_indices().rev().nth(119).map_or(0, |(i, _)| i);
-                return part.text[start..].chars().take(480).collect();
+                return Some((
+                    part.text[start..].chars().take(480).collect(),
+                    (chunks
+                        + part.text[..t.offset_from].chars().count()
+                            / crate::chats::passages::PASSAGE_CHARS) as u32,
+                ));
             }
         }
+        chunks += part.text.chars().count().div_ceil(crate::chats::passages::PASSAGE_CHARS);
     }
-    String::new()
+    None
 }

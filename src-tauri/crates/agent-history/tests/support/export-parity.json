@@ -1,0 +1,18 @@
+{
+  "claude-code/html": "4879c0095374a516dc91f22b42d276d7ccb06ab6ffecd6e82c8ace8f91f01bdb",
+  "claude-code/jsonl": "869cb4120787da4d0f35a7428b96f13bf7957ca590cd9a0b82866e32581dbf99",
+  "claude-code/markdown": "45a10d5bf846408d73523752f110c78d3e320fa8655a929803132c38a89e6847",
+  "claude-code/originals": "cd7a9eeff70cf2a7d1b0d85453be8a1d73abb8f47142d8d45abd25a0565e376c",
+  "codex/html": "0ed0667c449103eb70c1d283e0d34b1c040587072f6f137f265bc2f15e4bbce3",
+  "codex/jsonl": "44c0c635359c0f825d4273916ba3d2013abe3843a1636137bb83ef1c452dbeff",
+  "codex/markdown": "95c8577d43f65992f0cb260cca0909bf7fd190782bcba19348a10d2a11873c5d",
+  "codex/originals": "baf4095b26940fca067523ee3c3eaa74b4918bf3832cd1fb75be68e44e409969",
+  "deepseek/html": "7218bdf87570ae17dbc1d75016566c8ac1574dc0bafa68f27f1a4ce028956844",
+  "deepseek/jsonl": "bcc25d27990799527edd11fed5ea0ad4cf08acbc0cb288c13597a25e3cf37877",
+  "deepseek/markdown": "4dfaeb51b7bcac5e283b30cfdc55a8f229232b0db1b7c2ac264c15d0cb5d5743",
+  "deepseek/originals": "bf49a2ee4639a7d418cf0570ccc234706a5f1fbec8be476f7449e880128babec",
+  "pi/html": "c53f8b04235783ac8e11ea62b79e9e1a3c0a99c94453645a80afc1269b10d965",
+  "pi/jsonl": "6f7efe0f0beaca99e64bbf593ead06f32a5c1ceec99a4397c01f6df3b17f1b1b",
+  "pi/markdown": "4274d5fe8ff4e0f3a0ff2092b3212fdc3093064579ef0f9582cf2671ec2c6b5a",
+  "pi/originals": "00546d2de02d5aec0c56087e388747b922095a340249787fd1dec4bf33bb7685"
+}

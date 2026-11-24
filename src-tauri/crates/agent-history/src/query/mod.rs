@@ -8,7 +8,6 @@ mod coverage;
 mod cursor;
 mod events;
 pub(crate) mod line;
-pub(crate) use line::content_digest;
 pub(crate) mod parents;
 mod revisions;
 mod sessions;

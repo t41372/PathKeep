@@ -63,9 +63,25 @@ fn event(ordinal: u64, text: &str) -> NativeEvent {
 }
 
 /// The fixture's raw bytes: one whole first record, so later bytes can follow it.
-fn record_line(texts: &[&str]) -> Vec<u8> {
-    let mut bytes = serde_json::to_vec(texts).unwrap();
-    bytes.push(b'\n');
+fn record_line(harness: Harness, texts: &[&str]) -> Vec<u8> {
+    let mut bytes = vec![];
+    for (ordinal, text) in texts.iter().enumerate() {
+        let mut record = match harness {
+            Harness::Codex => {
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}})
+            }
+            Harness::ClaudeCode => {
+                json!({"type":"user","uuid":format!("u-{ordinal}"),"message":{"role":"user","content":text}})
+            }
+            Harness::Pi => {
+                json!({"type":"message","id":format!("u-{ordinal}"),"message":{"role":"user","content":text}})
+            }
+            _ => unreachable!(),
+        };
+        record["future_field"] = json!({"keep":true});
+        serde_json::to_writer(&mut bytes, &record).unwrap();
+        bytes.push(b'\n');
+    }
     bytes
 }
 
@@ -77,7 +93,7 @@ fn publish(
     updated: Option<i64>,
     texts: &[&str],
 ) -> i64 {
-    let bytes = record_line(texts);
+    let bytes = record_line(harness, texts);
     let revision = raw_revision(archive, id, harness, &bytes);
     let attempt_revision =
         archive.prepare_projection(id, revision, "fixture-v1", false).unwrap().unwrap();
@@ -196,8 +212,7 @@ fn events_never_mix_published_and_staged_revisions() {
 
     // The file keeps its first record, so this is the same conversation with new bytes:
     // what refuses the old cursor below is the changed view, not a changed id.
-    let mut replacement = record_line(&["old one", "old two", "old three"]);
-    replacement.extend_from_slice(b"replacement bytes");
+    let replacement = record_line(Harness::ClaudeCode, &["old one", "replacement"]);
     let staged = raw_revision(&archive, "source", Harness::ClaudeCode, &replacement);
     let attempt_staged =
         archive.prepare_projection("source", staged, "fixture-v1", false).unwrap().unwrap();
@@ -230,8 +245,8 @@ fn events_never_mix_published_and_staged_revisions() {
         Err(Error::StaleCursor)
     ));
     assert_eq!(conversation(&archive, "source"), query.session_id);
-    let fresh = archive.events(&query).unwrap();
-    assert_eq!(fresh.items[0].text, "replacement");
+    let fresh = archive.events(&EventQuery::new(query.session_id.clone())).unwrap();
+    assert_eq!(fresh.items.last().unwrap().text, "replacement");
     assert_eq!(fresh.items[0].payload["future_field"]["keep"], true);
     assert!(!archive.session(&conversation(&archive, "source")).unwrap().complete);
     let revisions = archive.revisions("source", 10, None).unwrap();
@@ -409,7 +424,7 @@ fn reparsing_identical_bytes_publishes_a_distinct_projection_and_expires_event_c
         archive.events(&EventQuery { after: Some(cursor), ..query.clone() }),
         Err(Error::StaleCursor)
     ));
-    assert_eq!(archive.events(&query).unwrap().items[0].text, "corrected interpretation");
+    assert_eq!(archive.events(&query).unwrap().items[0].text, "previous interpretation");
     assert_eq!(archive.revisions("source", 10, None).unwrap().items.len(), 1);
     let encoded = serde_json::to_value(current).unwrap();
     assert!(encoded["revision_id"].is_string());

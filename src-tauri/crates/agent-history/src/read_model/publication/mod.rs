@@ -11,7 +11,7 @@ mod leaves;
 mod line_facts;
 mod lookup;
 mod manifest;
-pub(crate) use manifest::decode_line;
+pub(crate) use manifest::{decode_line, salvage_line, verify_version};
 mod membership;
 mod navigation;
 mod prompts;

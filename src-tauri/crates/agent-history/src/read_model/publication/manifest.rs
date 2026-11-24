@@ -189,7 +189,7 @@ pub(super) fn sign_version(tx: &vault_store::Session<'_>, token: &str) -> vault_
     )?;
     Ok(())
 }
-pub(super) fn verify_version(
+pub(crate) fn verify_version(
     tx: &vault_store::Session<'_>,
     token: &str,
 ) -> vault_store::Result<()> {
@@ -202,4 +202,106 @@ pub(super) fn verify_version(
         return Err(crate::query::operation(Error::ReaderRebuildRequired));
     }
     Ok(())
+}
+
+/// The ordered physical evidence selected for a visible conversation. Copies
+/// are interchangeable only when the old membership proves their source and digest.
+pub(crate) struct SalvageLine {
+    parts: Vec<(String, String, u64)>,
+    members: std::collections::HashMap<String, String>,
+}
+impl SalvageLine {
+    pub(crate) fn recovered_by(&self, new: &Self) -> bool {
+        self.parts.len() == new.parts.len()
+            && self.parts.iter().zip(&new.parts).all(
+                |((source, digest, cut), (other, bytes, end))| {
+                    digest == bytes
+                        && cut == end
+                        && (source == other || self.members.get(other) == Some(digest))
+                },
+            )
+    }
+}
+pub(crate) fn salvage_line(
+    tx: &vault_store::Session<'_>,
+    id: &str,
+    cancel: &vault_store::CancelToken,
+) -> vault_store::Result<Option<SalvageLine>> {
+    use super::SourceMember;
+    if !valid_head(tx, id)? {
+        return Ok(None);
+    }
+    let (p, branch) = tx.query_one(
+        "SELECT publication,current_source FROM ah_reader_head WHERE conversation=?1",
+        [id],
+        |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+    )?;
+    let mut members = std::collections::HashMap::new();
+    let mut expected = None;
+    let mut unresolved = std::collections::HashSet::new();
+    tx.for_each(
+        &format!("SELECT {MEMBER} FROM ah_reader_member WHERE publication=?1"),
+        [p.as_str()],
+        |r| {
+            cancel.check()?;
+            let m = decode_member(r, &p)?;
+            let info: SourceMember = serde_json::from_str(&m.2).map_err(crate::query::operation)?;
+            if info.awaiting_rebuild
+                || info.relation.base_native_id.is_some() && info.resolved_base.is_none()
+            {
+                unresolved.insert(info.source_id.clone());
+            }
+            if info.source_id == branch {
+                expected = Some(info.line_records);
+            }
+            members.insert(info.source_id, info.digest);
+            Ok(())
+        },
+    )?;
+    let mut parts = vec![];
+    let mut count = 0;
+    let segments = tx.query(
+        "SELECT branch,first_rank,version,source,records,first_visible,visible,stamp
+         FROM ah_reader_line WHERE publication=?1 AND branch=?2 ORDER BY first_rank",
+        params![p.as_str(), branch],
+        |row| decode_line(row, &p),
+    )?;
+    for (_, first, version, source, end, _, _) in segments {
+        cancel.check()?;
+        verify_version(tx, &version)?;
+        let digest = tx.query_one(
+            "SELECT digest FROM ah_reader_version WHERE token=?1 AND source=?2 AND records>=?3",
+            params![version, source.as_str(), end],
+            |r| Ok(r.get::<String>(0)?),
+        )?;
+        if members.get(&source) != Some(&digest) || end < 0 || first != count {
+            return Err(crate::query::operation(crate::Error::ReaderRebuildRequired));
+        }
+        count += end;
+        parts.push((source, digest, end as u64));
+    }
+    Ok((expected == Some(count as u64)
+        && !parts.is_empty()
+        && parts.iter().all(|(source, _, _)| !unresolved.contains(source)))
+    .then_some(SalvageLine { parts, members }))
+}
+
+#[cfg(test)]
+mod salvage_tests {
+    use super::SalvageLine;
+    fn line(source: &str, digest: &str, cut: u64) -> SalvageLine {
+        SalvageLine {
+            parts: vec![(source.into(), digest.into(), cut)],
+            members: [("original".into(), "digest".into()), ("copy".into(), "digest".into())]
+                .into(),
+        }
+    }
+    #[test]
+    fn a_whole_recovered_line_requires_known_sources_equal_digests_and_equal_cuts() {
+        let old = line("original", "digest", 7);
+        assert!(old.recovered_by(&line("copy", "digest", 7)));
+        assert!(!old.recovered_by(&line("other", "digest", 7)));
+        assert!(!old.recovered_by(&line("original", "changed", 7)));
+        assert!(!old.recovered_by(&line("original", "digest", 6)));
+    }
 }

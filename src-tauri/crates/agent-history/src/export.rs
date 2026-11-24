@@ -6,14 +6,8 @@ use std::{fmt, io::Write, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    Error, Result,
-    archive::Archive,
-    model::NativeEvent,
-    query::{EventQuery, SessionView},
-};
+use crate::{Error, Result, archive::Archive, model::NativeEvent, query::SessionView};
 
-const EXPORT_PAGE_SIZE: usize = 64;
 const FORMAT_VERSION: u32 = 1;
 
 /// Normalized formats are for inspection and interchange, never native harness resumption.
@@ -85,9 +79,19 @@ impl Archive {
         format: ExportFormat,
         output: &mut dyn Write,
     ) -> Result<ExportReport> {
+        self.write_normalized_with_job(session_id, format, output, &Default::default())
+    }
+
+    pub(crate) fn write_normalized_with_job(
+        &self,
+        session_id: &str,
+        format: ExportFormat,
+        output: &mut dyn Write,
+        job: &crate::read_model::JobControl,
+    ) -> Result<ExportReport> {
         let _job = self.jobs.enter(None)?;
-        let session = self.session(session_id)?;
         let line = self.line_stamp(session_id)?;
+        let session = self.session(session_id)?;
         let revision = self.revision(session.revision_id)?;
         let mut output = CountedWriter::new(output);
         let header = Header {
@@ -107,34 +111,19 @@ impl Archive {
             }
         }
 
-        let mut after = None;
         let mut event_count = 0;
-        loop {
-            self.ensure_export_projection(session_id, session.projection_id, &line)?;
-            let page = self.events(&EventQuery {
-                session_id: session_id.to_owned(),
-                limit: EXPORT_PAGE_SIZE,
-                after,
-            })?;
-            self.ensure_export_projection(session_id, session.projection_id, &line)?;
-            if page.items.is_empty() && page.next_cursor.is_some() {
-                return Err(Error::Integrity("event page did not advance".into()));
+        self.ensure_export_projection(session_id, session.projection_id, &line)?;
+        self.stream_events(session_id, &line, job, |event| {
+            if self.jobs.stopping() {
+                return Err(Error::Cancelled);
             }
-            for event in &page.items {
-                if self.jobs.stopping() {
-                    return Err(Error::Cancelled);
-                }
-                match format {
-                    ExportFormat::Jsonl => write_json_line(&mut output, event)?,
-                    ExportFormat::Markdown => write_markdown_event(&mut output, event)?,
-                }
-                event_count += 1;
+            match format {
+                ExportFormat::Jsonl => write_json_line(&mut output, &event)?,
+                ExportFormat::Markdown => write_markdown_event(&mut output, &event)?,
             }
-            after = page.next_cursor;
-            if after.is_none() {
-                break;
-            }
-        }
+            event_count += 1;
+            Ok(())
+        })?;
         self.ensure_export_projection(session_id, session.projection_id, &line)?;
         output.flush()?;
         Ok(ExportReport {

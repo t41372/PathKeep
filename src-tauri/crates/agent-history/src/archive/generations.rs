@@ -27,8 +27,7 @@ impl Archive {
             tx.query_one(
                 "SELECT native_id, project_path, title, created_at, updated_at, origin,
                     harness_version, parent_session_id, model, forked_from_native_id, generation,
-                    EXISTS(SELECT 1 FROM ah_events e WHERE e.session_id=s.id AND
-                    e.projection_id=s.projection_id) FROM ah_sessions s WHERE harness=?1 AND
+                    (SELECT v.token FROM ah_reader_version v WHERE v.source=s.id AND v.attempt=s.projection_id AND v.state='published') FROM ah_sessions s WHERE harness=?1 AND
                     source_root=?2 AND generation_group=?3 ORDER BY generation DESC LIMIT 1",
                 params![harness, root, group],
                 |row| {
@@ -46,13 +45,13 @@ impl Archive {
                             forked_from_session_id: row.get(9)?,
                         },
                         row.get::<i64>(10)? as u64,
-                        row.get::<i64>(11)? != 0,
+                        row.get::<Option<String>>(11)?,
                     ))
                 },
             )
             .optional()
         })?;
-        let Some((metadata, previous_generation, had_records)) = previous else {
+        let Some((metadata, previous_generation, version)) = previous else {
             return Ok(false);
         };
         let key = native.conversation_key(
@@ -63,7 +62,11 @@ impl Archive {
             &serde_json::Value::Null,
         );
         if key.generation < previous_generation
-            || (key.generation == previous_generation && had_records)
+            || (key.generation == previous_generation
+                && self.version_has_objects(
+                    version.ok_or(crate::Error::ReaderRebuildRequired)?,
+                    job,
+                )?)
         {
             return Ok(true);
         }

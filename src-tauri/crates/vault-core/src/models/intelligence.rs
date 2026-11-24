@@ -2559,5 +2559,11 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ConversationCitation {
-    Conversation { conversation_id: String, source_id: String, ordinal: u64 },
+    Conversation {
+        conversation_id: String,
+        source_id: String,
+        ordinal: u64,
+        #[serde(default)]
+        chunk: u32,
+    },
 }

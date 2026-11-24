@@ -197,9 +197,9 @@ Keep supported legacy spellings in the adapter, with literal native fixtures for
 
 - **Fields.** v3 without `text`, the `tool` role field and `event_id`. Keep `projection_id`, `session_id`, `harness`, `project`, `ordinal`, `title`, `card_id`, and the `user`, `agent` and `thinking` fields. Bump `search/schema.rs::VERSION` to 4 so an existing v3 index is rebuilt.
 - **Documents.** One per record with eligible text, built from the authored pages. They are never built from `ah_events.text` or from a recursive walk of native JSON. Title documents are unchanged.
-- **Hits.** The index resolves a hit through `projection_id` and `ordinal`. The step B CLI wire names the physical source and ordinal. Ask keeps its existing citation journal representation until step D.
+- **Hits.** The index resolves a hit through `projection_id` and `ordinal`. The step B CLI wire names the physical source and ordinal. Ask adds the matched record-local chunk to this physical address.
 - **Records.** Hit checks (terms, phrases, regex, occurrence counts and snippets) read the pages instead of `ah_events`. Records search loses its "tool output" choice.
-- **CLI.** Each query word must match at least one of the three role fields in a record. The result identifies the physical source and ordinal. Records and CLI excerpts read the sparse spans. Reader find reports display-part positions from E. Ask still translates a physical hit to its existing citation journal ID until step D.
+- **CLI.** Each query word must match at least one of the three role fields in a record. The result identifies the physical source and ordinal. Records and CLI excerpts read the sparse spans. Reader find reports display-part positions from E. Ask resolves the matched chunk from that same source projection.
 
 ### Find in one conversation
 
@@ -211,7 +211,9 @@ Keep supported legacy spellings in the adapter, with literal native fixtures for
 
 ### Semantic, Ask and MCP (step D)
 
-Chunk the same eligible text from the pages, keeping today's chunk length. Ask resolves the matching chunk, not chunk zero of a concatenated record. MCP search follows the index scope. MCP reading one conversation follows §0 item 7.
+Semantic indexing and Ask use the eligible authored spans in native order. Split each span into chunks of up to 1,024 Unicode scalars. A vector address contains the physical projection, ordinal and record-local chunk. The existing provider/index signature distinguishes this representation from the old one and requests a fresh build.
+
+Ask carries the chunk containing the first matching term through retrieval, the citation URL and the saved citation target. The journal uses a run-local negative key for each distinct conversation citation URL. MCP search returns these authored passages under the MCP grant. Reading an individual conversation or continuing a displayed record uses the pinned evidence and includes tool input and output.
 
 ### Versions and crashes
 
@@ -270,9 +272,10 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
 **D. Remaining readers**
 
 - **Change:**
-  - `query/events.rs`, `export.rs`, `archive/generations.rs`, `verification.rs`, `capture/observations.rs` and salvage move off `ah_events`.
-  - Salvage compares source, revision digest and cut.
-  - Semantic, Ask and MCP read the pages.
+  - Physical event pages seek authenticated outline locators and replay their native objects from E. Normalized exports stream each selected segment through its exclusive cut. Markdown and HTML use evidence rows, including the full parts of clipped rows. Originals stream the retained files.
+  - Generation gaps check the previous published outline for an object. Verification keeps separate database, retained-byte, coverage and search checks. Folder observations use the structured project paths in `ah_sessions`.
+  - Salvage compares the ordered source, revision digest and exclusive cut in the original and recovered publications. A replacement source must be a member with the same digest in the old conversation. An unreadable original line leaves the count unknown. A changed recovered digest or cut cannot prove a whole conversation.
+  - Semantic, Ask and MCP search use the spans described in §6. MCP conversation reads use E. Step E owns the remaining writer and its cleanup.
 - **Acceptance:**
   - `cli_e2e`, `query_export`, `line_export`, `export_stream`, `verification` and `conversation_embeddings` pass.
   - `read_parity` passes; its document adapters keep a path to E.

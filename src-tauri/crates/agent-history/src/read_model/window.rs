@@ -250,6 +250,46 @@ impl Archive {
         Ok(work)
     }
 
+    /// Page native objects without clipping or replaying a compressed frame for each row.
+    pub(crate) fn native_batch(
+        &self,
+        info: &RevisionInfo,
+        entries: &[OutlineEntry],
+        job: &JobControl,
+        mut visit: impl FnMut(crate::NativeEvent) -> Result<bool>,
+    ) -> Result<()> {
+        let mut objects =
+            entries.iter().filter(|e| e.locator.coverage == RecordCoverage::Object).peekable();
+        let Some(first) = objects.peek() else { return Ok(()) };
+        validate(&first.locator, info)?;
+        let start = first.locator.start.0;
+        let last = &entries.last().unwrap().locator;
+        let end = validate(last, info)?;
+        if end < start {
+            return Err(invalid_span());
+        }
+        let mut raw = RawReader::new(self, info.clone());
+        let restart = Cell::new(None);
+        let (mut input, mut position) =
+            Self::open_range(&mut raw, info, first.locator.frame, start, end, &restart, job)?;
+        for entry in objects {
+            let loc = &entry.locator;
+            validate(loc, info)?;
+            skip(&mut input, loc.start.0.checked_sub(position).ok_or_else(invalid_span)?)?;
+            let mut bytes = vec![0; loc.length as usize];
+            input.read_exact(&mut bytes).map_err(range_error)?;
+            position = loc.start.0 + loc.length;
+            let raw = if loc.start.0 == 0 {
+                bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)
+            } else {
+                &bytes
+            };
+            if !visit(entry.context.interpret(loc.ordinal, serde_json::from_slice(raw)?)?.event)? {
+                break;
+            }
+        }
+        Ok(())
+    }
     fn visit_run(
         input: &mut Decoded<'_>,
         mut position: u64,

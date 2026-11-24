@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, sync::RwLock};
 use vault_store::CancelToken;
 
-const CHUNKS: i64 = 1 << 20;
+use agent_history::chats::passages::{EmbeddingCursor, RecordAddress};
 const PAGE_BYTES: usize = 1024 * 1024;
 static SWITCH: RwLock<()> = RwLock::new(());
 
@@ -87,7 +87,7 @@ pub fn free_kept_index(a: &Archive, expected: &KeptIndex) -> Result<bool> {
 }
 fn endpoint(config: &crate::AiProviderConfig) -> String {
     crate::utils::sha256_hex(
-        &serde_json::to_vec(&(&config.base_url, config.dimensions))
+        &serde_json::to_vec(&("authored-spans-v1", &config.base_url, config.dimensions))
             .expect("scalar provider metadata"),
     )
 }
@@ -106,7 +106,7 @@ fn key(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 pub struct RankedPassage {
-    pub event: i64,
+    pub record: RecordAddress,
     pub chunk: u32,
     pub score: f32,
     index: u32,
@@ -198,7 +198,7 @@ pub async fn build(
     let projection = archive.projection_generation()?;
     let marks = archive.search_marks_generation()?;
     let mut known = HashMap::new();
-    let mut cursor = 0;
+    let mut cursor = EmbeddingCursor::default();
     let mut passages = 0;
     let serving = manifest(&files)?.filter(|g| g.matches(r));
     let mut dimension = serving.as_ref().map_or(0, |g| g.dimension);
@@ -206,17 +206,12 @@ pub async fn build(
     loop {
         cancel.check()?;
         checkpoint()?;
-        let page = archive.embedding_rows(cursor)?;
+        let page = archive.embedding_rows(&mut cursor)?;
         if page.is_empty() {
             break;
         }
         let mut pending = Vec::new();
         for row in page {
-            cursor = row.id;
-            ensure!(
-                row.chunks.len() <= CHUNKS as usize,
-                "record exceeds Agent passage address space"
-            );
             for (chunk, passage) in row.chunks.into_iter().enumerate() {
                 let text = passage.text;
                 let hash = key(&text);
@@ -225,12 +220,9 @@ pub async fn build(
                     pending.push(text);
                     next
                 });
-                let address = row
-                    .id
-                    .checked_mul(CHUNKS)
-                    .and_then(|n| n.checked_add(chunk as i64))
-                    .context("Agent address overflow")?;
-                addresses.buffer.extend_from_slice(&address.to_le_bytes());
+                addresses.buffer.extend_from_slice(&row.record.projection.to_le_bytes());
+                addresses.buffer.extend_from_slice(&row.record.ordinal.to_le_bytes());
+                addresses.buffer.extend_from_slice(&u32::try_from(chunk)?.to_le_bytes());
                 addresses.buffer.extend_from_slice(&index.to_le_bytes());
                 addresses.boundary()?;
                 passages += 1;
@@ -394,14 +386,16 @@ pub async fn rank(
     for page in 0..g.address_pages {
         cancel.check()?;
         let data = files.read(Some(&g.generation), &format!("addresses-{page}"))?;
-        ensure!(data.len() % 12 == 0, "incomplete passage map");
-        for record in data.chunks_exact(12) {
-            let address = i64::from_le_bytes(record[..8].try_into()?);
-            let index = u32::from_le_bytes(record[8..].try_into()?);
+        ensure!(data.len() % 24 == 0, "incomplete passage map");
+        for record in data.chunks_exact(24) {
+            let projection = i64::from_le_bytes(record[..8].try_into()?);
+            let ordinal = u64::from_le_bytes(record[8..16].try_into()?);
+            let chunk = u32::from_le_bytes(record[16..20].try_into()?);
+            let index = u32::from_le_bytes(record[20..].try_into()?);
             let score = *scores.get(index as usize).context("missing passage vector")?;
             hits.push(RankedPassage {
-                event: address / CHUNKS,
-                chunk: (address % CHUNKS) as u32,
+                record: RecordAddress { projection, ordinal },
+                chunk,
                 index,
                 score,
             });
@@ -409,7 +403,7 @@ pub async fn rank(
     }
     drop(_lock);
     hits.sort_unstable_by(|a, b| {
-        b.score.total_cmp(&a.score).then_with(|| (a.event, a.chunk).cmp(&(b.event, b.chunk)))
+        b.score.total_cmp(&a.score).then_with(|| (a.record, a.chunk).cmp(&(b.record, b.chunk)))
     });
     cancel.check()?;
     Ok(Ranking { generation: g, hits, keys, query_digest })

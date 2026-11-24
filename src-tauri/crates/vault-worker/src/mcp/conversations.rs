@@ -55,7 +55,7 @@ pub(crate) fn read_agent(v: &Vault, q: Read) -> Result<Value> {
     let archive = v.agent_history()?;
     archive.ensure_ai_visible(&q.id)?;
     if let Some(record) = q.record {
-        let result = archive.ai_record_chunks(
+        let result = archive.evidence_record_chunks(
             &q.id,
             q.publication.as_deref(),
             &record.source_id,
@@ -74,8 +74,10 @@ pub(crate) fn read_agent(v: &Vault, q: Read) -> Result<Value> {
         consent(v, AiCapability::Mcp)?;
         return Ok(result);
     }
-    let query = serde_json::from_value(json!({"id":q.id,"publication":q.publication,
-        "anchor":{"kind":"rank","rank":q.start.unwrap_or(0)},"limit":q.limit.unwrap_or(12).clamp(1,50)}))?;
+    let query = serde_json::from_value(
+        json!({"id":q.id,"publication":q.publication,"fromEvidence":true,
+        "anchor":{"kind":"rank","rank":q.start.unwrap_or(0)},"limit":q.limit.unwrap_or(12).clamp(1,50)}),
+    )?;
     let window = archive.chat_window(&query, &Default::default())?;
     let rows=window["rows"].as_array().unwrap().iter().map(|r|json!({"sourceId":r["sourceId"],"ordinal":r["ordinal"],"role":r["role"],"parts":r["parts"],"truncated":r["truncated"]})).collect::<Vec<_>>();
     record_mcp_query_run(

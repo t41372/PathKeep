@@ -1,7 +1,4 @@
 //! Release-scale indexing and retrieval through the installed in-app model.
-#[path = "../../agent-history/tests/support/search_corpus.rs"]
-#[allow(dead_code)]
-mod corpus;
 use agent_history::Archive;
 use vault_core::{
     AiProviderConfig, AiProviderRuntime,
@@ -35,14 +32,42 @@ fn build_conversation_embeddings() {
     cfg.capture_policy.agent_history = KindState::On;
     std::fs::write(&paths.config_path, serde_json::to_vec(&cfg).unwrap()).unwrap();
     vault_core::save_config(&ControlGate::acquire(&paths), &cfg).unwrap();
-    let initial = Vault::open(paths.clone(), cfg.clone(), None).unwrap();
-    initial.agent_history().unwrap();
-    initial.close().unwrap();
-    drop(initial);
-    let distinct_prompts = std::env::var("AH_DISTINCT_PROMPTS").as_deref() == Ok("1");
-    corpus::seed_projection(&root, roots, distinct_prompts);
     let vault = Vault::open(paths.clone(), cfg, None).unwrap();
     let a = vault.agent_history().unwrap();
+    let distinct_prompts = std::env::var("AH_DISTINCT_PROMPTS").as_deref() == Ok("1");
+    let source = temp.path().join("pi");
+    std::fs::create_dir_all(source.join("sessions")).unwrap();
+    for n in 0..roots {
+        use std::io::Write;
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(source.join(format!("sessions/{n}.jsonl"))).unwrap(),
+        );
+        writeln!(out, "{}", serde_json::json!({"type":"session","id":format!("s{n}"),"version":3}))
+            .unwrap();
+        for rank in 0..120 {
+            let (role, body) = match rank % 4 {
+                _ if n == 0 && rank == 119 => {
+                    ("assistant", "the singularneedle at the oldest tail".into())
+                }
+                0 => (
+                    "user",
+                    if distinct_prompts {
+                        format!("please inspect task {rank} in project {n}")
+                    } else {
+                        "please inspect the commonword in this saved conversation".into()
+                    },
+                ),
+                2 => ("toolResult", "synthetic tool output".into()),
+                _ => ("assistant", "synthetic response with a reproducible transcript body".into()),
+            };
+            writeln!(out,"{}",serde_json::json!({"type":"message","id":rank.to_string(),"parentId":(rank>0).then(||(rank-1).to_string()),"message":{"role":role,"content":[{"type":"text","text":body}]}})).unwrap();
+        }
+    }
+    a.backup(
+        &[agent_history::SourceRoot { harness: agent_history::Harness::Pi, root: source }],
+        &Default::default(),
+    )
+    .unwrap();
     let permit =
         || vault_core::ai::conversations::consent(&vault, AiCapability::SemanticIndex).map(drop);
     eprintln!("Corpus ready; measuring model load and publication");
@@ -54,7 +79,7 @@ fn build_conversation_embeddings() {
         .block_on(conversation_vectors::build(&a, &r, &engine, &cancel, permit, |_, _| {}))
         .unwrap();
     let elapsed = started.elapsed().as_millis();
-    assert_eq!(g.passages, roots as u64 * 120);
+    assert_eq!(g.passages, roots as u64 * 90);
     assert_eq!(g.vectors, if distinct_prompts { roots as u64 * 30 + 2 } else { 3 });
     let bytes: u64 = walkdir::WalkDir::new(
         vault_layout::path(&root, vault_layout::ArtifactId::AgentHistorySearch).join("semantic"),
@@ -141,11 +166,63 @@ fn model2vec_ranks_a_paraphrase_above_an_unrelated_conversation() {
     let hits = ranked.hits;
     assert_eq!(hits.len(), 2);
     assert!(hits[0].score > unrelated_score);
-    let first = archive.ai_passage(hits[0].event, hits[0].chunk).unwrap().unwrap();
+    let first = archive.ai_passage(hits[0].record, hits[0].chunk).unwrap().unwrap();
     assert!(first.text.contains("veterinarian"), "{first:?}");
     assert!(hits.iter().skip(1).all(|h| h.score < hits[0].score));
     println!(
         "{}",
         serde_json::json!({"query":"medical care for an ill dog","petScore":hits[0].score,"unrelatedFloatScore":unrelated_score,"otherReturnedScore":hits.get(1).map(|h|h.score)})
     );
+}
+
+/// The model-independent address contract also runs without installed model files.
+#[test]
+fn sparse_embedding_pages_resume_and_resolve_a_later_chunk() {
+    use agent_history::{
+        Harness, SourceRoot,
+        search::{ScreenQuery, SearchQuery},
+    };
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pi");
+    std::fs::create_dir_all(root.join("sessions")).unwrap();
+    let mut file =
+        std::io::BufWriter::new(std::fs::File::create(root.join("sessions/rows.jsonl")).unwrap());
+    writeln!(file, "{}", serde_json::json!({"type":"session","id":"pages","version":3})).unwrap();
+    for i in 0..514 {
+        let parts = if i == 513 {
+            serde_json::json!([{"type":"thinking","thinking":"a thought"},{"type":"text","text":format!("{} secondchunkword","界".repeat(1024))}])
+        } else {
+            serde_json::json!([{"type":"text","text":format!("ordinary reply {i}")}])
+        };
+        writeln!(file,"{}",serde_json::json!({"type":"message","id":i.to_string(),"parentId":(i>0).then(||(i-1).to_string()),"message":{"role":"assistant","content":parts}})).unwrap();
+    }
+    drop(file);
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    archive.backup(&[SourceRoot { harness: Harness::Pi, root }], &Default::default()).unwrap();
+    let mut cursor = Default::default();
+    let first = archive.embedding_rows(&mut cursor).unwrap();
+    let last = archive.embedding_rows(&mut cursor).unwrap();
+    assert_eq!((first.len(), last.len()), (512, 2));
+    assert!(archive.embedding_rows(&mut cursor).unwrap().is_empty());
+    let record = last.last().unwrap();
+    let hits = archive
+        .search_page(
+            &SearchQuery {
+                text: "secondchunkword".into(),
+                harness: None,
+                project_path: None,
+                limit: 1,
+            },
+            0,
+        )
+        .unwrap();
+    assert_eq!(hits.items[0].chunk, 2);
+    let passage = archive.ai_passage(record.record, 2).unwrap().unwrap();
+    assert_eq!(passage.text, " secondchunkword");
+    let page =
+        archive.semantic_page(&[(record.record, 2)], &ScreenQuery::all("meaning".into())).unwrap();
+    assert_eq!(page[0].1["text"], passage.text);
+    assert_eq!(page[0].1["start"], 1024);
+    assert_eq!(page[0].1["part"], 1);
 }

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Archive, Error, Result,
     export::ExportFormat,
-    read_model::{JobControl, PhysicalOrdinal, ReaderPublication, RecordContext},
+    read_model::{JobControl, ReaderPublication},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +16,6 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-use vault_store::{Db, params};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +76,7 @@ impl Archive {
         match q.format {
             ConversationFormat::Originals => self.export_originals(&h, out, job)?,
             ConversationFormat::Jsonl => {
-                self.write_normalized(&q.id, ExportFormat::Jsonl, out)?;
+                self.write_normalized_with_job(&q.id, ExportFormat::Jsonl, out, job)?;
             }
             format => {
                 let header = self.chat_header(&q.id)?;
@@ -119,7 +118,7 @@ impl Archive {
                         }
                         let full;
                         let parts = if row["truncated"] == true {
-                            full = self.full_export_parts(&h, row)?;
+                            full = self.full_export_parts(&h, row, job)?;
                             &full
                         } else {
                             &row["parts"]
@@ -191,22 +190,18 @@ impl Archive {
         Ok(())
     }
 
-    fn full_export_parts(&self, h: &ReaderPublication, row: &Value) -> Result<Value> {
+    fn full_export_parts(
+        &self,
+        h: &ReaderPublication,
+        row: &Value,
+        job: &JobControl,
+    ) -> Result<Value> {
         let source = row["sourceId"].as_str().unwrap_or_default();
         let ordinal = row["ordinal"]
             .as_u64()
             .ok_or_else(|| Error::Integrity("missing row ordinal".into()))?;
         let (version, _) = self.member_version(h, source)?;
-        let (harness,format,payload)=self.store.read(Db::AgentHistoryReadModel,move|s|s.query_one(
-            "SELECT m.harness,v.format_version,e.payload FROM ah_reader_version v JOIN ah_sessions m ON m.id=v.source JOIN ah_events e ON e.session_id=v.source AND e.projection_id=v.attempt WHERE v.token=?1 AND e.ordinal=?2",
-            params![version,ordinal as i64],|r|Ok((r.get::<String>(0)?,r.get::<Option<String>>(1)?,r.get::<String>(2)?))))?;
-        let context = if harness == "deepseek" {
-            RecordContext::Deepseek { version: format.and_then(|s| s.parse().ok()) }
-        } else {
-            RecordContext::new(harness.parse()?)
-        };
-        let record =
-            context.interpret(PhysicalOrdinal(ordinal), serde_json::from_str(&payload)?)?;
+        let record = self.evidence_record(&version, ordinal, job)?;
         Ok(json!(record.parts.into_iter().map(|p|{
             use crate::read_model::PartKind::*;
             json!({"kind":match p.kind { Text=>"text",Thinking=>"thinking",CallInput=>"callInput",CallResult=>"callResult"},"text":p.text})

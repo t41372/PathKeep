@@ -56,6 +56,7 @@ fn retain_format(archive: &Archive, bytes: &[u8], format: &str) -> i64 {
 }
 
 fn event(ordinal: u64, text: String) -> NativeEvent {
+    let payload = json!({"type":"message","id":format!("event-{ordinal}"),"parentId":ordinal.checked_sub(1).map(|p|format!("event-{p}")),"timestamp":1_700_000_000_000_i64+ordinal as i64,"message":{"role":"assistant","content":text},"future":{"retain":[ordinal,true,null]}});
     NativeEvent {
         references: Vec::new(),
         ordinal,
@@ -65,8 +66,17 @@ fn event(ordinal: u64, text: String) -> NativeEvent {
         role: Some("assistant".into()),
         timestamp: Some(1_700_000_000_000 + ordinal as i64),
         text,
-        payload: json!({"type":"message","future":{"retain":[ordinal,true,null]}}),
+        payload,
     }
+}
+
+fn frame(events: &[NativeEvent]) -> Vec<u8> {
+    let mut bytes = vec![];
+    for event in events {
+        serde_json::to_writer(&mut bytes, &event.payload).unwrap();
+        bytes.push(b'\n');
+    }
+    zstd::encode_all(bytes.as_slice(), 1).unwrap()
 }
 
 fn publish(archive: &Archive, revision: i64, events: Vec<NativeEvent>, complete: bool) {
@@ -96,10 +106,10 @@ fn metadata() -> SessionMetadata {
 #[test]
 fn raw_export_is_byte_exact_while_normalized_export_preserves_all_paged_evidence() {
     let (_directory, archive) = archive();
-    let mut bytes = zstd::stream::encode_all(&b"raw generation one\n"[..], 1).unwrap();
-    bytes.extend(zstd::stream::encode_all(&b"raw generation two\n"[..], 1).unwrap());
-    let revision = retain(&archive, &bytes);
     let events: Vec<_> = (0..137).map(|n| event(n, format!("message {n}"))).collect();
+    let mut bytes = frame(&events[..64]);
+    bytes.extend(frame(&events[64..]));
+    let revision = retain(&archive, &bytes);
     publish(&archive, revision, events.clone(), false);
 
     let mut raw = Vec::new();
@@ -171,9 +181,10 @@ fn logical_database_exports_identify_the_retained_format_without_claiming_native
 #[test]
 fn markdown_cannot_promote_native_content_to_active_markup() {
     let (_directory, archive) = archive();
-    let revision = retain(&archive, b"markdown fixture");
     let hostile = "before\n```\n````````\n<script>alert(1)</script>\n# forged title\nafter";
-    publish(&archive, revision, vec![event(0, hostile.into())], true);
+    let events = vec![event(0, hostile.into())];
+    let revision = retain(&archive, &frame(&events));
+    publish(&archive, revision, events, true);
     let mut output = Vec::new();
     let report = archive
         .write_normalized(&conversation(&archive, SESSION), ExportFormat::Markdown, &mut output)
@@ -309,7 +320,7 @@ fn republishing_identical_raw_bytes_during_export_rejects_the_changed_projection
 #[test]
 fn staged_reparse_keeps_the_published_export_available_until_publication() {
     let (_directory, archive) = archive();
-    let revision = retain(&archive, b"raw source stays unchanged");
+    let revision = retain(&archive, &frame(&[event(0, "published interpretation".into())]));
     publish(&archive, revision, vec![event(0, "published interpretation".into())], true);
     let old_projection = archive.current_projection_id(SESSION).unwrap();
     let attempt =

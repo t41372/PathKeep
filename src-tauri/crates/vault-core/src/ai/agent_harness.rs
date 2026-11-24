@@ -280,6 +280,7 @@ where
     let control = run_control.as_ref();
     let mut prompt_tokens = 0u64;
     let mut completion_tokens = 0u64;
+    let mut conversation_keys = std::collections::HashMap::new();
     let mut citations: Vec<AiCitation> = Vec::new();
     // Said once per run: some search behind this answer saw only part of the archive.
     let mut told_incomplete_index = false;
@@ -576,6 +577,15 @@ where
                 call.name.clone(),
                 result_text,
             ));
+            // The journal key is local to this run. Use the exact physical citation
+            // URL for deduplication across tool calls, including its matched chunk.
+            for citation in &mut new_citations {
+                if citation.target.is_some() {
+                    let next = -(conversation_keys.len() as i64 + 1);
+                    citation.history_id =
+                        *conversation_keys.entry(citation.url.clone()).or_insert(next);
+                }
+            }
             citations.append(&mut new_citations);
         }
 
