@@ -95,6 +95,7 @@ impl Archive {
                     writeln!(out, "# {title}\n")?;
                 }
                 let mut query = WindowQuery {
+                    from_evidence: true,
                     id: q.id.clone(),
                     publication: Some(h.publication.0.clone()),
                     branch: q.branch.clone(),

@@ -50,6 +50,8 @@ pub struct WindowQuery {
     #[serde(default)]
     pub view: View,
     #[serde(default)]
+    pub from_evidence: bool,
+    #[serde(default)]
     pub anchor: Anchor,
     pub before: Option<usize>,
     pub limit: Option<usize>,
@@ -156,6 +158,7 @@ impl Archive {
         if matches!(q.view, View::Prompts) {
             return self.prompt_window(&h, q, leaf_facts.as_deref().unwrap_or(branch), n);
         }
+        let _permit = self.jobs.enter_window(&job.cancel)?;
         let raw = matches!(q.view, View::Raw);
         let mirrors = if !raw && q.leaf.is_none() { self.screen_mirrors(&h, branch)? } else { 0 };
         let display_key =
@@ -173,7 +176,7 @@ impl Archive {
                     Anchor::Native { source_id, native_id } => (
                         source_id,
                         *self
-                            .reader_lookup(&h, source_id, native_id, None, 1, job)?
+                            .reader_lookup_admitted(&h, source_id, native_id, None, 1, job)?
                             .first()
                             .ok_or_else(|| Error::NotFound("native record".into()))?,
                     ),
@@ -205,31 +208,37 @@ impl Archive {
         }
         if raw {
             let outline = if let Some(leaf) = q.leaf {
-                self.screen_leaf_outline(&h, branch, leaf, first, n, job)?
+                self.screen_leaf_outline_admitted(&h, branch, leaf, first, n, job)?
             } else {
-                self.reader_outline(&h, Some(branch), first, n, job)?
+                self.reader_outline_admitted(&h, Some(branch), first, n, job)?
             };
             let rows = self.screen_raw_metadata(&h, branch, q.leaf, outline, job)?;
             return Ok(page(first, total, n, rows, &h));
         }
         let take = n.min((total - first) as usize);
-        let (prior, mut extra) = if additions > 0 {
-            self.extra_page(&h, display_key, first, take, job)?
-        } else {
-            (0, Default::default())
-        };
-        let plain = take - extra.len();
-        let regular = if plain == 0 {
-            vec![]
-        } else if let Some(leaf) = q.leaf {
-            self.screen_leaf_rows(&h, branch, leaf, first - prior, plain, job)?
-        } else {
-            self.display_page(&h, branch, first - prior, plain, mirrors, job)?
-        };
-        let mut regular = regular.into_iter();
-        let rows = (first..first + take as u64)
-            .filter_map(|rank| extra.remove(&rank).or_else(|| regular.next()))
-            .collect();
+        let rows = self.at_head(&h, || {
+            let mut window = crate::read_model::publication::Window::default();
+            let (prior, extra_ranks) = if additions > 0 {
+                self.append_extra_rows(&h, display_key, first, take, &mut window)?
+            } else {
+                (0, vec![])
+            };
+            let plain = take - extra_ranks.len();
+            let range = first - prior..first - prior + plain as u64;
+            if plain > 0 {
+                if let Some(leaf) = q.leaf {
+                    self.append_leaf_rows(&h, branch, leaf, range, job, &mut window)?;
+                } else {
+                    self.append_display_page(&h, branch, range, mirrors, job, &mut window)?;
+                }
+            }
+            let mut rows = window.read(self, q.from_evidence, job)?.into_iter();
+            let mut extras: std::collections::BTreeMap<_, _> =
+                extra_ranks.into_iter().zip(rows.by_ref()).collect();
+            Ok((first..first + take as u64)
+                .filter_map(|rank| extras.remove(&rank).or_else(|| rows.next()))
+                .collect())
+        })?;
         let p = h.publication.0.clone();
         let selected_branch = branch.to_owned();
         let rows = self.store.read(DB, move |s| {

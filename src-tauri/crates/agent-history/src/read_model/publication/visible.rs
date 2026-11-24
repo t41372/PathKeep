@@ -91,39 +91,50 @@ impl Archive {
     ) -> Result<Vec<DisplayRow>> {
         let _guard = self.jobs.enter_window(&job.cancel)?;
         self.at_head(h, || {
-            read::window_limit(first, count)?;
             let mut window = Window::default();
-            for (owner, start, n) in self.line_runs(h, branch, first, count, true)? {
-                let lo = first.saturating_sub(start);
-                let hi = (first + count as u64 - start).min(n);
-                let (marker, ranges) = self.selected_visible_ranges(&owner, lo, hi)?;
-                if let Some(n) = marker {
-                    let (info, _) = self.version_info(&owner)?;
-                    window.marker(DisplayRow {
-                        source_id: info.source_id,
-                        ordinal: PhysicalOrdinal(n),
-                        native_id: None,
-                        parent_id: None,
-                        kind: "unresolved_parent".into(),
-                        role: None,
-                        timestamp: None,
-                        parts: vec![],
-                        record_bytes: 0,
-                        truncated: false,
-                        tokens_before: None,
-                        boundary: Some(StructuralBoundary {
-                            kind: BoundaryKind::UnresolvedParent,
-                            tokens_before: None,
-                        }),
-                    });
-                }
-                for (lo, hi) in ranges {
-                    self.append_visible(&owner, lo, hi, job, &mut window)?;
-                }
-            }
-            let result = window.read(self, job)?;
-            Ok(result)
+            self.append_visible_window(h, branch, first, count, job, &mut window)?;
+            window.read(self, false, job)
         })
+    }
+    pub(crate) fn append_visible_window(
+        &self,
+        h: &ReaderPublication,
+        branch: Option<&str>,
+        first: u64,
+        count: usize,
+        job: &JobControl,
+        window: &mut Window,
+    ) -> Result<()> {
+        read::window_limit(first, count)?;
+        for (owner, start, n) in self.line_runs(h, branch, first, count, true)? {
+            let lo = first.saturating_sub(start);
+            let hi = (first + count as u64 - start).min(n);
+            let (marker, ranges) = self.selected_visible_ranges(&owner, lo, hi)?;
+            if let Some(n) = marker {
+                let (info, _) = self.version_info(&owner)?;
+                window.marker(DisplayRow {
+                    source_id: info.source_id,
+                    ordinal: PhysicalOrdinal(n),
+                    native_id: None,
+                    parent_id: None,
+                    kind: "unresolved_parent".into(),
+                    role: None,
+                    timestamp: None,
+                    parts: vec![],
+                    record_bytes: 0,
+                    truncated: false,
+                    tokens_before: None,
+                    boundary: Some(StructuralBoundary {
+                        kind: BoundaryKind::UnresolvedParent,
+                        tokens_before: None,
+                    }),
+                });
+            }
+            for (lo, hi) in ranges {
+                self.append_visible(&owner, lo, hi, job, window)?;
+            }
+        }
+        Ok(())
     }
     pub(super) fn append_visible(
         &self,

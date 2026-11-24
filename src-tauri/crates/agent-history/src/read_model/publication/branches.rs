@@ -40,8 +40,19 @@ impl Archive {
         limit: usize,
         job: &JobControl,
     ) -> Result<Vec<u64>> {
+        let _permit = self.jobs.enter_window(&job.cancel)?;
+        self.reader_lookup_admitted(h, source, id, after, limit, job)
+    }
+    pub(crate) fn reader_lookup_admitted(
+        &self,
+        h: &ReaderPublication,
+        source: &str,
+        id: &str,
+        after: Option<u64>,
+        limit: usize,
+        job: &JobControl,
+    ) -> Result<Vec<u64>> {
         page_limit(limit)?;
-        let _worker = self.jobs.enter_window(&job.cancel)?;
         self.at_head(h, || {
             let (owner, end) = self.member_version(h, source)?;
             let _identity = self.version_info(&owner)?;
@@ -169,7 +180,7 @@ impl Archive {
             for (start, len) in runs {
                 window.physical(&owner, start..start + len);
             }
-            let rows = window.read(self, job)?;
+            let rows = window.read(self, false, job)?;
             Ok(rows)
         })
     }

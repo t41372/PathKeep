@@ -174,13 +174,14 @@ impl Archive {
         visit: &mut dyn FnMut(ReaderRow) -> Result<()>,
     ) -> Result<()> {
         let _worker = self.jobs.enter_window(&job.cancel)?;
-        self.read_window_admitted(revision, records, preview_bytes, job, visit).map(|_| ())
+        self.read_window_admitted(revision, records, preview_bytes, false, job, visit).map(|_| ())
     }
     pub(super) fn read_window_admitted(
         &self,
         revision: &RevisionInfo,
         records: &[(RecordLocator, RecordContext)],
         preview_bytes: usize,
+        keep_positions: bool,
         job: &JobControl,
         visit: &mut dyn FnMut(ReaderRow) -> Result<()>,
     ) -> Result<u64> {
@@ -222,7 +223,15 @@ impl Archive {
             let (mut input, position) =
                 Self::open_range(&mut raw, &info, first.frame, first.start.0, end, &restart, job)?;
             input.prior_work = work;
-            Self::visit_run(&mut input, position, &remaining[..rows], preview_bytes, &info, visit)?;
+            Self::visit_run(
+                &mut input,
+                position,
+                &remaining[..rows],
+                preview_bytes,
+                keep_positions,
+                &info,
+                visit,
+            )?;
             job.cancel.check().map_err(|_| Error::Cancelled)?;
             work = input.work();
             remaining = &remaining[rows..];
@@ -235,6 +244,7 @@ impl Archive {
         mut position: u64,
         records: &[(RecordLocator, RecordContext)],
         preview_bytes: usize,
+        keep_positions: bool,
         revision: &RevisionInfo,
         visit: &mut dyn FnMut(ReaderRow) -> Result<()>,
     ) -> Result<()> {
@@ -260,7 +270,13 @@ impl Archive {
                 bytes.truncate(preview_bytes);
                 bytes.shrink_to_fit();
                 interpretation.take().map(|event| {
-                    DisplayRow::from_event(&revision.source_id, record, Some(event), preview_bytes)
+                    DisplayRow::from_event(
+                        &revision.source_id,
+                        record,
+                        Some(event),
+                        preview_bytes,
+                        keep_positions,
+                    )
                 })
             } else {
                 None

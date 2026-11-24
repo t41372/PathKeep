@@ -106,13 +106,40 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
             );
             result
         }
-        Some("reasoning" | "Reasoning" | "agent_reasoning" | "agent_reasoning_raw_content") => {
+        Some("agent_reasoning" | "agent_reasoning_raw_content") => {
             parts::single(PartKind::Thinking, &event.text)
+        }
+        Some("reasoning" | "Reasoning") => {
+            let field = if item["type"] == "Reasoning" { "summary_text" } else { "summary" };
+            let Some(entries) = item[field].as_array() else {
+                return parts::single(PartKind::Thinking, &event.text);
+            };
+            // One part per summary entry, numbered as the classifier numbers
+            // them; an entry with no text has no part.
+            entries
+                .iter()
+                .enumerate()
+                .filter_map(|(number, entry)| {
+                    let text = common::text(entry);
+                    (!text.is_empty()).then(|| {
+                        let mut part = RecordPart::new(PartKind::Thinking, text);
+                        part.block = Some(number);
+                        part
+                    })
+                })
+                .collect()
         }
         Some("message" | "agent_message" | "UserMessage" | "AgentMessage")
             if !item["content"].is_null() =>
         {
-            parts::content(&item["content"], PartKind::Text)
+            let mut parts = parts::content(&item["content"], PartKind::Text);
+            if item["type"] == "agent_message" {
+                // The classifier takes this envelope's message field.
+                for part in &mut parts {
+                    part.block = None;
+                }
+            }
+            parts
         }
         _ => parts::single(
             if event.role.as_deref() == Some("tool") {

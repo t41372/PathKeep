@@ -1,5 +1,6 @@
 //! Publishes immutable source pages and conversation membership in the existing R role.
 //! Evidence retention, adapter semantics and user marks belong to their existing owners.
+mod authored;
 mod branches;
 mod build;
 mod catalog;
@@ -26,7 +27,7 @@ pub(crate) mod supplement;
 mod visible;
 mod window;
 pub use evidence::SourceObservation;
-use window::Window;
+pub(crate) use window::Window;
 pub(crate) mod schema;
 use super::*;
 pub(crate) use catalog::{expire_versions, install, refresh};
@@ -35,7 +36,7 @@ use vault_store::Db;
 
 const DB: Db = Db::AgentHistoryReadModel;
 pub(crate) const CODEC: i64 = 4;
-pub(crate) const RENDERER: i64 = 4;
+pub(crate) const RENDERER: i64 = 5;
 const REPLAY_LIMIT: u64 = 32 * 1024 * 1024;
 const OUTLINE: i64 = 1;
 const LOOKUP: i64 = 2;
@@ -47,7 +48,8 @@ const NONEMPTY: i64 = 9;
 const AMBIGUOUS: i64 = 10;
 const EXTENTS: i64 = 11;
 // Renderer version participates in the physical page key.
-const RENDERED: i64 = 1000 + RENDERER;
+const CONTINUATION: i64 = 2000 + RENDERER;
+const AUTHORED: i64 = 1000 + RENDERER;
 
 /// Pins a reader to one elected membership, rank space and coverage assessment.
 #[derive(Debug, Clone, Serialize, Deserialize)]

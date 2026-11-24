@@ -101,36 +101,30 @@ impl Archive {
         Ok(rank
             + self.store.read(DB, move |s| added_before_native(s, &p, &key, rank as i64))? as u64)
     }
-    pub(crate) fn extra_page(
+    pub(crate) fn append_extra_rows(
         &self,
         h: &ReaderPublication,
         key: &str,
         first: u64,
         n: usize,
-        job: &JobControl,
-    ) -> Result<(u64, BTreeMap<u64, DisplayRow>)> {
+        window: &mut Window,
+    ) -> Result<(u64, Vec<u64>)> {
         let (p, key) = (h.publication.0.clone(), key.to_owned());
         let(prior,wanted)=self.store.read(DB,move|s|{
             let prior=s.query_one("SELECT added FROM ah_chat_insert_rank WHERE publication=?1 AND branch=?2 AND rank<?3 ORDER BY rank DESC LIMIT 1",params![p.as_str(),key.as_str(),first as i64],|r|Ok(r.get::<i64>(0)? as u64)).optional()?.unwrap_or(0);
             let rows=s.query("SELECT rank,source,ordinal FROM ah_chat_insert_rank WHERE publication=?1 AND branch=?2 AND rank>=?3 AND rank<?4 ORDER BY rank",params![p,key,first as i64,(first+n as u64) as i64],|r|Ok((r.get::<i64>(0)? as u64,r.get::<String>(1)?,r.get::<i64>(2)? as u64)))?;
             Ok((prior,rows))
         })?;
-        if wanted.is_empty() {
-            return Ok((prior, BTreeMap::new()));
-        }
-        let _guard = self.jobs.enter_window(&job.cancel)?;
-        self.at_head(h, || {
-            let mut owners = HashMap::new();
-            let mut window = Window::default();
-            let mut ranks = vec![];
-            for (rank, source, n) in wanted {
-                if !owners.contains_key(&source) {
-                    owners.insert(source.clone(), self.member_version(h, &source)?.0);
-                }
-                window.physical(&owners[&source], [n]);
-                ranks.push(rank);
+        let mut owners = HashMap::new();
+
+        let mut ranks = vec![];
+        for (rank, source, n) in wanted {
+            if !owners.contains_key(&source) {
+                owners.insert(source.clone(), self.member_version(h, &source)?.0);
             }
-            Ok((prior, ranks.into_iter().zip(window.read(self, job)?).collect()))
-        })
+            window.physical(&owners[&source], [n]);
+            ranks.push(rank);
+        }
+        Ok((prior, ranks))
     }
 }

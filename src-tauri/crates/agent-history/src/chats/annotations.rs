@@ -127,7 +127,7 @@ pub(super) fn annotate(
             notices.remove(&(r.source_id.clone(), r.ordinal.0 as i64)).unwrap_or_default();
         let parts=r.parts.into_iter().map(|p|{
             use crate::read_model::PartKind::*;
-            json!({"kind":match p.kind{Text=>"text",Thinking=>"thinking",CallInput=>"callInput",CallResult=>"callResult"},"text":p.text})
+            json!({"kind":match p.kind{Text=>"text",Thinking=>"thinking",CallInput=>"callInput",CallResult=>"callResult"},"text":p.text,"omitted":p.omitted})
         }).collect::<Vec<_>>();
         out.push(json!({"sourceId":r.source_id,"ordinal":r.ordinal,"nativeId":r.native_id,"parentId":r.parent_id,"kind":r.kind,"role":r.role,"at":r.timestamp,
             "parts":parts,"notices":banners,"bytes":r.record_bytes,"truncated":r.truncated,"boundary":r.boundary,"turnOrdinal":turn,"turnNumber":turn_number,"versionCount":versions,"footer":footer,"response":response,"operations":operations,"attachments":chips}));

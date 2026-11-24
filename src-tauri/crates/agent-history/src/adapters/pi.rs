@@ -437,9 +437,7 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
         let message = &payload["message"];
         return [("command", PartKind::CallInput), ("output", PartKind::CallResult)]
             .into_iter()
-            .filter_map(|(field, kind)| {
-                Some(RecordPart { kind, text: string(message, field)?.into() })
-            })
+            .filter_map(|(field, kind)| Some(RecordPart::new(kind, string(message, field)?.into())))
             .collect();
     }
     let kind = match event.role.as_deref() {

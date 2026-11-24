@@ -7,6 +7,68 @@ use support::native::*;
 use vault_store::CancelToken;
 
 #[test]
+fn codex_find_addresses_each_displayed_reasoning_summary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+    let root = tmp.path().join("codex");
+    codex_rollout(
+        &root,
+        "2026-11-10T12-00-00",
+        "thoughts",
+        &[
+            codex_meta("thoughts", "/project"),
+            json!({"type":"response_item","payload":{"type":"reasoning","summary":[
+            {"type":"summary_text","text":"first needle"},{"type":"future_summary"},
+            {"type":"summary_text","text":"next needle"}],"content":[{"type":"reasoning_text","text":"raw needle"}]}}),
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning",
+            "summary_text":["completed needle",{"type":"summary_text","text":"last needle"}],
+            "raw_content":["private needle"]}}}),
+            json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"event needle"}}),
+        ],
+    );
+    archive.backup(&[SourceRoot { harness: Harness::Codex, root }], &Default::default()).unwrap();
+    let id = archive.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+    let window = archive
+        .chat_window(&serde_json::from_value(json!({"id":id})).unwrap(), &Default::default())
+        .unwrap();
+    let mut hits = Vec::new();
+    archive
+        .stream_conversations(
+            Some(&id),
+            &ScreenQuery::all("needle".into()),
+            &CancelToken::new(),
+            |ty, frame| {
+                if ty == "matches" {
+                    for hit in frame["items"].as_array().unwrap() {
+                        let ordinal = hit["address"]["ordinal"].as_u64().unwrap();
+                        let part = hit["part"].as_u64().unwrap() as usize;
+                        let row = window["rows"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|r| r["ordinal"] == ordinal)
+                            .unwrap();
+                        assert_eq!(row["parts"][part]["kind"], "thinking");
+                        hits.push((ordinal, part, row["parts"][part]["text"].clone()));
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        hits,
+        [
+            (1, 0, json!("first needle")),
+            (1, 1, json!("next needle")),
+            (2, 0, json!("completed needle")),
+            (2, 1, json!("last needle")),
+            (3, 0, json!("event needle")),
+        ]
+    );
+}
+
+#[test]
 fn search_and_find_use_the_same_native_parts_and_addresses() {
     let tmp = tempfile::tempdir().unwrap();
     let a = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();

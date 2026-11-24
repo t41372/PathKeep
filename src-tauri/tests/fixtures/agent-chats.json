@@ -247,7 +247,8 @@
           "parts": [
             {
               "kind": "text",
-              "text": "Look at the image"
+              "text": "Look at the image",
+              "omitted": null
             }
           ],
           "notices": [],
@@ -283,7 +284,8 @@
           "parts": [
             {
               "kind": "text",
-              "text": "Answer"
+              "text": "Answer",
+              "omitted": null
             }
           ],
           "notices": [],

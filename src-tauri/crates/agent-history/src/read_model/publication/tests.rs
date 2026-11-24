@@ -16,7 +16,7 @@ fn large_frame() -> (tempfile::TempDir, Archive, ReaderPublication) {
         bytes.resize(bytes.len() + 8 * 1024 * 1024, b' ');
         bytes.push(b'\n');
     }
-    bytes.extend_from_slice(br#"{"type":"response_item","payload":{"type":"message","role":"user","id":"tail","content":"exact tail"}}"#);
+    bytes.extend_from_slice(br#"{"type":"response_item","payload":{"type":"message","role":"user","id":"tail","content":[{"type":"input_text","text":"exact tail"}]}}"#);
     let file = root.join("sessions/rollout.jsonl.zst");
     fs::write(&file, zstd::stream::encode_all(bytes.as_slice(), 1).unwrap()).unwrap();
     archive.backup(&[SourceRoot { harness: Harness::Codex, root }], &Default::default()).unwrap();
@@ -25,7 +25,7 @@ fn large_frame() -> (tempfile::TempDir, Archive, ReaderPublication) {
     (temp, archive, head)
 }
 #[test]
-fn long_frame_cache_is_selective_and_missing_or_stale_text_reads_evidence() {
+fn authored_pages_refuse_old_renderers_and_recover_missing_text_from_evidence() {
     let (_temp, a, h) = large_frame();
     assert_eq!(h.physical_records, 6);
     let member = a.reader_sources(&h, None, 1).unwrap().remove(0);
@@ -34,21 +34,20 @@ fn long_frame_cache_is_selective_and_missing_or_stale_text_reads_evidence() {
     assert_eq!(a.reader_window(&h, None, 5, 1, &small).unwrap()[0].parts[0].text, "exact tail");
     a.store
         .write(DB, Priority::Batch, |tx| {
-            tx.execute("UPDATE ah_reader_version SET renderer=0", ())?;
+            tx.execute("UPDATE ah_reader_version SET renderer=4", ())?;
             Ok(())
         })
         .unwrap();
-    assert_eq!(a.reader_window(&h, None, 5, 1, &small).unwrap_err().code(), "limit_exceeded");
-    assert_eq!(
-        a.reader_window(&h, None, 5, 1, &Default::default()).unwrap()[0].parts[0].text,
-        "exact tail"
-    );
+    assert!(matches!(
+        a.reader_window(&h, None, 5, 1, &Default::default()),
+        Err(Error::ReaderRebuildRequired)
+    ));
     a.store
         .write(DB, Priority::Batch, |tx| {
             tx.execute("UPDATE ah_reader_version SET renderer=?1", [RENDERER])?;
             tx.execute(
                 "UPDATE ah_reader_page SET binding=zeroblob(32) WHERE family=?1",
-                [RENDERED],
+                [AUTHORED],
             )?;
             Ok(())
         })
@@ -56,7 +55,7 @@ fn long_frame_cache_is_selective_and_missing_or_stale_text_reads_evidence() {
     assert_eq!(a.reader_window(&h, None, 5, 1, &small).unwrap_err().code(), "limit_exceeded");
     a.store
         .write(DB, Priority::Batch, |tx| {
-            tx.execute("DELETE FROM ah_reader_page WHERE family=?1", [RENDERED])?;
+            tx.execute("DELETE FROM ah_reader_page WHERE family=?1", [AUTHORED])?;
             Ok(())
         })
         .unwrap();
@@ -68,7 +67,7 @@ fn long_frame_cache_is_selective_and_missing_or_stale_text_reads_evidence() {
     // when the old native-event projection already has a complete parse report.
     a.store
         .write(DB, Priority::Batch, |tx| {
-            tx.execute("UPDATE ah_reader_version SET renderer=0", ())?;
+            tx.execute("UPDATE ah_reader_version SET renderer=4", ())?;
             Ok(())
         })
         .unwrap();
@@ -86,7 +85,7 @@ fn long_frame_cache_is_selective_and_missing_or_stale_text_reads_evidence() {
 }
 
 #[test]
-fn replacement_collects_private_pages_and_keeps_shared_rendered_blobs() {
+fn replacement_collects_private_pages_and_keeps_shared_authored_blobs() {
     let (_temp, a, h) = large_frame();
     let old = h.publication.0.clone();
     // A decodable stale payload under the original hash must fall back, and an
@@ -96,7 +95,7 @@ fn replacement_collects_private_pages_and_keeps_shared_rendered_blobs() {
             let (hash, data) = tx.query_one(
                 "SELECT b.hash,b.data FROM ah_reader_blob b JOIN ah_reader_page p ON b.hash=p.hash
              WHERE p.family=?1 AND p.first_rank=0 AND p.part=0",
-                [RENDERED],
+                [AUTHORED],
                 |r| Ok((r.get::<Vec<u8>>(0)?, r.get::<Vec<u8>>(1)?)),
             )?;
             let mut decoded = zstd::stream::decode_all(data.as_slice()).unwrap();
@@ -174,7 +173,7 @@ fn equal_revision_handles_in_a_foreign_catalog_never_authorize_a_header() {
 }
 
 #[test]
-fn only_a_frame_strictly_above_the_limit_selects_rendering() {
+fn only_a_frame_strictly_above_the_limit_selects_authored_pages() {
     use crate::{Artifact, ArtifactKind, SessionMetadata};
     use sha2::{Digest, Sha256};
     for extra in [0, 1] {
@@ -220,7 +219,7 @@ fn only_a_frame_strictly_above_the_limit_selects_rendering() {
             .read(DB, |tx| {
                 tx.query_one(
                     "SELECT count(*) FROM ah_reader_page WHERE family=?1",
-                    [RENDERED],
+                    [AUTHORED],
                     |r| Ok(r.get::<i64>(0)?),
                 )
             })

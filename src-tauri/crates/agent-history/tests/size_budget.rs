@@ -84,6 +84,38 @@ fn free_bytes(db: &Path) -> Option<u64> {
     Some((pages * size) as u64)
 }
 
+/// Compact a private copy after dropping the event table (SQLite drops its
+/// indexes with it). Keep the cohort's page encryption for the measured copy.
+fn without_events(root: &Path, encrypted: bool) -> u64 {
+    use vault_store::{Config, Db, Priority, Store};
+    let copy = tempfile::tempdir().unwrap();
+    let role = Db::AgentHistoryReadModel;
+    let mut cfg = Config::new(copy.path());
+    cfg.databases = vec![Db::Scratch, role];
+    cfg.migrations.register(role, agent_history::schema_steps(role));
+    let directory = cfg.paths.get(role).parent().unwrap();
+    fs::create_dir_all(directory).unwrap();
+    for file in files_of(root, 1) {
+        fs::copy(&file, directory.join(file.file_name().unwrap())).unwrap();
+    }
+    let key = encrypted.then(|| {
+        let bytes =
+            vault_crypto::read_envelope_file(&root.join("agent-history-key.envelope")).unwrap();
+        let master = vault_crypto::Envelope::parse(&bytes).unwrap().unwrap(PASSWORD).unwrap();
+        *master.derive(vault_layout::database_spec(role).key).expose_bytes()
+    });
+    cfg.keys[role as usize] = key;
+    let store = Store::open(cfg).unwrap();
+    store.write(role, Priority::Batch, |s| s.execute("DROP TABLE ah_events", ())).unwrap();
+    let compact = copy.path().join("compacted.db");
+    store
+        .pause()
+        .unwrap()
+        .copy_database(role, compact.clone(), key, Default::default(), |_| {})
+        .unwrap();
+    tree(&compact)
+}
+
 fn create(root: &Path, encrypted: bool) {
     let archive = if encrypted {
         Archive::create_with_params(
@@ -159,6 +191,7 @@ struct Group {
     before: [u64; 3],
     /// The whole archive folder, to show growth outside the three roles.
     before_all: u64,
+    before_without_events: u64,
 }
 
 fn run_budget(encrypted: bool) {
@@ -177,6 +210,7 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("claude-archive"),
             before: [0; 3],
             before_all: 0,
+            before_without_events: 0,
         },
         Group {
             name: "Codex",
@@ -186,6 +220,7 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("codex-archive"),
             before: [0; 3],
             before_all: 0,
+            before_without_events: 0,
         },
         // No budget: printed so a change to them is seen.
         Group {
@@ -196,11 +231,13 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("other-archive"),
             before: [0; 3],
             before_all: 0,
+            before_without_events: 0,
         },
     ];
     for group in &mut groups {
         create(&group.archive, encrypted);
         group.before = sizes(&group.archive);
+        group.before_without_events = without_events(&group.archive, encrypted);
         group.before_all = tree(&group.archive);
     }
     // The first backup, then one per round of appends: a transcript that grows across
@@ -243,6 +280,13 @@ fn run_budget(encrypted: bool) {
                         }
                     }
                 }
+            }
+            if id == 1 {
+                let remainder =
+                    without_events(&group.archive, encrypted) - group.before_without_events;
+                line.push_str(&format!(
+                    ", {remainder} bytes of compacted growth without ah_events and its indexes"
+                ));
             }
             let Some(budget) = group.budget else { continue };
             line.push_str(&format!(", budget {:.2}", budget[id]));

@@ -369,7 +369,14 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
     }
     let payload = &event.payload;
     let content = payload.pointer("/message/content").or_else(|| payload.get("content"));
-    content.map(|c| parts::content(c, PartKind::Text)).unwrap_or_default()
+    let mut parts = content.map(|c| parts::content(c, PartKind::Text)).unwrap_or_default();
+    if event.kind == "attachment" {
+        // A queued prompt is classified from attachment.prompt, a separate field.
+        for part in &mut parts {
+            part.block = None;
+        }
+    }
+    parts
 }
 
 pub(crate) fn boundary(

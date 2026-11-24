@@ -415,6 +415,10 @@ pub(crate) fn parts(event: &NativeEvent, version: Option<u64>) -> Vec<RecordPart
     let role = if kind == "tool/result" { PartKind::CallResult } else { PartKind::Text };
     let mut result = content.map(|c| parts::content(c, role)).unwrap_or_default();
     if matches!(kind, "tool/call" | "tool/ptc-dispatch") {
+        // Any preceding dispatch content is separate from the command argument.
+        for part in &mut result {
+            part.block = None;
+        }
         parts::call(&mut result, data, "arguments")
     }
     result

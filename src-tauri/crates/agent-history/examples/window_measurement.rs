@@ -336,7 +336,7 @@ fn matching_marker_cannot_mask_corrupt_message_text() {
         &corpus,
         0,
         &wrong,
-        &[RecordPart { kind: PartKind::Text, text: wrong.clone() }]
+        &[RecordPart::new(PartKind::Text, wrong.clone())]
     ));
 }
 

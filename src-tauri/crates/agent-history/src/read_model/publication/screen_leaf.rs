@@ -41,34 +41,32 @@ impl Archive {
         })?)
     }
 
-    pub(crate) fn screen_leaf_rows(
+    pub(crate) fn append_leaf_rows(
         &self,
         h: &ReaderPublication,
         source: &str,
         leaf: u64,
-        first: u64,
-        n: usize,
+        ranks: std::ops::Range<u64>,
         job: &JobControl,
-    ) -> Result<Vec<DisplayRow>> {
-        let _guard = self.jobs.enter_window(&job.cancel)?;
-        self.at_head(h,||{
-            let (owner,_)=self.member_version(h,source)?;
-            let key=owner.clone();
-            let runs=self.store.read(DB,move|s|s.query(
+        window: &mut Window,
+    ) -> Result<()> {
+        let first = ranks.start;
+        let (owner, _) = self.member_version(h, source)?;
+        let key = owner.clone();
+        let runs=self.store.read(DB,move|s|s.query(
                 "SELECT rank,start,records FROM ah_chat_leaf_run WHERE owner=?1 AND leaf=?2 AND rank>=
                  (SELECT max(rank) FROM ah_chat_leaf_run WHERE owner=?1 AND leaf=?2 AND rank<=?3) AND rank<?4 ORDER BY rank",
-                params![key,leaf as i64,first as i64,(first+n as u64) as i64],
+                params![key,leaf as i64,first as i64,ranks.end as i64],
                 |r|Ok((r.get::<i64>(0)? as u64,r.get::<i64>(1)? as u64,r.get::<i64>(2)? as u64))))?;
-            let mut window=Window::default();
-            for (rank,start,len) in runs{
-                let lo=first.saturating_sub(rank);
-                let hi=(first+n as u64-rank).min(len);
-                self.append_visible(&owner,start+lo,start+hi,job,&mut window)?;
-            }
-            window.read(self,job)
-        })
+
+        for (rank, start, len) in runs {
+            let lo = first.saturating_sub(rank);
+            let hi = (ranks.end - rank).min(len);
+            self.append_visible(&owner, start + lo, start + hi, job, window)?;
+        }
+        Ok(())
     }
-    pub(crate) fn screen_leaf_outline(
+    pub(crate) fn screen_leaf_outline_admitted(
         &self,
         h: &ReaderPublication,
         source: &str,
@@ -77,7 +75,6 @@ impl Archive {
         n: usize,
         job: &JobControl,
     ) -> Result<Vec<(SourceId, OutlineEntry)>> {
-        let _guard = self.jobs.enter_window(&job.cancel)?;
         self.at_head(h, || {
             let (owner, _) = self.member_version(h, source)?;
             let (info, _) = self.version_info(&owner)?;

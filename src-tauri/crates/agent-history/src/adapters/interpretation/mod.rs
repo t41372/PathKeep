@@ -41,7 +41,7 @@ impl Outcome {
 }
 
 /// Authorship of one native span, independent of display visibility.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum AuthoredClass {
     User,
     Agent,

@@ -143,16 +143,17 @@ mod tests {
     use super::*;
     #[test]
     fn inspect_current_and_legacy_readers_without_changing_them() {
-        for version in [42, 174, 191, 1000] {
+        let current = super::super::schema::READER_BASELINE;
+        for version in [42, 174, 191, 1000, current] {
             let temp = tempfile::tempdir().unwrap();
             let mut cfg = Config::new(temp.path());
             cfg.databases = vec![Db::Scratch, R];
-            let mut steps = if version == 1000 {
-                super::super::schema_steps(R)
+            let mut steps = if version >= 1000 {
+                vec![super::super::schema::reader_baseline(version)]
             } else {
                 super::super::schema::legacy_reader_steps()
             };
-            steps.truncate(version);
+            steps.truncate(version as usize);
             cfg.migrations.register(R, steps);
             Store::open(cfg).unwrap().close().unwrap();
             let cfg = Config::new(temp.path());
@@ -161,7 +162,7 @@ mod tests {
             let admitted = Store::inspect_existing(&cfg, R, |s| {
                 require_admitted(s, false, super::super::schema::READER_BASELINE)
             });
-            if version == 1000 {
+            if version == current {
                 admitted.unwrap();
             } else {
                 assert!(
@@ -171,13 +172,13 @@ mod tests {
                         .contains("conversation-reader-replacement-required")
                 );
             }
-            if version == 1000 {
+            if version == current {
                 let mut older = Config::new(temp.path());
                 older.databases = vec![Db::Scratch, R];
                 older.migrations.register(R, super::super::schema::legacy_reader_steps());
                 assert!(matches!(
                     Store::open(older),
-                    Err(Error::SchemaTooNew { db: R, found: 1000, supported: 191 })
+                    Err(Error::SchemaTooNew { db: R, found, supported: 191 }) if found == current
                 ));
             }
             assert!(fs::read(path).unwrap() == before);

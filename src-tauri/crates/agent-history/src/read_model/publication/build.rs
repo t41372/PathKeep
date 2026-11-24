@@ -320,23 +320,7 @@ impl Archive {
         })?;
         lookup.finish(self, token, job, pi, header, (last_entry, last_visible_orphan))?;
         if max_frame > REPLAY_LIMIT {
-            let mut rendered = Buffer::new(RENDERED, pages::TEXT_BYTES);
-            let scan = self.scan_revision_admitted(
-                attempt.revision_id,
-                context,
-                job,
-                &mut |loc, ctx, value| {
-                    let row = DisplayRow::interpret(&attempt.source_id, &loc, ctx, value.cloned())?;
-                    rendered.push(self, token, &row)
-                },
-            );
-            match scan {
-                Ok(_) => {}
-                Err(Error::NativeTransport(_) | Error::LimitExceeded(_))
-                    if rendered.len() == count => {}
-                Err(error) => return Err(error),
-            }
-            rendered.flush(self, token)?;
+            self.build_authored_pages(token, attempt, context, job, count)?;
         }
         let owner = token.to_owned();
         self.store.write(DB,Priority::Batch,move|tx|tx.execute("UPDATE ah_reader_version SET pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",[owner]))?;

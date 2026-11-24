@@ -2,7 +2,7 @@
 //! both native addresses and present one row in the screen's display ranks.
 use crate::{
     Archive, Result,
-    read_model::{DisplayRow, JobControl, ReaderPublication},
+    read_model::{JobControl, ReaderPublication, publication::Window},
 };
 use vault_store::{Db, OptionalRow, Session, params};
 
@@ -47,17 +47,19 @@ impl Archive {
             Ok(rank.saturating_sub(skipped as u64))
         })?)
     }
-    pub(super) fn display_page(
+    pub(super) fn append_display_page(
         &self,
         h: &ReaderPublication,
         branch: &str,
-        first: u64,
-        count: usize,
+        range: std::ops::Range<u64>,
         mirrors: u64,
         job: &JobControl,
-    ) -> Result<Vec<DisplayRow>> {
+        window: &mut Window,
+    ) -> Result<()> {
+        let first = range.start;
+        let count = (range.end - first) as usize;
         if mirrors == 0 {
-            return self.reader_visible_window(h, Some(branch), first, count, job);
+            return self.append_visible_window(h, Some(branch), first, count, job, window);
         }
         let (p, b) = (h.publication.0.clone(), branch.to_owned());
         let ranks=self.store.read(Db::AgentHistoryReadModel,move|s|{
@@ -71,25 +73,12 @@ impl Archive {
             }).collect::<Vec<_>>())
         })?;
         let mut rest = ranks.as_slice();
-        let mut out = Vec::with_capacity(count);
         while let Some(&lo) = rest.first() {
-            let n = rest.partition_point(|rank| *rank - lo < 200);
-            let (wanted, next) = rest.split_at(n);
-            let rows = self.reader_visible_window(
-                h,
-                Some(branch),
-                lo,
-                (wanted[n - 1] - lo + 1) as usize,
-                job,
-            )?;
-            out.extend(
-                rows.into_iter()
-                    .enumerate()
-                    .filter(|(i, _)| wanted.binary_search(&(lo + *i as u64)).is_ok())
-                    .map(|(_, r)| r),
-            );
-            rest = next;
+            let n =
+                rest.iter().enumerate().take_while(|(i, rank)| **rank == lo + *i as u64).count();
+            self.append_visible_window(h, Some(branch), lo, n, job, window)?;
+            rest = &rest[n..];
         }
-        Ok(out)
+        Ok(())
     }
 }

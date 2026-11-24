@@ -16,8 +16,27 @@ pub enum PartKind {
 /// One independently displayable piece of a native record, in source order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecordPart {
+    pub omitted: Option<Omitted>,
+    /// Native block before the display walk skips empty or opaque siblings.
+    #[serde(skip)]
+    pub(crate) block: Option<usize>,
+    /// Start of the serialized argument within a call's display text.
+    #[serde(skip)]
+    pub(crate) arguments: Option<usize>,
     pub kind: PartKind,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Omitted {
+    pub bytes: u64,
+    pub label: Option<String>,
+}
+
+impl RecordPart {
+    pub fn new(kind: PartKind, text: String) -> Self {
+        Self { kind, text, omitted: None, block: Some(0), arguments: None }
+    }
 }
 
 pub(crate) fn render(context: &RecordContext, event: &NativeEvent) -> Vec<RecordPart> {
@@ -38,7 +57,8 @@ pub(crate) fn content(value: &Value, default: PartKind) -> Vec<RecordPart> {
     let mut parts = Vec::new();
     match value {
         Value::Array(blocks) => {
-            for block in blocks {
+            for (number, block) in blocks.iter().enumerate() {
+                let start = parts.len();
                 match block["type"].as_str() {
                     Some("tool_use") => call(&mut parts, block, "input"),
                     Some("toolCall" | "tool-call") => call(&mut parts, block, "arguments"),
@@ -49,6 +69,9 @@ pub(crate) fn content(value: &Value, default: PartKind) -> Vec<RecordPart> {
                         push(&mut parts, CallResult, common::text(&block["content"]))
                     }
                     _ => push(&mut parts, default, common::text(block)),
+                }
+                if let Some(part) = parts.get_mut(start) {
+                    part.block = Some(number);
                 }
             }
         }
@@ -65,20 +88,35 @@ pub(crate) fn single(kind: PartKind, text: &str) -> Vec<RecordPart> {
 }
 pub(crate) fn call(parts: &mut Vec<RecordPart>, value: &Value, field: &str) {
     let mut text = value["name"].as_str().unwrap_or_default().to_owned();
+    let mut arguments = None;
     if let Some(args) = value.get(field) {
         if !text.is_empty() {
             text.push('\n')
         }
+        arguments = Some(text.len());
         if let Some(args) = args.as_str() {
             text.push_str(args)
         } else {
             text.push_str(&args.to_string())
         }
     }
-    push(parts, PartKind::CallInput, text);
+    if !text.is_empty() {
+        let mut part = RecordPart::new(PartKind::CallInput, text);
+        part.arguments = arguments;
+        parts.push(part);
+    }
 }
 pub(crate) fn push(parts: &mut Vec<RecordPart>, kind: PartKind, text: String) {
     if !text.is_empty() {
-        parts.push(RecordPart { kind, text })
+        parts.push(RecordPart::new(kind, text))
     }
+}
+
+/// A window or continuation may end only between UTF-8 characters.
+pub(crate) fn prefix_len(text: &str, budget: usize) -> usize {
+    let mut end = text.len().min(budget);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
 }

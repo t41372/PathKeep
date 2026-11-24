@@ -81,7 +81,7 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
 }
 
 /// Fresh-only initializer for one development reader generation.
-fn reader_baseline(version: i64) -> Migration {
+pub(super) fn reader_baseline(version: i64) -> Migration {
     Migration::rust(version, |tx| {
         // The migration runner creates its ledger first. Refuse a missing
         // ledger on an existing application database just as a legacy one.
@@ -110,7 +110,7 @@ fn reader_baseline(version: i64) -> Migration {
     })
 }
 
-pub const READER_BASELINE: i64 = 1000;
+pub const READER_BASELINE: i64 = 1001;
 pub(super) const INSTANCE_TABLE: &str = "CREATE TABLE ah_reader_instance(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL,input_evidence_version INTEGER,
     recover_attempts INTEGER NOT NULL DEFAULT 0 CHECK(recover_attempts IN (0,1)))";
 // Retain the registered R1000 catalog. Older development writers used these
@@ -659,7 +659,10 @@ mod fresh_reader_tests {
     fn an_authorized_empty_reader_starts_at_the_fresh_baseline() {
         let root = tempfile::tempdir().unwrap();
         let s = Store::open(config(root.path())).unwrap();
-        assert_eq!(s.read(Db::AgentHistoryReadModel, |db| db.schema_version()).unwrap(), 1000);
+        assert_eq!(
+            s.read(Db::AgentHistoryReadModel, |db| db.schema_version()).unwrap(),
+            READER_BASELINE
+        );
     }
 
     #[test]

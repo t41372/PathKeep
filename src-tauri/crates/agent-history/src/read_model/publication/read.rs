@@ -1,24 +1,15 @@
 //! Reads a bounded display window from the selected publication. Exact bytes always belong to evidence.
 use super::*;
 use crate::{Archive, archive::RevisionInfo, query::page_limit};
-use serde_json::Value;
 use vault_store::{OptionalRow, params};
 
 impl DisplayRow {
-    pub(super) fn interpret(
-        source: &str,
-        loc: &RecordLocator,
-        ctx: &RecordContext,
-        value: Option<Value>,
-    ) -> Result<Self> {
-        let interpreted = value.map(|v| ctx.interpret(loc.ordinal, v)).transpose()?;
-        Ok(Self::from_event(source, loc, interpreted, pages::TEXT_BYTES))
-    }
     pub(in crate::read_model) fn from_event(
         source: &str,
         loc: &RecordLocator,
         event: Option<InterpretedRecord>,
         budget: usize,
+        keep_positions: bool,
     ) -> Self {
         let (mut id, mut parent, mut kind, mut role, timestamp, mut parts, boundary) = event
             .map(|r| {
@@ -47,17 +38,16 @@ impl DisplayRow {
         }
         for part in &mut parts {
             if part.text.len() > left {
-                let mut end = left;
-                while !part.text.is_char_boundary(end) {
-                    end -= 1
-                }
+                let end = parts::prefix_len(&part.text, left);
                 part.text.truncate(end);
                 part.text.shrink_to_fit();
                 truncated = true;
             }
             left -= part.text.len();
         }
-        parts.retain(|p| !p.text.is_empty());
+        if !keep_positions {
+            parts.retain(|p| !p.text.is_empty());
+        }
         parts.shrink_to_fit();
         Self {
             source_id: source.into(),
@@ -152,7 +142,7 @@ impl Archive {
             .check(&head.current_source, &digest)?;
         Ok(head)
     }
-    pub(super) fn at_head<T>(
+    pub(crate) fn at_head<T>(
         &self,
         h: &ReaderPublication,
         read: impl FnOnce() -> Result<T>,
@@ -244,7 +234,7 @@ impl Archive {
                 let hi = (first + count as u64 - start).min(len);
                 window.physical(&owner, lo..hi);
             }
-            let rows = window.read(self, job)?;
+            let rows = window.read(self, false, job)?;
             Ok(rows)
         })
     }
@@ -301,7 +291,17 @@ impl Archive {
         count: usize,
         job: &JobControl,
     ) -> Result<Vec<(SourceId, OutlineEntry)>> {
-        let _guard = self.jobs.enter_window(&job.cancel)?;
+        let _permit = self.jobs.enter_window(&job.cancel)?;
+        self.reader_outline_admitted(h, branch, first, count, job)
+    }
+    pub(crate) fn reader_outline_admitted(
+        &self,
+        h: &ReaderPublication,
+        branch: Option<&str>,
+        first: u64,
+        count: usize,
+        job: &JobControl,
+    ) -> Result<Vec<(SourceId, OutlineEntry)>> {
         self.at_head(h, || {
             window_limit(first, count)?;
             let mut rows = Vec::new();
@@ -340,14 +340,14 @@ impl Archive {
     }
     pub(super) fn version_info(&self, owner: &str) -> Result<(RevisionInfo, bool)> {
         let key = owner.to_owned();
-        let (source, id, digest, selective, codec) = self
+        let (source, id, digest, selective, codec, renderer) = self
             .store
             .read(DB, move |tx| {
                 manifest::verify_version(tx, &key)?;
                 tx.query_one(
-                    "SELECT source,revision,digest,selective AND renderer=?2,codec FROM
+                    "SELECT source,revision,digest,selective,codec,renderer FROM
                  ah_reader_version WHERE token=?1",
-                    params![key, RENDERER],
+                    [key],
                     |r| {
                         Ok((
                             r.get::<String>(0)?,
@@ -355,13 +355,14 @@ impl Archive {
                             r.get::<String>(2)?,
                             r.get::<i64>(3)? != 0,
                             r.get::<i64>(4)?,
+                            r.get::<i64>(5)?,
                         ))
                     },
                 )
                 .optional()
             })?
             .ok_or(Error::StaleCursor)?;
-        if codec != CODEC {
+        if codec != CODEC || renderer != RENDERER {
             return Err(Error::ReaderRebuildRequired);
         }
         let info = self.revision(id)?;

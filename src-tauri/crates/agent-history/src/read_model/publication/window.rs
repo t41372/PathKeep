@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use vault_store::params;
 
 #[derive(Default)]
-pub(super) struct Window {
+pub(crate) struct Window {
     rows: Vec<Option<DisplayRow>>,
     by_version: BTreeMap<String, Vec<(u64, usize)>>,
 }
@@ -22,22 +22,26 @@ impl Window {
     pub fn marker(&mut self, row: DisplayRow) {
         self.rows.push(Some(row));
     }
-    pub fn read(mut self, a: &Archive, job: &JobControl) -> Result<Vec<DisplayRow>> {
+    pub fn read(
+        mut self,
+        a: &Archive,
+        from_evidence: bool,
+        job: &JobControl,
+    ) -> Result<Vec<DisplayRow>> {
         let mut budget = job.clone();
         for (owner, mut positions) in self.by_version {
             positions.sort_unstable();
             let mut ordinals: Vec<_> = positions.iter().map(|p| p.0).collect();
             ordinals.dedup();
             let (info, selective) = a.version_info(&owner)?;
-            let rows = if selective {
-                match selected::<DisplayRow>(a, &owner, RENDERED, &ordinals, &budget) {
+            let rows = if selective && !from_evidence {
+                match selected::<authored::Record>(a, &owner, AUTHORED, &ordinals, &budget) {
                     Ok(rows)
-                        if rows
-                            .iter()
-                            .zip(&ordinals)
-                            .all(|(r, n)| r.ordinal.0 == *n && r.source_id == info.source_id) =>
+                        if rows.iter().zip(&ordinals).all(|(r, n)| {
+                            r.row.ordinal.0 == *n && r.row.source_id == info.source_id
+                        }) =>
                     {
-                        Some(rows)
+                        Some(rows.into_iter().map(|record| record.row).collect())
                     }
                     Ok(_) | Err(Error::Integrity(_)) => None,
                     Err(e) => return Err(e),
@@ -58,6 +62,7 @@ impl Window {
                         &info,
                         &entries,
                         pages::TEXT_BYTES,
+                        selective,
                         &budget,
                         &mut |r| {
                             rows.push(r.preview.unwrap_or_else(|| {
@@ -66,6 +71,7 @@ impl Window {
                                     &r.record,
                                     r.interpretation,
                                     pages::TEXT_BYTES,
+                                    selective,
                                 );
                                 display.truncated |= r.raw.next.is_some();
                                 display

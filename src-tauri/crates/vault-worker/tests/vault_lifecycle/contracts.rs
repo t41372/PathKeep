@@ -125,7 +125,7 @@ fn current_tree_migration_ledgers_and_data_survive_owner_reopen() {
             "derived/intelligence.db":steps(Db::Intelligence),
             "derived/agent.db":steps(Db::Agent), "derived/scratch.db":[],
             "archive/agent-history.db": steps(Db::AgentHistoryEvidence),
-            "derived/agent-history-read-model.db": [1000],
+            "derived/agent-history-read-model.db": [1001],
         });
         assert_eq!(before, expected_ledger);
         let before_disk =
