@@ -562,9 +562,25 @@ export function addGiantCodexConversation(agents) {
       out: exportLog(file, n === found ? toolOutput : null),
     })
   }
-  steps.push({
-    text: `Batch 7000 of export 20 drops every row whose region is null; the job skips them instead of failing (${reply}).`,
-  })
+  const edit = {
+    file: 'notes/export-skips.md',
+    lines: [
+      '# Export skips',
+      '',
+      'Batch 7000 of export 20 drops rows whose region is null.',
+    ],
+  }
+  steps.push(
+    {
+      tool: 'write',
+      arg: edit.file,
+      content: edit.lines.join('\n'),
+      out: `Success. Updated the following files:\nA ${edit.file}`,
+    },
+    {
+      text: `Batch 7000 of export 20 drops every row whose region is null; the job skips them instead of failing (${reply}).`,
+    },
+  )
   const turns = [
     {
       user: `The nightly export writes fewer rows than the table holds. Read the export logs and tell me where they go (${prompt}).`,
@@ -635,7 +651,9 @@ export function addGiantCodexConversation(agents) {
   ])
   next.scenes.giantFrame = {
     conversation: key,
-    calls: GIANT_CALLS,
+    calls: GIANT_CALLS + 1,
+    logs: GIANT_CALLS,
+    edit,
     words: [prompt, reply, thinking, toolOutput, injected],
     prompt,
     reply,

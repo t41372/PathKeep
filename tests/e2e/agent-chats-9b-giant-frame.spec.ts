@@ -15,7 +15,8 @@
  *   reasoning; read `fromEvidence`, the same rows have the same parts in
  *   the same places, all with their text;
  * - the reader opens at the reply; the folded calls say their commands;
- *   opening a call reads its output from the backup and shows it;
+ *   opening a call reads its output from the backup and shows it, and
+ *   opening the edit reads its diff from the backup;
  * - the AGENTS.md text folds to "Text the tool added" and shows once
  *   opened;
  * - ⌘F still finds a word that only one call's output holds: it opens that
@@ -52,12 +53,17 @@ interface WirePart {
   text: string
   omitted?: { bytes: number; label: string | null } | null
 }
+interface WireEdit {
+  addedLines: number | null
+  diff: string | null
+}
 interface WireRow {
   sourceId: string
   ordinal: number
   kind: string
   role: string | null
   parts: WirePart[]
+  operations: { kind: string; name?: string; edit?: WireEdit }[]
 }
 
 const findBar = (page: Page) =>
@@ -89,6 +95,10 @@ async function rows(id: string, fromEvidence: boolean) {
 }
 
 const partsOf = (list: WireRow[]) => list.flatMap((row) => row.parts)
+const editOf = (list: WireRow[]) =>
+  list
+    .flatMap((row) => row.operations)
+    .find((op) => op.kind === 'call' && op.name === 'apply_patch')?.edit
 const holding = (list: WireRow[], word: string) =>
   partsOf(list).filter((part) => part.text.includes(word))
 
@@ -131,13 +141,24 @@ test('its pages keep what was said and leave the rest to the backup', async () =
   expect(outputs).toHaveLength(scene.calls)
   for (const [index, part] of inputs.entries()) {
     expect(part.text).toBe('')
-    // The shell's argv joined, as the reader shows any call's argument.
-    expect(part.omitted?.label).toBe(`bash -lc ${command(index + 1)}`)
+    // The shell's argv joined, as the reader shows any call's argument; a
+    // patch names no argument.
+    expect(part.omitted?.label ?? null).toBe(
+      index < scene.logs ? `bash -lc ${command(index + 1)}` : null,
+    )
   }
-  for (const part of outputs) {
+  for (const [index, part] of outputs.entries()) {
     expect(part.text).toBe('')
-    expect(part.omitted?.bytes).toBeGreaterThan(1_000_000)
+    expect(part.omitted?.bytes).toBeGreaterThan(
+      index < scene.logs ? 1_000_000 : 0,
+    )
   }
+  // The edit keeps its counts; its diff is read from the backup.
+  expect(editOf(paged)).toMatchObject({
+    addedLines: scene.edit.lines.length,
+    diff: null,
+  })
+  expect(editOf(full)?.diff).toContain(`+${scene.edit.lines[2]}`)
   for (const word of [scene.toolOutput, scene.injected])
     expect(holding(paged, word), word).toHaveLength(0)
   expect(
@@ -159,8 +180,9 @@ test('its pages keep what was said and leave the rest to the backup', async () =
       if (part.text) expect(row.parts[at].text).toBe(part.text)
   }
   for (const part of partsOf(full)) expect(part.omitted ?? null).toBeNull()
-  for (const word of [scene.toolOutput, scene.injected])
-    expect(holding(full, word), word).toHaveLength(1)
+  // (The output word is past what a window shows of a 1 MiB output; find
+  // reaches it, below.)
+  expect(holding(full, scene.injected), scene.injected).toHaveLength(1)
 
   await test.info().attach('the window from the pages and from the backup', {
     body: JSON.stringify(
@@ -204,17 +226,29 @@ test('the reader shows it, and an opened call reads its output from the backup',
     .getByRole('button', { name: new RegExp(`^Used ${scene.calls} tools`) })
     .click()
   const last = view.getByRole('button', {
-    name: new RegExp(command(scene.calls).replace(/[.]/g, '\\.')),
+    name: new RegExp(command(scene.logs).replace(/[.]/g, '\\.')),
   })
   await expect(last).toBeVisible()
   await last.click()
   await expect(last).toHaveAttribute('aria-expanded', 'true')
   await expect(
-    view.getByText(`logs/export-${scene.calls}.log batch 1 wrote`, {
+    view.getByText(`logs/export-${scene.logs}.log batch 1 wrote`, {
       exact: false,
     }),
   ).toBeVisible({ timeout: 30_000 })
   await testInfo.attach('an opened call, its output read from the backup', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+
+  // The edit says its counts; opened, its diff is read from the backup.
+  const edit = view.getByRole('button', { name: /apply_patch/ })
+  await expect(edit).toContainText(`+${scene.edit.lines.length}`)
+  await edit.click()
+  await expect(view.getByText(scene.edit.lines[2])).toBeVisible({
+    timeout: 30_000,
+  })
+  await testInfo.attach('the edit, its diff read from the backup', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })

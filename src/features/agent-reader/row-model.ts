@@ -18,6 +18,11 @@ import type {
   ChatRow,
 } from '@/lib/backend-client/agent-chats'
 
+/** Whether any part of `row` is left to the backed-up records. */
+export function hasOmitted(row: ChatRow) {
+  return row.parts.some((part) => part.omitted)
+}
+
 export function hasText(row: ChatRow) {
   return row.parts.some((part) => part.kind === 'text' && part.text.trim())
 }
@@ -144,6 +149,11 @@ export interface ToolCall {
   /** The row and part that hold the output, to read it when it was left out. */
   outputAt: { row: ChatRow; index: number } | null
   outputOmitted: boolean
+  /**
+   * The row of an edit whose diff a very large conversation's pages left
+   * out, and which of the row's calls it is: the diff is read from there.
+   */
+  diffAt: { row: ChatRow; call: number } | null
 }
 
 /** The calls of `rows` in order, each result joined to its call. */
@@ -159,8 +169,10 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
     const outputs = outputIndexes.map((index) => row.parts[index])
     let input = 0
     let output = 0
+    let calledHere = 0
     for (const op of row.operations) {
       if (op.kind === 'call') {
+        const left = op.edit && op.edit.diff === null && hasOmitted(row)
         const call: ToolCall = {
           key: `${row.sourceId}:${row.ordinal}:${calls.length}`,
           name: op.name,
@@ -175,7 +187,9 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
           label: inputs[input]?.omitted?.label ?? null,
           outputAt: null,
           outputOmitted: false,
+          diffAt: left ? { row, call: calledHere } : null,
         }
+        calledHere += 1
         input += 1
         calls.push(call)
         if (op.callId) byId.set(op.callId, call)
@@ -212,6 +226,7 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
             label: null,
             outputAt,
             outputOmitted,
+            diffAt: null,
           })
         }
       }

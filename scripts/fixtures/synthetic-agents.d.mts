@@ -350,8 +350,12 @@ export interface AgentScenes {
 export interface GiantFrameScene {
   /** The conversation's `key`. */
   conversation: string
-  /** Shell calls, each `cat logs/export-<n>.log` printing about 1 MiB. */
+  /** Every call: the `logs` shell calls, then the edit. */
   calls: number
+  /** Shell calls, each `cat logs/export-<n>.log` printing about 1 MiB. */
+  logs: number
+  /** The last call, an `apply_patch` that adds `file` with these lines. */
+  edit: { file: string; lines: string[] }
   /** Every word below, so no later conversation draws one. */
   words: string[]
   prompt: string

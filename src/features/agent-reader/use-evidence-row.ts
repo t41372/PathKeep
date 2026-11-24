@@ -16,7 +16,7 @@ import {
   type ChatRow,
 } from '@/lib/backend-client/agent-chats'
 import { queryKeys } from '@/lib/query'
-import { rowKey } from './row-model'
+import { hasOmitted, rowKey } from './row-model'
 
 /** The conversation and line a transcript shows: rows are read from it. */
 export interface ReaderLine {
@@ -27,11 +27,6 @@ export interface ReaderLine {
 }
 
 export const ReaderLineContext = createContext<ReaderLine | null>(null)
-
-/** Whether any part of `row` is left to the backed-up records. */
-export function hasOmitted(row: ChatRow) {
-  return row.parts.some((part) => part.omitted)
-}
 
 /**
  * `row` with every part, read from the backed-up records when some are

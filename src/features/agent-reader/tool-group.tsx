@@ -93,8 +93,30 @@ function OmittedOutput({
   )
 }
 
+/**
+ * An edit whose diff a very large conversation's pages left out: its
+ * record is read from the backup when the call opens. The output, if also
+ * left out, is read after it.
+ */
+function OmittedDiff({
+  call,
+  at,
+}: {
+  call: ToolCall
+  at: NonNullable<ToolCall['diffAt']>
+}) {
+  const evidence = useEvidenceRow(at.row, true)
+  if (evidence.reading || evidence.failed)
+    return <ReadingFromBackup failed={evidence.failed} retry={evidence.retry} />
+  const op = evidence.row.operations.filter((o) => o.kind === 'call')[at.call]
+  return (
+    <CallDetail call={{ ...call, edit: op?.edit ?? call.edit, diffAt: null }} />
+  )
+}
+
 function CallDetail({ call }: { call: ToolCall }) {
   const { t } = useI18n()
+  if (call.diffAt) return <OmittedDiff call={call} at={call.diffAt} />
   if (call.outputOmitted && call.outputAt && !call.edit?.diff)
     return <OmittedOutput call={call} at={call.outputAt} />
   if (call.edit?.diff)
