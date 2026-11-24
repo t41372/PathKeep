@@ -159,12 +159,34 @@ export function semanticStatus() {
   }>('get_agent_semantic_index', { request: {} })
 }
 
+/** One occurrence as find sends it (the fields the specs read). */
+export interface FoundMatch {
+  /** Clipped around the match; `highlight` is the match in it, in bytes. */
+  text: string
+  highlight: [number, number]
+  position: number[]
+}
+
 /** Find in one conversation to its end: how many occurrences. */
 export async function wireFind(id: string, query: string) {
+  return (await wireFindFrames(id, query)).hits
+}
+
+/**
+ * Find in one conversation to its end: the occurrences in the order they
+ * arrived (what was said first, then the scan, which repeats it) and the
+ * count it finished with.
+ */
+export async function wireFindFrames(id: string, query: string) {
   const frames = await readStream('find_in_agent_conversation', { id, query })
   const finished = frames.find((frame) => frame.type === 'finished')
   if (!finished) throw new Error(`Find did not finish in ${id}`)
-  return finished.payload.hits!
+  const arrived = frames.flatMap((frame) =>
+    frame.type === 'matches'
+      ? ((frame.payload.items ?? []) as unknown as FoundMatch[])
+      : [],
+  )
+  return { arrived, hits: finished.payload.hits! }
 }
 
 /**

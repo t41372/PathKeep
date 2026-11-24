@@ -17,7 +17,12 @@
  * between occurrences still work.
  */
 import type { SearchMatch } from '@/lib/backend-client/agent-search'
-import { matchedText, partToken, type FoundMatches } from './use-find'
+import {
+  comparePositions,
+  matchedText,
+  partToken,
+  type FoundMatches,
+} from './use-find'
 
 const ALL = 'pathkeep-find'
 const CURRENT = 'pathkeep-find-current'
@@ -101,7 +106,7 @@ export function paintFind(
         const words = matchedText(current).toLowerCase()
         const before = here.filter(
           (match) =>
-            match.occurrence < current.occurrence &&
+            comparePositions(match, current) < 0 &&
             matchedText(match).toLowerCase() === words,
         ).length
         const ranges = byWords.get(words) ?? []

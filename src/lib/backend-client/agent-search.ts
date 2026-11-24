@@ -47,6 +47,8 @@ export interface SearchRequest {
 export interface FindRequest {
   id: string
   query: string
+  /** A Pi leaf: find on the line through it, not the one the tool used last. */
+  leaf?: number
 }
 
 /** Where an occurrence is: a record of the searched conversation or a subagent's. */
@@ -69,8 +71,15 @@ export interface SearchMatch {
   /** Byte range in the whole readable part (or the title). */
   range: [number, number]
   part: number | null
-  /** 1-based, in the conversation's order. */
-  occurrence: number
+  /** A search card's snippets: 1-based, in the conversation's order. */
+  occurrence?: number
+  /**
+   * Find: where the occurrence is in the conversation's order, compared
+   * number by number. Find sends what was said first and scans the backup
+   * after, so occurrences arrive out of order and some twice; the same
+   * occurrence always has the same position.
+   */
+  position?: number[]
   address: MatchAddress | null
   subagentId: string | null
   /** Subagents from the searched conversation down to the one that has it. */

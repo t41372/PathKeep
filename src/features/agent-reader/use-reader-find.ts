@@ -16,6 +16,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -36,7 +37,14 @@ import { writeAt, type RecordAt } from '@/features/agent-chats/chats-params'
 import { clearFind, paintFind } from './find-paint'
 import type { FindTarget } from './find-target'
 import type { ScrollRequest } from './transcript'
-import { partToken, useFind, type FindState } from './use-find'
+import {
+  matchKey,
+  partToken,
+  positionIndex,
+  useFind,
+  type FindState,
+} from './use-find'
+import type { SearchMatch } from '@/lib/backend-client/agent-search'
 
 const DEBOUNCE_MS = 280
 
@@ -187,7 +195,9 @@ export function useReaderFind({
   const [open, setOpen] = useState(find !== null)
   const [draft, setDraft] = useState(find ?? '')
   const [query, setQuery] = useState<string | null>(find)
-  const [current, setCurrent] = useState<number | null>(null)
+  // The current occurrence itself, not its number: what was said arrives
+  // first, so occurrences found later by the scan can come before it.
+  const [currentMatch, setCurrent] = useState<SearchMatch | null>(null)
   const [wanted, setWanted] = useState<Wanted>(
     find === null ? null : at ? { kind: 'at', at } : { kind: 'first' },
   )
@@ -202,7 +212,7 @@ export function useReaderFind({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isComposing = useRef(false)
   const moves = useRef(0)
-  const revealed = useRef<number | null>(null)
+  const revealed = useRef<string | null>(null)
   const selectedRef = useRef(0)
 
   // Another search hit in this same conversation: its words, its record.
@@ -221,8 +231,15 @@ export function useReaderFind({
     } else if (find === null && at !== null) setRecord(at)
   }
 
-  const state = useFind(id, header ? query : null, onStale)
+  const state = useFind(id, header ? query : null, leaf, onStale)
   const items = state.matches.items
+  const current = useMemo(() => {
+    if (!currentMatch) return null
+    const index = positionIndex(items, currentMatch)
+    return items[index] && matchKey(items[index]) === matchKey(currentMatch)
+      ? index
+      : null
+  }, [items, currentMatch])
 
   const commit = useCallback(
     (text: string) => {
@@ -276,8 +293,8 @@ export function useReaderFind({
       const match = items[index]
       if (!match || !header) return
       const move = ++moves.current
-      setCurrent(index)
-      setTarget({ occurrence: match.occurrence, token: partToken(match) })
+      setCurrent(match)
+      setTarget({ key: matchKey(match), token: partToken(match) })
       revealed.current = null
       try {
         if (match.path.length > 0) {
@@ -377,8 +394,9 @@ export function useReaderFind({
         state.matches,
         current === null ? null : items[current],
       )
-      if (range && current !== null && revealed.current !== current) {
-        revealed.current = current
+      const key = current === null ? null : matchKey(items[current])
+      if (range && key !== null && revealed.current !== key) {
+        revealed.current = key
         range.startContainer.parentElement?.scrollIntoView({
           block: 'center',
         })

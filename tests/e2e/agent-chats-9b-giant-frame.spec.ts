@@ -20,7 +20,11 @@
  * - the AGENTS.md text folds to "Text the tool added" and shows once
  *   opened;
  * - ⌘F still finds a word that only one call's output holds: it opens that
- *   call, reads the output and lights the word.
+ *   call, reads the output and lights the word;
+ * - ⌘F finds what was said first, wherever it is: the reply at the end
+ *   arrives before the scan reaches an output word earlier on; once both
+ *   are in, they are numbered in the conversation's order and the reply,
+ *   found first, stays the current one.
  *
  * Runs last in the agent-chats project: the conversation it adds is in the
  * fixture's facts for the projects after it.
@@ -43,7 +47,12 @@ import {
   wireHeader,
   wireWindow,
 } from './support/agent-chats'
-import { findHighlights, wireFind } from './support/agent-search'
+import {
+  findHighlights,
+  wireFind,
+  wireFindFrames,
+  type FoundMatch,
+} from './support/agent-search'
 import { fixture, replaceAgents } from './support/fixture'
 
 test.describe.configure({ mode: 'serial' })
@@ -295,6 +304,46 @@ test('⌘F finds a word only a call’s output holds, and reads it to light it',
     }),
   ).toBeVisible()
   await testInfo.attach('the word in a call’s output, found and lit', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})
+
+test('⌘F finds what was said first, then the scan brings the rest in order', async ({
+  page,
+}, testInfo) => {
+  scene ??= fixture().agents.scenes.giantFrame!
+  const chat = await giantChat()
+  // The reply ends the conversation; the output word is in call 20 of 34.
+  const query = `/${scene.reply}|${scene.toolOutput}/`
+  const wire = await wireFindFrames(chat.id, query)
+  // ASCII words: the byte range is the character range.
+  const words = (match: FoundMatch) =>
+    match.text.slice(match.highlight[0], match.highlight[1]).toLowerCase()
+  const arrival = wire.arrived.map(words)
+  expect(arrival[0], 'what was said arrives first').toBe(
+    scene.reply.toLowerCase(),
+  )
+  expect(arrival).toContain(scene.toolOutput.toLowerCase())
+  expect(wire.hits, 'each occurrence counted once').toBe(2)
+
+  await openChat(page, chat.id)
+  await page.keyboard.press('ControlOrMeta+f')
+  await findInput(page).fill(query)
+  // The reply is current from the start and stays so once the output word,
+  // earlier in the conversation, comes in ahead of it.
+  await expect(findBar(page)).toContainText('2 / 2', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await findHighlights(page)).current?.toLowerCase())
+    .toBe(scene.reply.toLowerCase())
+  await page.keyboard.press('Enter')
+  await expect(findBar(page)).toContainText('1 / 2')
+  await expect
+    .poll(async () => (await findHighlights(page)).current?.toLowerCase(), {
+      timeout: 30_000,
+    })
+    .toBe(scene.toolOutput.toLowerCase())
+  await testInfo.attach('the output word, number 1 of 2', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })

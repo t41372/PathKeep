@@ -8,8 +8,8 @@
 import { createContext, useContext, useState } from 'react'
 
 export interface FindTarget {
-  /** 1-based, in the conversation's order: tells one occurrence from another. */
-  occurrence: number
+  /** `matchKey` of the current occurrence: tells one from another. */
+  key: string
   /** `partToken` of the current occurrence. */
   token: string | null
 }
@@ -33,14 +33,14 @@ export function partTokens(
 export function useReveal(tokens: readonly string[], byDefault = false) {
   const target = useContext(FindTargetContext)
   const [choice, setChoice] = useState<boolean | null>(null)
-  const [seen, setSeen] = useState<number | null>(null)
+  const [seen, setSeen] = useState<string | null>(null)
   const inside =
     target !== null &&
     target.token !== null &&
     tokens.includes(target.token) &&
-    seen !== target.occurrence
+    seen !== target.key
   if (inside) {
-    setSeen(target.occurrence)
+    setSeen(target.key)
     setChoice(true)
   }
   return [(choice ?? byDefault) || inside, setChoice] as const
