@@ -69,6 +69,8 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                     continuation INTEGER NOT NULL,known INTEGER NOT NULL DEFAULT 0,renamed INTEGER NOT NULL DEFAULT 0)",())?;
                 tx.execute("CREATE INDEX ah_identity_old ON ah_identity_changes(old_id,src)",())?;
                 tx.execute("CREATE INDEX ah_identity_new ON ah_identity_changes(new_id,old_id)",())?;
+                // Latest-only retention keeps a state revision an attachment still points at.
+                tx.execute("CREATE INDEX ah_reference_bindings_target ON ah_reference_bindings(target_revision)",())?;
                 Ok(())
             }));
             steps
