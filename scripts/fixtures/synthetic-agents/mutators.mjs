@@ -524,10 +524,10 @@ function exportLog(file, word) {
  * Writes a Codex conversation whose rollout is one zstd frame of more than
  * 32 MiB once decoded, the way Codex compresses a rollout: what the reader
  * no longer replays from the backup but reads from pages built when it was
- * backed up. One prompt, the permissions and AGENTS.md text Codex puts in
- * first, reasoning in two sections with its encrypted content, ${GIANT_CALLS} shell calls
+ * backed up. One prompt, the permissions text Codex puts in first,
+ * reasoning in two sections with its encrypted content, ${GIANT_CALLS} shell calls
  * that each print about 1 MiB of log, and a reply. A word of its own sits
- * in the prompt, the reply, the reasoning, the AGENTS.md text and one
+ * in the prompt, the reply, the reasoning, the permissions text and one
  * call's output (`scenes.giantFrame`); the prompt's and the reply's are in
  * the conversation's `words`. Returns the updated facts.
  */
@@ -584,16 +584,14 @@ export function addGiantCodexConversation(agents) {
           content: [{ type: 'input_text', text }],
         },
       })
+      // Only the developer item: Codex's AGENTS.md user item would title
+      // the conversation until prompts come from the classifier (step C).
       rows.splice(
         1,
         0,
         item(
           'developer',
-          '<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write.\n</permissions instructions>',
-        ),
-        item(
-          'user',
-          `# AGENTS.md instructions for ${meta.payload.cwd}\n\n<INSTRUCTIONS>\nNever drop rows silently; log every skipped batch (${injected}).\n</INSTRUCTIONS>`,
+          `<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write; never drop rows silently (${injected}).\n</permissions instructions>`,
         ),
       )
       const call = rows.findIndex(

@@ -10,13 +10,13 @@
  * Backs up the fixture's giant Codex conversation (`scenes.giantFrame`,
  * written here by `addGiantCodexConversation`), then proves:
  * - on the wire, the window from the pages leaves out every call's input
- *   and output and the AGENTS.md text (`omitted`, with their sizes and the
+ *   and output and the permissions text (`omitted`, with their sizes and the
  *   call's command as its label) and keeps the prompt, the reply and the
  *   reasoning; read `fromEvidence`, the same rows have the same parts in
  *   the same places, all with their text;
  * - the reader opens at the reply; the folded calls say their commands;
  *   opening a call reads its output from the backup and shows it;
- * - the AGENTS.md text folds to "Text the tool added" and shows once
+ * - the permissions text folds to "Text the tool added" and shows once
  *   opened;
  * - ⌘F still finds a word that only one call's output holds: it opens that
  *   call, reads the output and lights the word.
@@ -55,6 +55,7 @@ interface WirePart {
 interface WireRow {
   sourceId: string
   ordinal: number
+  kind: string
   role: string | null
   parts: WirePart[]
 }
@@ -116,12 +117,14 @@ test('its pages keep what was said and leave the rest to the backup', async () =
     expect(holding(paged, word).length, word).toBeGreaterThan(0)
   for (const part of partsOf(paged).filter((p) => p.text))
     expect(part.omitted ?? null).toBeNull()
-  // Both sections of the reasoning, each a part of its own.
-  const thinking = partsOf(paged).filter((part) => part.kind === 'thinking')
-  expect(thinking.length).toBeGreaterThanOrEqual(2)
-  for (const part of thinking) expect(part.omitted ?? null).toBeNull()
+  // Both sections of the reasoning item, each a part of its own. (Codex's
+  // agent_reasoning events repeat them; only one copy is kept as said.)
+  const reasoning = paged.find((row) => row.kind === 'response_item.reasoning')
+  const sections = reasoning?.parts.filter((part) => part.kind === 'thinking')
+  expect(sections).toHaveLength(2)
+  for (const part of sections ?? []) expect(part.omitted ?? null).toBeNull()
 
-  // Calls, outputs and the AGENTS.md text are left out, with their sizes.
+  // Calls, outputs and the permissions text are left out, with their sizes.
   const inputs = partsOf(paged).filter((part) => part.kind === 'callInput')
   const outputs = partsOf(paged).filter((part) => part.kind === 'callResult')
   expect(inputs).toHaveLength(scene.calls)
@@ -140,7 +143,7 @@ test('its pages keep what was said and leave the rest to the backup', async () =
     partsOf(paged).some(
       (part) => part.kind === 'text' && part.omitted && !part.omitted.label,
     ),
-    'the AGENTS.md text is left out',
+    'the permissions text is left out',
   ).toBe(true)
 
   // Read from the backup, the same parts are in the same places.
@@ -216,7 +219,7 @@ test('the reader shows it, and an opened call reads its output from the backup',
   })
 
   // The text Codex put in folds to one line and reads when opened.
-  // Codex's permissions text and its AGENTS.md text: open both.
+  // The text Codex put in: open each fold.
   const added = view.getByRole('button', { name: /^Text the tool added · / })
   await expect(added.first()).toBeAttached()
   for (const fold of await added.all()) {
@@ -226,7 +229,7 @@ test('the reader shows it, and an opened call reads its output from the backup',
   await expect(view.getByText(scene.injected, { exact: false })).toBeVisible({
     timeout: 30_000,
   })
-  await testInfo.attach('the AGENTS.md text, opened', {
+  await testInfo.attach('the permissions text, opened', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })

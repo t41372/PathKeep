@@ -310,7 +310,7 @@ export default defineConfig({
         'agent-chats-7-actions.spec.ts',
         'agent-chats-8-settings.spec.ts',
         'agent-chats-9-search-scope.spec.ts',
-        'agent-chats-10-giant-frame.spec.ts',
+        'agent-chats-9b-giant-frame.spec.ts',
       ],
       'agent-sources',
     ),

@@ -361,7 +361,7 @@ export interface GiantFrameScene {
   /** In the output of call number `toolOutputCall` (1-based). */
   toolOutput: string
   toolOutputCall: number
-  /** In the AGENTS.md text Codex puts in as a user item. */
+  /** In the permissions text Codex puts in as a developer item. */
   injected: string
 }
 
