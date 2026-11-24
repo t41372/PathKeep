@@ -279,11 +279,27 @@ export interface ChatWindowQuery {
   requestId?: string
   showCost?: boolean
   estimateCost?: boolean
+  /**
+   * Read every row from the backed-up records, never from the reader's
+   * pages: what a part left out of a very large conversation's pages
+   * (`omitted`) holds. Slower, so only for what the person opened.
+   */
+  fromEvidence?: boolean
+}
+
+/** A part a very large conversation's pages leave to the backed-up records. */
+export interface ChatPartOmitted {
+  bytes: number
+  /** A call's one-line argument: a path, command or pattern. */
+  label: string | null
 }
 
 export interface ChatPart {
   kind: 'text' | 'thinking' | 'callInput' | 'callResult'
+  /** Empty when `omitted`. */
   text: string
+  /** Not in this row; reading the row `fromEvidence` gives it. */
+  omitted?: ChatPartOmitted | null
 }
 
 export interface ChatEdit {

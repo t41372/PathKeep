@@ -31,6 +31,7 @@ import { useI18n, type Formatters } from '@/lib/i18n'
 import { useReaderPrefs } from './reader-prefs'
 import { COLUMN, isToolOnly, launchesOf, toolCalls, turnKey } from './row-model'
 import { RowView, type RowContext, type RunPlace } from './row-view'
+import { ReaderLineContext, type ReaderLine } from './use-evidence-row'
 import { SubagentCards } from './tool-group'
 import { WINDOW, useWindows, type RankState } from './use-windows'
 
@@ -162,6 +163,10 @@ export function Transcript({
     first: 0,
     last: 0,
   })
+  const readerLine = useMemo<ReaderLine>(
+    () => ({ id, publication, leaf }),
+    [id, publication, leaf],
+  )
   const { total, rankState } = useWindows<ChatRow>({
     id,
     publication,
@@ -286,81 +291,85 @@ export function Transcript({
   }
 
   return (
-    <div
-      ref={scrollRef}
-      data-transcript=""
-      className="min-w-0 flex-1 overflow-y-auto"
-      onMouseOver={onPointer}
-      onMouseLeave={() => setActiveTurn(null)}
-    >
+    <ReaderLineContext.Provider value={readerLine}>
       <div
-        className="relative w-full"
-        style={{ height: virtualizer.getTotalSize() }}
+        ref={scrollRef}
+        data-transcript=""
+        className="min-w-0 flex-1 overflow-y-auto"
+        onMouseOver={onPointer}
+        onMouseLeave={() => setActiveTurn(null)}
       >
-        {items.map((item) => {
-          let body: ReactNode
-          let turn: string | undefined
-          if (item.index >= total) {
-            body = (
-              <div className={cn(COLUMN, 'flex flex-col gap-2 pt-4 pb-8')}>
-                <p className="text-[12px] text-muted-foreground">
-                  {t('agentReader.rows.unplaced', { count: unplaced.length })}
-                </p>
-                <SubagentCards cards={unplaced} onOpen={onOpenChild} />
-              </div>
-            )
-          } else {
-            const state = rankState(item.index)
-            if (state.state === 'loading')
+        <div
+          className="relative w-full"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {items.map((item) => {
+            let body: ReactNode
+            let turn: string | undefined
+            if (item.index >= total) {
               body = (
-                <div className={cn(COLUMN, item.index === 0 && 'pt-5')}>
-                  <Placeholder />
+                <div className={cn(COLUMN, 'flex flex-col gap-2 pt-4 pb-8')}>
+                  <p className="text-[12px] text-muted-foreground">
+                    {t('agentReader.rows.unplaced', { count: unplaced.length })}
+                  </p>
+                  <SubagentCards cards={unplaced} onOpen={onOpenChild} />
                 </div>
               )
-            else if (state.state === 'failed')
-              body =
-                item.index % WINDOW === 0 || item.index === firstIndex ? (
-                  <div className={COLUMN}>
-                    <WindowFailed error={state.error} retry={state.retry} />
+            } else {
+              const state = rankState(item.index)
+              if (state.state === 'loading')
+                body = (
+                  <div className={cn(COLUMN, item.index === 0 && 'pt-5')}>
+                    <Placeholder />
                   </div>
-                ) : null
-            else {
-              turn = turnKey(state.row) ?? undefined
-              body = (
-                <RowView
-                  row={state.row}
-                  place={placeOf(
-                    item.index,
-                    state.row,
-                    rankState,
-                    total,
-                    prefs.showThinking,
-                  )}
-                  context={context}
-                  first={item.index === 0}
-                />
-              )
+                )
+              else if (state.state === 'failed')
+                body =
+                  item.index % WINDOW === 0 || item.index === firstIndex ? (
+                    <div className={COLUMN}>
+                      <WindowFailed error={state.error} retry={state.retry} />
+                    </div>
+                  ) : null
+              else {
+                turn = turnKey(state.row) ?? undefined
+                body = (
+                  <RowView
+                    row={state.row}
+                    place={placeOf(
+                      item.index,
+                      state.row,
+                      rankState,
+                      total,
+                      prefs.showThinking,
+                    )}
+                    context={context}
+                    first={item.index === 0}
+                  />
+                )
+              }
             }
-          }
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              data-turn={turn}
-              data-rank={item.index}
-              data-opened-at={opened?.rank === item.index || undefined}
-              ref={virtualizer.measureElement}
-              className={cn(
-                'absolute top-0 left-0 w-full rounded-lg transition-colors duration-700',
-                opened?.rank === item.index && opened.lit && 'bg-brand-soft/70',
-              )}
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              {body}
-            </div>
-          )
-        })}
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                data-turn={turn}
+                data-rank={item.index}
+                data-opened-at={opened?.rank === item.index || undefined}
+                ref={virtualizer.measureElement}
+                className={cn(
+                  'absolute top-0 left-0 w-full rounded-lg transition-colors duration-700',
+                  opened?.rank === item.index &&
+                    opened.lit &&
+                    'bg-brand-soft/70',
+                )}
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                {body}
+              </div>
+            )
+          })}
+        </div>
       </div>
-    </div>
+    </ReaderLineContext.Provider>
   )
 }

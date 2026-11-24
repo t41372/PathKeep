@@ -38,6 +38,7 @@ export function isToolOnly(row: ChatRow, showThinking = true) {
   return (
     hasCalls(row) &&
     !hasText(row) &&
+    omittedTextIndexes(row).length === 0 &&
     !(showThinking && row.parts.some((p) => p.kind === 'thinking'))
   )
 }
@@ -63,28 +64,45 @@ export function partIndexes(
   return indexes
 }
 
-/** Find's tokens for the parts of `kind` (`find-target.ts`). */
+/**
+ * Find's tokens for the parts of `kind` the row holds (`find-target.ts`).
+ * A part left out (`omitted`) draws, and is found, where it is read.
+ */
 export function partTokensOf(
   row: ChatRow,
   kind: ChatRow['parts'][number]['kind'],
 ) {
   return partIndexes(row, kind)
+    .filter((index) => !row.parts[index].omitted)
     .map((index) => `${row.sourceId}:${row.ordinal}:${index}`)
     .join(' ')
 }
 
 export function textOf(row: ChatRow) {
   return row.parts
-    .filter((part) => part.kind === 'text')
+    .filter((part) => part.kind === 'text' && !part.omitted)
     .map((part) => part.text)
     .join('\n\n')
 }
 
 export function thinkingOf(row: ChatRow) {
   return row.parts
-    .filter((part) => part.kind === 'thinking')
+    .filter((part) => part.kind === 'thinking' && !part.omitted)
     .map((part) => part.text)
     .join('\n\n')
+}
+
+/**
+ * Where the row's text parts left to the backed-up records are: text the
+ * tool added, which a very large conversation's pages leave out. (Its
+ * thinking reads from the backup inside the thought, `row-view.tsx`.)
+ */
+export function omittedTextIndexes(row: ChatRow) {
+  const indexes: number[] = []
+  row.parts.forEach((part, index) => {
+    if (part.omitted && part.kind === 'text') indexes.push(index)
+  })
+  return indexes
 }
 
 export function thinkingMs(row: ChatRow) {
@@ -108,6 +126,14 @@ export interface ToolCall {
   /** Find's tokens for its input and its output part. */
   inputToken: string | null
   outputToken: string | null
+  /**
+   * The input's one-line argument, when the input itself was left to the
+   * backed-up records (`ChatPart.omitted`).
+   */
+  label: string | null
+  /** The row and part that hold the output, to read it when it was left out. */
+  outputAt: { row: ChatRow; index: number } | null
+  outputOmitted: boolean
 }
 
 /** The calls of `rows` in order, each result joined to its call. */
@@ -136,6 +162,9 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
           truncated: false,
           inputToken: token(inputIndexes[input]),
           outputToken: null,
+          label: inputs[input]?.omitted?.label ?? null,
+          outputAt: null,
+          outputOmitted: false,
         }
         input += 1
         calls.push(call)
@@ -143,11 +172,18 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
       } else if (op.kind === 'result') {
         const text = outputs[output]?.text ?? null
         const outputToken = token(outputIndexes[output])
+        const outputAt =
+          outputIndexes[output] === undefined
+            ? null
+            : { row, index: outputIndexes[output] }
+        const outputOmitted = Boolean(outputs[output]?.omitted)
         output += 1
         const call = op.callId ? byId.get(op.callId) : undefined
         if (call) {
           call.output = text
           call.outputToken = outputToken
+          call.outputAt = outputAt
+          call.outputOmitted = outputOmitted
           call.status ??= op.status
           call.durationMs ??= op.durationMs ?? null
           call.truncated = row.truncated
@@ -163,6 +199,9 @@ export function toolCalls(rows: ChatRow[]): ToolCall[] {
             truncated: row.truncated,
             inputToken: null,
             outputToken,
+            label: null,
+            outputAt,
+            outputOmitted,
           })
         }
       }

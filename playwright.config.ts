@@ -296,7 +296,8 @@ export default defineConfig({
     // one Codex conversation deleted from its folder). In name order; the
     // marks spec takes off every mark it puts on, the projects spec every
     // name, pin, section and added folder, the settings spec every
-    // preference it changes.
+    // preference it changes. The giant-frame spec, last, backs up one more
+    // Codex conversation (a single zstd frame over 32 MiB).
     project(
       'agent-chats',
       [
@@ -309,6 +310,7 @@ export default defineConfig({
         'agent-chats-7-actions.spec.ts',
         'agent-chats-8-settings.spec.ts',
         'agent-chats-9-search-scope.spec.ts',
+        'agent-chats-10-giant-frame.spec.ts',
       ],
       'agent-sources',
     ),

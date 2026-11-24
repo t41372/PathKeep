@@ -338,6 +338,31 @@ export interface AgentScenes {
    * `changeAgentFormat` appends records of a newer format to.
    */
   formatChange: { claude: string; codex: string }
+  /** Written by `addGiantCodexConversation`, once a spec has called it. */
+  giantFrame?: GiantFrameScene
+}
+
+/**
+ * A Codex conversation whose rollout is one zstd frame of more than 32 MiB
+ * decoded: the reader shows it from pages built at backup, not by
+ * replaying the backup. Each word is in one kind of text only.
+ */
+export interface GiantFrameScene {
+  /** The conversation's `key`. */
+  conversation: string
+  /** Shell calls, each `cat logs/export-<n>.log` printing about 1 MiB. */
+  calls: number
+  /** Every word below, so no later conversation draws one. */
+  words: string[]
+  prompt: string
+  reply: string
+  /** In the second of the reasoning summary's two sections (and its `agent_reasoning` event). */
+  thinking: string
+  /** In the output of call number `toolOutputCall` (1-based). */
+  toolOutput: string
+  toolOutputCall: number
+  /** In the AGENTS.md text Codex puts in as a user item. */
+  injected: string
 }
 
 export interface SyntheticAgents {
@@ -404,6 +429,15 @@ export function addAgentConversation(
   agents: SyntheticAgents,
   tool: AgentTool,
   options?: { project?: string; formatVersion?: number },
+): SyntheticAgents
+
+/**
+ * Writes a Codex conversation whose rollout is one zstd frame of more than
+ * 32 MiB decoded, newer than every other one (`scenes.giantFrame`). Once
+ * per fixture.
+ */
+export function addGiantCodexConversation(
+  agents: SyntheticAgents,
 ): SyntheticAgents
 
 /**

@@ -30,6 +30,8 @@ import { useI18n } from '@/lib/i18n'
 import { useReveal } from './find-target'
 import { durationText } from './reader-words'
 import { callArgument, type ToolCall } from './row-model'
+import { ReadingFromBackup } from './omitted'
+import { useEvidenceRow } from './use-evidence-row'
 
 function CallIcon({ call }: { call: ToolCall }) {
   const name = (call.name ?? '').toLowerCase()
@@ -64,8 +66,37 @@ function Diff({ text }: { text: string }) {
   )
 }
 
+/**
+ * An output a very large conversation's pages left out: read from the
+ * backed-up records when the call opens.
+ */
+function OmittedOutput({
+  call,
+  at,
+}: {
+  call: ToolCall
+  at: NonNullable<ToolCall['outputAt']>
+}) {
+  const evidence = useEvidenceRow(at.row, true)
+  if (evidence.reading || evidence.failed)
+    return <ReadingFromBackup failed={evidence.failed} retry={evidence.retry} />
+  const part = evidence.row.parts[at.index]
+  return (
+    <CallDetail
+      call={{
+        ...call,
+        output: part?.text ?? null,
+        truncated: evidence.row.truncated,
+        outputOmitted: false,
+      }}
+    />
+  )
+}
+
 function CallDetail({ call }: { call: ToolCall }) {
   const { t } = useI18n()
+  if (call.outputOmitted && call.outputAt && !call.edit?.diff)
+    return <OmittedOutput call={call} at={call.outputAt} />
   if (call.edit?.diff)
     return (
       <>
@@ -123,7 +154,7 @@ function CallRow({ call }: { call: ToolCall }) {
           data-part={call.inputToken ?? undefined}
           className="truncate font-mono text-[11.5px] text-muted-foreground"
         >
-          {callArgument(call.input)}
+          {call.label ?? callArgument(call.input)}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[11.5px] text-muted-foreground tabular">
           {added != null && removed != null && (

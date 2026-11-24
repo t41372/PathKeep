@@ -41,11 +41,14 @@ import { useI18n, type Formatters, type MessageKey } from '@/lib/i18n'
 import { useChatVersions } from '@/lib/queries/agent-chats'
 import { Attachments } from './attachments'
 import { useReveal } from './find-target'
+import { OmittedText, ReadingFromBackup } from './omitted'
 import { durationText, tokenTotal, tokensText } from './reader-words'
 import {
   COLUMN,
   hasText,
   isPrompt,
+  omittedTextIndexes,
+  partIndexes,
   partTokensOf,
   rowKey,
   textOf,
@@ -57,6 +60,7 @@ import {
 } from './row-model'
 import type { ReaderPrefs } from './reader-prefs'
 import { SubagentCards, ToolGroup } from './tool-group'
+import { useEvidenceRow } from './use-evidence-row'
 
 export interface RowContext {
   id: string
@@ -222,10 +226,31 @@ function Prompt({ context, row }: { context: RowContext; row: ChatRow }) {
   )
 }
 
+/** The text of a thought, read from the backup when the pages left it out. */
+function ThinkingText({ row }: { row: ChatRow }) {
+  const evidence = useEvidenceRow(
+    row,
+    row.parts.some((part) => part.kind === 'thinking' && part.omitted),
+  )
+  if (evidence.reading || evidence.failed)
+    return <ReadingFromBackup failed={evidence.failed} retry={evidence.retry} />
+  return (
+    <p
+      data-part={partTokensOf(evidence.row, 'thinking')}
+      className="mt-1.5 border-l-2 pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground italic"
+    >
+      {thinkingOf(evidence.row)}
+    </p>
+  )
+}
+
 function Thinking({ row }: { row: ChatRow }) {
   const { t } = useI18n()
-  const tokens = partTokensOf(row, 'thinking')
-  const [open, setOpen] = useReveal(tokens.split(' '))
+  const [open, setOpen] = useReveal(
+    partIndexes(row, 'thinking').map(
+      (index) => `${row.sourceId}:${row.ordinal}:${index}`,
+    ),
+  )
   const ms = thinkingMs(row)
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -240,12 +265,7 @@ function Thinking({ row }: { row: ChatRow }) {
         />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <p
-          data-part={tokens}
-          className="mt-1.5 border-l-2 pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground italic"
-        >
-          {thinkingOf(row)}
-        </p>
+        {open && <ThinkingText row={row} />}
       </CollapsibleContent>
     </Collapsible>
   )
@@ -443,6 +463,8 @@ export const RowView = memo(function RowView({
             <OtherText key="text" row={row} />
           ),
         )
+      if (omittedTextIndexes(row).length > 0)
+        parts.push(<OmittedText key="omitted" row={row} />)
       const calls = toolCalls([row])
       if (calls.length > 0)
         parts.push(<ToolGroup key="tools" calls={calls} unfolded={unfolded} />)

@@ -189,6 +189,25 @@ export const queryKeys = {
       line,
       index,
     ] as const,
+  /** One row of a conversation read from the backed-up records (`fromEvidence`). */
+  agentChatEvidenceRow: (
+    id: string,
+    publication: string,
+    line: string,
+    sourceId: string,
+    ordinal: number,
+  ) =>
+    [
+      'archive',
+      'agent-chats',
+      'chat',
+      id,
+      'evidence',
+      publication,
+      line,
+      sourceId,
+      ordinal,
+    ] as const,
   /** Prefix for background tasks that live in the backend (conversation backups). */
   kindTasks: ['kind-tasks'] as const,
   taskSummary: ['kind-tasks', 'summary'] as const,

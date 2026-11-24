@@ -233,8 +233,15 @@ export function writeCodexRollout(c, file, rows) {
   c.files.push(file)
 }
 
-/** A one-file Codex thread; rollouts older than a month are compressed. */
-export function writeCodex(c, turns, { model, archived = false, edit } = {}) {
+/**
+ * A one-file Codex thread; rollouts older than a month are compressed,
+ * and so is one written with `compressed`.
+ */
+export function writeCodex(
+  c,
+  turns,
+  { model, archived = false, edit, compressed: zst } = {},
+) {
   const thread = uuid7(c.random, c.start)
   const base = {
     thread,
@@ -247,7 +254,7 @@ export function writeCodex(c, turns, { model, archived = false, edit } = {}) {
   count(c, out)
   const rows = [codexMeta(base, c.start), ...out.rows]
   edit?.(rows)
-  const compressed = archived || c.start < dayAt(c.ctx.today, 30, 0, 0)
+  const compressed = zst ?? (archived || c.start < dayAt(c.ctx.today, 30, 0, 0))
   const file = codexFile(c.ctx, c.start, thread, { archived, compressed })
   writeCodexRollout(c, file, rows)
   finish(c, thread)

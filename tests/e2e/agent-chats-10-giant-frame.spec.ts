@@ -1,0 +1,263 @@
+/**
+ * A very large Codex conversation in the reader (`agent-history.md` §4.5):
+ * one whose rollout is a single zstd frame of more than 32 MiB once
+ * decoded, so the reader shows it from pages built at backup instead of
+ * replaying the backup. Those pages keep only what was said: the prompt,
+ * the reply, the reasoning, and each call's one-line argument. A tool's
+ * output and the text Codex put in itself are left to the backed-up
+ * records and read when the person opens them.
+ *
+ * Backs up the fixture's giant Codex conversation (`scenes.giantFrame`,
+ * written here by `addGiantCodexConversation`), then proves:
+ * - on the wire, the window from the pages leaves out every call's input
+ *   and output and the AGENTS.md text (`omitted`, with their sizes and the
+ *   call's command as its label) and keeps the prompt, the reply and the
+ *   reasoning; read `fromEvidence`, the same rows have the same parts in
+ *   the same places, all with their text;
+ * - the reader opens at the reply; the folded calls say their commands;
+ *   opening a call reads its output from the backup and shows it;
+ * - the AGENTS.md text folds to "Text the tool added" and shows once
+ *   opened;
+ * - ⌘F still finds a word that only one call's output holds: it opens that
+ *   call, reads the output and lights the word.
+ *
+ * Runs last in the agent-chats project: the conversation it adds is in the
+ * fixture's facts for the projects after it.
+ */
+import { expect, test, type Page } from '@playwright/test'
+import {
+  addGiantCodexConversation,
+  type GiantFrameScene,
+} from '../../scripts/fixtures/synthetic-agents.mjs'
+import {
+  newestRunRef,
+  openBackupPage,
+  waitForRunAfter,
+} from './support/agent-backup'
+import {
+  agentChat,
+  openChat,
+  savedChat,
+  transcript,
+  wireHeader,
+  wireWindow,
+} from './support/agent-chats'
+import { findHighlights, wireFind } from './support/agent-search'
+import { fixture, replaceAgents } from './support/fixture'
+
+test.describe.configure({ mode: 'serial' })
+
+interface WirePart {
+  kind: 'text' | 'thinking' | 'callInput' | 'callResult'
+  text: string
+  omitted?: { bytes: number; label: string | null } | null
+}
+interface WireRow {
+  sourceId: string
+  ordinal: number
+  role: string | null
+  parts: WirePart[]
+}
+
+const findBar = (page: Page) =>
+  page.getByRole('search', { name: 'Find in this conversation' })
+const findInput = (page: Page) =>
+  findBar(page).getByRole('textbox', { name: 'Find in this conversation' })
+const command = (n: number) => `cat logs/export-${n}.log`
+
+let scene: GiantFrameScene
+
+async function giantChat() {
+  return savedChat(agentChat(scene.conversation))
+}
+
+/** Every row of the conversation, from the pages or from the backup. */
+async function rows(id: string, fromEvidence: boolean) {
+  const header = await wireHeader(id)
+  const window = await wireWindow<WireRow>({
+    id,
+    publication: header.publication,
+    anchor: { kind: 'start' },
+    limit: 200,
+    ...(fromEvidence ? { fromEvidence: true } : {}),
+  })
+  expect(window.total, 'the whole conversation fits one window').toBe(
+    window.rows.length,
+  )
+  return window.rows
+}
+
+const partsOf = (list: WireRow[]) => list.flatMap((row) => row.parts)
+const holding = (list: WireRow[], word: string) =>
+  partsOf(list).filter((part) => part.text.includes(word))
+
+test('a giant Codex conversation is backed up', async ({ page }) => {
+  test.setTimeout(240_000)
+  const agents = addGiantCodexConversation(fixture().agents)
+  scene = agents.scenes.giantFrame!
+  replaceAgents(agents)
+  await openBackupPage(page)
+  const previous = await newestRunRef()
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  const run = await waitForRunAfter(previous, 180_000)
+  expect(run.result).toBe('success')
+  const chat = await giantChat()
+  expect((await wireHeader(chat.id)).summary.harness).toBe('codex')
+})
+
+test('its pages keep what was said and leave the rest to the backup', async () => {
+  scene ??= fixture().agents.scenes.giantFrame!
+  const chat = await giantChat()
+  const paged = await rows(chat.id, false)
+  const full = await rows(chat.id, true)
+
+  // What was said is in the pages, whole.
+  for (const word of [scene.prompt, scene.reply, scene.thinking])
+    expect(holding(paged, word).length, word).toBeGreaterThan(0)
+  for (const part of partsOf(paged).filter((p) => p.text))
+    expect(part.omitted ?? null).toBeNull()
+  // Both sections of the reasoning, each a part of its own.
+  const thinking = partsOf(paged).filter((part) => part.kind === 'thinking')
+  expect(thinking.length).toBeGreaterThanOrEqual(2)
+  for (const part of thinking) expect(part.omitted ?? null).toBeNull()
+
+  // Calls, outputs and the AGENTS.md text are left out, with their sizes.
+  const inputs = partsOf(paged).filter((part) => part.kind === 'callInput')
+  const outputs = partsOf(paged).filter((part) => part.kind === 'callResult')
+  expect(inputs).toHaveLength(scene.calls)
+  expect(outputs).toHaveLength(scene.calls)
+  for (const [index, part] of inputs.entries()) {
+    expect(part.text).toBe('')
+    expect(part.omitted?.label).toBe(command(index + 1))
+  }
+  for (const part of outputs) {
+    expect(part.text).toBe('')
+    expect(part.omitted?.bytes).toBeGreaterThan(1_000_000)
+  }
+  for (const word of [scene.toolOutput, scene.injected])
+    expect(holding(paged, word), word).toHaveLength(0)
+  expect(
+    partsOf(paged).some(
+      (part) => part.kind === 'text' && part.omitted && !part.omitted.label,
+    ),
+    'the AGENTS.md text is left out',
+  ).toBe(true)
+
+  // Read from the backup, the same parts are in the same places.
+  expect(full.map((row) => `${row.sourceId}:${row.ordinal}`)).toEqual(
+    paged.map((row) => `${row.sourceId}:${row.ordinal}`),
+  )
+  for (const [index, row] of full.entries()) {
+    expect(row.parts.map((part) => part.kind)).toEqual(
+      paged[index].parts.map((part) => part.kind),
+    )
+    for (const [at, part] of paged[index].parts.entries())
+      if (part.text) expect(row.parts[at].text).toBe(part.text)
+  }
+  for (const part of partsOf(full)) expect(part.omitted ?? null).toBeNull()
+  for (const word of [scene.toolOutput, scene.injected])
+    expect(holding(full, word), word).toHaveLength(1)
+
+  await test.info().attach('the window from the pages and from the backup', {
+    body: JSON.stringify(
+      {
+        paged: paged.map((row) => ({
+          ordinal: row.ordinal,
+          parts: row.parts.map((part) => ({
+            kind: part.kind,
+            text: part.text.slice(0, 120),
+            omitted: part.omitted ?? null,
+          })),
+        })),
+        fromEvidence: full.map((row) => ({
+          ordinal: row.ordinal,
+          parts: row.parts.map((part) => ({
+            kind: part.kind,
+            bytes: part.text.length,
+          })),
+        })),
+      },
+      null,
+      2,
+    ),
+    contentType: 'application/json',
+  })
+})
+
+test('the reader shows it, and an opened call reads its output from the backup', async ({
+  page,
+}, testInfo) => {
+  scene ??= fixture().agents.scenes.giantFrame!
+  const chat = await giantChat()
+  await openChat(page, chat.id)
+  const view = transcript(page)
+  await expect(view.getByText(scene.reply, { exact: false })).toBeVisible({
+    timeout: 30_000,
+  })
+
+  // The calls fold into one line; open, each says its command.
+  await view
+    .getByRole('button', { name: new RegExp(`^Used ${scene.calls} tools`) })
+    .click()
+  const last = view.getByRole('button', {
+    name: new RegExp(command(scene.calls).replace(/[.]/g, '\\.')),
+  })
+  await expect(last).toBeVisible()
+  await last.click()
+  await expect(last).toHaveAttribute('aria-expanded', 'true')
+  await expect(
+    view.getByText(`logs/export-${scene.calls}.log batch 1 wrote`, {
+      exact: false,
+    }),
+  ).toBeVisible({ timeout: 30_000 })
+  await testInfo.attach('an opened call, its output read from the backup', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+
+  // The text Codex put in folds to one line and reads when opened.
+  // Codex's permissions text and its AGENTS.md text: open both.
+  const added = view.getByRole('button', { name: /^Text the tool added · / })
+  await expect(added.first()).toBeAttached()
+  for (const fold of await added.all()) {
+    await fold.scrollIntoViewIfNeeded()
+    await fold.click()
+  }
+  await expect(view.getByText(scene.injected, { exact: false })).toBeVisible({
+    timeout: 30_000,
+  })
+  await testInfo.attach('the AGENTS.md text, opened', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})
+
+test('⌘F finds a word only a call’s output holds, and reads it to light it', async ({
+  page,
+}, testInfo) => {
+  scene ??= fixture().agents.scenes.giantFrame!
+  const chat = await giantChat()
+  const occurrences = await wireFind(chat.id, scene.toolOutput)
+  expect(occurrences, 'one call’s output says it').toBe(1)
+
+  await openChat(page, chat.id)
+  await page.keyboard.press('ControlOrMeta+f')
+  await expect(findInput(page)).toBeFocused()
+  await findInput(page).fill(scene.toolOutput)
+  await expect(findBar(page)).toContainText('1 / 1', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await findHighlights(page)).current?.toLowerCase(), {
+      timeout: 30_000,
+    })
+    .toBe(scene.toolOutput.toLowerCase())
+  await expect(
+    transcript(page).getByRole('button', {
+      name: new RegExp(command(scene.toolOutputCall).replace(/[.]/g, '\\.')),
+      expanded: true,
+    }),
+  ).toBeVisible()
+  await testInfo.attach('the word in a call’s output, found and lit', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})

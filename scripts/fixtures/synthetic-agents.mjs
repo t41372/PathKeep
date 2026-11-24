@@ -42,6 +42,7 @@ export {
 } from './synthetic-agents/generate.mjs'
 export {
   addAgentConversation,
+  addGiantCodexConversation,
   appendAgentTurns,
   changeAgentFormat,
   deleteAgentConversation,

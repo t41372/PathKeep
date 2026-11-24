@@ -39,7 +39,7 @@ import {
   word,
 } from './context.mjs'
 import { claudeTurns, claudeUsage } from './formats/claude-code.mjs'
-import { codexFile, codexTurns } from './formats/codex.mjs'
+import { codexFile, codexTurns, writeCodex } from './formats/codex.mjs'
 import { deepseekTurns } from './formats/deepseek.mjs'
 import { piTurns } from './formats/pi.mjs'
 import { WRITERS, agentConversation } from './generate.mjs'
@@ -497,5 +497,149 @@ export function setAgentToolReadable(agents, root, readable) {
   next.unreadable = readable
     ? agents.unreadable.filter((r) => r !== root)
     : [...new Set([...agents.unreadable, root])]
+  return next
+}
+
+/** Shell calls in the giant conversation; their outputs make up its size. */
+const GIANT_CALLS = 34
+/** Bytes of log per call: 34 of them pass the reader's 32 MiB replay limit. */
+const GIANT_OUTPUT = 1024 * 1024
+
+/** About `GIANT_OUTPUT` bytes of an export job's log, `word` in its middle. */
+function exportLog(file, word) {
+  const lines = []
+  let size = 0
+  for (let n = 1; size < GIANT_OUTPUT; n += 1) {
+    const line =
+      n === 7000 && word
+        ? `2026-03-02T01:14:07Z WARN export: batch ${n} skipped rows with a null region (${word})`
+        : `2026-03-02T01:${String(Math.floor(n / 600) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}Z INFO export: ${file} batch ${n} wrote ${(n * 37) % 5000} rows`
+    lines.push(line)
+    size += line.length + 1
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Writes a Codex conversation whose rollout is one zstd frame of more than
+ * 32 MiB once decoded, the way Codex compresses a rollout: what the reader
+ * no longer replays from the backup but reads from pages built when it was
+ * backed up. One prompt, the permissions and AGENTS.md text Codex puts in
+ * first, reasoning in two sections with its encrypted content, ${GIANT_CALLS} shell calls
+ * that each print about 1 MiB of log, and a reply. A word of its own sits
+ * in the prompt, the reply, the reasoning, the AGENTS.md text and one
+ * call's output (`scenes.giantFrame`); the prompt's and the reply's are in
+ * the conversation's `words`. Returns the updated facts.
+ */
+export function addGiantCodexConversation(agents) {
+  const key = 'codex-giant-frame'
+  if ([...agents.conversations, ...agents.removed].some((c) => c.key === key))
+    throw new Error('the fixture already has the giant Codex conversation')
+  const ctx = reopen(agents)
+  const random = seeded(agents.seed, key)
+  const project = pick(random, TOOL_PROJECTS.codex)
+  const latest = Math.max(...agents.conversations.map((c) => c.updatedAt))
+  const c = begin(
+    ctx,
+    key,
+    'codex',
+    project,
+    mutationTime(agents, latest),
+    random,
+  )
+  const prompt = word(c)
+  const reply = word(c)
+  const thinking = newWord(ctx.taken, random)
+  const toolOutput = newWord(ctx.taken, random)
+  const injected = newWord(ctx.taken, random)
+  const found = 20
+  const steps = []
+  for (let n = 1; n <= GIANT_CALLS; n += 1) {
+    const file = `logs/export-${n}.log`
+    steps.push({
+      tool: 'run',
+      arg: `cat ${file}`,
+      out: exportLog(file, n === found ? toolOutput : null),
+    })
+  }
+  steps.push({
+    text: `Batch 7000 of export 20 drops every row whose region is null; the job skips them instead of failing (${reply}).`,
+  })
+  const turns = [
+    {
+      user: `The nightly export writes fewer rows than the table holds. Read the export logs and tell me where they go (${prompt}).`,
+      steps,
+    },
+  ]
+  writeCodex(c, turns, {
+    compressed: true,
+    edit: (rows) => {
+      const [meta] = rows
+      const item = (role, text) => ({
+        timestamp: meta.timestamp,
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role,
+          content: [{ type: 'input_text', text }],
+        },
+      })
+      rows.splice(
+        1,
+        0,
+        item(
+          'developer',
+          '<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write.\n</permissions instructions>',
+        ),
+        item(
+          'user',
+          `# AGENTS.md instructions for ${meta.payload.cwd}\n\n<INSTRUCTIONS>\nNever drop rows silently; log every skipped batch (${injected}).\n</INSTRUCTIONS>`,
+        ),
+      )
+      const call = rows.findIndex(
+        (row) => row.payload?.type === 'function_call',
+      )
+      // Codex writes a summary in sections, and an event for each.
+      const sections = [
+        "**Reading the export logs**\n\nThe row counts differ from the table's, so some batch is skipped.",
+        `**Finding the skipped batch**\n\nThe logs should say which batch and why (${thinking}).`,
+      ]
+      const at = rows[call].timestamp
+      rows.splice(
+        call,
+        0,
+        {
+          timestamp: at,
+          type: 'response_item',
+          payload: {
+            type: 'reasoning',
+            summary: sections.map((text) => ({ type: 'summary_text', text })),
+            content: null,
+            encrypted_content: `gAAAAA${Buffer.from(hex(random, 360), 'hex').toString('base64')}`,
+          },
+        },
+        ...sections.map((text) => ({
+          timestamp: at,
+          type: 'event_msg',
+          payload: { type: 'agent_reasoning', text },
+        })),
+      )
+    },
+  })
+  const next = settle(agents, ctx, [
+    ...structuredClone(agents.conversations),
+    ...ctx.conversations,
+  ])
+  next.scenes.giantFrame = {
+    conversation: key,
+    calls: GIANT_CALLS,
+    words: [prompt, reply, thinking, toolOutput, injected],
+    prompt,
+    reply,
+    thinking,
+    toolOutput,
+    toolOutputCall: found,
+    injected,
+  }
   return next
 }
