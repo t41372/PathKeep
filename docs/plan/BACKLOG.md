@@ -553,6 +553,11 @@
   - Codex 新的 `token_usage_record` 和 `token_count` 記的是同一筆用量，兩個都加會重複計算；目前只用 `token_count`（Codex 2b 引用上游原始碼）。
   - Linux release 實測（`docs/architecture/research/agent-history/preview-growth.md`）：每位元組的工具原始檔，原始證據 0.29、讀取模型 4.1、搜尋索引 0.43；工具自己用 zstd 壓過的檔，讀取模型是壓縮後大小的 17.7 倍。2 GB 的 Claude Code 紀錄大約多出 9.7 GB。
   - 要查：讀取模型裡哪些欄位或索引佔最多、能不能壓縮或改成按需重建。正常使用就會碰到（磁碟），但不影響正確性；等 v0.6.0 功能做完、跟審查一起排。
+  - 2026-11-24 計畫審查後只記錄的（Claude 分類）：
+    - `ah_sessions` 和旁邊約十張只記中繼資料的表（哪些檔、哪份是目前的、讀到哪裡、附件數）沒有併進閱讀器的表。沒有對話內容，大小預算已算進去；發布前要併只要提高基線，發布後要寫正式的升級步驟（用戶同意不在 v0.6.0 做）。
+    - 一次視窗回應沒有整體的位元組上限，只有每列 256 KiB；現在就是這樣，這次不變。
+    - MCP 讀超大的單一區塊對話時沒有分頁，整段讀一次。
+    - 超過 256 KiB 的單一部分在閱讀器裡只顯示「已截短」，沒有「顯示全部」；每段對話現在都是這樣。
 
 - [ ] **WORK-AH-EVIDENCE-LINEAGE** — 對話證據的身分與歷史，取代 pair seal（2026-11-20 擱置：先把整個 app 做完，這類極端情況只記錄）
   - 狀態：`track/ah-lineage` 的 b5482815（第一版，Linux 測試通過）與合併 1d740e9d；審查找出的修正做到一半，存在 `parked/ah-lineage-fixes-wip`（3b5abd4a，agent-history 1 個測試、vault-worker 未通過）。都沒有合併；candidate 照舊用 pair seal。

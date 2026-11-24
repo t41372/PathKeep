@@ -1,5 +1,7 @@
 # Native projection removal matrix
 
+**Scope since 2026-11-24.** Only the content copy, `ah_events`, is removed. `ah_sessions` and the other legacy metadata tables stay (user, 2026-11-24; [design](content-copy-removal-design.md) §2). A row below is ticked when its reads of `ah_events` are gone; its other dependencies stay as they are. The final sweep searches for `ah_events` only.
+
 Baseline at the start of the read-model track. Each box belongs to the change that replaces the consumer. Running the new interpreter alongside the projection leaves all boxes open. Paths in the first table are relative to `crates/agent-history/src` under `src-tauri`.
 
 | Cutover | Current SQL path and dependency                                                                                                                                                                                                                                                                                                                                        | Replacement and regression to retain                                                                                                                                                                     |
