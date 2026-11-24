@@ -337,7 +337,9 @@ fn a_move_refuses_a_future_reader_on_empty_and_populated_destinations() {
     let mut cfg = vault_store::Config::new(root.path());
     cfg.databases = vec![Db::Scratch, R];
     let mut steps = agent_history::schema_steps(R);
-    steps.push(vault_store::Migration::sql(1001, "CREATE TABLE future_reader(id INTEGER)"));
+    // One step past the reader this build creates.
+    let future = agent_history::archive::READER_BASELINE + 1;
+    steps.push(vault_store::Migration::sql(future, "CREATE TABLE future_reader(id INTEGER)"));
     cfg.migrations.register(R, steps);
     let reader = vault_store::Store::open(cfg).unwrap();
     let seal = ticket;

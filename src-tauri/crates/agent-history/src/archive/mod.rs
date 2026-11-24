@@ -54,7 +54,7 @@ pub use reports::BackupRun;
 pub(crate) use retained_input::RetainedInput;
 pub use retention::SLICE_BYTES;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};
-pub use schema::{legacy_reader_steps, schema_steps};
+pub use schema::{READER_BASELINE, legacy_reader_steps, schema_steps};
 pub use user_state::ConversationMark;
 
 use crate::{Error, Result};
