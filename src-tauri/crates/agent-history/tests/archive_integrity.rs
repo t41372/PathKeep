@@ -7,7 +7,7 @@
 //! a process killed after committed chunks loses the previous usable revision.
 use agent_history::{
     archive::Archive,
-    model::{Artifact, ArtifactKind, Harness, NativeEvent, SessionMetadata, SourceRoot},
+    model::{Artifact, ArtifactKind, Harness, SessionMetadata, SourceRoot},
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, process::Command};
@@ -207,20 +207,6 @@ fn metadata() -> SessionMetadata {
     }
 }
 
-fn event(text: &str) -> NativeEvent {
-    NativeEvent {
-        references: Vec::new(),
-        ordinal: 0,
-        native_id: Some("native-event".into()),
-        parent_id: None,
-        kind: "message".into(),
-        role: Some("user".into()),
-        timestamp: Some(1_700_000_000_000),
-        text: text.into(),
-        payload: serde_json::json!({"type":"message","future_field":{"keep":true}}),
-    }
-}
-
 #[test]
 fn new_projection_is_visible_only_after_publication_and_advances_search_generation_once() {
     let temp = tempfile::tempdir().unwrap();
@@ -228,13 +214,11 @@ fn new_projection_is_visible_only_after_publication_and_advances_search_generati
     let old = retain(&archive, b"old source");
     let attempt_old =
         archive.prepare_projection(SOURCE, old, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_old, vec![event("old event")]).unwrap();
     archive.publish_projection_attempt(&attempt_old, &metadata(), true).unwrap();
     let generation = archive.projection_generation().unwrap();
     let new = retain(&archive, b"new source");
     let attempt_new =
         archive.prepare_projection(SOURCE, new, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_new, vec![event("new event")]).unwrap();
     assert_eq!(archive.current_projection(SOURCE).unwrap(), Some(old));
     assert_eq!(archive.projection_generation().unwrap(), generation);
     archive.publish_projection_attempt(&attempt_new, &metadata(), false).unwrap();
@@ -256,9 +240,6 @@ fn publishing_new_raw_bytes_invalidates_old_search_coverage_before_any_parser_ru
     );
     let attempt_original =
         archive.prepare_projection(SOURCE, original, "fixture-v1", false).unwrap().unwrap();
-    archive
-        .append_projection_events(&attempt_original, vec![event("retained searchable text")])
-        .unwrap();
     archive.publish_projection_attempt(&attempt_original, &metadata(), true).unwrap();
     archive.synchronize_search().unwrap();
     let query = agent_history::search::SearchQuery {

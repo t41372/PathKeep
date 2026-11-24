@@ -79,12 +79,9 @@ fn frame(events: &[NativeEvent]) -> Vec<u8> {
     zstd::encode_all(bytes.as_slice(), 1).unwrap()
 }
 
-fn publish(archive: &Archive, revision: i64, events: Vec<NativeEvent>, complete: bool) {
+fn publish(archive: &Archive, revision: i64, complete: bool) {
     let attempt_revision =
         archive.prepare_projection(SESSION, revision, "fixture-v1", false).unwrap().unwrap();
-    for page in events.chunks(64) {
-        archive.append_projection_events(&attempt_revision, page.to_vec()).unwrap();
-    }
     archive.publish_projection_attempt(&attempt_revision, &metadata(), complete).unwrap();
 }
 
@@ -110,7 +107,7 @@ fn raw_export_is_byte_exact_while_normalized_export_preserves_all_paged_evidence
     let mut bytes = frame(&events[..64]);
     bytes.extend(frame(&events[64..]));
     let revision = retain(&archive, &bytes);
-    publish(&archive, revision, events.clone(), false);
+    publish(&archive, revision, false);
 
     let mut raw = Vec::new();
     let raw_report = archive.write_raw(revision, &mut raw).unwrap();
@@ -159,7 +156,7 @@ fn logical_database_exports_identify_the_retained_format_without_claiming_native
     let (_directory, archive) = archive();
     let bytes = b"{\"type\":\"sqlite_row\",\"table\":\"threads\",\"values\":[\"fixture\"]}\n";
     let revision = retain_format(&archive, bytes, "pathkeep-sqlite-evidence-v2");
-    publish(&archive, revision, vec![event(0, "snapshot projection".into())], true);
+    publish(&archive, revision, true);
 
     let mut raw = Vec::new();
     let raw_report = archive.write_raw(revision, &mut raw).unwrap();
@@ -184,7 +181,7 @@ fn markdown_cannot_promote_native_content_to_active_markup() {
     let hostile = "before\n```\n````````\n<script>alert(1)</script>\n# forged title\nafter";
     let events = vec![event(0, hostile.into())];
     let revision = retain(&archive, &frame(&events));
-    publish(&archive, revision, events, true);
+    publish(&archive, revision, true);
     let mut output = Vec::new();
     let report = archive
         .write_normalized(&conversation(&archive, SESSION), ExportFormat::Markdown, &mut output)
@@ -217,7 +214,7 @@ impl Write for BrokenOutput {
 fn output_failure_never_returns_a_successful_export_report() {
     let (_directory, archive) = archive();
     let revision = retain(&archive, b"output failure fixture");
-    publish(&archive, revision, vec![event(0, "keep this".into())], true);
+    publish(&archive, revision, true);
     for result in [
         archive.write_raw(revision, &mut BrokenOutput),
         archive.write_normalized(
@@ -245,7 +242,7 @@ struct ReplaceOnWrite<'a> {
 impl Write for ReplaceOnWrite<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if let Some(revision) = self.replacement.take() {
-            publish(self.archive, revision, vec![event(0, "replacement".into())], true);
+            publish(self.archive, revision, true);
         }
         Ok(bytes.len())
     }
@@ -261,7 +258,7 @@ fn replacing_a_projection_during_export_cannot_mix_two_revisions() {
     // Both versions keep the first record, so the conversation is the same one and the
     // export is refused because its view changed, not because its id went away.
     let old = retain(&archive, b"first record\nold source version");
-    publish(&archive, old, vec![event(0, "original".into())], true);
+    publish(&archive, old, true);
     let exported = conversation(&archive, SESSION);
     let replacement = retain(&archive, b"first record\nnew source version");
     let mut output = ReplaceOnWrite { archive: &archive, replacement: Some(replacement) };
@@ -285,9 +282,6 @@ impl Write for ReparseOnWrite<'_> {
                 .prepare_projection(SESSION, revision, "fixture-parser-v2", true)
                 .unwrap()
                 .unwrap();
-            self.archive
-                .append_projection_events(&attempt, vec![event(0, "reparsed event".into())])
-                .unwrap();
             self.archive.publish_projection_attempt(&attempt, &metadata(), true).unwrap();
         }
         Ok(bytes.len())
@@ -302,7 +296,7 @@ impl Write for ReparseOnWrite<'_> {
 fn republishing_identical_raw_bytes_during_export_rejects_the_changed_projection() {
     let (_directory, archive) = archive();
     let revision = retain(&archive, b"unchanged raw evidence");
-    publish(&archive, revision, vec![event(0, "original interpretation".into())], true);
+    publish(&archive, revision, true);
     let original_projection = archive.current_projection_id(SESSION).unwrap();
     let mut output = ReparseOnWrite { archive: &archive, revision: Some(revision) };
     assert!(matches!(
@@ -321,13 +315,10 @@ fn republishing_identical_raw_bytes_during_export_rejects_the_changed_projection
 fn staged_reparse_keeps_the_published_export_available_until_publication() {
     let (_directory, archive) = archive();
     let revision = retain(&archive, &frame(&[event(0, "published interpretation".into())]));
-    publish(&archive, revision, vec![event(0, "published interpretation".into())], true);
+    publish(&archive, revision, true);
     let old_projection = archive.current_projection_id(SESSION).unwrap();
     let attempt =
         archive.prepare_projection(SESSION, revision, "fixture-parser-v2", true).unwrap().unwrap();
-    archive
-        .append_projection_events(&attempt, vec![event(0, "unpublished interpretation".into())])
-        .unwrap();
     let mut output = Vec::new();
     let report = archive
         .write_normalized(&conversation(&archive, SESSION), ExportFormat::Jsonl, &mut output)

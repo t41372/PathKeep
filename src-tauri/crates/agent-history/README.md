@@ -297,7 +297,6 @@ Projection database (`archive/catalog.db`):
   copy relation, current-source flag, first-record digest, native filename time,
   generation group, current-only query policy, native parent/fork evidence,
   raw-head freshness, attachment-count generation and current total.
-- `ah_events` (PK id): source/publication/ordinal, native fields, text and payload.
 - `ah_lineage_validation` (PK revision_id,end_ordinal,byte_len): verified boundary
   with physical own-file ordinal and decoded prefix digest; matching lengths
   alone cannot select an ancestor.
@@ -329,8 +328,7 @@ Projection explicit indexes:
   `ah_sessions_lineage(harness,lineage_base_native_id)`;
   `ah_sessions_parent(harness,parent_session_id)`;
   `ah_sessions_native(harness,native_id,source_root,relative_path)`.
-- UNIQUE `ah_events_session_projection(session_id,projection_id,ordinal)`;
-  `ah_coverage_complete(complete)`; `ah_outbox_session(session_id,seq)`.
+- `ah_coverage_complete(complete)`; `ah_outbox_session(session_id,seq)`.
 - `ah_projection_gaps_lookup(projection_id,ordinal)`.
 - `ah_sessions_updated(conversation_current,updated_at DESC,conversation_id DESC)`;
   `ah_sessions_created(conversation_current,created_at DESC,conversation_id DESC)`;

@@ -8,7 +8,7 @@
 //! parser upgrades are skipped; cursors cross projection versions; metadata is unbounded.
 use agent_history::{
     archive::Archive,
-    model::{Artifact, ArtifactKind, Harness, NativeEvent, SessionMetadata, SourceRoot},
+    model::{Artifact, ArtifactKind, Harness, SessionMetadata, SourceRoot},
 };
 use sha2::{Digest, Sha256};
 use vault_crypto::KdfParams;
@@ -57,20 +57,6 @@ fn metadata() -> SessionMetadata {
     }
 }
 
-fn event(ordinal: u64) -> NativeEvent {
-    NativeEvent {
-        references: Vec::new(),
-        ordinal,
-        native_id: None,
-        parent_id: None,
-        kind: "message".into(),
-        role: Some("user".into()),
-        timestamp: None,
-        text: "preserve exactly".into(),
-        payload: serde_json::json!({"record": ordinal, "future": [true, null]}),
-    }
-}
-
 #[test]
 fn a_source_cannot_project_another_sources_revision() {
     let (_temp, archive) = archive();
@@ -93,31 +79,15 @@ fn parser_identity_fits_the_same_bounded_contract_as_saved_reports() {
 }
 
 #[test]
-fn a_published_projection_cannot_be_appended_or_published_twice() {
+fn a_published_projection_cannot_be_published_twice() {
     let (_temp, archive) = archive();
     let revision = revision(&archive, "chat", b"source evidence");
     let attempt_revision =
         archive.prepare_projection("chat", revision, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_revision, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_revision, &metadata(), true).unwrap();
     let generation = archive.projection_generation().unwrap();
-    assert!(archive.append_projection_events(&attempt_revision, vec![event(1)]).is_err());
     assert!(archive.publish_projection_attempt(&attempt_revision, &metadata(), true).is_err());
     assert_eq!(archive.projection_generation().unwrap(), generation);
-}
-
-#[test]
-fn duplicate_ordinals_roll_back_the_entire_batch() {
-    let (_temp, archive) = archive();
-    let revision = revision(&archive, "chat", b"source evidence");
-    let attempt_revision =
-        archive.prepare_projection("chat", revision, "fixture-v1", false).unwrap().unwrap();
-    assert!(archive.append_projection_events(&attempt_revision, vec![event(0), event(0)]).is_err());
-    // If the first record in the failed batch leaked, its unique ordinal prevents
-    // this correct retry. The real transaction must discard both attempted rows.
-    archive.append_projection_events(&attempt_revision, vec![event(0), event(1)]).unwrap();
-    archive.publish_projection_attempt(&attempt_revision, &metadata(), true).unwrap();
-    assert_eq!(archive.current_projection("chat").unwrap(), Some(revision));
 }
 
 #[test]
@@ -127,11 +97,9 @@ fn superseded_projection_work_cannot_publish() {
     let newer = revision(&archive, "chat", b"newer evidence");
     let attempt_old =
         archive.prepare_projection("chat", old, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_old, vec![event(0)]).unwrap();
     let attempt_newer =
         archive.prepare_projection("chat", newer, "fixture-v1", false).unwrap().unwrap();
     assert!(archive.publish_projection_attempt(&attempt_old, &metadata(), true).is_err());
-    archive.append_projection_events(&attempt_newer, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_newer, &metadata(), true).unwrap();
     assert_eq!(archive.current_projection("chat").unwrap(), Some(newer));
 }
@@ -142,12 +110,10 @@ fn bounded_cleanup_preserves_current_projection_and_all_raw_revisions() {
     let old = revision(&archive, "chat", b"old evidence");
     let attempt_old =
         archive.prepare_projection("chat", old, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_old, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_old, &metadata(), true).unwrap();
     let newer = revision(&archive, "chat", b"newer evidence");
     let attempt_newer =
         archive.prepare_projection("chat", newer, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_newer, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_newer, &metadata(), true).unwrap();
     let mut reclaimed = 0;
     loop {
@@ -174,7 +140,6 @@ fn a_failed_newer_parse_keeps_prior_results_but_marks_their_coverage_incomplete(
     );
     let attempt_old =
         archive.prepare_projection("chat", old, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_old, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_old, &metadata(), true).unwrap();
     archive.synchronize_search().unwrap();
     let query = agent_history::search::SearchQuery {
@@ -194,7 +159,6 @@ fn a_failed_newer_parse_keeps_prior_results_but_marks_their_coverage_incomplete(
     assert!(!archive.search(&query).unwrap().complete);
     let attempt_newer =
         archive.prepare_projection("chat", newer, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_newer, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&attempt_newer, &metadata(), true).unwrap();
     archive.synchronize_search().unwrap();
     assert!(archive.search(&query).unwrap().complete);
@@ -204,14 +168,8 @@ fn publish_attempt(
     archive: &Archive,
     revision: i64,
     parser: &str,
-    text: &str,
 ) -> agent_history::archive::ProjectionAttempt {
     let attempt = archive.prepare_projection("chat", revision, parser, false).unwrap().unwrap();
-    let mut events = vec![event(0), event(1)];
-    for event in &mut events {
-        event.text = text.into();
-    }
-    archive.append_projection_events(&attempt, events).unwrap();
     archive.publish_projection_attempt(&attempt, &metadata(), true).unwrap();
     attempt
 }
@@ -226,7 +184,7 @@ fn same_byte_reparse_keeps_old_rows_visible_and_invalidates_old_event_cursor_on_
 {"type":"message","message":{"role":"user","content":"second record"}}
 "#,
     );
-    let original = publish_attempt(&archive, revision, "fixture-v1", "original interpretation");
+    let original = publish_attempt(&archive, revision, "fixture-v1");
     let mut page_query = agent_history::query::EventQuery::new(conversation(&archive, "chat"));
     page_query.limit = 1;
     let page = archive.events(&page_query).unwrap();
@@ -235,9 +193,6 @@ fn same_byte_reparse_keeps_old_rows_visible_and_invalidates_old_event_cursor_on_
     let replacement =
         archive.prepare_projection("chat", revision, "fixture-v1", true).unwrap().unwrap();
     assert_ne!(replacement.id, original.id);
-    let mut improved = event(0);
-    improved.text = "corrected interpretation".into();
-    archive.append_projection_events(&replacement, vec![improved]).unwrap();
     assert_eq!(archive.current_projection_id("chat").unwrap(), Some(original.id));
     assert_eq!(archive.events(&page_query).unwrap().items[0].text, "original interpretation");
     archive.publish_projection_attempt(&replacement, &metadata(), true).unwrap();
@@ -249,14 +204,12 @@ fn same_byte_reparse_keeps_old_rows_visible_and_invalidates_old_event_cursor_on_
 }
 
 #[test]
-fn a_same_revision_attempt_cannot_write_or_publish_after_a_newer_attempt_starts() {
+fn a_same_revision_attempt_cannot_publish_after_a_newer_attempt_starts() {
     let (_temp, archive) = archive();
     let revision = revision(&archive, "chat", b"one raw revision");
     let old = archive.prepare_projection("chat", revision, "fixture-v1", false).unwrap().unwrap();
     let newer = archive.prepare_projection("chat", revision, "fixture-v2", false).unwrap().unwrap();
-    assert!(archive.append_projection_events(&old, vec![event(0)]).is_err());
     assert!(archive.publish_projection_attempt(&old, &metadata(), true).is_err());
-    archive.append_projection_events(&newer, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&newer, &metadata(), true).unwrap();
     assert_eq!(archive.current_projection_id("chat").unwrap(), Some(newer.id));
 }
@@ -265,12 +218,11 @@ fn a_same_revision_attempt_cannot_write_or_publish_after_a_newer_attempt_starts(
 fn parser_identity_changes_reparse_while_an_identical_complete_version_is_idempotent() {
     let (_temp, archive) = archive();
     let revision = revision(&archive, "chat", b"same source bytes");
-    let first = publish_attempt(&archive, revision, "fixture-v1", "v1");
+    let first = publish_attempt(&archive, revision, "fixture-v1");
     assert!(archive.prepare_projection("chat", revision, "fixture-v1", false).unwrap().is_none());
     let upgraded =
         archive.prepare_projection("chat", revision, "fixture-v2", false).unwrap().unwrap();
     assert_ne!(first.id, upgraded.id);
-    archive.append_projection_events(&upgraded, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&upgraded, &metadata(), false).unwrap();
     assert!(archive.prepare_projection("chat", revision, "fixture-v2", false).unwrap().is_none());
     assert!(archive.prepare_projection("chat", revision, "fixture-v2", true).unwrap().is_some());
@@ -286,7 +238,7 @@ fn retiring_a_generation_removes_search_and_invalidates_staging_without_removing
 {"type":"message","message":{"role":"user","content":"retirementneedle"}}
 {"type":"message","message":{"role":"user","content":"retirementneedle"}}"#,
     );
-    publish_attempt(&archive, revision, "fixture-v1", "retirementneedle");
+    publish_attempt(&archive, revision, "fixture-v1");
     archive.synchronize_search().unwrap();
     let query = agent_history::search::SearchQuery {
         text: "retirementneedle".into(),
@@ -297,10 +249,8 @@ fn retiring_a_generation_removes_search_and_invalidates_staging_without_removing
     assert_eq!(archive.search(&query).unwrap().total, 2);
     let staging =
         archive.prepare_projection("chat", revision, "fixture-v2", true).unwrap().unwrap();
-    archive.append_projection_events(&staging, vec![event(0)]).unwrap();
     assert!(archive.retire_projection("chat").unwrap());
     assert_eq!(archive.current_projection_id("chat").unwrap(), None);
-    assert!(archive.append_projection_events(&staging, vec![event(1)]).is_err());
     assert!(archive.publish_projection_attempt(&staging, &metadata(), true).is_err());
     assert!(matches!(archive.search(&query), Err(agent_history::Error::IndexBehind)));
     archive.synchronize_search().unwrap();
@@ -314,10 +264,9 @@ fn retiring_a_generation_removes_search_and_invalidates_staging_without_removing
 fn oversized_metadata_is_rejected_before_replacing_the_current_projection() {
     let (_temp, archive) = archive();
     let revision = revision(&archive, "chat", b"unchanged source bytes");
-    let original = publish_attempt(&archive, revision, "fixture-v1", "original");
+    let original = publish_attempt(&archive, revision, "fixture-v1");
     let replacement =
         archive.prepare_projection("chat", revision, "fixture-v2", false).unwrap().unwrap();
-    archive.append_projection_events(&replacement, vec![event(0)]).unwrap();
     let mut oversized = metadata();
     oversized.title = Some("x".repeat(64 * 1024 * 1024));
     assert!(archive.publish_projection_attempt(&replacement, &oversized, true).is_err());
@@ -331,12 +280,10 @@ fn an_attempt_cannot_publish_after_a_newer_raw_revision_becomes_the_source_head(
     let (_temp, archive) = archive();
     let old = revision(&archive, "chat", b"old source bytes");
     let attempt = archive.prepare_projection("chat", old, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt, vec![event(0)]).unwrap();
     let newer = revision(&archive, "chat", b"newer source bytes");
     assert!(archive.publish_projection_attempt(&attempt, &metadata(), true).is_err());
     assert_eq!(archive.current_projection_id("chat").unwrap(), None);
     let latest = archive.prepare_projection("chat", newer, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&latest, vec![event(0)]).unwrap();
     archive.publish_projection_attempt(&latest, &metadata(), true).unwrap();
     assert_eq!(archive.current_projection_id("chat").unwrap(), Some(latest.id));
 }
@@ -347,7 +294,6 @@ fn parser_and_reference_coverage_publish_atomically_and_can_be_repaired() {
     let revision = revision(&archive, "chat", b"native source with missing attachment");
     let attempt =
         archive.prepare_projection("chat", revision, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt, vec![event(0)]).unwrap();
     archive.publish_projection_attempt_with_coverage(&attempt, &metadata(), true, false).unwrap();
     archive.synchronize_search().unwrap();
     let query = agent_history::search::SearchQuery {
@@ -367,9 +313,8 @@ fn parser_and_reference_coverage_publish_atomically_and_can_be_repaired() {
 fn coverage_repair_rejects_superseded_projections_and_newer_raw_heads() {
     let (_temp, archive) = archive();
     let old_raw = revision(&archive, "chat", b"same native bytes");
-    let old = publish_attempt(&archive, old_raw, "fixture-v1", "old view");
+    let old = publish_attempt(&archive, old_raw, "fixture-v1");
     let next = archive.prepare_projection("chat", old_raw, "fixture-v2", false).unwrap().unwrap();
-    archive.append_projection_events(&next, vec![event(0)]).unwrap();
     archive.publish_projection_attempt_with_coverage(&next, &metadata(), true, false).unwrap();
     assert!(archive.update_projection_coverage("chat", old.id, true, true).is_err());
     archive.synchronize_search().unwrap();
@@ -390,7 +335,6 @@ fn combined_coverage_cannot_claim_complete_when_parser_coverage_is_incomplete() 
     let (_temp, archive) = archive();
     let raw = revision(&archive, "chat", b"native bytes");
     let attempt = archive.prepare_projection("chat", raw, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt, vec![event(0)]).unwrap();
     assert!(
         archive
             .publish_projection_attempt_with_coverage(&attempt, &metadata(), false, true)

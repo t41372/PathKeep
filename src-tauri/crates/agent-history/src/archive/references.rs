@@ -72,3 +72,125 @@ pub(crate) fn reference_key(reference: &Reference) -> Result<String> {
     // The input limits also bound JSON's worst-case escaping to less than 400 KiB.
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(reference)?)))
 }
+
+/// Stage only the occurrence metadata used by reader chips and coverage. An
+/// ordinary record without a reference has no write and consumes no batch slot.
+pub(crate) struct ReferenceBatch<'a> {
+    archive: &'a Archive,
+    attempt: Option<&'a super::ProjectionAttempt>,
+    rows: Vec<Occurrence>,
+}
+struct Occurrence {
+    ordinal: i64,
+    key: String,
+    kind: String,
+    name: Option<String>,
+    count: i64,
+}
+impl<'a> ReferenceBatch<'a> {
+    pub(crate) fn new(archive: &'a Archive, attempt: Option<&'a super::ProjectionAttempt>) -> Self {
+        Self { archive, attempt, rows: Vec::new() }
+    }
+
+    pub(crate) fn observe(&mut self, ordinal: u64, references: Vec<Reference>) -> Result<()> {
+        if self.attempt.is_none() || references.is_empty() {
+            return Ok(());
+        }
+        let ordinal = i64::try_from(ordinal)
+            .map_err(|_| Error::InvalidInput("reference ordinal exceeds supported range".into()))?;
+        let mut occurrences = std::collections::BTreeMap::new();
+        for reference in references {
+            if reference.kind == "lineage" {
+                continue;
+            }
+            let Ok(key) = reference_key(&reference) else { continue };
+            let name = (!reference.target.starts_with("data:")).then(|| {
+                reference
+                    .target
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            });
+            *occurrences.entry((key, reference.kind, name)).or_insert(0) += 1;
+        }
+        for ((key, kind, name), count) in occurrences {
+            self.rows.push(Occurrence { ordinal, key, kind, name, count });
+            if self.rows.len() >= 128 {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let attempt = self.attempt.expect("only staged attempts buffer references").clone();
+        let rows = std::mem::take(&mut self.rows);
+        self.archive.store.write(Db::AgentHistoryReadModel,Priority::Batch,move|tx|{
+            super::projection::require_work(tx,&attempt)?;
+            let mut insert=tx.prepare("INSERT INTO ah_event_references(projection_id,ordinal,reference_key,occurrences,display_kind,display_name)
+                VALUES(?1,?2,?3,?4,?5,?6)")?;
+            for row in rows {
+                insert.execute(params![attempt.id,row.ordinal,row.key,row.count,row.kind,row.name])?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Harness, SourceRoot};
+
+    #[test]
+    fn reference_batches_roll_back_duplicates_and_refuse_superseded_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pi");
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        std::fs::write(
+            root.join("sessions/r.jsonl"),
+            b"{\"type\":\"session\",\"id\":\"r\",\"version\":3}\n",
+        )
+        .unwrap();
+        let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+        archive.backup(&[SourceRoot { harness: Harness::Pi, root }], &Default::default()).unwrap();
+        let session = archive.list_sessions(&Default::default()).unwrap().items.remove(0);
+        let prepare = || {
+            archive
+                .prepare_projection(&session.source_id, session.revision_id, "references", true)
+                .unwrap()
+                .unwrap()
+        };
+        let old = prepare();
+        let mut batch = ReferenceBatch::new(&archive, Some(&old));
+        let reference = Reference {
+            kind: "attachment".into(),
+            target: "folder/example.txt".into(),
+            end_byte_offset: None,
+            end_ordinal_exclusive: None,
+        };
+        for _ in 0..2 {
+            batch.observe(1, vec![reference.clone()]).unwrap();
+        }
+        assert!(batch.flush().is_err());
+        // The failed transaction must leave the ordinal/key free to retry.
+        batch.observe(1, vec![reference.clone(), reference.clone()]).unwrap();
+        batch.flush().unwrap();
+        let id = old.id;
+        let count = archive.store.read(Db::AgentHistoryReadModel,move|s|s.query_one(
+            "SELECT occurrences FROM ah_event_references WHERE projection_id=?1 AND ordinal=1 AND display_name='example.txt'",
+            [id],|r|Ok(r.get::<i64>(0)?))).unwrap();
+        assert_eq!(count, 2);
+        batch.observe(2, vec![reference]).unwrap();
+        let _new = prepare();
+        assert!(batch.flush().is_err());
+    }
+}

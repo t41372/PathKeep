@@ -536,16 +536,9 @@ fn image_only_prompt_has_a_seekable_display_row() {
         );
     }
     fact_parity::compare(&a, "image");
-    // The attachment reader can page the original even after its event copy is gone.
+    // The attachment reader can page the original after reopening.
     let path = a.root().to_owned();
     drop(a);
-    rusqlite::Connection::open(vault_layout::path(
-        &path,
-        vault_layout::ArtifactId::AgentHistoryReadModel,
-    ))
-    .unwrap()
-    .execute("DELETE FROM ah_events", [])
-    .unwrap();
     let a = Archive::open(&path, b"").unwrap();
     let src = a.reader_header(id.as_str().unwrap()).unwrap().current_source;
     let bytes = a

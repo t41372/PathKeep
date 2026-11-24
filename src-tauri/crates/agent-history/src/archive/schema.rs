@@ -122,7 +122,7 @@ pub(super) fn reader_baseline(version: i64) -> Migration {
     })
 }
 
-pub const READER_BASELINE: i64 = 1004;
+pub const READER_BASELINE: i64 = 1005;
 pub(super) const INSTANCE_TABLE: &str = "CREATE TABLE ah_reader_instance(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL,input_evidence_version INTEGER,
     recover_attempts INTEGER NOT NULL DEFAULT 0 CHECK(recover_attempts IN (0,1)))";
 // Retain the registered R1000 catalog. Older development writers used these
@@ -145,8 +145,12 @@ pub(super) fn reader_statements() -> Vec<&'static str> {
 /// Historical initializer used to reproduce released development fixtures and
 /// exercise the pre-baseline migration corrections. Never register it for live R.
 pub fn legacy_reader_steps() -> Vec<Migration> {
+    // Preserve historical ledger numbers in refusal and repair fixtures.
+    // Versions 20 and 21 created the retired content projection and its index.
+    let mut legacy = reader_statements();
+    legacy.splice(19..19, ["", ""]);
     current_steps(
-            &reader_statements(),
+            &legacy,
             189,
             &[
                 (154, " ON CONFLICT(id) DO NOTHING"),  // chat publication clock
@@ -216,7 +220,14 @@ fn steps(statements: &[&str]) -> Vec<Migration> {
     statements
         .iter()
         .enumerate()
-        .map(|(index, sql)| Migration::sql(index as i64 + 1, *sql))
+        .map(|(index, sql)| {
+            let version = index as i64 + 1;
+            if sql.is_empty() {
+                Migration::rust(version, |_| Ok(()))
+            } else {
+                Migration::sql(version, *sql)
+            }
+        })
         .collect()
 }
 
@@ -486,22 +497,6 @@ const PROJECTION: &[&str] = &[
         projection_id INTEGER NOT NULL,ordinal INTEGER,code TEXT NOT NULL
     )",
     "CREATE INDEX ah_projection_gaps_lookup ON ah_projection_gaps(projection_id,ordinal)",
-    "CREATE TABLE ah_events (
-        id INTEGER PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        revision_id INTEGER NOT NULL,
-        projection_id INTEGER NOT NULL,
-        ordinal INTEGER NOT NULL,
-        native_id TEXT,
-        parent_id TEXT,
-        kind TEXT NOT NULL,
-        role TEXT,
-        timestamp INTEGER,
-        text TEXT NOT NULL,
-        payload TEXT NOT NULL
-    )",
-    "CREATE UNIQUE INDEX ah_events_session_projection ON ah_events(session_id, projection_id,
-        ordinal)",
     "CREATE TABLE ah_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -671,6 +666,9 @@ mod fresh_reader_tests {
     fn an_authorized_empty_reader_starts_at_the_fresh_baseline() {
         let root = tempfile::tempdir().unwrap();
         let s = Store::open(config(root.path())).unwrap();
+        let event_tables=s.read(Db::AgentHistoryReadModel,|db|db.query(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'ah_event*' ORDER BY name",(),|r|Ok(r.get::<String>(0)?))).unwrap();
+        assert_eq!(event_tables, ["ah_event_references"]);
         assert_eq!(
             s.read(Db::AgentHistoryReadModel, |db| db.schema_version()).unwrap(),
             READER_BASELINE

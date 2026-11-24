@@ -153,13 +153,6 @@ fn four_formats_reproduce_the_candidate_exports() {
     for source in roots {
         fs::remove_dir_all(source.root).unwrap();
     }
-    rusqlite::Connection::open(vault_layout::path(
-        &root,
-        vault_layout::ArtifactId::AgentHistoryReadModel,
-    ))
-    .unwrap()
-    .execute("DELETE FROM ah_events", [])
-    .unwrap();
     let a = Archive::open(&root, b"").unwrap();
     assert_eq!(exports(&a), expected);
     assert_eq!(paged_event_digests(&a), pages);

@@ -111,7 +111,7 @@ impl Archive {
         Ok(published)
     }
 
-    /// Reclaims at most `limit` obsolete event rows plus their completed queue
+    /// Reclaims at most `limit` obsolete reference rows plus their completed queue
     /// marker. Zero means no progress; canonical bytes are never removed here.
     pub fn prune_obsolete_projection_batch(&self, limit: usize) -> Result<u64> {
         if !(1..=256).contains(&limit) {
@@ -140,17 +140,12 @@ impl Archive {
                         params![source_id, projection_id],
                     );
                 }
-                let removed = tx.execute(
-                    "DELETE FROM ah_events WHERE id IN (SELECT id FROM ah_events WHERE
-                        session_id=?1 AND projection_id=?2 LIMIT ?3)",
-                    params![source_id.clone(), projection_id, limit as i64],
-                )?;
                 let references = tx.execute(
                     "DELETE FROM ah_event_references WHERE rowid IN (
                        SELECT rowid FROM ah_event_references WHERE projection_id=?1 LIMIT ?2)",
                     params![projection_id, limit as i64],
                 )?;
-                let marker = if removed < limit as u64 && references < limit as u64 {
+                let marker = if references < limit as u64 {
                     tx.execute(
                         "DELETE FROM ah_projection_gaps WHERE projection_id=?1",
                         [projection_id],
@@ -163,7 +158,7 @@ impl Archive {
                 } else {
                     0
                 };
-                Ok(removed + references + marker)
+                Ok(references + marker)
             })
             .map_err(Into::into)
     }

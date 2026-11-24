@@ -144,13 +144,6 @@ fn d_unreadable_higher_generation_has_no_inherited_rendering() {
     let first = head(&a);
     let path = a.root().to_owned();
     drop(a);
-    rusqlite::Connection::open(vault_layout::path(
-        &path,
-        vault_layout::ArtifactId::AgentHistoryReadModel,
-    ))
-    .unwrap()
-    .execute("DELETE FROM ah_events", [])
-    .unwrap();
     let a = Archive::open(&path, b"").unwrap();
     let original = std::fs::read(folder.join("session.jsonl")).unwrap();
     // At the same generation the previous readable view remains available.

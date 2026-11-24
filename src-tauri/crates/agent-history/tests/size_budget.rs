@@ -84,9 +84,8 @@ fn free_bytes(db: &Path) -> Option<u64> {
     Some((pages * size) as u64)
 }
 
-/// Compact a private copy after dropping the event table (SQLite drops its
-/// indexes with it). Keep the cohort's page encryption for the measured copy.
-fn without_events(root: &Path, encrypted: bool, markers: &[Marker], codex: bool) -> (u64, String) {
+/// Inspect the page families on a private copy with the original protection.
+fn page_costs(root: &Path, encrypted: bool, markers: &[Marker], codex: bool) -> (u64, String) {
     use vault_store::{Config, Db, Priority, Store};
     let copy = tempfile::tempdir().unwrap();
     let role = Db::AgentHistoryReadModel;
@@ -151,7 +150,6 @@ fn without_events(root: &Path, encrypted: bool, markers: &[Marker], codex: bool)
         stored as f64 / eligible_records.max(1) as f64,
         stored as f64 / text.max(1) as f64
     );
-    store.write(role, Priority::Batch, |s| s.execute("DROP TABLE ah_events", ())).unwrap();
     let compact = copy.path().join("compacted.db");
     store
         .pause()
@@ -199,7 +197,7 @@ fn without_events(root: &Path, encrypted: bool, markers: &[Marker], codex: bool)
             );
         }
     }
-    (tree(&compact), spans)
+    (records, spans)
 }
 
 fn create(root: &Path, encrypted: bool) {
@@ -277,7 +275,6 @@ struct Group {
     before: [u64; 3],
     /// The whole archive folder, to show growth outside the three roles.
     before_all: u64,
-    before_without_events: u64,
 }
 
 fn run_budget(encrypted: bool) {
@@ -296,7 +293,6 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("claude-archive"),
             before: [0; 3],
             before_all: 0,
-            before_without_events: 0,
         },
         Group {
             name: "Codex",
@@ -306,7 +302,6 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("codex-archive"),
             before: [0; 3],
             before_all: 0,
-            before_without_events: 0,
         },
         // No budget: printed so a change to them is seen.
         Group {
@@ -317,13 +312,11 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("other-archive"),
             before: [0; 3],
             before_all: 0,
-            before_without_events: 0,
         },
     ];
     for group in &mut groups {
         create(&group.archive, encrypted);
         group.before = sizes(&group.archive);
-        group.before_without_events = without_events(&group.archive, encrypted, &[], false).0;
         group.before_all = tree(&group.archive);
     }
     // The first backup, then one per round of appends: a transcript that grows across
@@ -349,12 +342,17 @@ fn run_budget(encrypted: bool) {
             group.name,
             if encrypted { "encrypted" } else { "unencrypted" }
         );
+        let (records, spans) =
+            page_costs(&group.archive, encrypted, &corpus.markers, group.name == "Codex");
+        assert!(records > 0);
         for id in 0..3 {
             let grown = after[id] - group.before[id];
             let ratio = grown as f64 / source as f64;
             line.push_str(&format!(
-                "; {} {grown} bytes = {ratio:.3} per source byte (fixed cost {})",
-                ROLES[id], fixed[id]
+                "; {} {grown} bytes = {ratio:.3} per source byte, {:.3} B/record (fixed cost {})",
+                ROLES[id],
+                grown as f64 / records as f64,
+                fixed[id]
             ));
             if id < 2 {
                 for file in files_of(&group.archive, id) {
@@ -368,17 +366,7 @@ fn run_budget(encrypted: bool) {
                 }
             }
             if id == 1 {
-                let (compacted, spans) = without_events(
-                    &group.archive,
-                    encrypted,
-                    &corpus.markers,
-                    group.name == "Codex",
-                );
-                let remainder = compacted - group.before_without_events;
                 line.push_str(&format!(", {spans}"));
-                line.push_str(&format!(
-                    ", {remainder} bytes of compacted growth without ah_events and its indexes"
-                ));
             }
             let Some(budget) = group.budget else { continue };
             line.push_str(&format!(", budget {:.2}", budget[id]));
@@ -412,13 +400,11 @@ fn run_budget(encrypted: bool) {
 }
 
 #[test]
-#[ignore = "WORK-AH-ARCHIVE-SIZE: red until the read model's content copies are removed"]
 fn claude_and_codex_shaped_archives_stay_within_the_size_budget() {
     run_budget(false);
 }
 
 #[test]
-#[ignore = "WORK-AH-ARCHIVE-SIZE: red until the read model's content copies are removed"]
 fn encrypted_archives_stay_within_the_size_budget() {
     run_budget(true);
 }

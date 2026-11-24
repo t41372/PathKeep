@@ -2,19 +2,15 @@
 //! Not responsible for: discovering sources, reading attachments or publishing search.
 use super::{BackupOptions, check_cancel};
 use crate::{
-    Archive, Artifact, Diagnostic, Error, NativeEvent, ParseContext, ParseReport, Result,
-    SourceRoot,
+    Archive, Artifact, Diagnostic, Error, ParseContext, ParseReport, Result, SourceRoot,
     adapters::{adapter, common},
     archive::{ProjectionAttempt, RetainedInput, projection::ReaderStage},
 };
 use std::{
     cell::{Cell, RefCell},
-    io::{self, BufReader, Write},
+    io::{self, BufReader},
     rc::Rc,
 };
-
-const BATCH_RECORDS: usize = 128;
-const BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) enum Preparation {
     Ready(Box<Prepared>),
@@ -110,14 +106,19 @@ pub(super) fn prepare(
         project_hint: artifact.project_hint.clone(),
         max_record_bytes: options.max_record_bytes,
     };
-    let mut batch = EventBatch::new(archive, attempt.as_ref());
+    let mut refs = crate::archive::ReferenceBatch::new(archive, attempt.as_ref());
+    let mut destination_error = None;
     let mut gaps = crate::archive::parse_gaps::UnreadBatch::new(archive, attempt.as_ref());
     let mut parsed = adapter(source.harness).parse_with_records(
         &mut input,
         &context,
         &mut |event| {
             check_cancel(options)?;
-            batch.push(event)
+            if let Err(error) = refs.observe(event.ordinal, event.references) {
+                destination_error = Some(error);
+                return Err(Error::Integrity("reference destination write failed".into()));
+            }
+            Ok(())
         },
         &mut |row| {
             check_cancel(options)?;
@@ -129,7 +130,7 @@ pub(super) fn prepare(
     {
         parsed = Err(error.into());
     }
-    if let Some(error) = batch.destination_error.take() {
+    if let Some(error) = destination_error {
         return Err(error);
     }
     if let Some(error) = read_error.borrow_mut().take() {
@@ -153,9 +154,7 @@ pub(super) fn prepare(
             return Ok(Preparation::Unreadable(None));
         }
     };
-    if let Err(error) = batch.flush() {
-        return Err(batch.destination_error.take().unwrap_or(error));
-    }
+    refs.flush()?;
     gaps.flush()?;
     // The independent identity reader has a fixed budget. A skipped native
     // header can still prove the same ID that a later full parse will publish.
@@ -220,72 +219,6 @@ fn failure(issues: &mut Vec<Diagnostic>, artifact: &Artifact, code: &str) {
             detail: None,
         },
     );
-}
-
-struct EventBatch<'a> {
-    archive: &'a Archive,
-    attempt: Option<&'a ProjectionAttempt>,
-    events: Vec<NativeEvent>,
-    bytes: usize,
-    destination_error: Option<Error>,
-}
-
-impl<'a> EventBatch<'a> {
-    fn new(archive: &'a Archive, attempt: Option<&'a ProjectionAttempt>) -> Self {
-        Self {
-            archive,
-            attempt,
-            events: Vec::with_capacity(BATCH_RECORDS),
-            bytes: 0,
-            destination_error: None,
-        }
-    }
-
-    fn push(&mut self, event: NativeEvent) -> Result<()> {
-        if self.attempt.is_none() {
-            return Ok(());
-        }
-        let mut size = JsonSize(0);
-        serde_json::to_writer(&mut size, &event.payload)?;
-        let bytes = size.0.saturating_add(event.text.len());
-        if !self.events.is_empty()
-            && (self.events.len() >= BATCH_RECORDS
-                || self.bytes.saturating_add(bytes) > BATCH_BYTES)
-        {
-            self.flush()?;
-        }
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.events.push(event);
-        if self.bytes >= BATCH_BYTES {
-            self.flush()?;
-        }
-        Ok(())
-    }
-
-    fn flush(&mut self) -> Result<()> {
-        if self.events.is_empty() {
-            return Ok(());
-        }
-        let events = std::mem::replace(&mut self.events, Vec::with_capacity(BATCH_RECORDS));
-        self.bytes = 0;
-        let Some(attempt) = self.attempt else { return Ok(()) };
-        if let Err(error) = self.archive.append_projection_events(attempt, events) {
-            self.destination_error = Some(error);
-            return Err(Error::Integrity("projection destination write failed".into()));
-        }
-        Ok(())
-    }
-}
-
-struct JsonSize(usize);
-impl Write for JsonSize {
-    fn write(&mut self, input: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.saturating_add(input.len());
-        Ok(input.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(test)]

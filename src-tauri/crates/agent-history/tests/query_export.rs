@@ -9,7 +9,7 @@
 
 use agent_history::{
     Archive, Error,
-    model::{Artifact, ArtifactKind, Harness, NativeEvent, SessionMetadata, SourceRoot},
+    model::{Artifact, ArtifactKind, Harness, SessionMetadata, SourceRoot},
     query::{EventQuery, SessionQuery, SessionSort},
 };
 use serde_json::json;
@@ -48,20 +48,6 @@ fn raw_revision(archive: &Archive, id: &str, harness: Harness, bytes: &[u8]) -> 
         .revision_id
 }
 
-fn event(ordinal: u64, text: &str) -> NativeEvent {
-    NativeEvent {
-        references: Vec::new(),
-        ordinal,
-        native_id: Some(format!("native-{ordinal}")),
-        parent_id: ordinal.checked_sub(1).map(|value| format!("native-{value}")),
-        kind: "message".into(),
-        role: Some("user".into()),
-        timestamp: Some(1_700_000_000_000 + ordinal as i64),
-        text: text.into(),
-        payload: json!({"type":"message", "text":text, "future_field":{"keep":true}}),
-    }
-}
-
 /// The fixture's raw bytes: one whole first record, so later bytes can follow it.
 fn record_line(harness: Harness, texts: &[&str]) -> Vec<u8> {
     let mut bytes = vec![];
@@ -97,12 +83,6 @@ fn publish(
     let revision = raw_revision(archive, id, harness, &bytes);
     let attempt_revision =
         archive.prepare_projection(id, revision, "fixture-v1", false).unwrap().unwrap();
-    archive
-        .append_projection_events(
-            &attempt_revision,
-            texts.iter().enumerate().map(|(index, text)| event(index as u64, text)).collect(),
-        )
-        .unwrap();
     archive
         .publish_projection_attempt(
             &attempt_revision,
@@ -216,7 +196,6 @@ fn events_never_mix_published_and_staged_revisions() {
     let staged = raw_revision(&archive, "source", Harness::ClaudeCode, &replacement);
     let attempt_staged =
         archive.prepare_projection("source", staged, "fixture-v1", false).unwrap().unwrap();
-    archive.append_projection_events(&attempt_staged, vec![event(0, "replacement")]).unwrap();
     let page =
         archive.events(&EventQuery { after: Some(cursor.clone()), ..query.clone() }).unwrap();
     assert_eq!(page.items[0].text, "old two");
@@ -334,7 +313,6 @@ fn metadata_pages_bound_bytes_without_truncating_or_skipping_native_titles() {
         let revision = raw_revision(&archive, id, Harness::Pi, id.as_bytes());
         let attempt_revision =
             archive.prepare_projection(id, revision, "fixture-v1", false).unwrap().unwrap();
-        archive.append_projection_events(&attempt_revision, vec![event(0, "small event")]).unwrap();
         archive
             .publish_projection_attempt(
                 &attempt_revision,
@@ -386,9 +364,6 @@ fn reparsing_identical_bytes_publishes_a_distinct_projection_and_expires_event_c
     let cursor = first.next_cursor.unwrap();
     let replacement =
         archive.prepare_projection("source", revision, "parser-v2", true).unwrap().unwrap();
-    archive
-        .append_projection_events(&replacement, vec![event(0, "corrected interpretation")])
-        .unwrap();
 
     assert_eq!(
         archive.session(&conversation(&archive, "source")).unwrap().projection_id,

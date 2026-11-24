@@ -2,98 +2,12 @@
 //! Not responsible for: allocating attempt identities, parsing or retiring raw data.
 use super::coverage::validate_coverage;
 use super::{ProjectionAttempt, current_projection_id, publish_outbox, require_work, retire};
-use crate::{
-    Error, Result,
-    archive::Archive,
-    model::{NativeEvent, SessionMetadata},
-};
-use std::io::{self, Write};
+use crate::{Error, Result, archive::Archive, model::SessionMetadata};
 use vault_store::{Db, OptionalRow, Priority, params};
 
-const MAX_BATCH_EVENTS: usize = 128;
-const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SINGLE_EVENT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_METADATA_BYTES: usize = 64 * 1024 * 1024;
 
 impl Archive {
-    /// Commits one bounded parser batch to exactly the named staging generation.
-    /// Duplicate ordinals roll back the whole batch; stale attempts cannot write.
-    pub fn append_projection_events(
-        &self,
-        attempt: &ProjectionAttempt,
-        events: Vec<NativeEvent>,
-    ) -> Result<()> {
-        if events.len() > MAX_BATCH_EVENTS {
-            return Err(Error::InvalidInput("projection batch exceeds 128 records".into()));
-        }
-        let limit = if events.len() == 1 { MAX_SINGLE_EVENT_BYTES } else { MAX_BATCH_BYTES };
-        let mut bytes = 0usize;
-        let mut encoded = Vec::with_capacity(events.len());
-        for event in events {
-            let ordinal = i64::try_from(event.ordinal)
-                .map_err(|_| Error::InvalidInput("event ordinal exceeds supported range".into()))?;
-            let scalar_bytes = [
-                Some(event.text.as_str()),
-                Some(event.kind.as_str()),
-                event.native_id.as_deref(),
-                event.parent_id.as_deref(),
-                event.role.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .fold(0usize, |total, value| total.saturating_add(value.len()));
-            bytes = bytes.saturating_add(scalar_bytes);
-            if bytes > limit {
-                return Err(batch_limit());
-            }
-            let payload = encode_payload(&event.payload, limit - bytes)?;
-            bytes += payload.len();
-            encoded.push((ordinal, event, payload));
-        }
-        let attempt = attempt.clone();
-        self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
-            require_work(tx, &attempt)?;
-            let mut insert = tx.prepare(
-                "INSERT INTO ah_events(session_id, revision_id, projection_id, ordinal,
-                    native_id, parent_id, kind, role, timestamp, text, payload) VALUES(?1, ?2, ?3,
-                    ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )?;
-            for (ordinal, event, payload) in encoded {
-                let mut references = std::collections::BTreeMap::new();
-                for reference in &event.references {
-                    if reference.kind == "lineage" {
-                        continue;
-                    }
-                    if let Ok(key) = super::super::references::reference_key(reference) {
-                        let name=(!reference.target.starts_with("data:")).then(||reference.target.split(['?', '#']).next().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or(""));
-                        *references.entry((key,reference.kind.as_str(),name)).or_insert(0_i64) += 1;
-                    }
-                }
-                for ((key,kind,name), count) in references {
-                    tx.execute(
-                        "INSERT INTO ah_event_references(projection_id,ordinal,reference_key,occurrences,display_kind,display_name) VALUES(?1,?2,?3,?4,?5,?6)",
-                        params![attempt.id, ordinal, key, count,kind,name],
-                    )?;
-                }
-                insert.execute(params![
-                    attempt.source_id.clone(),
-                    attempt.revision_id,
-                    attempt.id,
-                    ordinal,
-                    event.native_id,
-                    event.parent_id,
-                    event.kind,
-                    event.role,
-                    event.timestamp,
-                    event.text,
-                    payload,
-                ])?;
-            }
-            Ok(())
-        })?;
-        Ok(())
-    }
-
     /// Makes one fully staged interpretation visible and records search work in
     /// the same transaction. Its raw revision may equal the previous one's.
     pub fn publish_projection_attempt(
@@ -341,36 +255,4 @@ fn validate_metadata(metadata: &SessionMetadata) -> Result<()> {
         return Err(Error::LimitExceeded("session metadata exceeds 64 MiB".into()));
     }
     Ok(())
-}
-
-fn encode_payload(payload: &serde_json::Value, limit: usize) -> Result<String> {
-    let mut output = BoundedPayload { bytes: Vec::new(), limit, exceeded: false };
-    if let Err(error) = serde_json::to_writer(&mut output, payload) {
-        return Err(if output.exceeded { batch_limit() } else { Error::Json(error) });
-    }
-    String::from_utf8(output.bytes)
-        .map_err(|_| Error::Integrity("serialized payload is not UTF-8".into()))
-}
-
-struct BoundedPayload {
-    bytes: Vec<u8>,
-    limit: usize,
-    exceeded: bool,
-}
-impl Write for BoundedPayload {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
-            self.exceeded = true;
-            return Err(io::Error::other("projection payload limit"));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-fn batch_limit() -> Error {
-    Error::LimitExceeded("projection batch exceeds its byte budget".into())
 }

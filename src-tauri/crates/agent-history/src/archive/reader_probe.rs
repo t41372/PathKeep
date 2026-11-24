@@ -48,7 +48,6 @@ pub(super) fn require_admitted(s: &Session<'_>, empty_authorized: bool, latest: 
         for (since, name) in [
             (1, "ah_user_state"),
             (2, "ah_state_generation"),
-            (20, "ah_events"),
             (22, "ah_meta"),
             (29, "ah_projection_work"),
         ] {
@@ -81,10 +80,7 @@ pub(super) fn require_admitted(s: &Session<'_>, empty_authorized: bool, latest: 
     if last < latest {
         return Err(Error::Operation("conversation-reader-replacement-required".into()));
     }
-    if !["ah_sessions", "ah_events", "ah_meta", "ah_projection_work"]
-        .iter()
-        .all(|name| tables.contains(*name))
-    {
+    if !["ah_sessions", "ah_meta", "ah_projection_work"].iter().all(|name| tables.contains(*name)) {
         return Err(unknown());
     }
     Ok(())
@@ -144,7 +140,7 @@ mod tests {
     #[test]
     fn inspect_current_and_legacy_readers_without_changing_them() {
         let current = super::super::schema::READER_BASELINE;
-        for version in [42, 174, 191, 1000, 1001, 1002, current] {
+        for version in [42, 174, 191, 1000, 1001, 1002, 1003, 1004, current] {
             let temp = tempfile::tempdir().unwrap();
             let mut cfg = Config::new(temp.path());
             cfg.databases = vec![Db::Scratch, R];

@@ -3,7 +3,7 @@
 //! real encrypted engine must use a bound projection/index seek without a sorter;
 //! checking returned rows alone cannot catch this scale-dependent failure.
 
-use crate::{Archive, Artifact, ArtifactKind, Harness, NativeEvent, SessionMetadata, SourceRoot};
+use crate::{Archive, Artifact, ArtifactKind, Harness, SessionMetadata, SourceRoot};
 use sha2::{Digest, Sha256};
 use vault_crypto::KdfParams;
 use vault_store::Db;
@@ -35,22 +35,6 @@ fn span_index_pages_seek_the_published_version_without_a_sorter() {
         .revision_id;
     let attempt_revision =
         archive.prepare_projection("source-a", revision, "fixture-v1", false).unwrap().unwrap();
-    for start in (0..512).step_by(128) {
-        let events = (start..start + 128)
-            .map(|ordinal| NativeEvent {
-                references: Vec::new(),
-                ordinal,
-                native_id: None,
-                parent_id: None,
-                kind: "message".into(),
-                role: Some("user".into()),
-                timestamp: None,
-                text: "plan fixture".into(),
-                payload: serde_json::json!({"type":"message","text":"plan fixture"}),
-            })
-            .collect();
-        archive.append_projection_events(&attempt_revision, events).unwrap();
-    }
     archive
         .publish_projection_attempt(
             &attempt_revision,
@@ -59,12 +43,6 @@ fn span_index_pages_seek_the_published_version_without_a_sorter() {
         )
         .unwrap();
     let source = archive.index_source("source-a").unwrap().unwrap();
-    archive
-        .store
-        .write(Db::AgentHistoryReadModel, vault_store::Priority::Batch, |s| {
-            s.execute("DELETE FROM ah_events", ())
-        })
-        .unwrap();
     assert_eq!(archive.rebuild_search().unwrap().indexed_events, 512);
     let id = archive.list_sessions(&Default::default()).unwrap().items.remove(0).id;
     archive

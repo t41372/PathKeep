@@ -446,7 +446,6 @@ fn republishing_existing_pages_reads_zero_evidence_bytes() {
         .store
         .write(DB, Priority::Batch, move |tx| {
             tx.execute("DELETE FROM ah_reader_head WHERE current_source=?1", [src.as_str()])?;
-            tx.execute("DELETE FROM ah_events WHERE session_id=?1", [src.as_str()])?;
             refresh(tx, &src, None)
         })
         .unwrap();

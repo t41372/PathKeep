@@ -310,12 +310,6 @@ fn mcp_checks_each_switch_and_lock_on_the_same_stdio_connection() {
     prefs(&f, json!({"assistantMayRead":true}));
     assert!(refused(&call("search-conversations", json!({"query":"kitten"}))));
     prefs(&f, json!({"assistantMayRead":false,"mcpMayRead":true}));
-    f.vault()
-        .store()
-        .write(vault_store::Db::AgentHistoryReadModel, vault_store::Priority::Batch, |s| {
-            s.execute("DELETE FROM ah_events", ())
-        })
-        .unwrap();
     let cold = call("search-conversations", json!({"query":"tooloutputonlyword","limit":1}));
     let cold: Value =
         serde_json::from_str(cold["result"]["content"][0]["text"].as_str().unwrap()).unwrap();

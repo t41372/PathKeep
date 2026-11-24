@@ -7,8 +7,7 @@
 //! No test substitutes the database, index, or encryption implementation.
 
 use agent_history::{
-    Archive, Artifact, ArtifactKind, Error, Harness, NativeEvent, SearchQuery, SessionMetadata,
-    SourceRoot,
+    Archive, Artifact, ArtifactKind, Error, Harness, SearchQuery, SessionMetadata, SourceRoot,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -84,38 +83,6 @@ fn publish_with_empty_prefix(
     let revision = archive.finish_revision(revision, &digest, bytes.len() as u64).unwrap();
     let attempt_revision_revision_id =
         archive.prepare_projection(id, revision.revision_id, "fixture-v1", false).unwrap().unwrap();
-    for start in (0..empty_prefix).step_by(128) {
-        let events = (start..(start + 128).min(empty_prefix))
-            .map(|ordinal| NativeEvent {
-                references: Vec::new(),
-                ordinal: ordinal as u64,
-                native_id: None,
-                parent_id: None,
-                kind: "metadata".into(),
-                role: None,
-                timestamp: None,
-                text: String::new(),
-                payload: serde_json::json!({"type":"metadata"}),
-            })
-            .collect();
-        archive.append_projection_events(&attempt_revision_revision_id, events).unwrap();
-    }
-    archive
-        .append_projection_events(
-            &attempt_revision_revision_id,
-            vec![NativeEvent {
-                references: Vec::new(),
-                ordinal: 1 + empty_prefix as u64,
-                native_id: Some("same-native-event-id".into()),
-                parent_id: None,
-                kind: "message".into(),
-                role: Some("user".into()),
-                timestamp: Some(1_700_000_000_000),
-                text: text.into(),
-                payload,
-            }],
-        )
-        .unwrap();
     archive
         .publish_projection_attempt(
             &attempt_revision_revision_id,

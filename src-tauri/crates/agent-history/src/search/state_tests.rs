@@ -2,7 +2,7 @@
 //! Not responsible for: mocking SQL, Tantivy or native content interpretation.
 //! Failure mode: a search mixes the old hidden set with new hit flags after a mark.
 use crate::archive::ConversationMark;
-use crate::{Archive, Artifact, ArtifactKind, Harness, NativeEvent, SessionMetadata, SourceRoot};
+use crate::{Archive, Artifact, ArtifactKind, Harness, SessionMetadata, SourceRoot};
 use sha2::{Digest, Sha256};
 use std::{cell::RefCell, sync::Arc};
 
@@ -38,22 +38,6 @@ fn search_cannot_mix_old_trash_filter_with_new_hit_state() {
         .unwrap()
         .revision_id;
     let attempt = archive.prepare_projection("source", raw, "synthetic", false).unwrap().unwrap();
-    archive
-        .append_projection_events(
-            &attempt,
-            vec![NativeEvent {
-                references: Vec::new(),
-                ordinal: 0,
-                native_id: None,
-                parent_id: None,
-                kind: "message".into(),
-                role: Some("user".into()),
-                timestamp: None,
-                text: "statevisibilityneedle".into(),
-                payload: serde_json::json!({}),
-            }],
-        )
-        .unwrap();
     archive
         .publish_projection_attempt(
             &attempt,
