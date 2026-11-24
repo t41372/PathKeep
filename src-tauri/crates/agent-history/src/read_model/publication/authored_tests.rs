@@ -1,6 +1,8 @@
 //! The two reader paths must agree on the addresses of parts in a giant rollout.
 //! This fixture contains only synthetic records and is compressed as one frame.
 use super::*;
+#[path = "../../../tests/support/find_passes.rs"]
+mod find_passes;
 use crate::{Harness, SourceRoot};
 use serde_json::{Value, json};
 use std::fs;
@@ -181,6 +183,9 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
         let id = &head.conversation_id;
         threads.spawn(move || {
             let mut sent = false;
+            let bytes = || archive.jobs.evidence_bytes.load(std::sync::atomic::Ordering::Relaxed);
+            let before = bytes();
+            let mut passes = find_passes::FindPasses::default();
             let mut matches = 0;
             let mut total = None;
             archive
@@ -189,6 +194,10 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
                     &crate::search::ScreenQuery::all("thinkingword".into()),
                     &Default::default(),
                     |kind, frame| {
+                        passes.frame(kind, &frame);
+                        if kind == "progress" && frame["pass"] == 1 {
+                            assert_eq!(bytes(), before);
+                        }
                         if !sent {
                             send.send(kind.to_owned()).unwrap();
                             sent = true;
@@ -203,6 +212,9 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
                     },
                 )
                 .unwrap();
+            assert!(bytes() > before);
+            passes.verify();
+            assert_eq!(passes.early, passes.evidence);
             done.send((matches, total)).unwrap();
         });
         let progress = first.recv_timeout(std::time::Duration::from_secs(5));
@@ -210,8 +222,35 @@ fn giant_rollout_keeps_authored_bytes_and_expands_from_evidence() {
         let result = finished.recv_timeout(std::time::Duration::from_secs(60));
         drop(first_slot);
         assert_eq!(progress.unwrap(), "progress");
-        assert_eq!(result.unwrap(), (1, Some(1)));
+        assert_eq!(result.unwrap(), (2, Some(1)));
     });
+    for (query, expected_early) in [
+        ("promptword", 1),
+        ("secondreplyword", 1),
+        ("tail", 200),
+        ("\"tail 199\"", 1),
+        ("/^tail 19[0-9]$/", 10),
+        ("developerword", 0),
+        ("argword", 0),
+    ] {
+        let mut passes = find_passes::FindPasses::default();
+        archive
+            .stream_conversations(
+                Some(&head.conversation_id),
+                &crate::search::ScreenQuery::all(query.into()),
+                &Default::default(),
+                |kind, p| {
+                    passes.frame(kind, &p);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        passes.verify();
+        assert_eq!(passes.early.len(), expected_early, "{query}");
+        if expected_early != 0 {
+            assert_eq!(passes.early, passes.evidence, "{query}");
+        }
+    }
     for from_evidence in [false, true] {
         let now = Instant::now();
         let tail = query(json!({"kind":"end"}), from_evidence);

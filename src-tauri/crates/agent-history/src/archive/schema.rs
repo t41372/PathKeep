@@ -122,7 +122,7 @@ pub(super) fn reader_baseline(version: i64) -> Migration {
     })
 }
 
-pub const READER_BASELINE: i64 = 1003;
+pub const READER_BASELINE: i64 = 1004;
 pub(super) const INSTANCE_TABLE: &str = "CREATE TABLE ah_reader_instance(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL,input_evidence_version INTEGER,
     recover_attempts INTEGER NOT NULL DEFAULT 0 CHECK(recover_attempts IN (0,1)))";
 // Retain the registered R1000 catalog. Older development writers used these

@@ -37,12 +37,14 @@ fn find_latency_at_target_size() {
                 frame_start = offset;
             }
             if let Some((_, word, _)) = next.next_if(|(_, _, at)| offset >= *at) {
-                let marker = json!({"type":"response_item","payload":{
-                    "type":"function_call_output","call_id":"measurement","output":word
-                }})
-                .to_string();
-                writeln!(encoder, "{marker}").unwrap();
-                decoded_bytes += marker.len() + 1;
+                for payload in [
+                    json!({"type":"reasoning","summary":[{"type":"summary_text","text":format!("said{word}")}]}),
+                    json!({"type":"function_call_output","call_id":"measurement","output":word}),
+                ] {
+                    let marker = json!({"type":"response_item","payload":payload}).to_string();
+                    writeln!(encoder, "{marker}").unwrap();
+                    decoded_bytes += marker.len() + 1;
+                }
             }
             encoder.write_all(line).unwrap();
             offset += line.len();
@@ -52,40 +54,54 @@ fn find_latency_at_target_size() {
         a.backup(&[SourceRoot { harness: Harness::Codex, root }], &Default::default()).unwrap();
         let id = a.list_sessions(&Default::default()).unwrap().items.remove(0).id;
         for (position, word, _) in markers {
-            let start = Instant::now();
-            let mut first = None;
-            let mut progress = None;
-            let mut total = None;
-            a.stream_conversations(
-                Some(&id),
-                &ScreenQuery::all(word.into()),
-                &Default::default(),
-                |kind, frame| {
-                    match kind {
-                        "progress" => {
-                            progress.get_or_insert(start.elapsed());
+            for (class, query) in [("said", format!("said{word}")), ("tool", word.to_owned())] {
+                let start = Instant::now();
+                let mut authored_first = None;
+                let mut authored_end = None;
+                let mut evidence_first = None;
+                let mut progress = None;
+                let mut total = None;
+                a.stream_conversations(
+                    Some(&id),
+                    &ScreenQuery::all(query),
+                    &Default::default(),
+                    |kind, frame| {
+                        match kind {
+                            "progress" => {
+                                progress.get_or_insert(start.elapsed());
+                                if frame["pass"] == 1 {
+                                    authored_end = Some(start.elapsed());
+                                }
+                            }
+                            "matches" => {
+                                if let Some(boundary) = authored_end {
+                                    evidence_first.get_or_insert(start.elapsed() - boundary);
+                                } else {
+                                    authored_first.get_or_insert(start.elapsed());
+                                }
+                            }
+                            "finished" => {
+                                assert_eq!(frame["hits"], 1);
+                                total = Some(start.elapsed());
+                            }
+                            _ => {}
                         }
-                        "matches" => {
-                            first.get_or_insert(start.elapsed());
-                        }
-                        "finished" => {
-                            assert_eq!(frame["hits"], 1);
-                            total = Some(start.elapsed());
-                        }
-                        _ => {}
-                    }
-                    Ok(())
-                },
-            )
-            .unwrap();
-            println!(
-                "frames={} decoded={} word={position} first_progress={:?} first_match={:?} scan_end={:?}",
-                if multi { "many" } else { "one" },
-                decoded_bytes,
-                progress.unwrap(),
-                first.unwrap(),
-                total.unwrap()
-            );
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(authored_first.is_some(), class == "said");
+                println!(
+                    "frames={} decoded={} class={class} word={position} first_progress={:?} authored_first={:?} authored_end={:?} evidence_first={:?} evidence_end={:?}",
+                    if multi { "many" } else { "one" },
+                    decoded_bytes,
+                    progress.unwrap(),
+                    authored_first,
+                    authored_end.unwrap(),
+                    evidence_first.unwrap(),
+                    total.unwrap() - authored_end.unwrap()
+                );
+            }
         }
     }
 }

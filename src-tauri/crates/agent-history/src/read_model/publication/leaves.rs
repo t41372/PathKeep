@@ -121,7 +121,7 @@ impl Archive {
 impl Archive {
     /// A completed depth publishes reverse-ranked runs. Concurrent or interrupted first
     /// walks produce the same private rows for this immutable version.
-    pub(super) fn leaf_page(
+    pub(crate) fn leaf_page(
         &self,
         owner: &str,
         leaf: u64,

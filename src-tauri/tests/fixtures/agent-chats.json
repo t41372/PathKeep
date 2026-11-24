@@ -55,6 +55,79 @@
       "spaceOnlyInPathKeep": 0
     }
   },
+  "find_in_agent_conversation": {
+    "request": {
+      "request": {
+        "id": "chat-1",
+        "query": "/im.ge/",
+        "leaf": 2
+      }
+    },
+    "frames": [
+      {
+        "type": "matches",
+        "payload": {
+          "items": [
+            {
+              "text": "Look at the image",
+              "highlight": [12, 17],
+              "range": [12, 17],
+              "role": "user",
+              "part": 0,
+              "address": {
+                "conversationId": "chat-1",
+                "publication": "publication-1",
+                "sourceId": "source-1",
+                "ordinal": 1,
+                "nativeId": "prompt"
+              },
+              "subagentId": null,
+              "path": [],
+              "fold": null,
+              "position": [0, 1, 1, 0, 12]
+            }
+          ],
+          "hits": 1
+        }
+      },
+      {
+        "type": "progress",
+        "payload": {
+          "pass": 1,
+          "scanned": 1,
+          "total": 1,
+          "conversations": 1,
+          "hits": 1
+        }
+      },
+      {
+        "type": "matches",
+        "payload": {
+          "items": [
+            {
+              "text": "Look at the image",
+              "highlight": [12, 17],
+              "range": [12, 17],
+              "role": "user",
+              "part": 0,
+              "address": {
+                "conversationId": "chat-1",
+                "publication": "publication-1",
+                "sourceId": "source-1",
+                "ordinal": 1,
+                "nativeId": "prompt"
+              },
+              "subagentId": null,
+              "path": [],
+              "fold": null,
+              "position": [0, 1, 1, 0, 12]
+            }
+          ],
+          "hits": 1
+        }
+      }
+    ]
+  },
   "get_agent_conversation": {
     "request": {
       "request": {

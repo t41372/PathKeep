@@ -642,7 +642,7 @@ Both return `{"streamId":"<uuid>","viewToken":"<uuid>"}`. On Tauri supply `onEve
 
 Unquoted words must all occur in a single native record across the enabled parts, in any order. Quotation marks require consecutive tokens in order within one part, including repetitions. Slashes delimit a case-insensitive Rust regular expression over a readable string. Word and phrase searches use the same Unicode word and CJK tokenization as indexing. The maximum expression length is 4,096 UTF-8 bytes. Each matching word occurrence, phrase start or regex match counts once. Titles participate separately. A title that repeats the first prompt can therefore contribute one title hit and one message hit.
 
-Records accepts `user`, `agent` and `thinking`. The default enables all three and an explicit selection requires at least one. Shell commands belong to their speaker. Records matches the classified span's text. Find reads evidence on the selected line and its descendants, including tool input and output. Its assistant display text follows the reader's CommonMark rendering. Titles always participate in Records search, including a rename made since the last backup. `filters` accepts the list's `harnesses`, `projectId`, `range` or `day`, `timeZone` and conjunctive `flags`. The default includes archived roots and excludes trashed trees. The trash flag searches trashed roots. Results have a fixed activity order and stream through completion.
+Records accepts `user`, `agent` and `thinking`. The default enables all three and an explicit selection requires at least one. Shell commands belong to their speaker. Records matches the classified span's text. Find first searches authored spans and subagent titles, then reads evidence on the same line and its descendants, including tool input and output. The optional find request field `leaf` is a physical Pi leaf ordinal on the root’s current source. Omit it to use the published selection. Its assistant display text follows the reader's CommonMark rendering. Titles always participate in Records search, including a rename made since the last backup. `filters` accepts the list's `harnesses`, `projectId`, `range` or `day`, `timeZone` and conjunctive `flags`. The default includes archived roots and excludes trashed trees. The trash flag searches trashed roots. Results have a fixed activity order and stream through completion.
 
 Each frame has the following envelope. Sequence is a decimal string beginning at zero.
 
@@ -659,14 +659,16 @@ Each frame has the following envelope. Sequence is a decimal string beginning at
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `started`            | `{"total":131,"indexLag":1,"indexedThrough":721,"filtered":false}`. Total is the number of eligible roots in the selected search epoch. Lag counts distinct pending conversations at admission. Find has one tree, zero index lag and a null index watermark.                                                                                         |
 | `groups`             | `{"items":[card,…]}`. Upsert each card by its root ID in arrival order. A later copy of the card supplies its new cumulative count and preview.                                                                                                                                                                                                       |
-| `matches`            | `{"items":[match,…],"hits":42}`. Append the ordered occurrences for find. The first occurrence is 1. `path` contains descendant conversation IDs from the searched conversation down to the origin. Open those subagents in order, then expand the named fold.                                                                                        |
+| `matches`            | `{"items":[match,…],"hits":42}`. Upsert find matches by numeric `position`, sort keys lexicographically and number the sorted occurrences starting at 1. `path` contains descendant conversation IDs from the searched conversation down to the origin. Open those subagents in order, then expand the named fold.                                    |
 | `progress`           | `{"scanned":51,"total":131,"conversations":19,"hits":27}`. Scanned counts completed root visits. The index can rule out additional roots without visiting their bodies. Total is null until the pool is known.                                                                                                                                        |
 | `finished`           | `{"searchedCount":131,"hits":47,"conversations":32,"filtered":true,"indexLag":0,"complete":true}`. Hits and matching roots are exact for the searched scope. Filtered means a scope filter or role selection narrowed the request. Complete requires normalization coverage and zero pending Records index lag. A finished stream can have zero hits. |
 | `cancelled`, `error` | `{"code":"cancelled"}` or another stable error code. Discard provisional results. A mark or visibility change during delivery returns `stale_cursor`.                                                                                                                                                                                                 |
 
 A Records card carries `id`, effective `title` (nullable), `harness`, nullable list `project`, nullable epoch-millisecond `lastActivityAt`, `onlyInPathKeep`, `archived`, cumulative `hits`, `titleHit` and `snippets`. The preview contains at most three occurrences. A title-only match has an empty preview. The stream retains every matching card regardless of the preview size.
 
-The example below is a find occurrence. A lexical Records snippet has `part: null` and `address.nativeId: null`. Its range is relative to the matched authored span. Open the record using the source and ordinal and pass the search words to reader find for highlighting.
+The authored pass ends with a `progress` payload carrying `pass: 1`. Other progress frames omit `pass`. Match and progress hit counts describe the current pass. The evidence pass emits all matches again and `finished.hits` gives the unique total. Both passes use the same `position` array of unsigned integers. A title uses `[member, 0, byteStart]`. A record uses `[member, sourceIndex + 1, ordinal, part, byteStart]`. Member numbers follow the zero-based depth-first walk, and source indices follow the member’s line order.
+
+The example below is a find occurrence. Lexical Records snippets retain their one-based `occurrence` field. A lexical Records snippet has `part: null` and `address.nativeId: null`. Its range is relative to the matched authored span. Open the record using the source and ordinal and pass the search words to reader find for highlighting.
 
 ```json
 {
@@ -675,7 +677,7 @@ The example below is a find occurrence. A lexical Records snippet has `part: nul
   "highlight": [8, 14],
   "range": [8, 14],
   "part": 0,
-  "occurrence": 1,
+  "position": [0, 1, 23, 0, 8],
   "address": {
     "conversationId": "<id>",
     "publication": "<publication>",

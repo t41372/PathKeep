@@ -87,15 +87,27 @@ fn conversation_screen_wire_opens_a_saved_pi_turn_and_reads_its_image() {
                 1,
                 "groups",
             ),
-            ("find_in_agent_conversation", json!({"id":id,"query":"/im.ge/"}), 1, "matches"),
+            (
+                "find_in_agent_conversation",
+                json!({"id":id,"query":"/im.ge/","leaf":2}),
+                1,
+                "matches",
+            ),
         ] {
             let receipt =
                 dispatch_command(&state, command, json!({"request":request})).await.unwrap();
             let stream = receipt["streamId"].as_str().unwrap();
             let mut frames = crate::dev_ipc_bridge::preview::subscribe(&state, stream).unwrap();
             let mut seen = false;
+            let mut find_frames = Vec::new();
             while let Some(frame) = frames.next_frame().await {
                 assert_eq!(frame["streamId"], stream);
+                if command == "find_in_agent_conversation"
+                    && (frame["type"] == "matches"
+                        || frame["type"] == "progress" && frame["payload"]["pass"] == 1)
+                {
+                    find_frames.push(json!({"type":frame["type"],"payload":frame["payload"]}));
+                }
                 if frame["type"] == frame_type {
                     seen = true;
                 }
@@ -106,6 +118,16 @@ fn conversation_screen_wire_opens_a_saved_pi_turn_and_reads_its_image() {
                 assert_ne!(frame["type"], "error", "{frame}");
             }
             assert!(seen);
+            if command == "find_in_agent_conversation" {
+                assert_eq!(find_frames.len(), 3);
+                assert_eq!(find_frames[0], find_frames[2]);
+                assert_eq!(
+                    find_frames[0]["payload"]["items"][0]["position"],
+                    json!([0, 1, 1, 0, 12])
+                );
+                examples.borrow_mut()[command] =
+                    json!({"request":{"request":request},"frames":find_frames});
+            }
         }
         let bad = dispatch_command(
             &state,

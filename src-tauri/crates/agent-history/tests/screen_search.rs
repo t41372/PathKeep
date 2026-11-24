@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 use support::native::*;
 use vault_store::CancelToken;
 
+#[path = "support/find_passes.rs"]
+mod find_passes;
+use find_passes::FindPasses;
+
 #[test]
 fn codex_find_addresses_each_displayed_reasoning_summary() {
     let tmp = tempfile::tempdir().unwrap();
@@ -31,31 +35,24 @@ fn codex_find_addresses_each_displayed_reasoning_summary() {
     let window = archive
         .chat_window(&serde_json::from_value(json!({"id":id})).unwrap(), &Default::default())
         .unwrap();
-    let mut hits = Vec::new();
-    archive
-        .stream_conversations(
-            Some(&id),
-            &ScreenQuery::all("needle".into()),
-            &CancelToken::new(),
-            |ty, frame| {
-                if ty == "matches" {
-                    for hit in frame["items"].as_array().unwrap() {
-                        let ordinal = hit["address"]["ordinal"].as_u64().unwrap();
-                        let part = hit["part"].as_u64().unwrap() as usize;
-                        let row = window["rows"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .find(|r| r["ordinal"] == ordinal)
-                            .unwrap();
-                        assert_eq!(row["parts"][part]["kind"], "thinking");
-                        hits.push((ordinal, part, row["parts"][part]["text"].clone()));
-                    }
-                }
-                Ok(())
-            },
-        )
-        .unwrap();
+    let passes = find(&archive, &id, "needle", None);
+    let hits: Vec<_> = passes
+        .evidence
+        .iter()
+        .map(|hit| {
+            let ordinal = hit["address"]["ordinal"].as_u64().unwrap();
+            let part = hit["part"].as_u64().unwrap() as usize;
+            let row = window["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["ordinal"] == ordinal)
+                .unwrap();
+            assert_eq!(row["parts"][part]["kind"], "thinking");
+            (ordinal, part, row["parts"][part]["text"].clone())
+        })
+        .collect();
+    assert_eq!(passes.early, passes.evidence);
     assert_eq!(
         hits,
         [
@@ -105,11 +102,14 @@ fn records_match_authored_spans_and_find_addresses_display_parts() {
     let group = &frames.iter().rev().find(|(ty, _)| ty == "groups").unwrap().1["items"][0];
     let id = group["id"].as_str().unwrap();
     let hits = search(json!({"query":"/nEe[d]+le/"}), Some(id));
-    let matches: Vec<_> = hits
-        .iter()
-        .filter(|(ty, _)| ty == "matches")
-        .flat_map(|(_, p)| p["items"].as_array().unwrap())
-        .collect();
+    let mut passes = FindPasses::default();
+    for (kind, frame) in &hits {
+        passes.frame(kind, frame);
+    }
+    passes.verify();
+    let matches = &passes.evidence;
+    assert!(passes.early.iter().any(|hit| hit["role"] == "title"));
+    assert!(passes.early.iter().any(|hit| hit["role"] == "agent"));
     assert_eq!(matches.len(), 4);
     let child_title = matches.iter().find(|hit| hit["role"] == "title").unwrap();
     assert!(child_title["subagentId"].is_string());
@@ -118,6 +118,17 @@ fn records_match_authored_spans_and_find_addresses_display_parts() {
     let assistant = matches.iter().find(|m| m["role"] == "agent").unwrap();
     assert_eq!(assistant["range"], json!([8, 14]));
     assert_eq!(assistant["address"]["nativeId"], "a");
+    for (query, early, all) in [
+        ("needle", 2, 4),
+        ("argument", 0, 1),
+        ("go", 4, 4),
+        ("\"go go\"", 1, 1),
+        ("bluecipher redcipher", 2, 2),
+        ("/NEEDLE$/", 1, 2),
+    ] {
+        let passes = find(&a, id, query, None);
+        assert_eq!((passes.early.len(), passes.evidence.len()), (early, all), "{query}");
+    }
     for (q, count) in [
         (json!({"query":"\"go go\""}), 1),
         (json!({"query":"argument","roles":["agent"]}), 1),
@@ -468,4 +479,190 @@ fn a_pi_hit_outside_the_default_leaf_opens_at_its_record() {
     let page = a.chat_window(&window, &Default::default()).unwrap();
     assert_eq!(page["rows"][0]["nativeId"], "old");
     assert_eq!(page["rows"][0]["parts"][0]["text"], "earlierneedle");
+}
+
+fn find(a: &Archive, id: &str, word: &str, leaf: Option<u64>) -> FindPasses {
+    let mut passes = FindPasses::default();
+    let mut q = ScreenQuery::all(word.into());
+    q.find_leaf = leaf;
+    a.stream_conversations(Some(id), &q, &Default::default(), |kind, p| {
+        passes.frame(kind, &p);
+        Ok(())
+    })
+    .unwrap();
+    passes.verify();
+    passes
+}
+
+#[test]
+fn find_positions_agree_across_harnesses_and_query_modes() {
+    use support::fixtures::{Fixture, PRIVATE_TEXT};
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = Fixture::four_harnesses(tmp.path());
+    let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+    let roots = fixture
+        .roots
+        .into_iter()
+        .map(|(name, root)| SourceRoot { harness: name.parse().unwrap(), root })
+        .collect::<Vec<_>>();
+    archive.backup(&roots, &Default::default()).unwrap();
+    for session in archive.list_sessions(&Default::default()).unwrap().items {
+        for query in [
+            PRIVATE_TEXT,
+            "sharedprojectneedle",
+            "branchalphaneedle",
+            "codexreplyneedle",
+            "uniquedeepseekneedle",
+            "/needle$/",
+            &format!("\"{PRIVATE_TEXT} sharedprojectneedle\""),
+        ] {
+            let hits = find(&archive, &session.id, query, None);
+            assert!(
+                hits.evidence
+                    .iter()
+                    .filter(|v| v["role"] != "tool")
+                    .all(|v| hits.early.contains(v)),
+                "{:?} {query}",
+                session.harness
+            );
+            if query == PRIVATE_TEXT {
+                assert!(!hits.early.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn find_follows_mirrors_and_the_requested_pi_leaf_in_both_passes() {
+    use support::fixtures::{jsonl, pi_message};
+    let t = tempfile::tempdir().unwrap();
+    let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
+    let pi = t.path().join("pi");
+    std::fs::create_dir_all(pi.join("sessions")).unwrap();
+    std::fs::write(
+        pi.join("sessions/p.jsonl"),
+        jsonl(&[
+            json!({"type":"session","id":"p","version":3,"cwd":"/p"}),
+            pi_message("q", None, "user", "shared shared"),
+            pi_message("old", Some("q"), "assistant", "old shared"),
+            pi_message("new", Some("q"), "assistant", "new shared"),
+        ]),
+    )
+    .unwrap();
+    let codex = t.path().join("codex");
+    codex_rollout(
+        &codex,
+        "2026-11-10T12-00-00",
+        "c",
+        &[
+            codex_meta("c", "/p"),
+            codex_user("shared shared"),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"shared shared"}}),
+            json!({"type":"response_item","payload":{"type":"function_call_output","output":"cold shared"}}),
+        ],
+    );
+    a.backup(
+        &[
+            SourceRoot { harness: Harness::Pi, root: pi },
+            SourceRoot { harness: Harness::Codex, root: codex },
+        ],
+        &Default::default(),
+    )
+    .unwrap();
+    for session in a.list_sessions(&Default::default()).unwrap().items {
+        for q in ["shared", "/sh[a-z]+/", "\"shared shared\""] {
+            for leaf in
+                if session.harness == Harness::Pi { vec![None, Some(2)] } else { vec![None] }
+            {
+                let hits = find(&a, &session.id, q, leaf);
+                assert!(!hits.early.is_empty());
+                let said: Vec<_> = hits.evidence.iter().filter(|v| v["role"] != "tool").collect();
+                assert!(hits.early.iter().eq(said));
+                if q == "shared" {
+                    if session.harness == Harness::Pi {
+                        assert_eq!(hits.early.len(), 3);
+                        assert_eq!(
+                            hits.early[2]["address"]["nativeId"],
+                            if leaf.is_some() { "old" } else { "new" }
+                        );
+                    } else {
+                        assert_eq!(hits.early.len(), 2);
+                        assert_eq!(hits.evidence.len(), 3);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_parts_emit_only_matches_with_provable_ranges_and_snippets() {
+    let t = tempfile::tempdir().unwrap();
+    let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
+    let root = t.path().join("claude");
+    let prompt = format!(
+        "<system-reminder>privatecontext</system-reminder>edge {} middle sound {} last",
+        "界".repeat(45),
+        "x".repeat(75)
+    );
+    let command = format!("echo {} shellword {}", "p".repeat(45), "s".repeat(70));
+    claude_main(
+        &root,
+        "mixed",
+        &[
+            claude_user("mixed", "u", None, "/bench", &prompt),
+            claude_tool_call(
+                "mixed",
+                "shell",
+                "u",
+                "/bench",
+                json!({"command":command,"workdir":"colddirectory"}),
+            ),
+        ],
+    );
+    a.backup(&[SourceRoot { harness: Harness::ClaudeCode, root }], &Default::default()).unwrap();
+    let id = a.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+    for (query, early, scan) in [
+        ("middle", 1, 1),
+        ("\"middle sound\"", 1, 1),
+        ("edge", 0, 1),
+        ("/^edge/", 0, 0),
+        ("/middle/", 0, 1),
+        ("middle privatecontext", 0, 2),
+        ("privatecontext", 0, 1),
+        ("shellword", 1, 1),
+        ("colddirectory", 0, 1),
+    ] {
+        let passes = find(&a, &id, query, None);
+        assert_eq!((passes.early.len(), passes.evidence.len()), (early, scan), "{query}");
+    }
+}
+
+#[test]
+fn inherited_prefixes_use_source_order_and_exclude_the_abandoned_suffix() {
+    let t = tempfile::tempdir().unwrap();
+    let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
+    let root = t.path().join("codex");
+    let thread = support::fixtures::SHARED_ID;
+    let base =
+        [codex_meta(thread, "/p"), codex_user("visible common"), codex_user("abandoned common")];
+    let mut meta = codex_meta_at(thread, "/p", "2026-11-10T13:00:00Z");
+    meta["payload"]["history_base"] = json!({"thread_id":thread,"end_ordinal_exclusive":2,
+        "end_byte_offset":support::fixtures::jsonl(&base[..2]).len()});
+    codex_rollout(&root, "2026-11-10T12-00-00", thread, &base);
+    codex_rollout(
+        &root,
+        "2026-11-10T13-00-00",
+        &format!("{thread}_22222222-2222-4222-8222-222222222222"),
+        &[meta, codex_user_at("2026-11-10T13:00:01Z", "replacement common")],
+    );
+    a.backup(&[SourceRoot { harness: Harness::Codex, root }], &Default::default()).unwrap();
+    let id = a.list_sessions(&Default::default()).unwrap().items.remove(0).id;
+    let hits = find(&a, &id, "common", None);
+    assert_eq!(hits.early, hits.evidence);
+    assert_eq!(hits.early.len(), 2);
+    assert_eq!(hits.early[0]["text"], "visible common");
+    assert_eq!(hits.early[1]["text"], "replacement common");
+    assert_ne!(hits.early[0]["address"]["sourceId"], hits.early[1]["address"]["sourceId"]);
+    assert!(find(&a, &id, "abandoned", None).evidence.is_empty());
 }

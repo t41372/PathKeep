@@ -203,14 +203,11 @@ Keep supported legacy spellings in the adapter, with literal native fixtures for
 
 ### Find in one conversation
 
-- **The scan.** One pass over E in document order, with the display interpreter, tool inputs and outputs included. This is today's shape, reading E instead of `ah_events`. Descendant titles still match.
-- **Feedback.** Progress within 100 ms is required.
-- **Measured in step B** on 4 cores and 8 GB:
-  - for a word near the start, the middle and the end;
-  - on the 264 MB single frame and on a large multi-frame conversation;
-  - the time to the first match and to the end of the scan.
-
-  The user decides from those numbers whether v0.6.0 gets a faster order: authored text from the pages first, tool content after.
+- **Decision (2026-11-24).** Find first walks the sparse authored spans in R, then scans the same conversation and its descendants in E. The first pass also searches subagent titles. Both passes use one decoder permit, the same publication, mirror mask and Pi walk.
+- **Coordinates.** The version build binds a span to its native block’s display part and UTF-8 offset when it can locate the text unambiguously. The part kind, native user role and complete part length let find check its display role and snippet. The first pass uses the same CommonMark renderer as the evidence scan for whole agent text parts.
+- **Soundness.** A first-pass result must have exactly the address, byte range, snippet, highlight and fold of its evidence counterpart. Mixed parts can supply lexical hits when the whole snippet is available. A regex that needs the surrounding part, a conjunction that needs cold text, or a span with unproved coordinates waits for E.
+- **Delivery.** Progress is immediate. A progress frame with `pass: 1` ends the authored pass. The scan then emits every occurrence, including repeats. Sort numeric `position` keys lexicographically and deduplicate equal keys. The scan supplies exact final totals.
+- **Measurement.** On the four-core Linux gate, the original evidence scan gave progress within 5 µs and reached a start, middle and end word in 83 ms, 1.7–1.9 s and 3.4–3.5 s respectively for 264 MB decoded (about 75 MB/s). The ignored release test measures the first authored match and the end of that pass, then the first evidence match and the end of the scan for words at three positions on both transports.
 
 ### Semantic, Ask and MCP (step D)
 
@@ -251,12 +248,12 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
 - **Change:**
   - Renderer 6 builds the outline and sparse spans in one scan. Complete capture passes the maximum frame extent measured by its parser. During a repair or low-level build without that measurement, compressed records can have private display pages until the final extent is known. An ordinary version discards those pages and their unreferenced pieces before publication.
   - Index v4 and Records hit checks read those spans. A deferred or building publication counts toward lag. When a published source still awaits pages, the sync serves the available spans and leaves its prior complete watermark in place. The existing outbox then replays that source after repair.
-  - Find in one pass over E, and CLI search without event IDs.
+  - Find reads authored spans first and completes the search with an evidence scan. CLI search returns source and ordinal.
   - Records loses its "tool output" choice (Claude does the screen).
   - Report the find measurements (§6).
 - **Acceptance:**
   - The red search-scope test turns green, and `agent-chats-4-search` and `agent-chats-5-find` pass.
-  - The target measurement is `cargo test --manifest-path src-tauri/Cargo.toml -p agent-history --release --test size_budget find_latency_at_target_size -- --ignored --nocapture`. It reports first-match and full-scan times for three positions on each transport. On the 4-vCPU Linux gate machine (release, 2026-11-24), a 264 MB decoded conversation shows progress within 5 µs. A word near the start is found in 83 ms, near the middle in 1.7–1.9 s, and near the end in 3.4–3.5 s. A full scan takes 3.4–3.5 s, with one zstd frame or many. That is about 75 MB/s, so a conversation under about 7 MB decoded is scanned whole within 100 ms. The find numbers go to the user, who decides whether v0.6.0 gets a faster order.
+  - The target measurement is `cargo test --manifest-path src-tauri/Cargo.toml -p agent-history --release --test size_budget find_latency_at_target_size -- --ignored --nocapture`. It reports both passes for said-text and tool-only queries near the start, middle and end of single-frame and multi-frame conversations. In the B2 release run on the development Mac, all six said-text queries completed their first pass in 25.7–35.1 ms. The four-core B2 measurement is pending.
 
 **C. Facts and copies**
 

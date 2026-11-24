@@ -18,8 +18,62 @@ pub(crate) struct Span {
     pub(super) block: usize,
     pub position: usize,
     pub text: String,
+    pub display: Option<DisplaySpan>,
     first: u64,
     chunks: u64,
+}
+
+/// Raw display coordinates. The find matcher renders whole assistant Markdown
+/// parts before matching, just as it does when replaying evidence.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct DisplaySpan {
+    pub part: usize,
+    pub offset: usize,
+    pub bytes: usize,
+    pub kind: PartKind,
+    pub user: bool,
+}
+
+struct Pending {
+    row: Option<DisplayRow>,
+    parts: Vec<RecordPart>,
+    user: bool,
+    facts: super::fact_pages::Observations,
+}
+
+fn display_locations(
+    parts: &[RecordPart],
+    user: bool,
+    spans: &[AuthoredPart],
+) -> Vec<Option<DisplaySpan>> {
+    let mut blocks: BTreeMap<_, _> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind != PartKind::CallResult)
+        .filter_map(|(i, p)| Some((p.block?, (i, 0))))
+        .collect();
+    spans
+        .iter()
+        .map(|span| {
+            let text = span.text.as_deref().filter(|s| !s.is_empty())?;
+            let (index, next) = blocks.get_mut(&span.number)?;
+            let part = &parts[*index];
+            let tail = &part.text[*next..];
+            let offset = *next + tail.find(text)?;
+            // Repeated substrings in a mixed block cannot identify which one was authored.
+            if tail.len() != text.len() && tail.rfind(text)? != offset - *next {
+                return None;
+            }
+            *next = offset + text.len();
+            Some(DisplaySpan {
+                part: *index,
+                offset,
+                bytes: part.text.len(),
+                kind: part.kind,
+                user,
+            })
+        })
+        .collect()
 }
 
 fn call_label(part: &RecordPart) -> Option<String> {
@@ -86,6 +140,13 @@ fn classify_display(mut row: DisplayRow, classified: &[AuthoredPart]) -> Display
     row
 }
 
+struct Settled {
+    row: Option<DisplayRow>,
+    parts: Vec<(AuthoredPart, Option<DisplaySpan>)>,
+    facts: super::fact_pages::Observations,
+    prompt: bool,
+}
+
 /// Classifiers can settle an earlier prompt at EOF. Keep later results ordered,
 /// stripping cold display bodies as soon as their classification is settled.
 pub(super) struct Builder {
@@ -94,11 +155,8 @@ pub(super) struct Builder {
     supported: bool,
     possible_display: bool,
     facts: super::fact_pages::Writer,
-    pending: BTreeMap<u64, (Option<DisplayRow>, super::fact_pages::Observations)>,
-    ready: BTreeMap<
-        u64,
-        (Option<DisplayRow>, Vec<AuthoredPart>, super::fact_pages::Observations, bool),
-    >,
+    pending: BTreeMap<u64, Pending>,
+    ready: BTreeMap<u64, Settled>,
     settled: u64,
     spans: Buffer,
     chunks: Buffer,
@@ -135,17 +193,17 @@ impl Builder {
             .map(|r| self.facts.extract(archive, owner, &self.source.harness, &r.event))
             .transpose()?
             .unwrap_or_default();
+        let user = event.as_ref().is_some_and(|r| r.event.role.as_deref() == Some("user"));
+        let parts = event.as_mut().map(|e| std::mem::take(&mut e.parts)).unwrap_or_default();
         let display = if self.possible_display && loc.frame.is_some() {
-            let parts = event.as_mut().map(|e| std::mem::take(&mut e.parts)).unwrap_or_default();
             let mut row = DisplayRow::from_event(&self.source.id, &loc, event, TEXT_BYTES, true);
-            row.parts = parts;
             row.truncated |=
                 loc.coverage != RecordCoverage::Object && loc.length > TEXT_BYTES as u64;
             Some(row)
         } else {
             None
         };
-        self.pending.insert(n, (display, facts));
+        self.pending.insert(n, Pending { row: display, parts, user, facts });
         if self.supported {
             let mut emitted = Vec::new();
             self.classifier.record(loc, ctx, value, &self.source.relative_path, &mut |row| {
@@ -162,8 +220,13 @@ impl Builder {
     }
 
     fn settle(&mut self, n: u64, parts: Vec<AuthoredPart>, media_only: bool) -> Result<()> {
-        let (display, facts) = self.pending.remove(&n).ok_or(Error::ReaderRebuildRequired)?;
-        let display = display.map(|row| classify_display(row, &parts));
+        let pending = self.pending.remove(&n).ok_or(Error::ReaderRebuildRequired)?;
+        let locations = display_locations(&pending.parts, pending.user, &parts);
+        let facts = pending.facts;
+        let display = pending.row.map(|mut row| {
+            row.parts = pending.parts;
+            classify_display(row, &parts)
+        });
         let has_user = parts.iter().any(|p| {
             p.class == AuthoredClass::User
                 && p.text.as_deref().is_some_and(|s| !s.trim().is_empty())
@@ -173,7 +236,15 @@ impl Builder {
             || facts != super::fact_pages::Observations::default()
             || parts.iter().any(|p| p.text.as_ref().is_some_and(|s| !s.is_empty()))
         {
-            self.ready.insert(n, (display, parts, facts, prompt));
+            self.ready.insert(
+                n,
+                Settled {
+                    row: display,
+                    parts: parts.into_iter().zip(locations).collect(),
+                    facts,
+                    prompt,
+                },
+            );
         }
         self.settled += 1;
         Ok(())
@@ -185,13 +256,13 @@ impl Builder {
             if n >= frontier {
                 break;
             }
-            let (_, (row, parts, facts, prompt)) =
+            let (_, Settled { row, parts, facts, prompt }) =
                 self.ready.pop_first().expect("first key exists");
             if let Some(row) = row {
                 self.display.push(archive, owner, &row)?;
             }
             let first_span = self.spans.len();
-            for (position, part) in parts.into_iter().enumerate() {
+            for (position, (part, display)) in parts.into_iter().enumerate() {
                 let Some(text) = part.text.filter(|s| !s.is_empty()) else { continue };
                 if !matches!(
                     part.class,
@@ -214,6 +285,7 @@ impl Builder {
                         class: part.class,
                         block: part.number,
                         position,
+                        display,
                         text: prefix.into(),
                         first,
                         chunks: self.chunks.len() - first,
@@ -281,6 +353,17 @@ impl Archive {
         owner: &str,
         wanted: Option<&[i64]>,
         job: &JobControl,
+        visit: impl FnMut(Span) -> Result<()>,
+    ) -> Result<()> {
+        self.visit_span_pages(owner, None, wanted, job, visit)
+    }
+
+    pub(crate) fn visit_span_pages(
+        &self,
+        owner: &str,
+        find_end: Option<u64>,
+        wanted: Option<&[i64]>,
+        job: &JobControl,
         mut visit: impl FnMut(Span) -> Result<()>,
     ) -> Result<()> {
         let token = owner.to_owned();
@@ -320,6 +403,12 @@ impl Archive {
                 }
             }
             for mut span in page {
+                if find_end.is_some_and(|end| span.ordinal >= end) {
+                    return Ok(());
+                }
+                if find_end.is_some() && span.display.is_none() {
+                    continue;
+                }
                 if let Some(ordinals) = wanted {
                     if ordinals.last().is_none_or(|n| span.ordinal as i64 > *n) {
                         return Ok(());
@@ -351,3 +440,39 @@ impl Archive {
 #[cfg(test)]
 #[path = "authored_tests.rs"]
 mod tests;
+
+/// Resolve native IDs only for matched records. Adjacent hits share an outline page.
+#[derive(Default)]
+pub(crate) struct FindAddress {
+    first: u64,
+    page: Vec<OutlineEntry>,
+    visible: super::visible::RankCursor,
+}
+impl FindAddress {
+    pub(crate) fn at(
+        &mut self,
+        a: &Archive,
+        owner: &str,
+        n: u64,
+        need_visible: bool,
+        job: &JobControl,
+    ) -> Result<(Option<String>, Option<u64>)> {
+        if !(self.first..self.first + self.page.len() as u64).contains(&n) {
+            (self.first, self.page) = pages::load(a, owner, OUTLINE, n, job)?;
+        }
+        let id = self.page[(n - self.first) as usize].id.clone();
+        let rank = if need_visible {
+            let mut cursor = std::mem::take(&mut self.visible);
+            let owner = owner.to_owned();
+            let (returned, rank) = a.store.read(DB, move |tx| {
+                let rank = cursor.at(tx, &owner, n)?;
+                Ok((cursor, rank))
+            })?;
+            self.visible = returned;
+            rank
+        } else {
+            None
+        };
+        Ok((id, rank))
+    }
+}

@@ -40,6 +40,8 @@ pub enum SearchMode {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScreenQuery {
     pub cursor: Option<String>,
+    #[serde(skip)]
+    pub find_leaf: Option<u64>,
     #[serde(default)]
     pub mode: SearchMode,
     pub query: String,
@@ -52,6 +54,7 @@ impl ScreenQuery {
     pub fn all(query: String) -> Self {
         Self {
             cursor: None,
+            find_leaf: None,
             mode: SearchMode::Lexical,
             query,
             roles: all_roles(),
@@ -122,8 +125,11 @@ impl Archive {
                 "started",
                 json!({"total":1,"indexedThrough":null,"indexLag":0,"filtered":q.filtered()}),
             )?;
+            let mut early = Delivery::new(true, 1, &mut deliver);
+            scan.group(&tree.roots[0], &tree, None, true, q.find_leaf, &mut early)?;
+            early.end_authored_pass()?;
             let mut out = Delivery::new(true, 1, &mut deliver);
-            scan.group(&tree.roots[0], &tree, None, &mut out)?;
+            scan.group(&tree.roots[0], &tree, None, false, q.find_leaf, &mut out)?;
             return out.end(q.filtered(), 0, complete);
         }
         let _pin = self.search_reads.read().unwrap();
@@ -162,18 +168,18 @@ impl Archive {
         let mut delivery = Delivery::new(false, total, &mut deliver);
         while let Some(batch) = catalog.next(self)? {
             for root in &batch.roots {
-                scan.group(root, &batch, selective.as_ref(), &mut delivery)?;
+                scan.group(root, &batch, selective.as_ref(), false, None, &mut delivery)?;
             }
         }
         delivery.end(q.filtered(), catalog.lag, catalog.lag == 0 && self.normalization_complete()?)
     }
 }
 
-struct Scan<'a> {
-    archive: &'a Archive,
-    expr: &'a Expression,
-    roles: &'a [Role],
-    cancel: &'a CancelToken,
+pub(super) struct Scan<'a> {
+    pub(super) archive: &'a Archive,
+    pub(super) expr: &'a Expression,
+    pub(super) roles: &'a [Role],
+    pub(super) cancel: &'a CancelToken,
 }
 impl Scan<'_> {
     fn group(
@@ -181,21 +187,32 @@ impl Scan<'_> {
         root: &Card,
         batch: &Batch,
         selections: Option<&Selections>,
+        authored: bool,
+        leaf: Option<u64>,
         out: &mut Delivery,
     ) -> Result<()> {
         let mut group = Hits::new(root);
         let mut members = vec![(root.id.as_str(), root.title.as_deref(), Vec::new())];
+        let mut next_member = 0;
         while let Some((id, title, path)) = members.pop() {
             self.cancel.check().map_err(|_| Error::Cancelled)?;
+            group.member = next_member;
+            next_member += 1;
             if let Some(title) = title.filter(|_| !out.find || id != root.id) {
                 self.expr.visit(&[(0, title)], self.cancel, |_, range| {
                     out.title(&mut group, id, &path, range)
                 })?;
             }
-            for source in batch.sources.get(id).into_iter().flatten() {
+            for (index, source) in batch.sources.get(id).into_iter().flatten().enumerate() {
+                group.source = index as u64;
+                let leaf = leaf.filter(|_| path.is_empty());
                 let selection = selections.and_then(|map| map.get(&source.projection_id));
                 if selections.is_none() || selection.is_some() {
-                    self.source(&path, source, selection, &mut group, out)?;
+                    if authored {
+                        self.authored_source(source, leaf, &mut group, &path, out)?;
+                    } else {
+                        self.source(&path, source, selection, leaf, &mut group, out)?;
+                    }
                 }
             }
             if let Some(children) = batch.children.get(id) {
@@ -213,6 +230,7 @@ impl Scan<'_> {
         path: &[&str],
         source: &EventSource,
         selection: Option<&Selection>,
+        leaf: Option<u64>,
         group: &mut Hits,
         out: &mut Delivery,
     ) -> Result<()> {
@@ -228,12 +246,24 @@ impl Scan<'_> {
                 .map(|(i, p)| (i, p.text.as_str()))
                 .collect();
             self.expr.visit(&parts, self.cancel, |i, range| {
-                out.record(group, source, path, &record, i, range)
+                out.record(
+                    group,
+                    source,
+                    path,
+                    super::delivery::RecordHit {
+                        ordinal: record.ordinal,
+                        native_id: record.native_id.as_deref(),
+                        part: &record.parts[i],
+                        index: i,
+                        offset: 0,
+                        range,
+                    },
+                )
             })?;
             out.progress(Some(group))
         };
         if source.end.is_some() {
-            self.archive.visit_find_records(source, &job, consume)
+            self.archive.visit_find_records(source, leaf, &job, consume)
         } else {
             self.archive.visit_search_records(
                 &source.version,

@@ -6,6 +6,7 @@ mod catalog;
 mod delivery;
 mod evidence;
 mod expression;
+mod fast_find;
 mod spans;
 pub(crate) use expression::readable;
 mod publication;

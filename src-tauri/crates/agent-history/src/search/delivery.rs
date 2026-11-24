@@ -1,6 +1,6 @@
 //! Counts and backpressure for one ordered result stream. A Records group is an upsert;
-//! find occurrences are append-only, including matches in collapsed parts.
-use super::{catalog::Card, schema::EventDocument};
+//! find passes identify repeats by display position, including matches in collapsed parts.
+use super::{catalog::Card, expression::Part};
 use crate::{Result, read_model::PartKind};
 use serde_json::{Value, json};
 use std::{
@@ -13,11 +13,13 @@ pub(super) struct Group<'a> {
     pub card: &'a Card,
     pub hits: u64,
     pub title_hit: bool,
+    pub member: u64,
+    pub source: u64,
     pub snippets: Vec<Value>,
 }
 impl<'a> Group<'a> {
     pub fn new(card: &'a Card) -> Self {
-        Self { card, hits: 0, title_hit: false, snippets: vec![] }
+        Self { card, hits: 0, title_hit: false, member: 0, source: 0, snippets: vec![] }
     }
     fn card(&self) -> Value {
         let mut value = self.card.fields();
@@ -26,6 +28,15 @@ impl<'a> Group<'a> {
         value["snippets"] = json!(self.snippets);
         value
     }
+}
+
+pub(super) struct RecordHit<'a> {
+    pub ordinal: i64,
+    pub native_id: Option<&'a str>,
+    pub part: &'a Part,
+    pub index: usize,
+    pub offset: usize,
+    pub range: Range<usize>,
 }
 
 pub(super) struct Delivery<'a> {
@@ -64,7 +75,7 @@ impl<'a> Delivery<'a> {
             self.push_match(
                 group,
                 json!({"role":"title","address":null,"part":null,"range":[range.start,range.end],
-                "path":path,"subagentId":id,"fold":"subagent","occurrence":group.hits}),
+                "path":path,"subagentId":id,"fold":"subagent","position":[group.member,0,range.start]}),
             )?;
         }
         Ok(())
@@ -74,28 +85,29 @@ impl<'a> Delivery<'a> {
         group: &mut Group,
         source: &super::schema::EventSource,
         path: &[&str],
-        record: &EventDocument,
-        i: usize,
-        range: Range<usize>,
+        hit: RecordHit,
     ) -> Result<()> {
         group.hits += 1;
         if !self.find && group.snippets.len() == 3 {
             return Ok(());
         }
         let id = path.last().copied().unwrap_or(&group.card.id);
-        let part = &record.parts[i];
+        let RecordHit { ordinal, native_id, part, index, offset, range } = hit;
         let fold = match part.kind {
             PartKind::Thinking => Some("thinking"),
             PartKind::CallInput | PartKind::CallResult => Some("tool"),
             PartKind::Text => None,
         };
         let (text, highlight) = snippet(&part.text, &range);
-        let value = json!({"text":text,"highlight":highlight,"range":[range.start,range.end],"role":part.role.map_or_else(||json!("tool"),|r|json!(r)),"part":self.find.then_some(i),
-            "address":{"conversationId":id,"publication":source.publication,"sourceId":source.session_id,"ordinal":record.ordinal,"nativeId":record.native_id},
-            "subagentId":path.last(),"path":path,"fold":fold,"occurrence":group.hits});
+        let mut value = json!({"text":text,"highlight":highlight,"range":[range.start+offset,range.end+offset],"role":part.role.map_or_else(||json!("tool"),|r|json!(r)),"part":self.find.then_some(index),
+            "address":{"conversationId":id,"publication":source.publication,"sourceId":source.session_id,"ordinal":ordinal,"nativeId":native_id},
+            "subagentId":path.last(),"path":path,"fold":fold});
         if self.find {
+            value["position"] =
+                json!([group.member, group.source + 1, ordinal, index, range.start + offset]);
             self.push_match(group, value)?
         } else {
+            value["occurrence"] = json!(group.hits);
             group.snippets.push(value);
         }
         Ok(())
@@ -152,6 +164,13 @@ impl<'a> Delivery<'a> {
         }
         self.progress(None)
     }
+    pub fn end_authored_pass(&mut self) -> Result<()> {
+        self.flush(self.hits)?;
+        (self.sink)(
+            "progress",
+            json!({"pass":1,"scanned":self.scanned,"total":self.total,"conversations":self.conversations,"hits":self.hits}),
+        )
+    }
     pub fn end(&mut self, filtered: bool, lag: i64, complete: bool) -> Result<()> {
         self.flush(self.hits)?;
         (self.sink)(
@@ -161,9 +180,13 @@ impl<'a> Delivery<'a> {
     }
 }
 
+pub(super) const BEFORE: usize = 36;
+pub(super) const AFTER: usize = 60;
+
 fn snippet(text: &str, range: &Range<usize>) -> (String, [usize; 2]) {
-    let start = text[..range.start].char_indices().rev().nth(35).map_or(0, |(n, _)| n);
-    let end = text[range.end..].char_indices().nth(60).map_or(text.len(), |(n, _)| range.end + n);
+    let start = text[..range.start].char_indices().rev().nth(BEFORE - 1).map_or(0, |(n, _)| n);
+    let end =
+        text[range.end..].char_indices().nth(AFTER).map_or(text.len(), |(n, _)| range.end + n);
     let mut out = String::new();
     if start > 0 {
         out.push('…')

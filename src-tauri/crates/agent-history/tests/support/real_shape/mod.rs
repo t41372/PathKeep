@@ -11,6 +11,7 @@
 
 mod claude;
 mod codex;
+#[cfg(not(debug_assertions))]
 mod find;
 mod shape;
 mod small;

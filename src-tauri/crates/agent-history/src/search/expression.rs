@@ -34,19 +34,18 @@ pub(crate) fn readable_parts(
     parts: Vec<crate::read_model::RecordPart>,
     role: Option<&str>,
 ) -> Vec<Part> {
-    parts
-        .into_iter()
-        .map(|p| {
-            let role = match p.kind {
-                PartKind::Thinking => Some(Role::Thinking),
-                PartKind::CallInput | PartKind::CallResult => None,
-                PartKind::Text if role == Some("user") => Some(Role::User),
-                PartKind::Text => Some(Role::Agent),
-            };
-            let text = if role == Some(Role::Agent) { markdown(&p.text) } else { p.text };
-            Part { role, kind: p.kind, text }
-        })
-        .collect()
+    parts.into_iter().map(|p| display_part(p.kind, role == Some("user"), p.text)).collect()
+}
+
+pub(super) fn display_part(kind: PartKind, user: bool, text: String) -> Part {
+    let role = match kind {
+        PartKind::Thinking => Some(Role::Thinking),
+        PartKind::CallInput | PartKind::CallResult => None,
+        PartKind::Text if user => Some(Role::User),
+        PartKind::Text => Some(Role::Agent),
+    };
+    let text = if role == Some(Role::Agent) { markdown(&text) } else { text };
+    Part { role, kind, text }
 }
 fn markdown(src: &str) -> String {
     use pulldown_cmark::{Event, Parser, TagEnd};
