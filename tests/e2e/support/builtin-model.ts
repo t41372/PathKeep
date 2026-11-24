@@ -11,11 +11,11 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { resolveDesktopBridgeEnv } from '../../../scripts/pathkeep-dev-desktop-bridge.mjs'
 import type {
   AiQueueStatus,
   ModelDownloadProgressEvent,
 } from '../../../src/lib/types'
+import { recordBridgeEvents } from './bridge-events'
 import { backend, fixture, type FixtureVisit } from './fixture'
 
 /** A page whose title and address are words the test model knows. */
@@ -111,42 +111,8 @@ const CHANNEL = 'pathkeep://model-download-progress'
  * app is a new stream: listen again after a restart.
  */
 export async function recordModelDownloads(): Promise<DownloadEvents> {
-  const { devIpcUrl } = resolveDesktopBridgeEnv(process.env)
-  const stop = new AbortController()
-  const response = await fetch(`${devIpcUrl}/events`, {
-    headers: { accept: 'text/event-stream' },
-    signal: stop.signal,
-  })
-  if (!response.ok || !response.body)
-    throw new Error(`The bridge's event stream answered ${response.status}.`)
-  const all: ModelDownloadProgressEvent[] = []
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  void (async () => {
-    let buffer = ''
-    try {
-      for (;;) {
-        const { value, done } = await reader.read()
-        if (done) return
-        buffer += value
-        let end = buffer.indexOf('\n\n')
-        while (end >= 0) {
-          const block = buffer.slice(0, end)
-          buffer = buffer.slice(end + 2)
-          end = buffer.indexOf('\n\n')
-          let name = ''
-          let data = ''
-          for (const line of block.split('\n')) {
-            if (line.startsWith('event:')) name = line.slice(6).trim()
-            else if (line.startsWith('data:')) data += line.slice(5).trim()
-          }
-          if (name === CHANNEL && data)
-            all.push(JSON.parse(data) as ModelDownloadProgressEvent)
-        }
-      }
-    } catch {
-      // Closed, or the app went away.
-    }
-  })()
+  const events = await recordBridgeEvents<ModelDownloadProgressEvent>(CHANNEL)
+  const all = events.all
   const of = (transferId: string) =>
     all.filter((event) => event.transferId === transferId)
   return {
@@ -158,6 +124,6 @@ export async function recordModelDownloads(): Promise<DownloadEvents> {
         .filter(
           (kind) => kind === 'done' || kind === 'error' || kind === 'cancelled',
         ),
-    close: () => stop.abort(),
+    close: () => events.close(),
   }
 }

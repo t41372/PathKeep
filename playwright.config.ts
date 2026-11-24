@@ -21,7 +21,8 @@
  * deleted again) → onboarding-agent (onboarding with both kinds of data
  * and a first backup of each, deleted again) → view-only (a moved archive's
  * conversations read without backup, deleted again) → upgrade (an archive
- * left by 0.3).
+ * left by 0.3) … → dev-archive (a development build's archive, its
+ * conversations rebuilt as it opens).
  */
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -442,7 +443,9 @@ export default defineConfig({
       'import-keeps-conversations',
     ),
     project('rollback-v05', ['rollback-v05.spec.ts'], 'wipe-notice'),
-    // Must stay last: leaves PathKeep 0.5 data behind.
+    // Ends at setup with the data folder empty.
     project('archive-refusal', ['archive-refusal.spec.ts'], 'rollback-v05'),
+    // Opens a development build's data folder; leaves it behind.
+    project('dev-archive', ['dev-archive.spec.ts'], 'archive-refusal'),
   ],
 })

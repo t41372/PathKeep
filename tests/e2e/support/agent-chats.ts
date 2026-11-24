@@ -110,6 +110,7 @@ export async function wireCounts(request: Record<string, unknown> = {}) {
     spaceOnlyInPathKeep: number
     /** Everything saved, the trash included. */
     savedRoots: number
+    savedChildren: number
     folderCount: number
   }>('get_agent_conversation_counts', {
     request: { timeZone: await shownZone(), ...request },

@@ -45,6 +45,9 @@ const APP_EVENTS: &[&str] = &[
     "pathkeep://backup-progress",
     "pathkeep://backup-finished",
     vault_core::AI_INDEX_JOB_ENDED_EVENT,
+    // An update that runs as the archive opens reports through the app (`vault/upgrade.rs`),
+    // not through the command that opened it; the window shows it in place of the boot screen.
+    vault_core::ARCHIVE_UPGRADE_EVENT,
     vault_core::MODEL_DOWNLOAD_PROGRESS_EVENT,
     "pathkeep://updater-progress",
     "pathkeep://open-command-palette",
@@ -204,7 +207,7 @@ mod tests {
     use tauri::Emitter;
 
     #[test]
-    fn forwards_agent_preference_and_publication_changes() {
+    fn forwards_agent_changes_and_open_time_archive_updates() {
         let app = tauri::test::mock_app();
         let hub = Hub::default();
         hub.forward_app_events(app.handle());
@@ -214,6 +217,7 @@ mod tests {
             "pathkeep://agent-viewer-preferences-changed",
             "pathkeep://agent-semantic-index-changed",
             "pathkeep://agent-projects-changed",
+            vault_core::ARCHIVE_UPGRADE_EVENT,
         ] {
             app.emit(name, true).unwrap();
             assert_eq!(received(), vec![(name, serde_json::json!(true))]);

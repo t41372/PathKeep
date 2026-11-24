@@ -33,6 +33,13 @@ export const ERROR_CODE_FULL_DISK_ACCESS = 'full-disk-access'
 export const ERROR_CODE_ARCHIVE_FILE_WRITE_FAILED = 'archive-file-write-failed'
 
 /**
+ * An open stopped before rebuilding the Agent conversations' read model:
+ * the disk lacked the room. Nothing was changed.
+ */
+export const ERROR_CODE_CONVERSATION_REBUILD_NEEDS_SPACE =
+  'conversationRebuildNeedsSpace'
+
+/**
  * What a named file is to the archive: one of the browsing files (or a file
  * of the archive as a whole, such as a copy's seal), the file of saved
  * conversations, the file of their lists, or a conversation file PathKeep
@@ -119,6 +126,25 @@ export function commandErrorAffectedFile(error: unknown): AffectedFile | null {
 }
 
 /** Whether PathKeep failed to write a destination file. */
+/**
+ * The room an open needed to rebuild the conversations' read model, and the
+ * room there was, in bytes; `null` for any other error. The backend sends
+ * both as decimal strings (a `u64` can exceed a JavaScript number); a
+ * shortfall is only ever shown, so a number is close enough.
+ */
+export function rebuildSpaceShortfall(
+  error: unknown,
+): { needed: number; free: number } | null {
+  if (commandErrorCode(error) !== ERROR_CODE_CONVERSATION_REBUILD_NEEDS_SPACE)
+    return null
+  const envelope = error instanceof CommandInvokeError ? error.cause : error
+  if (typeof envelope !== 'object' || envelope === null) return null
+  const { neededBytes, freeBytes } = envelope as Record<string, unknown>
+  if (typeof neededBytes !== 'string' || typeof freeBytes !== 'string')
+    return null
+  return { needed: Number(neededBytes), free: Number(freeBytes) }
+}
+
 export function isArchiveFileWriteFailed(error: unknown): boolean {
   return commandErrorCode(error) === ERROR_CODE_ARCHIVE_FILE_WRITE_FAILED
 }

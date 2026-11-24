@@ -743,6 +743,10 @@ export type ArchiveUpgradePhase =
   | 'schemaMigration'
   | 'registrableDomainBackfill'
   | 'searchReprojection'
+  /** Opening a development archive: its conversations rebuilt from the evidence. */
+  | 'conversationRebuild'
+  /** Then the rebuilt conversations put into the search index. */
+  | 'conversationSearch'
   | 'intelligence'
   | 'finalizing'
 

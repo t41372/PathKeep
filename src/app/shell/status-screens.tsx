@@ -20,11 +20,13 @@ import { queryClient, queryKeys } from '@/lib/query'
 import type {
   AppSnapshot,
   ArchiveConversionAssessment,
+  ArchiveUpgradePhase,
   ArchiveUpgradeProgress,
 } from '@/lib/types'
 import { announceReplaced } from '@/features/settings/replaced-notice'
 import { parseRecoveryReport } from '../recovery-report'
 import { useSession } from '../session'
+import { useOpenRefusal } from './open-refusal'
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
@@ -52,6 +54,12 @@ export function BootScreen() {
   )
 }
 
+/** Phases that count source files: the rebuild of a development archive's conversations. */
+const FILE_PHASES = new Set<ArchiveUpgradePhase>([
+  'conversationRebuild',
+  'conversationSearch',
+])
+
 /** Shown while a schema update runs as the archive opens; see `useSchemaUpdate`. */
 export function SchemaUpdateScreen({
   progress,
@@ -77,14 +85,21 @@ export function SchemaUpdateScreen({
           }
           className="h-1.5"
         />
-        {progress.total > 0 && (
-          <span className="text-xs text-muted-foreground tabular">
-            {t('shell.upgrade.progress', {
-              done: format.number(progress.processed),
-              total: format.number(progress.total),
-            })}
-          </span>
-        )}
+        <span className="text-xs text-muted-foreground tabular">
+          {t(`shell.upgrade.phases.${progress.phase}`)}
+          {progress.total > 0 &&
+            ` · ${
+              FILE_PHASES.has(progress.phase)
+                ? t('shell.upgrade.progressFiles', {
+                    done: format.number(progress.processed),
+                    count: progress.total,
+                  })
+                : t('shell.upgrade.progress', {
+                    done: format.number(progress.processed),
+                    total: format.number(progress.total),
+                  })
+            }`}
+        </span>
       </div>
     </Centered>
   )
@@ -93,12 +108,19 @@ export function SchemaUpdateScreen({
 export function BootErrorScreen({ message }: { message: string }) {
   const { t } = useI18n()
   const session = useSession()
+  const refusal = useOpenRefusal()(session.failure)
   return (
     <Centered>
-      <h1 className="text-lg font-semibold">{t('shell.boot.errorTitle')}</h1>
-      <pre className="max-h-48 w-full overflow-auto rounded-lg bg-muted p-3 text-left font-mono text-xs whitespace-pre-wrap text-muted-foreground">
-        {message}
-      </pre>
+      <h1 className="text-lg font-semibold">
+        {t(refusal ? 'shell.boot.space.title' : 'shell.boot.errorTitle')}
+      </h1>
+      {refusal ? (
+        <p className="text-sm text-muted-foreground">{refusal}</p>
+      ) : (
+        <pre className="max-h-48 w-full overflow-auto rounded-lg bg-muted p-3 text-left font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+          {message}
+        </pre>
+      )}
       <div className="flex gap-2">
         <Button onClick={() => void session.refresh()}>
           {t('shell.boot.retry')}

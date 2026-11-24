@@ -25,6 +25,7 @@ import { useI18n } from '@/lib/i18n'
 import { queryKeys } from '@/lib/query'
 import { useSession } from '../session'
 import { ForgotPasscode } from './forgot-passcode'
+import { useOpenRefusal } from './open-refusal'
 import { TouchIdUnlock } from './touch-id-unlock'
 
 /**
@@ -32,11 +33,6 @@ import { TouchIdUnlock } from './touch-id-unlock'
  * a record that does not match the folder, the archive busy. `null` for a wrong password, the
  * one failure typing again fixes.
  */
-function notThePassword(error: unknown): string | null {
-  return commandErrorCode(error) === ERROR_CODE_ARCHIVE_PASSWORD_WRONG
-    ? null
-    : describeError(error)
-}
 
 export function LockScreen({ kind }: { kind: 'app' | 'archive' }) {
   const { t } = useI18n()
@@ -47,6 +43,12 @@ export function LockScreen({ kind }: { kind: 'app' | 'archive' }) {
   const [failed, setFailed] = useState(false)
   const [otherFailure, setOtherFailure] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const openRefusal = useOpenRefusal()
+  /** Why an unlock failed when the password was right; `null` when it was wrong. */
+  const notThePassword = (error: unknown) =>
+    commandErrorCode(error) === ERROR_CODE_ARCHIVE_PASSWORD_WRONG
+      ? null
+      : (openRefusal(error) ?? describeError(error))
   // Locking cleared the query cache, so this reads a fresh status.
   const { data: lockStatus } = useQuery({
     queryKey: queryKeys.lockStatus,
