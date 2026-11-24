@@ -31,7 +31,6 @@ pub(crate) mod projection;
 mod read_concurrency_tests;
 mod reader;
 pub mod reader_probe;
-pub mod reader_upgrade;
 mod references;
 mod reports;
 mod retained_input;
@@ -55,7 +54,7 @@ pub use reports::BackupRun;
 pub(crate) use retained_input::RetainedInput;
 pub use retention::SLICE_BYTES;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};
-pub use schema::{legacy_reader_steps, reader_baseline, schema_steps};
+pub use schema::{legacy_reader_steps, schema_steps};
 pub use user_state::ConversationMark;
 
 use crate::{Error, Result};

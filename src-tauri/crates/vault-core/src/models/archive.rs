@@ -397,8 +397,6 @@ pub enum ArchiveUpgradePhase {
     StorageConversion,
     ContentVerification,
     SchemaMigration,
-    ConversationRebuild,
-    ConversationSearch,
     RegistrableDomainBackfill,
     /// Legacy persisted phase; native search rebuilds report IndexerState instead.
     SearchReprojection,
@@ -414,8 +412,6 @@ impl ArchiveUpgradePhase {
         match self {
             Self::StorageConversion => "archiveUpgrade.phase.storageConversion",
             Self::ContentVerification => "archiveUpgrade.phase.contentVerification",
-            Self::ConversationRebuild => "archiveUpgrade.phase.conversationRebuild",
-            Self::ConversationSearch => "archiveUpgrade.phase.conversationSearch",
             Self::SchemaMigration => "archiveUpgrade.phase.schemaMigration",
             Self::RegistrableDomainBackfill => "archiveUpgrade.phase.registrableDomainBackfill",
             Self::SearchReprojection => "archiveUpgrade.phase.searchReprojection",

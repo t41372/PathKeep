@@ -60,7 +60,6 @@ impl Paths {
 /// ```compile_fail
 /// println!("{:?}", vault_store::Config::new("archive-root"));
 /// ```
-#[derive(Clone)]
 pub struct Config {
     pub root: PathBuf,
     /// Only these roles are opened, migrated and included in snapshots. Their order

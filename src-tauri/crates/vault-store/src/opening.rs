@@ -47,17 +47,7 @@ impl Store {
     /// Preflight both groups before the first migration or Scratch reset. The owner
     /// runs its boundary checkpoint after browsing starts and before the second group starts.
     pub fn open_grouped(
-        config: Config,
-        between_groups: impl FnOnce() -> Result<()>,
-    ) -> Result<Self> {
-        Self::open_grouped_after_probe(config, None, between_groups)
-    }
-
-    /// Keep an owner's rejected conversation role out of both worker pools.
-    /// Still check cross-group file identities before granting browsing writes.
-    pub fn open_grouped_after_probe(
         mut config: Config,
-        rejected: Option<Error>,
         between_groups: impl FnOnce() -> Result<()>,
     ) -> Result<Self> {
         config.validate_grouped()?;
@@ -68,12 +58,7 @@ impl Store {
             config.databases.iter().copied().filter(|db| !conversation_role(*db)).collect();
         preflight(config, &browsing)?;
         engine::check_paths(config, &browsing)?;
-        let conversations =
-            engine::check_paths(config, &config.databases).and_then(|()| match rejected {
-                Some(error) => Err(error),
-                None => preflight(config, &conversations(config)),
-            });
-        if let Err(error) = conversations {
+        if let Err(error) = preflight_conversations(config) {
             store.record_isolated_failure(error)?;
         }
         store.start_with_scratch(config, &browsing)?;
@@ -152,22 +137,12 @@ impl Store {
     pub fn verify_conversation_pair(config: &Config) -> Result<()> {
         std::thread::scope(|scope| {
             scope
-                .spawn(|| crate::engine::verify_pair(config, true, false).map(drop))
+                .spawn(|| crate::engine::verify_pair(config))
                 .join()
                 .map_err(|_| Error::JobPanicked { message: "verifying conversation pair".into() })?
         })
     }
 
-    /// Legacy snapshots have file digests but no pairing ticket. Only their evidence
-    /// may seed an offline rebuild. A modern mismatched pair is always refused.
-    pub fn verify_copy_pair(config: &Config) -> Result<bool> {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| crate::engine::verify_pair(config, true, true))
-                .join()
-                .map_err(|_| Error::JobPanicked { message: "verifying safety copy".into() })?
-        })
-    }
     fn conversation_file_ids(&self) -> [Option<turso::core::io::FileId>; 2] {
         [Db::AgentHistoryEvidence, Db::AgentHistoryReadModel].map(|role| {
             turso::core::io::get_file_id(

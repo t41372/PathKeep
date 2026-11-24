@@ -46,7 +46,7 @@ impl Archive {
     /// Reconstructs a new read model offline using a disposable working copy of evidence.
     /// The caller keeps the original evidence, including its run ledger and capture grants.
     pub fn rebuild_from_retained_evidence(&self, options: &BackupOptions) -> Result<()> {
-        self.rebuild_model(options, false, |_| Ok(()), &mut |_| Ok(()), true)
+        self.rebuild_model(options, false, |_| Ok(()))
     }
 
     /// Recover marks before the staged memberships change, so trusted old marks
@@ -58,16 +58,10 @@ impl Archive {
         trust_model: bool,
         diag: &mut crate::archive::salvage::Diagnostics,
     ) -> Result<()> {
-        self.rebuild_model(
-            options,
-            true,
-            |archive| {
-                archive.recover_salvaged_marks(input, trust_model, &options.cancel, diag)?;
-                archive.exclude_unproven_groups(diag, &options.cancel)
-            },
-            &mut |_| Ok(()),
-            true,
-        )
+        self.rebuild_model(options, true, |archive| {
+            archive.recover_salvaged_marks(input, trust_model, &options.cancel, diag)?;
+            archive.exclude_unproven_groups(diag, &options.cancel)
+        })
     }
 
     fn exclude_unproven_groups(
@@ -104,21 +98,11 @@ impl Archive {
         Ok(())
     }
 
-    pub(crate) fn build_replacement_reader(
-        &self,
-        options: &BackupOptions,
-        after_source: &mut dyn FnMut(&str) -> Result<()>,
-    ) -> Result<()> {
-        self.rebuild_model(options, false, |_| Ok(()), after_source, false)
-    }
-
     fn rebuild_model(
         &self,
         options: &BackupOptions,
         salvage: bool,
         before_reconcile: impl FnOnce(&Self) -> Result<()>,
-        after_source: &mut dyn FnMut(&str) -> Result<()>,
-        index: bool,
     ) -> Result<()> {
         use vault_store::{Db, OptionalRow, Priority, params};
         if self.projection_generation()? != 0 {
@@ -145,7 +129,6 @@ impl Archive {
                         .publishes_transcript(&source.relative_path)
                 {
                     self.stage_unpublished_membership(&source.id)?;
-                    after_source(&source.id)?;
                     continue;
                 }
                 // A committed raw head can be newer than the last published
@@ -171,7 +154,6 @@ impl Archive {
                     }
                 }
                 self.observe_membership(None, &source.id, revision, false, None, &options.cancel)?;
-                after_source(&source.id)?;
             }
             let Some(next) = page.next_cursor else { break };
             query.after = Some(next);
@@ -210,9 +192,7 @@ impl Archive {
         self.ensure_projects()?;
         self.refresh_project_rollups()?;
         self.refresh_insight_hours(&options.cancel)?;
-        if index {
-            self.synchronize_search()?;
-        }
+        self.synchronize_search()?;
         Ok(())
     }
 }

@@ -118,7 +118,12 @@ fn preflight_role(
     inspect: impl FnOnce(&Session<'_>) -> Result<()>,
 ) -> Result<()> {
     let required = config.required_existing.contains(&db);
-    match fs::metadata(&settings.path) {
+    let metadata = if db == Db::AgentHistoryReadModel {
+        fs::symlink_metadata(&settings.path)
+    } else {
+        fs::metadata(&settings.path)
+    };
+    match metadata {
         Ok(meta) if !meta.is_file() => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -147,21 +152,13 @@ fn preflight_role(
     })
 }
 
-/// Validate paths, keys, supported versions and pair identity before constructing
-/// a private generation. No writable worker or Scratch database is required.
-pub fn check_reader_replacement_inputs(config: &Config) -> Result<()> {
+/// Check paths, keys, schemas and pair tickets without attaching an external input.
+pub fn check_conversation_inputs(config: &Config) -> Result<()> {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
                 check_paths(config, &config.databases)?;
-                let others: Vec<_> = config
-                    .databases
-                    .iter()
-                    .copied()
-                    .filter(|db| *db != Db::AgentHistoryReadModel)
-                    .collect();
-                preflight(config, &others)?;
-                verify_pair(config, false, false).map(drop)
+                preflight(config, &config.databases)
             })
             .join()
             .map_err(|_| Error::JobPanicked { message: "reader input check".into() })?
@@ -224,37 +221,31 @@ fn inspect_readonly<T>(
 }
 /// Explicit retry can afford full integrity verification. No writer or migration
 /// sees either candidate until the read-only pair check has completed.
-pub(crate) fn verify_pair(config: &Config, full: bool, legacy_copy: bool) -> Result<bool> {
+pub(crate) fn verify_pair(config: &Config) -> Result<()> {
     let rt = runtime()?;
     let mut tickets = Vec::new();
-    let mut legacy_roles = 0;
     for db in [Db::AgentHistoryEvidence, Db::AgentHistoryReadModel] {
         let settings = Settings::new(config, db);
-        crate::session::catch_job(|| preflight_role(&rt,config,db,&settings,|s| {
-            if full {
+        crate::session::catch_job(|| {
+            preflight_role(&rt, config, db, &settings, |s| {
                 let result = s.integrity_check()?;
-                if result != ["ok"] { return Err(Error::InvalidConfig(format!("integrity check: {result:?}"))); }
-            }
-            let has_table = s.query_one("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='ah_pair_seal' AND type='table')",(),|r| Ok(r.get::<i64>(0)?!=0))?;
-            if !has_table { legacy_roles += 1; }
-            tickets.push(if has_table { crate::pair::ticket(s)? } else {None});
-            Ok(())
-        })).map_err(|e| e.at_file(db,OpenStage::Recover,&settings.path))?;
+                if result != ["ok"] {
+                    return Err(Error::InvalidConfig(format!("integrity check: {result:?}")));
+                }
+                tickets.push(crate::pair::ticket(s)?);
+                Ok(())
+            })
+        })
+        .map_err(|e| e.at_file(db, OpenStage::Recover, &settings.path))?;
     }
-    if legacy_copy && legacy_roles == 2 {
-        return Ok(false);
-    }
-    if tickets.len() != 2
-        || (tickets[0] != tickets[1] && tickets.iter().all(Option::is_some))
-        || (full && tickets.iter().any(Option::is_none))
-    {
+    if tickets.len() != 2 || tickets[0].is_none() || tickets[0] != tickets[1] {
         return Err(Error::PairUnverified.at_file(
             Db::AgentHistoryReadModel,
             OpenStage::Recover,
             config.paths.get(Db::AgentHistoryReadModel),
         ));
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Read just the native header. A short, unreadable or unknown file has no established mode.
@@ -281,7 +272,7 @@ pub(crate) fn header_encrypted(path: &Path) -> std::io::Result<bool> {
 impl Error {
     /// Preserve the distinction between a wrong key and damage to the file
     /// header at every read-only admission, including external readers.
-    pub fn at_preflight(self, role: Db, path: &Path) -> Self {
+    fn at_preflight(self, role: Db, path: &Path) -> Self {
         let cause = open_error(path, self);
         let stage = if matches!(cause, Self::WrongKey { .. }) {
             OpenStage::KeyCheck

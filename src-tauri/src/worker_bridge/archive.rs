@@ -380,7 +380,6 @@ pub(crate) fn export_history_impl<R: tauri::Runtime>(
                 action_hint: None,
                 retry_hint: None,
                 affected_file: None,
-                space: None,
             });
         }
     }

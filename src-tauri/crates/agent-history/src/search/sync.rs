@@ -25,7 +25,7 @@ impl Archive {
     /// Recreates the derived index explicitly, including damaged segment files
     /// that cannot be detected by a cheap commit-watermark check.
     pub fn rebuild_search(&self) -> Result<SearchSyncReport> {
-        self.synchronize_search_inner(true, &|| false, &mut |_| Ok(()))
+        self.synchronize_search_inner(true, &|| false)
     }
 
     /// Cancellation before the final commit leaves the last complete searcher in service.
@@ -33,21 +33,13 @@ impl Archive {
         &self,
         cancel: &dyn Fn() -> bool,
     ) -> Result<SearchSyncReport> {
-        self.synchronize_search_inner(false, cancel, &mut |_| Ok(()))
-    }
-
-    pub(crate) fn build_replacement_index(
-        &self,
-        after_source: &mut dyn FnMut(&str) -> Result<()>,
-    ) -> Result<SearchSyncReport> {
-        self.synchronize_search_inner(true, &|| false, after_source)
+        self.synchronize_search_inner(false, cancel)
     }
 
     fn synchronize_search_inner(
         &self,
         force_rebuild: bool,
         cancel: &dyn Fn() -> bool,
-        after_source: &mut dyn FnMut(&str) -> Result<()>,
     ) -> Result<SearchSyncReport> {
         let _job = self.jobs.enter(None)?;
         let cancel = &|| cancel() || self.jobs.stopping();
@@ -78,9 +70,8 @@ impl Archive {
         if rebuilt {
             index::checked(writer.delete_all_documents(), &opened.directory)?;
         }
-        let result = self
-            .index_changes(&opened, &mut writer, target, rebuilt, cancel, after_source)
-            .and_then(|count| {
+        let result =
+            self.index_changes(&opened, &mut writer, target, rebuilt, cancel).and_then(|count| {
                 if cancel() {
                     return Err(Error::Cancelled);
                 }
@@ -141,7 +132,6 @@ impl Archive {
         target: i64,
         rebuilt: bool,
         cancel: &dyn Fn() -> bool,
-        after_source: &mut dyn FnMut(&str) -> Result<()>,
     ) -> Result<u64> {
         let mut last_session = String::new();
         let mut count = 0;
@@ -206,7 +196,6 @@ impl Archive {
                         count += 1;
                     }
                 }
-                after_source(&session)?;
                 last_session = session;
             }
             if self.projection_generation()? != target {

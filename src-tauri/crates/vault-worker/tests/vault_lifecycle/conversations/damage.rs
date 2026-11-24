@@ -774,3 +774,53 @@ fn failed_evidence_migration_can_be_repaired_from_a_copy_or_started_fresh() {
         assert_eq!(fresh.action, "startFresh");
     }
 }
+
+#[test]
+fn a_legacy_reader_leaves_browsing_available_and_evidence_unchanged() {
+    let f = Fixture::new(false);
+    f.create_browser();
+    f.backup();
+    Corpus::seed(&f);
+    f.session.close_vault().unwrap();
+
+    let role = Db::AgentHistoryReadModel;
+    let legacy = tempfile::tempdir_in(f.sandbox.path()).unwrap();
+    let mut config = vault_store::Config::new(legacy.path());
+    config.databases = vec![Db::Scratch, role];
+    config.migrations.register(role, agent_history::archive::legacy_reader_steps());
+    vault_store::Store::open(config).unwrap().close().unwrap();
+    let reader = vault_layout::database_path(role);
+    fs::copy(legacy.path().join(reader), f.root.join(reader)).unwrap();
+
+    let evidence = || {
+        let db = Db::AgentHistoryEvidence;
+        vault_layout::database_spec(db)
+            .companions
+            .suffixes(vault_layout::CompanionUse::Install)
+            .iter()
+            .map(|suffix| {
+                let path = f.root.join(format!("{}{suffix}", vault_layout::database_path(db)));
+                match fs::read(path) {
+                    Ok(bytes) => Some(vault_core::utils::sha256_hex(&bytes)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => panic!("{e}"),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = evidence();
+    let vault = f.reopen(false);
+    let failure = vault.conversation_availability().unwrap_err();
+    assert_eq!((failure.role, failure.stage), (role, vault_store::OpenStage::Preflight));
+    assert!(failure.cause.to_string().contains("conversation-reader-replacement-required"));
+    assert!(vault.agent_history().is_err());
+    assert!(
+        vault
+            .store()
+            .read(Db::Archive, |s| s
+                .query_one("SELECT count(*) FROM visits", (), |r| Ok(r.get::<i64>(0)?)))
+            .unwrap()
+            > 0
+    );
+    assert_eq!(evidence(), before);
+}

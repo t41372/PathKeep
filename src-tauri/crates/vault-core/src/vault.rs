@@ -105,25 +105,6 @@ impl Vault {
         live_envelope: Option<vault_layout::ArtifactId>,
     ) -> Result<Self> {
         let live_archive = live_envelope.is_some();
-        // A space refusal precedes owner-lock bookkeeping, layout promotion
-        // and Scratch cleanup. Recheck under the lock before creating a stage.
-        if live_archive
-            && !crate::maintenance::install::pending(&paths)
-            && crate::admission::root_layout(&paths.app_root)
-                .map_err(|e| vault_store::Error::Operation(Box::new(e)))?
-                == vault_layout::ArchiveLayout::AgentHistoryV2
-        {
-            let inspect =
-                storage_config(&paths, vault_layout::ArchiveLayout::AgentHistoryV2, key, None)?;
-            if matches!(
-                ::agent_history::archive::reader_probe::probe(&inspect, false),
-                Ok(::agent_history::archive::reader_probe::ReaderGeneration::Legacy(_))
-            ) {
-                ::agent_history::archive::reader_probe::probe_input(&inspect)?;
-                crate::maintenance::reader_upgrade::check_space(&inspect)
-                    .map_err(crate::maintenance::reader_upgrade::storage_error)?;
-            }
-        }
         let owner = match owner {
             Some(owner) => owner,
             None => Arc::new(vault_store::OwnerLock::acquire(&paths.app_root)?),
@@ -158,62 +139,26 @@ impl Vault {
         // An open that itself replayed an install or promoted the layout must verify the
         // resulting database set as a whole. Only an ordinary open of an established layout
         // may publish a partial owner. A later open re-evaluates the files in place.
-        let mut reader_update: Option<upgrade::ReaderUpdate> = None;
-        let mut replaced = false;
-        let mut rejected = None;
-        if layout == vault_layout::ArchiveLayout::AgentHistoryV2 {
-            use ::agent_history::archive::reader_probe::{ReaderGeneration, probe};
-            let allow_create = !storage.required_existing.contains(&Db::AgentHistoryReadModel);
-            match probe(&storage, allow_create) {
-                Ok(ReaderGeneration::Legacy(_)) => {
-                    if let Some(scope) = &update {
-                        scope.begin();
-                    }
-                    crate::maintenance::reader_upgrade::replace(&paths, &storage, key, |event| {
-                        if live_archive {
-                            if let Some(update) = &mut reader_update {
-                                update.report(event);
-                            } else {
-                                reader_update = Some(upgrade::ReaderUpdate::start(event)?);
-                                crate::fault_inject::hold_reader_rebuild();
-                            }
-                        }
-                        Ok(())
-                    })
-                    .map_err(crate::maintenance::reader_upgrade::storage_error)?;
-                    replaced = true;
-                }
-                Err(e) if !live_archive || recovered => return Err(e),
-                Err(e) => rejected = Some(e),
-                _ => {}
-            }
-        }
-        let opened = if live_archive
-            && !replaced
-            && !recovered
-            && layout != vault_layout::ArchiveLayout::BrowsingV1
-        {
-            Store::open_grouped_after_probe(storage, rejected, || {
-                crate::fault_inject::checkpoint("browsing-group-open")
-                    .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))
-            })
-        } else {
-            Store::open_detailed(storage)
-        };
+        let opened =
+            if live_archive && !recovered && layout != vault_layout::ArchiveLayout::BrowsingV1 {
+                Store::open_grouped(storage, || {
+                    crate::fault_inject::checkpoint("browsing-group-open")
+                        .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))
+                })
+            } else {
+                Store::open_detailed(storage)
+            };
         let store = match opened {
             Ok(store) => Arc::new(store),
             Err(error) => {
                 // A migration that stopped partway reported its progress; the window shows it
                 // until told otherwise, over the lock or error screen that could act on this.
                 if update.as_ref().is_some_and(|scope| !scope.active()) {
-                    upgrade::finish_reader_update();
+                    upgrade::finish_update();
                 }
                 return Err(error);
             }
         };
-        if replaced {
-            store.pause()?.seal_and_checkpoint()?;
-        }
         if let Some(envelope) = live_envelope
             && store.conversation_availability().is_err()
         {
@@ -322,7 +267,6 @@ impl Vault {
             }
             crate::ai::generations::schedule_recovery(&vault);
         }
-        drop(reader_update);
         drop(update);
         Ok(vault)
     }

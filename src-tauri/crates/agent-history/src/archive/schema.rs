@@ -87,7 +87,7 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
 }
 
 /// Fresh-only initializer for one development reader generation.
-pub fn reader_baseline(version: i64) -> Migration {
+fn reader_baseline(version: i64) -> Migration {
     Migration::rust(version, |tx| {
         // The migration runner creates its ledger first. Refuse a missing
         // ledger on an existing application database just as a legacy one.

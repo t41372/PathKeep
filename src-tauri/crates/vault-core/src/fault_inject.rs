@@ -183,27 +183,3 @@ thread_local! {
 pub fn once_at(name: &str, action: impl FnOnce() + 'static) {
     ACTION.with(|slot| slot.borrow_mut().insert(name.to_owned(), Box::new(action)));
 }
-
-#[cfg(any(test, feature = "test-fixtures"))]
-thread_local! { static READER_SPACE: std::cell::Cell<Option<u64>>=const{std::cell::Cell::new(None)}; }
-
-/// Inject a single destination-volume reading at the actual replacement preflight.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn next_reader_free_space(bytes: u64) {
-    READER_SPACE.with(|v| v.set(Some(bytes)));
-}
-#[cfg(any(test, feature = "test-fixtures"))]
-pub(crate) fn reader_space() -> Option<u64> {
-    READER_SPACE.with(|v| v.take())
-}
-
-/// The desktop E2E releases the first rebuild tick by removing its hold file.
-pub(crate) fn hold_reader_rebuild() {
-    #[cfg(debug_assertions)]
-    if let Some(folder) = std::env::var_os("PATHKEEP_TEST_FAULTS_DIR") {
-        let hold = std::path::Path::new(&folder).join("reader-rebuild-hold");
-        while hold.is_file() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    }
-}

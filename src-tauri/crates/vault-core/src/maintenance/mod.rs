@@ -14,7 +14,6 @@ pub(crate) mod creation;
 pub mod install;
 pub use audit::{record_mode_change, record_restore};
 pub(crate) mod conversation_repair;
-pub(crate) mod reader_upgrade;
 pub(crate) mod snapshot;
 pub use conversation_repair::{
     ConversationRepairPreview, VerifiedConversationRepair, install_conversation_repair,

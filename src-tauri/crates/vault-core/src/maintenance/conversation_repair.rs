@@ -402,21 +402,16 @@ fn prepare(
         } else {
             source_identity = Some(selected.copy(&ROLES, Path::new(""), &work)?);
             let cfg = config(&work, copy_key, &ROLES)?;
-            use agent_history::archive::reader_probe::{ReaderGeneration, probe_input};
-            let generation = probe_input(&cfg)?;
-            if Store::verify_copy_pair(&cfg)? && generation == ReaderGeneration::Current {
-                let store = Arc::new(Store::open_detailed(cfg)?);
-                evidence_schema.check(&store, Db::AgentHistoryEvidence)?;
-                model_schema.check(&store, Db::AgentHistoryReadModel)?;
-                let archive = service(store.clone(), &work, copy_key)?;
-                archive.verify()?;
-                archive.stop_jobs();
-                copy_databases(&store.pause()?, stage.path(), key, cancel, |_| {}, &ROLES)?;
-                store.close()?;
-            } else {
-                let ev = evidence_store(&work, copy_key, cancel, &evidence_schema)?;
-                rebuild(ev, stage.path(), &scratch.path().join("legacy-rebuild"), key, cancel)?;
-            }
+            agent_history::archive::reader_probe::probe_input(&cfg)?;
+            Store::verify_conversation_pair(&cfg)?;
+            let store = Arc::new(Store::open_detailed(cfg)?);
+            evidence_schema.check(&store, Db::AgentHistoryEvidence)?;
+            model_schema.check(&store, Db::AgentHistoryReadModel)?;
+            let archive = service(store.clone(), &work, copy_key)?;
+            archive.verify()?;
+            archive.stop_jobs();
+            copy_databases(&store.pause()?, stage.path(), key, cancel, |_| {}, &ROLES)?;
+            store.close()?;
         }
         from_copy = Some(selected.info);
         digest = Some(selected.digest);

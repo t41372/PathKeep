@@ -69,14 +69,8 @@ impl Archive {
             }
         }
         let _owner = OwnerLock::acquire(root)?;
-        if super::reader_probe::probe_input(&source)?
-            != super::reader_probe::ReaderGeneration::Current
-        {
-            return Err(vault_store::Error::Operation(
-                "conversation-reader-replacement-required".into(),
-            )
-            .into());
-        }
+        source.pair_seals = true;
+        super::reader_probe::probe_input(&source)?;
         // Ordinary attachment can perform recovery. Attach a private copy so
         // even a failed rejoin leaves the detached files undisturbed.
         let private = tempfile::tempdir_in(stage)?;

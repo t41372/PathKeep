@@ -396,29 +396,18 @@ fn encrypted_copy_requires_its_own_password_and_keeps_the_live_key() {
 }
 
 #[test]
-fn legacy_sealed_copy_rebuilds_from_verified_evidence() {
+fn repair_refuses_a_legacy_sealed_reader() {
     repair_legacy_copy(LegacyCopy::PendingSeeds);
 }
 
 #[test]
-fn pre_pair_sealed_copy_rebuilds_from_verified_evidence() {
+fn repair_refuses_a_pre_pair_reader() {
     repair_legacy_copy(LegacyCopy::BeforePairSeal);
 }
 
 fn repair_legacy_copy(kind: LegacyCopy) {
     let f = Fixture::new(false);
-    let corpus = Corpus::seed(&f);
-    // The pre-seal schema predates this preference. The later copy already holds a user choice.
-    let expected_show_cost = matches!(kind, LegacyCopy::BeforePairSeal);
-    if !expected_show_cost {
-        f.vault()
-            .agent_history()
-            .unwrap()
-            .update_insight_preferences(
-                serde_json::from_value(serde_json::json!({"showCost":false})).unwrap(),
-            )
-            .unwrap();
-    }
+    Corpus::seed(&f);
     let good = f
         .vault()
         .paths()
@@ -439,14 +428,8 @@ fn repair_legacy_copy(kind: LegacyCopy) {
     f.session.close_vault().unwrap();
     fs::write(f.root.join(vault_layout::database_path(Db::AgentHistoryEvidence)), b"bad").unwrap();
     let vault = f.reopen(false);
-    let plan = preview_conversation_repair(&vault, Some(&good), None).unwrap();
-    let installed =
-        repair_conversations(&vault, Some(&good), None, &plan.token, Default::default()).unwrap();
-    corpus.check_rebuilt(&installed.vault, None);
-    assert_eq!(
-        installed.vault.agent_history().unwrap().insight_preferences().unwrap().show_cost,
-        expected_show_cost
-    );
+    let error = preview_conversation_repair(&vault, Some(&good), None).unwrap_err();
+    assert!(format!("{error:#}").contains("conversation-reader-replacement-required"));
 }
 
 #[test]

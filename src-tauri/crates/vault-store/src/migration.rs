@@ -97,7 +97,7 @@ impl Migration {
     }
 }
 /// One ordered registry per database, evaluated only during Store::open.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct MigrationRegistry {
     steps: HashMap<Db, Vec<Migration>>,
     on_update: Option<UpdateObserver>,

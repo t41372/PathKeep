@@ -24,7 +24,7 @@ struct ExistingFiles {
 impl Config {
     /// Turso's SDK requests Create even for existing read/write databases. A preflight
     /// alone leaves a window while another role starts or migrates.
-    pub fn protect_existing_files(&mut self) -> Result<()> {
+    pub(crate) fn protect_existing_files(&mut self) -> Result<()> {
         if self.required_existing.is_empty() {
             return Ok(());
         }
