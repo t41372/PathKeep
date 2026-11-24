@@ -17,7 +17,11 @@ fn call(arguments: &[&str], input: &[u8]) -> (Output, Value) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    // A refusal can come before the CLI reads standard input: it may have
+    // exited by the time the password is written. Only that is tolerated.
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     let output = child.wait_with_output().unwrap();
     let value = serde_json::from_slice(&output.stdout).expect("one JSON response");
     (output, value)
