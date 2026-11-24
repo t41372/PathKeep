@@ -36,11 +36,21 @@ function hasCalls(row: ChatRow) {
  */
 export function isToolOnly(row: ChatRow, showThinking = true) {
   return (
+    !isPersonCommand(row) &&
     hasCalls(row) &&
     !hasText(row) &&
     omittedTextIndexes(row).length === 0 &&
     !(showThinking && row.parts.some((p) => p.kind === 'thinking'))
   )
+}
+
+/**
+ * A command the person ran themselves, outside the agent's tools: pi
+ * records `!command` as a `bashExecution` message holding the command and
+ * its output. It is the person's, not a step of the agent's work.
+ */
+export function isPersonCommand(row: ChatRow) {
+  return row.role === 'bashExecution'
 }
 
 /** A person's prompt: their words, not a tool's result handed back as "user". */

@@ -46,6 +46,7 @@ import { durationText, tokenTotal, tokensText } from './reader-words'
 import {
   COLUMN,
   hasText,
+  isPersonCommand,
   isPrompt,
   omittedTextIndexes,
   partIndexes,
@@ -58,6 +59,7 @@ import {
   turnKey,
   type ToolCall,
 } from './row-model'
+import { PersonCommand } from './person-command'
 import type { ReaderPrefs } from './reader-prefs'
 import { SubagentCards, ToolGroup } from './tool-group'
 import { useEvidenceRow } from './use-evidence-row'
@@ -447,6 +449,8 @@ export const RowView = memo(function RowView({
   } else if (place.kind === 'alone') {
     if (isPrompt(row))
       parts.push(<Prompt key="prompt" context={context} row={row} />)
+    else if (isPersonCommand(row))
+      parts.push(<PersonCommand key="command" row={row} f={context.f} />)
     else {
       if (
         context.prefs.showThinking &&

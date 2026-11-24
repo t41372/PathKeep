@@ -131,6 +131,9 @@ export const agentReader = defineMessages({
     rows: {
       you: 'You · {time}',
       youUndated: 'You',
+      command: 'Your command · {time}',
+      commandUndated: 'Your command',
+      commandOutput: 'Output',
       version: 'Version {current} of {count}',
       previousVersion: 'Previous version',
       nextVersion: 'Next version',
@@ -341,6 +344,9 @@ export const agentReader = defineMessages({
     rows: {
       you: '你 · {time}',
       youUndated: '你',
+      command: '你执行的命令 · {time}',
+      commandUndated: '你执行的命令',
+      commandOutput: '输出',
       version: '第 {current} / {count} 版',
       previousVersion: '上一个版本',
       nextVersion: '下一个版本',
@@ -545,6 +551,9 @@ export const agentReader = defineMessages({
     rows: {
       you: '你 · {time}',
       youUndated: '你',
+      command: '你執行的指令 · {time}',
+      commandUndated: '你執行的指令',
+      commandOutput: '輸出',
       version: '第 {current} / {count} 版',
       previousVersion: '上一個版本',
       nextVersion: '下一個版本',
