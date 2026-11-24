@@ -15,13 +15,13 @@ import { rowWhen } from '@/features/agent-chats/chat-words'
 import { ToolIcon } from '@/features/data-kinds/tool-badge'
 import { toolName } from '@/features/data-kinds/tools'
 import type {
-  SearchRole,
+  PartRole,
   SemanticPassage,
 } from '@/lib/backend-client/agent-search'
 import { cn } from '@/lib/cn'
 import { useI18n, type Formatters, type MessageKey } from '@/lib/i18n'
 
-const roleKey: Record<SearchRole, MessageKey> = {
+const roleKey: Record<PartRole, MessageKey> = {
   user: 'agentSearch.role.user',
   agent: 'agentSearch.role.agent',
   tool: 'agentSearch.role.tool',

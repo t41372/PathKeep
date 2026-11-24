@@ -16,14 +16,16 @@
 import type { AgentToolId } from './data-kinds'
 import type { ChatFlag, ChatProject, ChatRange } from './agent-chats'
 
-/** What is searched besides titles, which always are. */
-export type SearchRole = 'user' | 'agent' | 'tool' | 'thinking'
-export const SEARCH_ROLES: readonly SearchRole[] = [
-  'user',
-  'agent',
-  'tool',
-  'thinking',
-]
+/**
+ * What Records search reads besides titles, which it always does: what was
+ * said. Tool input and output are not searched (`agent-history.md` §3.4);
+ * find in one conversation still finds them.
+ */
+export type SearchRole = 'user' | 'agent' | 'thinking'
+export const SEARCH_ROLES: readonly SearchRole[] = ['user', 'agent', 'thinking']
+
+/** What a part of a record is: what was said, or a tool's input or output. */
+export type PartRole = SearchRole | 'tool'
 
 /** The list's filters a search keeps: never a sort, group or cursor. */
 export interface SearchFilters {
@@ -59,7 +61,7 @@ export interface MatchAddress {
 /** A snippet on a search card, or one occurrence in find. */
 export interface SearchMatch {
   /** `title` for a subagent's title in find. */
-  role: SearchRole | 'title'
+  role: PartRole | 'title'
   /** Whitespace collapsed and clipped around the match. */
   text: string
   /** Byte range of the match in `text`. */
@@ -169,7 +171,7 @@ export interface SemanticPassage {
   onlyInPathKeep: boolean
   /** The record; its `conversationId` differs from `id` for a subagent's. */
   address: MatchAddress
-  role: SearchRole
+  role: PartRole
   /** Which readable part of the record. */
   part: number
   /** Where the passage starts in that part, in Unicode scalars. */

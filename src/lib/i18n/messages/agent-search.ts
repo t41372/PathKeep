@@ -33,14 +33,12 @@ export const agentSearch = defineMessages({
       label: 'What to search',
       user: 'Your words',
       agent: 'Agent’s words',
-      tool: 'Tool output',
       thinking: 'Thinking',
       lastOne: 'Keep at least one on',
     },
     scope: {
       user: 'what you said',
       agent: 'what the agent said',
-      tool: 'tool output',
       thinking: 'thinking',
     },
     status: {
@@ -85,9 +83,9 @@ export const agentSearch = defineMessages({
     empty: {
       title: 'No conversation mentions “{query}”.',
       all_one:
-        'Searched what you said, what the agent said, tool output and thinking in {count} conversation.',
+        'Searched what you said, what the agent said and thinking in {count} conversation.',
       all_other:
-        'Searched what you said, what the agent said, tool output and thinking in all {count} conversations.',
+        'Searched what you said, what the agent said and thinking in all {count} conversations.',
       some_one:
         'Searched {kinds} in the {count} conversation that matches the filters.',
       some_other:
@@ -171,14 +169,12 @@ export const agentSearch = defineMessages({
       label: '搜哪些内容',
       user: '你说的',
       agent: 'Agent 说的',
-      tool: '工具输出',
       thinking: '思考',
       lastOne: '至少留一项开着',
     },
     scope: {
       user: '你说的',
       agent: 'Agent 说的',
-      tool: '工具输出',
       thinking: '思考',
     },
     status: {
@@ -220,10 +216,8 @@ export const agentSearch = defineMessages({
     },
     empty: {
       title: '没有对话提到「{query}」。',
-      all_one:
-        '搜索涵盖全部 {count} 段对话里你说的、Agent 说的、工具输出和思考。',
-      all_other:
-        '搜索涵盖全部 {count} 段对话里你说的、Agent 说的、工具输出和思考。',
+      all_one: '搜索涵盖全部 {count} 段对话里你说的、Agent 说的和思考。',
+      all_other: '搜索涵盖全部 {count} 段对话里你说的、Agent 说的和思考。',
       some_one: '搜索涵盖符合筛选的 {count} 段对话里{kinds}。',
       some_other: '搜索涵盖符合筛选的 {count} 段对话里{kinds}。',
     },
@@ -303,14 +297,12 @@ export const agentSearch = defineMessages({
       label: '搜哪些內容',
       user: '你說的',
       agent: 'Agent 說的',
-      tool: '工具輸出',
       thinking: '思考',
       lastOne: '至少留一顆開著',
     },
     scope: {
       user: '你說的',
       agent: 'Agent 說的',
-      tool: '工具輸出',
       thinking: '思考',
     },
     status: {
@@ -352,10 +344,8 @@ export const agentSearch = defineMessages({
     },
     empty: {
       title: '沒有對話提到「{query}」。',
-      all_one:
-        '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的、工具輸出和思考。',
-      all_other:
-        '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的、工具輸出和思考。',
+      all_one: '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的和思考。',
+      all_other: '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的和思考。',
       some_one: '搜尋涵蓋符合篩選的 {count} 段對話裡{kinds}。',
       some_other: '搜尋涵蓋符合篩選的 {count} 段對話裡{kinds}。',
     },

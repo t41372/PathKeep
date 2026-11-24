@@ -36,7 +36,7 @@ import {
 import { findHighlights, wireFind, wireSearch } from './support/agent-search'
 import { backend, fixture } from './support/fixture'
 
-const ROLES = ['user', 'agent', 'tool', 'thinking']
+const ROLES = ['user', 'agent', 'thinking']
 const number = (n: number) => new Intl.NumberFormat('en-US').format(n)
 const plural = (n: number, one: string, other: string) =>
   `${number(n)} ${n === 1 ? one : other}`
@@ -155,17 +155,14 @@ test('a regular expression, the kinds of text it reads, and one that does not co
   // Without the agent's words nothing matches, and it says what it read.
   const roles = page.getByRole('group', { name: 'What to search' })
   await roles.getByRole('button', { name: 'Agent’s words' }).click()
-  await expect.poll(() => hashParam(page, 'roles')).toBe('user,tool,thinking')
-  const without = await wireSearch(
-    await request(query, ['user', 'tool', 'thinking']),
-  )
+  await expect.poll(() => hashParam(page, 'roles')).toBe('user,thinking')
+  const without = await wireSearch(await request(query, ['user', 'thinking']))
   expect(without.conversations).toBe(0)
   await expect(
     page.getByText(`No conversation mentions “${query}”.`),
   ).toBeVisible({ timeout: 60_000 })
   const kinds = new Intl.ListFormat('en', { type: 'conjunction' }).format([
     'what you said',
-    'tool output',
     'thinking',
   ])
   await expect(

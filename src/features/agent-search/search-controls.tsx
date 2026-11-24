@@ -19,7 +19,6 @@ import { useI18n, type MessageKey } from '@/lib/i18n'
 const roleName: Record<SearchRole, MessageKey> = {
   user: 'agentSearch.roles.user',
   agent: 'agentSearch.roles.agent',
-  tool: 'agentSearch.roles.tool',
   thinking: 'agentSearch.roles.thinking',
 }
 

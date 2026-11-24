@@ -79,7 +79,8 @@ test.describe.configure({ mode: 'serial' })
 const DIMENSIONS = 1024
 const MODEL = 'e2e-embed'
 const SERVICE = 'E2E conversation embeddings'
-const ROLES = ['user', 'agent', 'tool', 'thinking']
+/** What Records searches when every kind of text is on. */
+const ROLES = ['user', 'agent', 'thinking']
 /**
  * What the semantic search reads: tool output is left out, as a person
  * looking for something said would; its numbers share the fake's slots
