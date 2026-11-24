@@ -6,6 +6,21 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 
+/// Objects with their keys in order. A workspace build turns on serde_json's
+/// `preserve_order`, which keeps the writer's key order in the stored JSON;
+/// the frozen hashes must not depend on how the test was built.
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
+    }
+}
+
 pub fn compare(archive: &agent_history::Archive, case: &str) {
     let db = Connection::open_with_flags(
         vault_layout::path(archive.root(), vault_layout::ArtifactId::AgentHistoryReadModel),
@@ -88,7 +103,7 @@ pub fn compare(archive: &agent_history::Archive, case: &str) {
                                     }
                                 }
                             }
-                            val
+                            sorted(val)
                         }
                     })
                 }
