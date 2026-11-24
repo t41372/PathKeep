@@ -160,22 +160,25 @@ impl Archive {
             let now = chrono::Utc::now().timestamp_millis();
             let changed =
                 self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-                    tx.execute(
-                        "UPDATE ah_backup_runs SET status='interrupted', finished_at=?1,
-                        report_json=coalesce(report_json, ?2) WHERE id IN (SELECT id FROM
-                        ah_backup_runs WHERE status='running' ORDER BY id LIMIT ?3)",
-                        params![
-                            now,
-                            r#"{"status":"interrupted","reason":"owner_restarted"}"#,
-                            RECOVERY_BATCH
-                        ],
-                    )
+                    recover_runs_batch(tx, now)
                 })?;
             if changed == 0 {
                 return Ok(());
             }
         }
     }
+}
+
+pub(super) fn recover_runs_batch(
+    tx: &vault_store::Session<'_>,
+    now: i64,
+) -> vault_store::Result<u64> {
+    tx.execute(
+        "UPDATE ah_backup_runs SET status='interrupted', finished_at=?1,
+                        report_json=coalesce(report_json, ?2) WHERE id IN (SELECT id FROM
+                        ah_backup_runs WHERE status='running' ORDER BY id LIMIT ?3)",
+        params![now, r#"{"status":"interrupted","reason":"owner_restarted"}"#, RECOVERY_BATCH],
+    )
 }
 
 fn validate_parser_version(version: &str) -> Result<()> {

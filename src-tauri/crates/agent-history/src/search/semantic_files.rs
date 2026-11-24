@@ -11,6 +11,7 @@ use vault_crypto::{EncryptedDirectory, SubKey};
 use vault_store::CancelToken;
 
 pub struct SemanticFiles {
+    reader_instance: String,
     root: PathBuf,
     key: Option<Arc<SubKey>>,
     _lease: Job,
@@ -29,6 +30,7 @@ impl Archive {
             }
         }
         Ok(SemanticFiles {
+            reader_instance: self.reader_instance().to_owned(),
             root: self.search_path.join("semantic"),
             key: self.search_key.lock().unwrap().clone(),
             _lease: lease,
@@ -36,6 +38,9 @@ impl Archive {
     }
 }
 impl SemanticFiles {
+    pub fn reader_instance(&self) -> &str {
+        &self.reader_instance
+    }
     pub fn path(&self) -> &Path {
         &self.root
     }

@@ -311,3 +311,122 @@ fn device_policy_is_removed_from_a_move_file_and_kept_at_its_destination() {
     assert!(copied.dismissed_agent_hints.is_empty());
     assert_eq!(copied.capture_policy, Default::default());
 }
+
+/// A previous writer's format-3 bundle has an authenticated database member
+/// and a matching manifest. Exercise the import entry point on both branches.
+#[test]
+fn a_move_probes_a_legacy_or_future_reader_on_empty_and_populated_destinations() {
+    use std::{fs, io::Write};
+    use vault_layout::ArtifactId;
+    const R: Db = Db::AgentHistoryReadModel;
+    const PASSWORD: &str = "synthetic move key";
+    let source = crate::Vault::open_temp_with_key(None).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("current.pathkeep");
+    let exported =
+        native::export(&source, &original, PASSWORD, Default::default(), |_| {}).unwrap();
+    let key = native::bundle_key(&original, PASSWORD).unwrap();
+    let ticket = source
+        .store()
+        .read(Db::AgentHistoryEvidence, |s| {
+            s.query_one("SELECT ticket FROM ah_pair_seal", (), |r| Ok(r.get::<String>(0)?))
+        })
+        .unwrap();
+    let name = vault_layout::portable_entry(ArtifactId::AgentHistoryReadModel);
+    for future in [false, true] {
+        let root = tempfile::tempdir_in(temp.path()).unwrap();
+        let mut cfg = vault_store::Config::new(root.path());
+        cfg.databases = vec![Db::Scratch, R];
+        let mut steps = agent_history::archive::legacy_reader_steps();
+        if future {
+            steps.push(vault_store::Migration::sql(1001, "CREATE TABLE future_reader(id INTEGER)"));
+        }
+        cfg.migrations.register(R, steps);
+        let legacy = vault_store::Store::open(cfg).unwrap();
+        let seal = ticket.clone();
+        legacy
+            .write(R, Priority::Batch, move |s| {
+                s.execute("INSERT INTO ah_pair_seal VALUES(1,?1)", [seal])?;
+                Ok(())
+            })
+            .unwrap();
+        let member = root.path().join("sealed.db");
+        legacy
+            .pause()
+            .unwrap()
+            .copy_database(
+                R,
+                member.clone(),
+                Some(*key.derive(vault_layout::database_spec(R).key).expose_bytes()),
+                Default::default(),
+                |_| {},
+            )
+            .unwrap();
+        let bytes = fs::read(member).unwrap();
+        let bundle = root.path().join("move.pathkeep");
+        let mut zip = zip::ZipArchive::new(fs::File::open(&original).unwrap()).unwrap();
+        let mut out = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for i in 0..zip.len() {
+            let file = zip.by_index(i).unwrap();
+            if ![name, MANIFEST_ZIP_PATH, MANIFEST_SHA_ZIP_PATH]
+                .contains(&file.name().unwrap().as_ref())
+            {
+                out.raw_copy_file(file).unwrap();
+            }
+        }
+        let mut manifest = exported.manifest.clone();
+        let info = manifest.files.iter_mut().find(|f| f.path == name).unwrap();
+        info.size_bytes = bytes.len() as u64;
+        info.sha256 = crate::utils::sha256_hex(&bytes);
+        let json = serde_json::to_vec(&manifest).unwrap();
+        for (entry, data) in [
+            (name, bytes),
+            (MANIFEST_ZIP_PATH, json.clone()),
+            (MANIFEST_SHA_ZIP_PATH, crate::utils::sha256_hex(&json).into_bytes()),
+        ] {
+            out.start_file(entry, options).unwrap();
+            out.write_all(&data).unwrap();
+        }
+        out.finish().unwrap();
+        for populated in [false, true] {
+            let empty = tempfile::tempdir().unwrap();
+            let current = populated.then(|| crate::Vault::open_temp_with_key(None).unwrap());
+            let empty_paths = crate::project_paths_with_root(empty.path());
+            let paths = current.as_ref().map_or(&empty_paths, |v| v.paths());
+            let before =
+                current.as_ref().map(|v| v.agent_history().unwrap().reader_instance().to_owned());
+            let result = native::import(
+                paths,
+                current.as_ref(),
+                None,
+                &bundle,
+                &ApplyImportOptions {
+                    confirm_overwrite: true,
+                    source_archive_key: Some(PASSWORD.into()),
+                },
+                Default::default(),
+            );
+            if future {
+                assert!(result.is_err());
+                assert_eq!(
+                    before,
+                    current.as_ref().map(|v| v
+                        .agent_history()
+                        .unwrap()
+                        .reader_instance()
+                        .to_owned())
+                );
+                if !populated {
+                    assert!(!paths.archive_db.exists());
+                }
+            } else {
+                let (_, installed) = result.unwrap();
+                assert_eq!(
+                    installed.vault.store().read(R, |s| s.migration_span()).unwrap(),
+                    Some((1, 1000, 1000))
+                );
+            }
+        }
+    }
+}

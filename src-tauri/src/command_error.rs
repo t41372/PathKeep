@@ -83,6 +83,14 @@ pub struct AffectedFile {
     role: &'static str,
 }
 
+/// Decimal strings preserve full filesystem byte counts in JavaScript.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RebuildSpace {
+    needed_bytes: String,
+    free_bytes: String,
+}
+
 impl AffectedFile {
     fn new(path: &std::path::Path, role: vault_store::ArchiveFileRole) -> Self {
         use vault_store::ArchiveFileRole::*;
@@ -115,6 +123,8 @@ pub struct CommandError {
     pub retry_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub affected_file: Option<Box<AffectedFile>>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Box<RebuildSpace>>,
 }
 
 impl CommandError {
@@ -134,6 +144,7 @@ impl CommandError {
             action_hint: None,
             retry_hint: None,
             affected_file: None,
+            space: None,
         }
     }
 
@@ -200,6 +211,22 @@ impl CommandError {
     /// Builds the envelope for a worker/core failure, classifying the message
     /// against the backend's canonical marker strings.
     pub fn classified(message: String) -> Self {
+        // VaultSession also carries failures over a string-only worker boundary.
+        // Parse the two decimal fields of the store error's stable wire marker.
+        if let Some((context, fields)) = message.rsplit_once(": ")
+            && context.rsplit(": ").next() == Some("conversationRebuildNeedsSpace")
+            && let Some((needed, free)) = fields.split_once(' ')
+            && let (Ok(needed), Ok(free)) = (needed.parse::<u64>(), free.parse::<u64>())
+        {
+            return Self {
+                code: Some("conversationRebuildNeedsSpace".into()),
+                space: Some(Box::new(RebuildSpace {
+                    needed_bytes: needed.to_string(),
+                    free_bytes: free.to_string(),
+                })),
+                ..Self::internal(message)
+            };
+        }
         let (code, action_hint) = classify_message(&message);
         let retry_hint = code.map(|_| RETRY_HINT_AFTER_ACTION.to_string());
         Self {
@@ -208,6 +235,7 @@ impl CommandError {
             action_hint: action_hint.map(str::to_string),
             retry_hint,
             affected_file: None,
+            space: None,
         }
     }
 }
@@ -402,6 +430,28 @@ impl From<String> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_space_error_survives_the_worker_string_boundary() {
+        let error = anyhow::Error::new(vault_store::Error::ConversationRebuildNeedsSpace {
+            needed_bytes: 9_007_199_254_740_993,
+            free_bytes: 17,
+        });
+        for reply in [
+            CommandError::from_backend(&error),
+            CommandError::classified(format!("opening: {error}")),
+        ] {
+            let wire = serde_json::to_value(reply).unwrap();
+            assert_eq!(wire["code"], "conversationRebuildNeedsSpace");
+            assert_eq!(wire["neededBytes"], "9007199254740993");
+            assert_eq!(wire["freeBytes"], "17");
+        }
+        assert!(
+            CommandError::classified("reading /tmp/conversationRebuildNeedsSpace: 900 17".into())
+                .space
+                .is_none()
+        );
+    }
 
     #[test]
     fn keeps_wrong_passcode_and_opaque_touch_id_descriptions_unclassified() {

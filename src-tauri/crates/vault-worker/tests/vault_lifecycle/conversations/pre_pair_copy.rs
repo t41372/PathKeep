@@ -22,7 +22,14 @@ impl LegacyCopy {
         for (role, version) in roles.into_iter().zip(versions) {
             config.migrations.register(
                 role,
-                agent_history::schema_steps(role).into_iter().take(version).collect(),
+                (if role == Db::AgentHistoryReadModel {
+                    agent_history::archive::legacy_reader_steps()
+                } else {
+                    agent_history::schema_steps(role)
+                })
+                .into_iter()
+                .take(version)
+                .collect(),
             );
         }
         Store::open(config).unwrap().close().unwrap();

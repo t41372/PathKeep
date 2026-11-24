@@ -114,58 +114,8 @@ impl Archive {
         cancel: &CancelToken,
     ) -> Result<BTreeMap<(&'static str, String), u64>> {
         let cancel = cancel.clone();
-        let (events, copied) = self.store.write(E, Priority::Batch, move |tx| {
-            let copied = carry_state(tx, &cancel)?;
-            tx.execute("UPDATE ah_identity_changes AS d SET known=1 WHERE known=0 AND old_id IS NOT NULL
-                AND EXISTS(SELECT 1 FROM ah_source_conversations c WHERE c.conversation_id=d.new_id)",())?;
-            let mut events = BTreeMap::new();
-            let mut after = String::new();
-            loop {
-                cancel.check()?;
-                let rows = tx.query(
-                    "SELECT d.src,new_id,revision,child,changed,s.harness,
-                    d.known,d.renamed
-                    FROM ah_identity_changes d JOIN ah_sources s ON s.id=d.src
-                    WHERE d.old_id IS NOT NULL AND d.src>?1 ORDER BY d.src LIMIT 128",
-                    [after.as_str()],
-                    |r| {
-                        Ok((
-                            r.get::<String>(0)?,
-                            r.get::<Option<String>>(1)?,
-                            r.get::<i64>(2)?,
-                            r.get::<i64>(3)? != 0,
-                            r.get::<i64>(4)? != 0,
-                            r.get::<String>(5)?,
-                            r.get::<i64>(6)? != 0,
-                            r.get::<i64>(7)? != 0,
-                        ))
-                    },
-                )?;
-                let Some(last) = rows.last() else { break };
-                after = last.0.clone();
-                for (src, id, rev, child, changed, tool, known, renamed) in rows {
-                    let receipt = match run {
-                        MembershipRun::Capture(id) => Some(id),
-                        MembershipRun::Reparse(id) if renamed => Some(id),
-                        _ => None,
-                    };
-                    if let Some(id) = id {
-                        if let Some(outcome) =
-                            record_identity(tx, receipt, &src, rev, (&id, child), changed || renamed, known)?
-                        {
-                            *events.entry((outcome, tool)).or_default() += 1;
-                        }
-                    } else {
-                        tx.execute(
-                            "DELETE FROM ah_source_conversations WHERE source_id=?1",
-                            [src],
-                        )?;
-                    }
-                }
-            }
-            tx.execute("DELETE FROM ah_identity_changes", ())?;
-            Ok((events, copied))
-        })?;
+        let (events, copied) =
+            self.store.write(E, Priority::Batch, move |tx| apply_batch(tx, run, &cancel))?;
         if copied {
             self.state_mirror_pending.store(true, std::sync::atomic::Ordering::Release);
             self.synchronize_user_state()?;
@@ -174,6 +124,65 @@ impl Archive {
     }
 }
 
+pub(super) fn apply_batch(
+    tx: &Session<'_>,
+    run: MembershipRun,
+    cancel: &CancelToken,
+) -> vault_store::Result<(BTreeMap<(&'static str, String), u64>, bool)> {
+    let copied = carry_state(tx, cancel)?;
+    tx.execute("UPDATE ah_identity_changes AS d SET known=1 WHERE known=0 AND old_id IS NOT NULL
+                AND EXISTS(SELECT 1 FROM ah_source_conversations c WHERE c.conversation_id=d.new_id)",())?;
+    let mut events = BTreeMap::new();
+    let mut after = String::new();
+    loop {
+        cancel.check()?;
+        let rows = tx.query(
+            "SELECT d.src,new_id,revision,child,changed,s.harness,
+                    d.known,d.renamed
+                    FROM ah_identity_changes d JOIN ah_sources s ON s.id=d.src
+                    WHERE d.old_id IS NOT NULL AND d.src>?1 ORDER BY d.src LIMIT 128",
+            [after.as_str()],
+            |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<Option<String>>(1)?,
+                    r.get::<i64>(2)?,
+                    r.get::<i64>(3)? != 0,
+                    r.get::<i64>(4)? != 0,
+                    r.get::<String>(5)?,
+                    r.get::<i64>(6)? != 0,
+                    r.get::<i64>(7)? != 0,
+                ))
+            },
+        )?;
+        let Some(last) = rows.last() else { break };
+        after = last.0.clone();
+        for (src, id, rev, child, changed, tool, known, renamed) in rows {
+            let receipt = match run {
+                MembershipRun::Capture(id) => Some(id),
+                MembershipRun::Reparse(id) if renamed => Some(id),
+                _ => None,
+            };
+            if let Some(id) = id {
+                if let Some(outcome) = record_identity(
+                    tx,
+                    receipt,
+                    &src,
+                    rev,
+                    (&id, child),
+                    changed || renamed,
+                    known,
+                )? {
+                    *events.entry((outcome, tool)).or_default() += 1;
+                }
+            } else {
+                tx.execute("DELETE FROM ah_source_conversations WHERE source_id=?1", [src])?;
+            }
+        }
+    }
+    tx.execute("DELETE FROM ah_identity_changes", ())?;
+    Ok((events, copied))
+}
 // The group covers every departing source of X. An arrival with no old ID
 // can never be part of that set. The two destination checks rule out a merge
 // and an ID that another set of sources occupied before the run.

@@ -47,9 +47,9 @@ enum Command {
     Rebuild(mpsc::SyncSender<Result<()>>, ProgressSink, CancelToken),
     Stop,
     Repair,
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     Pause(mpsc::SyncSender<()>),
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     Resume,
 }
 
@@ -111,7 +111,7 @@ impl Indexer {
                 } else {
                     worker.cycle()
                 };
-                #[cfg(any(test, debug_assertions))]
+                #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                 let mut paused = false;
                 loop {
                     if let Err(error) = &result {
@@ -138,18 +138,18 @@ impl Indexer {
                             worker_repair.store(false, std::sync::atomic::Ordering::Release);
                             result
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         Some(Command::Pause(reply)) => {
                             paused = true;
                             let _ = reply.send(());
                             Ok(())
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         Some(Command::Resume) => {
                             paused = false;
                             Ok(())
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         None if paused => continue,
                         None if deferred => continue,
                         Some(Command::Cycle(reply)) => {
@@ -221,7 +221,7 @@ impl Indexer {
     /// Debug builds only: holds outbox replay so E2E can observe a search whose
     /// coverage is incomplete (the notice shown while the index catches up).
     /// Pausing returns once the indexer has stopped between cycles.
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     pub fn set_paused_for_tests(&self, paused: bool) {
         if paused {
             let (tx, rx) = mpsc::sync_channel(1);

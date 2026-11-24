@@ -30,6 +30,8 @@ pub(crate) mod projection;
 #[cfg(test)]
 mod read_concurrency_tests;
 mod reader;
+pub mod reader_probe;
+pub mod reader_upgrade;
 mod references;
 mod reports;
 mod retained_input;
@@ -53,7 +55,7 @@ pub use reports::BackupRun;
 pub(crate) use retained_input::RetainedInput;
 pub use retention::SLICE_BYTES;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};
-pub use schema::schema_steps;
+pub use schema::{legacy_reader_steps, reader_baseline, schema_steps};
 pub use user_state::ConversationMark;
 
 use crate::{Error, Result};
@@ -74,6 +76,7 @@ pub struct AgentHistoryResources {
 /// A single owner keeps evidence, projections and the selected encryption mode consistent.
 /// Open and query it from blocking workers; the storage facade owns its database threads.
 pub struct Archive {
+    reader_instance: String,
     pub(crate) store: Arc<Store>,
     pub(crate) search_path: PathBuf,
     pub(crate) search_key: Mutex<Option<Arc<vault_crypto::SubKey>>>,
@@ -174,8 +177,14 @@ impl Archive {
         {
             return Err(Error::InvalidInput("incorrect conversation search key purpose".into()));
         }
+        let reader_instance = store.read(Db::AgentHistoryReadModel, |s| {
+            s.query_one("SELECT instance FROM ah_reader_instance WHERE id=1", (), |r| {
+                Ok(r.get::<String>(0)?)
+            })
+        })?;
         let jobs = Arc::new(lifetime::Jobs::new(store.clone()));
         Ok(Self {
+            reader_instance,
             store,
             search_path: resources.search_path,
             search_key: Mutex::new(resources.search_key.map(Arc::new)),
@@ -194,6 +203,11 @@ impl Archive {
             state_gate: Mutex::new(()),
             publication_gate: Mutex::new(()),
         })
+    }
+
+    /// Derived search addresses are valid only for the reader that allocated them.
+    pub fn reader_instance(&self) -> &str {
+        &self.reader_instance
     }
 
     /// Identifies the explicitly selected archive without exposing keys or source data.

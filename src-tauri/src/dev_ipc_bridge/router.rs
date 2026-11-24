@@ -172,7 +172,8 @@ mod tests {
                 code: Some(_),
                 action_hint: Some(_),
                 retry_hint: Some(_),
-                affected_file: Some(_)
+                affected_file: Some(_),
+                ..
             }
         ));
         let mut expected = serde_json::to_value(&error).unwrap();

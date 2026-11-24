@@ -47,7 +47,17 @@ impl Store {
     /// Preflight both groups before the first migration or Scratch reset. The owner
     /// runs its boundary checkpoint after browsing starts and before the second group starts.
     pub fn open_grouped(
+        config: Config,
+        between_groups: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_grouped_after_probe(config, None, between_groups)
+    }
+
+    /// Keep an owner's rejected conversation role out of both worker pools.
+    /// Still check cross-group file identities before granting browsing writes.
+    pub fn open_grouped_after_probe(
         mut config: Config,
+        rejected: Option<Error>,
         between_groups: impl FnOnce() -> Result<()>,
     ) -> Result<Self> {
         config.validate_grouped()?;
@@ -58,7 +68,11 @@ impl Store {
             config.databases.iter().copied().filter(|db| !conversation_role(*db)).collect();
         preflight(config, &browsing)?;
         engine::check_paths(config, &browsing)?;
-        let conversations = preflight_conversations(config);
+        let conversations =
+            engine::check_paths(config, &config.databases).and_then(|()| match rejected {
+                Some(error) => Err(error),
+                None => preflight(config, &conversations(config)),
+            });
         if let Err(error) = conversations {
             store.record_isolated_failure(error)?;
         }
@@ -305,6 +319,7 @@ impl Store {
                 live.iter().chain(&ready).find(|(db, _)| *db == id).map(|(_, w)| w.gate.clone())
             };
             let mut settings = engine::Settings::new(config, db);
+            let plan = config.migrations.plan(db);
             let scratch = settings.scratch.as_ref().and_then(|_| gate(Db::Scratch));
             let archive = settings.archive.as_ref().and_then(|_| gate(Db::Archive));
             let readers = config.readers_per_database.get();
@@ -315,7 +330,7 @@ impl Store {
             let worker = Workers::start(
                 db,
                 settings,
-                config.migrations.plan(db),
+                plan,
                 readers,
                 config.interactive_queue_capacity.get(),
                 scratch,

@@ -106,11 +106,30 @@ pub fn schema_update_running() -> bool {
 pub(crate) struct UpdateScope(Arc<AtomicBool>);
 
 impl UpdateScope {
+    pub(crate) fn active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+    pub(crate) fn begin(&self) {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            UPDATING.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     /// Registers the live open's observer before its writer threads start. Hold the returned
     /// scope until the store open returns.
     pub(crate) fn track(registry: &mut vault_store::MigrationRegistry) -> Self {
         let counted = Arc::new(AtomicBool::new(false));
         let scope = Self(counted.clone());
+        if let Some(report) = observer() {
+            registry.on_step_progress(vault_store::Db::AgentHistoryEvidence, move |step| {
+                let mut event = ArchiveUpgradeProgress::phase(
+                    ArchiveUpgradePhase::SchemaMigration,
+                    step.processed,
+                    step.total,
+                );
+                event.database = Some(format!("{:?}", vault_store::Db::AgentHistoryEvidence));
+                report(event);
+            });
+        }
         registry.on_update(move |_| {
             if !counted.swap(true, Ordering::SeqCst) {
                 UPDATING.fetch_add(1, Ordering::SeqCst);
@@ -125,6 +144,68 @@ impl Drop for UpdateScope {
     fn drop(&mut self) {
         if self.0.swap(false, Ordering::SeqCst) {
             UPDATING.fetch_sub(1, Ordering::SeqCst);
+            finish_reader_update();
         }
+    }
+}
+
+/// Keep reporting through verification, journal installation and owner
+/// completion. A long hash or source file repeats the most recent count.
+pub(crate) struct ReaderUpdate {
+    last: std::time::Instant,
+    send: Option<mpsc::Sender<ArchiveUpgradeProgress>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl ReaderUpdate {
+    pub(crate) fn start(initial: ArchiveUpgradeProgress) -> std::io::Result<Self> {
+        let (send, receive) = mpsc::channel();
+        let thread = observer()
+            .map(|report| {
+                report(initial.clone());
+                std::thread::Builder::new().name("conversation-upgrade-progress".into()).spawn(
+                    move || {
+                        let mut last = initial;
+                        loop {
+                            match receive.recv_timeout(std::time::Duration::from_millis(850)) {
+                                Ok(event) => last = event,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                            report(last.clone());
+                        }
+                    },
+                )
+            })
+            .transpose()?;
+        Ok(Self { send: Some(send), thread, last: std::time::Instant::now() })
+    }
+    pub(crate) fn report(&mut self, tick: ArchiveUpgradeProgress) {
+        if tick.processed != 0
+            && tick.processed != tick.total
+            && self.last.elapsed() < std::time::Duration::from_millis(250)
+        {
+            return;
+        }
+        self.last = std::time::Instant::now();
+        if let Some(send) = &self.send {
+            let _ = send.send(tick);
+        }
+    }
+}
+impl Drop for ReaderUpdate {
+    fn drop(&mut self) {
+        self.send.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A scoped upgrade command already owns the terminal event.
+pub(crate) fn finish_reader_update() {
+    if SCOPED.with(|slot| slot.borrow().is_none())
+        && let Some(report) = LISTENER.get()
+    {
+        report(ArchiveUpgradeProgress::finished());
     }
 }

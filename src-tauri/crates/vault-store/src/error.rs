@@ -86,6 +86,8 @@ impl StoreOpenFailure {
 /// One classification boundary lets callers recover without matching engine text.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("conversationRebuildNeedsSpace: {needed_bytes} {free_bytes}")]
+    ConversationRebuildNeedsSpace { needed_bytes: u64, free_bytes: u64 },
     #[error(transparent)]
     Open(#[from] std::sync::Arc<StoreOpenFailure>),
     #[error("archive-store-missing: {0} is missing and nothing says it is being created")]
@@ -191,6 +193,20 @@ impl Error {
         } else {
             Self::RepairRequired(reason)
         }
+    }
+
+    /// Native storage can report a full volume through the pager or its IO layer.
+    pub fn volume_full(source: &(dyn std::error::Error + 'static)) -> bool {
+        if let Some(e) = source.downcast_ref::<std::io::Error>() {
+            return e.kind() == std::io::ErrorKind::StorageFull;
+        }
+        matches!(
+            source.downcast_ref::<turso::Error>(),
+            Some(
+                turso::Error::DatabaseFull(_)
+                    | turso::Error::IoError(std::io::ErrorKind::StorageFull, _)
+            )
+        )
     }
 
     pub fn access_refused(&self) -> bool {

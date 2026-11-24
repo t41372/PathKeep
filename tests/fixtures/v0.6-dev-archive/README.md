@@ -24,9 +24,11 @@ The archive is unencrypted, so the test needs no key store.
 
 The conversations' source folders point into a throwaway temporary folder on the computer that made the fixture. That folder no longer exists, as on a computer the tools' folders were moved away from.
 
+The first-open test checks the conversations, the saved choices and the replacement ledger. A separate ignored test keeps the assertions for authored-only search and eventual removal of the per-record copy.
+
 ## Making it again
 
-Only a build whose read model still has `ah_events` can make it; the maker stops if it finds none. From the repository root:
+Use a build with the legacy read-model ledger (1 through 191) and `ah_events`. The maker checks both before writing the fixture. Baseline 1000 will also have `ah_events` during the transition. From the repository root:
 
 ```sh
 work=$(mktemp -d)

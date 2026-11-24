@@ -356,18 +356,24 @@ impl Archive {
 
     pub(super) fn recover_unfinished_revisions(&self) -> Result<()> {
         loop {
-            let changed = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, |tx| {
-                tx.execute(
-                    "UPDATE ah_revisions SET state='abandoned' WHERE id IN (SELECT id FROM
-                    ah_revisions WHERE state IN ('staged', 'sealing' ) LIMIT 128)",
-                    (),
-                )
-            })?;
+            let changed = self.store.write(
+                Db::AgentHistoryEvidence,
+                Priority::Batch,
+                abandon_unfinished_batch,
+            )?;
             if changed == 0 {
                 return Ok(());
             }
         }
     }
+}
+
+pub(super) fn abandon_unfinished_batch(tx: &vault_store::Session<'_>) -> vault_store::Result<u64> {
+    tx.execute(
+        "UPDATE ah_revisions SET state='abandoned' WHERE id IN (SELECT id FROM
+                    ah_revisions WHERE state IN ('staged', 'sealing' ) LIMIT 128)",
+        (),
+    )
 }
 
 pub(super) fn map_revision(row: &vault_store::Row) -> vault_store::Result<RevisionInfo> {

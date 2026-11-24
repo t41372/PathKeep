@@ -56,7 +56,55 @@ impl Archive {
         stage: &Path,
         key: Option<&DataKey>,
     ) -> Result<()> {
-        let archive = Self::open(root, password)?;
+        let (source_key, encrypted) = Self::existing_key(root, password)?;
+        let mut source = Config::new(root);
+        source.databases = vec![Db::Scratch, Db::AgentHistoryEvidence, Db::AgentHistoryReadModel];
+        source.required_existing = vec![Db::AgentHistoryEvidence, Db::AgentHistoryReadModel];
+        source.migrations = super::schema::migrations();
+        for role in source.databases.iter().copied() {
+            reject_symlink(source.paths.get(role))?;
+            if encrypted {
+                source.keys[role as usize] =
+                    Some(*source_key.derive(vault_layout::database_spec(role).key).expose_bytes());
+            }
+        }
+        let _owner = OwnerLock::acquire(root)?;
+        if super::reader_probe::probe_input(&source)?
+            != super::reader_probe::ReaderGeneration::Current
+        {
+            return Err(vault_store::Error::Operation(
+                "conversation-reader-replacement-required".into(),
+            )
+            .into());
+        }
+        // Ordinary attachment can perform recovery. Attach a private copy so
+        // even a failed rejoin leaves the detached files undisturbed.
+        let private = tempfile::tempdir_in(stage)?;
+        for role in [Db::AgentHistoryEvidence, Db::AgentHistoryReadModel] {
+            for suffix in vault_layout::database_spec(role)
+                .companions
+                .suffixes(vault_layout::CompanionUse::Install)
+            {
+                let name = format!("{}{suffix}", vault_layout::database_path(role));
+                let original = root.join(&name);
+                match fs::symlink_metadata(&original) {
+                    Ok(m) if m.is_file() => {}
+                    Ok(_) => {
+                        return Err(Error::InvalidArchive("unexpected detached member".into()));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => {
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                vault_store::copy_archive_file(role.into(), &original, &private.path().join(name))?;
+            }
+        }
+        Self::write_detached_control(
+            private.path(),
+            encrypted.then(|| root.join(ENVELOPE_NAME)).as_deref(),
+        )?;
+        let archive = Self::open(private.path(), password)?;
         let pause = archive.store.pause()?;
         for role in [Db::AgentHistoryEvidence, Db::AgentHistoryReadModel] {
             let derived =
@@ -107,6 +155,12 @@ impl Archive {
     /// Unlocks an existing recognized archive before opening any database. A wrong
     /// password cannot start migrations, create files or recover staging state.
     pub fn open(root: &Path, password: &[u8]) -> Result<Self> {
+        let (key, encrypted) = Self::existing_key(root, password)?;
+        let root = fs::canonicalize(root)?;
+        Self::open_with_key(root, key, None, encrypted)
+    }
+
+    fn existing_key(root: &Path, password: &[u8]) -> Result<(DataKey, bool)> {
         reject_symlink(root)?;
         reject_product_root(root)?;
         let marker = root.join(FORMAT_NAME);
@@ -133,14 +187,7 @@ impl Archive {
         } else {
             temporary_key()?
         };
-        for db in [Db::AgentHistoryReadModel, Db::AgentHistoryEvidence] {
-            let path = root.join(vault_layout::database_path(db));
-            reject_symlink(&path)?;
-            if !path.is_file() {
-                return Err(Error::InvalidArchive("a canonical database is missing".into()));
-            }
-        }
-        Self::open_with_key(fs::canonicalize(root)?, key, None, encrypted)
+        Ok((key, encrypted))
     }
 
     fn open_with_key(
@@ -161,19 +208,20 @@ impl Archive {
             }
         }
         config.io = Some(TempCryptIo::new(&key).map_err(std::io::Error::other)?);
-        config.owner = owner;
         config.readers_per_database = NonZeroUsize::new(2).unwrap();
         config.migrations = schema::migrations();
         let search = vault_layout::ArtifactId::AgentHistorySearch;
-        Self::from_store(
-            Arc::new(Store::open(config)?),
-            AgentHistoryResources {
-                search_path: vault_layout::path(&root, search),
-                search_key: encrypted.then(|| {
-                    key.derive(vault_layout::spec(search).file_key.expect("search purpose"))
-                }),
-            },
-        )
+        let resources = AgentHistoryResources {
+            search_path: vault_layout::path(&root, search),
+            search_key: encrypted
+                .then(|| key.derive(vault_layout::spec(search).file_key.expect("search purpose"))),
+        };
+        let existing = root.join(FORMAT_NAME).try_exists()?;
+        if existing {
+            config.required_existing = vec![Db::AgentHistoryEvidence, Db::AgentHistoryReadModel];
+        }
+        config.owner = owner;
+        Self::from_store(Arc::new(Store::open(config)?), resources)
     }
 }
 
@@ -246,7 +294,7 @@ fn write_marker(root: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn reject_symlink(path: &Path) -> Result<()> {
+pub(super) fn reject_symlink(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             Err(Error::InvalidArchive("archive paths must not be symbolic links".into()))

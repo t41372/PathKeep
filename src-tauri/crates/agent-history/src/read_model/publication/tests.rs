@@ -694,7 +694,7 @@ fn upgrade_recovers_the_parent_from_the_elected_child_descriptor() {
     let open = |old| {
         let mut cfg = Config::new(t.path());
         cfg.databases = vec![DB, Db::Scratch];
-        let mut migrations = crate::archive::schema_steps(DB);
+        let mut migrations = crate::archive::legacy_reader_steps();
         if old {
             // Version 62 stored the parent in the member descriptor and ah_reader_edge.
             // Migration 63 added the parent column to ah_reader_head.

@@ -16,6 +16,8 @@ static SWITCH: RwLock<()> = RwLock::new(());
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Generation {
+    #[serde(default)]
+    reader_instance: String,
     pub generation: String,
     pub provider: String,
     pub model: String,
@@ -41,7 +43,7 @@ fn manifest(files: &SemanticFiles) -> Result<Option<Generation>> {
             && g.generation.bytes().all(|b| b == b'-' || b.is_ascii_alphanumeric()),
         "invalid Agent generation name"
     );
-    Ok(Some(g))
+    Ok((g.reader_instance == files.reader_instance()).then_some(g))
 }
 pub fn current(a: &Archive) -> Result<Option<Generation>> {
     let _lock = SWITCH.read().unwrap();
@@ -251,6 +253,7 @@ pub async fn build(
     vectors.flush()?;
     addresses.flush()?;
     let g = Generation {
+        reader_instance: archive.reader_instance().to_owned(),
         generation: name.clone(),
         provider: r.config.id.clone(),
         model: r.config.default_model.clone(),

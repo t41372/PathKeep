@@ -12,6 +12,8 @@ const CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Commit {
+    #[serde(default)]
+    pub reader_instance: String,
     pub version: u32,
     pub watermark: i64,
 }
@@ -64,7 +66,10 @@ pub(super) fn open(archive: &Archive) -> Result<Opened> {
     let metadata = checked(index.load_metas(), &directory)?;
     let commit: Commit = serde_json::from_str(&metadata.payload.unwrap_or_default())
         .map_err(|_| Error::IndexBehind)?;
-    if commit.version != schema::VERSION || commit.watermark < 0 {
+    if commit.reader_instance != archive.reader_instance()
+        || commit.version != schema::VERSION
+        || commit.watermark < 0
+    {
         return Err(Error::IndexBehind);
     }
     Ok(Opened { index, directory, fields, watermark: commit.watermark })
@@ -152,14 +157,16 @@ pub(super) fn checked<T>(
 }
 
 /// Only a recognizable previous search schema schedules a format upgrade at visibility.
-pub(super) fn previous_schema(archive: &Archive) -> Result<bool> {
+pub(super) fn superseded_generation(archive: &Archive) -> Result<bool> {
     let (storage, directory) = directory(archive)?;
     let index = checked(Index::open(storage), &directory)?;
     let meta = checked(index.load_metas(), &directory)?;
-    Ok(meta
-        .payload
-        .and_then(|payload| serde_json::from_str::<Commit>(&payload).ok())
-        .is_some_and(|commit| commit.version == 2 && commit.watermark >= 0)
-        && index.schema().get_field("text").is_ok()
-        && index.schema().get_field("card_id").is_err())
+    let commit = meta.payload.and_then(|payload| serde_json::from_str::<Commit>(&payload).ok());
+    Ok(commit.is_some_and(|commit| {
+        commit.watermark >= 0
+            && index.schema().get_field("text").is_ok()
+            && ((commit.version == 2 && index.schema().get_field("card_id").is_err())
+                || (commit.version == schema::VERSION
+                    && commit.reader_instance != archive.reader_instance()))
+    }))
 }

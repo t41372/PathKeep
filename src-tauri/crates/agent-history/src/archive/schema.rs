@@ -29,7 +29,8 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                 tx.execute("ALTER TABLE ah_revisions ADD COLUMN state_format TEXT", ())?;
                 tx.execute(
                     "CREATE INDEX ah_retained_state_format ON ah_revisions(source_id,state_format)
-                     WHERE state_format IS NOT NULL AND bytes_retained=1 AND state='complete'", (),
+                     WHERE state_format IS NOT NULL AND bytes_retained=1 AND state='complete'",
+                    (),
                 )?;
                 Ok(())
             }));
@@ -37,22 +38,31 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                 tx.execute(
                     "CREATE TABLE ah_unversioned_format_notices(
                         run_id INTEGER NOT NULL REFERENCES ah_backup_runs(id), tool TEXT NOT NULL,
-                        dismissed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id,tool))", (),
+                        dismissed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id,tool))",
+                    (),
                 )?;
                 tx.execute(
                     "CREATE INDEX ah_unversioned_pending ON ah_unversioned_format_notices(run_id)
-                     WHERE dismissed=0", (),
+                     WHERE dismissed=0",
+                    (),
                 )?;
                 tx.execute(
                     "CREATE TABLE ah_unversioned_notice_files(
                         note_id INTEGER PRIMARY KEY REFERENCES ah_capture_notes(id),
-                        run_id INTEGER NOT NULL REFERENCES ah_backup_runs(id))", (),
+                        run_id INTEGER NOT NULL REFERENCES ah_backup_runs(id))",
+                    (),
                 )?;
-                tx.execute("CREATE INDEX ah_notice_files_run ON ah_unversioned_notice_files(run_id)", ())?;
+                tx.execute(
+                    "CREATE INDEX ah_notice_files_run ON ah_unversioned_notice_files(run_id)",
+                    (),
+                )?;
                 tx.execute("DROP VIEW ah_pending_backup_attention", ())?;
                 tx.execute(
-                    &format!("{PENDING_BACKUP_ATTENTION}
-                        UNION SELECT run_id FROM ah_unversioned_format_notices WHERE dismissed=0"), (),
+                    &format!(
+                        "{PENDING_BACKUP_ATTENTION}
+                        UNION SELECT run_id FROM ah_unversioned_format_notices WHERE dismissed=0"
+                    ),
+                    (),
                 )?;
                 Ok(())
             }));
@@ -71,16 +81,66 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
             }));
             steps
         }
-        Db::AgentHistoryReadModel => current_steps(
-            &[
-                PROJECTION,
-                crate::read_model::publication::schema::TABLES,
-                &[vault_store::PAIR_SCHEMA],
-                crate::chats::schema::TABLES,
-                crate::projects::schema::MODEL,
-                crate::insights::MODEL,
-            ]
-            .concat(),
+        Db::AgentHistoryReadModel => vec![reader_baseline(READER_BASELINE)],
+        other => panic!("agent history does not own the {other:?} store"),
+    }
+}
+
+/// Fresh-only initializer for one development reader generation.
+pub fn reader_baseline(version: i64) -> Migration {
+    Migration::rust(version, |tx| {
+        // The migration runner creates its ledger first. Refuse a missing
+        // ledger on an existing application database just as a legacy one.
+        if tx.schema_version()? != 0
+            || tx.query_one(
+                "SELECT count(*) FROM sqlite_schema WHERE name<>?1 AND sql IS NOT NULL",
+                ["__pk_migrations"],
+                |r| Ok(r.get::<i64>(0)?),
+            )? != 0
+        {
+            return Err(vault_store::Error::Operation("reader-replacement-required".into()));
+        }
+        for sql in reader_statements() {
+            tx.execute(sql, ())?;
+        }
+        tx.execute(INSTANCE_TABLE, ())?;
+        tx.execute(TRANSITIONS, ())?;
+        tx.execute(
+            "INSERT INTO ah_reader_instance(id,instance) VALUES(1,lower(hex(randomblob(32))))",
+            (),
+        )?;
+        Ok(())
+    })
+    .with_preflight(move |s, authorized| {
+        super::reader_probe::require_admitted(s, authorized, version)
+    })
+}
+
+pub const READER_BASELINE: i64 = 1000;
+pub(super) const INSTANCE_TABLE: &str = "CREATE TABLE ah_reader_instance(id INTEGER PRIMARY KEY CHECK(id=1),instance TEXT NOT NULL,input_evidence_version INTEGER,
+    recover_attempts INTEGER NOT NULL DEFAULT 0 CHECK(recover_attempts IN (0,1)))";
+// Retain the registered R1000 catalog. Older development writers used these
+// anchors; new readers leave them empty and reconcile directly in E.
+pub(super) const TRANSITIONS:&str="CREATE TABLE ah_reader_transition(
+    src TEXT PRIMARY KEY,old_id TEXT,old_rev INTEGER,new_id TEXT,new_rev INTEGER,child INTEGER NOT NULL,digest TEXT NOT NULL)";
+
+pub(super) fn reader_statements() -> Vec<&'static str> {
+    [
+        PROJECTION,
+        crate::read_model::publication::schema::TABLES,
+        &[vault_store::PAIR_SCHEMA],
+        crate::chats::schema::TABLES,
+        crate::projects::schema::MODEL,
+        crate::insights::MODEL,
+    ]
+    .concat()
+}
+
+/// Historical initializer used to reproduce released development fixtures and
+/// exercise the pre-baseline migration corrections. Never register it for live R.
+pub fn legacy_reader_steps() -> Vec<Migration> {
+    current_steps(
+            &reader_statements(),
             189,
             &[
                 (154, " ON CONFLICT(id) DO NOTHING"),  // chat publication clock
@@ -101,9 +161,7 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                    AND json_extract(detail,'$.launchCallId') IS NOT NULL
                    AND nullif(trim(json_extract(detail,'$.agentType')),'') IS NULL",
             ],
-        ),
-        other => panic!("agent history does not own the {other:?} store"),
-    }
+        )
 }
 
 /// Keep the original ledgers, including the pair-seal version. Some sealed copies have a
@@ -498,7 +556,7 @@ mod compatibility {
         // A real prefix of each registry. The evidence preference table exists but has no
         // default yet. The read model already has a project epoch supplied by its producer.
         for (role, version) in [(evidence, 65), (model, 174)] {
-            let mut prefix = schema_steps(role);
+            let mut prefix = if role == model { legacy_reader_steps() } else { schema_steps(role) };
             prefix.truncate(version);
             old.migrations.register(role, prefix);
         }
@@ -513,6 +571,7 @@ mod compatibility {
         let mut copy = Config::new(dest.path());
         copy.databases = vec![evidence, model, Db::Scratch];
         copy.migrations = migrations();
+        copy.migrations.register(model, legacy_reader_steps());
         {
             let paused = source_store.pause().unwrap();
             for role in [evidence, model] {
@@ -563,7 +622,7 @@ mod compatibility {
             .unwrap();
         old.migrations = MigrationRegistry::default();
         old.migrations.register(Db::AgentHistoryEvidence, steps(&EVIDENCE[..end]));
-        old.migrations.register(Db::AgentHistoryReadModel, steps(PROJECTION));
+        old.migrations.register(Db::AgentHistoryReadModel, schema_steps(Db::AgentHistoryReadModel));
         let store = Store::open(old).unwrap();
         store.write(Db::AgentHistoryEvidence,Priority::Interactive,|tx|{
             tx.execute("INSERT INTO ah_capture_selections VALUES('enable','[]','original'),('edit','[]',NULL),('other','[]','other')",())?;
@@ -587,5 +646,40 @@ mod compatibility {
             |r|Ok((r.get::<String>(0)?,r.get::<i64>(1)?)))).unwrap();
         assert_eq!(first, "enable");
         assert_eq!(members, 0);
+    }
+}
+
+#[cfg(test)]
+mod fresh_reader_tests {
+    use super::*;
+    use vault_store::{Config, Store};
+
+    fn config(root: &std::path::Path) -> Config {
+        let mut cfg = Config::new(root);
+        cfg.databases = vec![Db::Scratch, Db::AgentHistoryReadModel];
+        cfg.migrations = migrations();
+        cfg
+    }
+
+    #[test]
+    fn an_authorized_empty_reader_starts_at_the_fresh_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        let s = Store::open(config(root.path())).unwrap();
+        assert_eq!(s.read(Db::AgentHistoryReadModel, |db| db.schema_version()).unwrap(), 1000);
+    }
+
+    #[test]
+    fn the_reader_initializer_refuses_an_unrelated_nonempty_database() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = config(root.path());
+        let path = cfg.paths.get(Db::AgentHistoryReadModel).to_owned();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("CREATE TABLE unrelated(value TEXT)", []).unwrap();
+        db.execute("INSERT INTO unrelated VALUES('synthetic')", []).unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        assert!(Store::open(cfg).is_err(), "the unrelated database was admitted as a reader");
+        assert!(std::fs::read(path).unwrap() == before, "refusal changed the foreign file");
     }
 }

@@ -118,6 +118,27 @@ impl<'a> Session<'a> {
         crate::migration::version(self)
     }
 
+    /// A missing ledger, a complete historical prefix and a single baseline have
+    /// different meanings when admitting an existing role.
+    pub fn migration_span(&self) -> Result<Option<(i64, i64, i64)>> {
+        let has_ledger = self.query_one(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__pk_migrations')",
+            (), |r| Ok(r.get::<i64>(0)? != 0),
+        )?;
+        if !has_ledger {
+            return Ok(None);
+        }
+        self.runtime.block_on(async {
+            let mut rows = self
+                .conn
+                .query("SELECT count(*),min(version),max(version) FROM __pk_migrations", ())
+                .await?;
+            let row = rows.next().await?.expect("aggregate always returns a row");
+            let count = row.get::<i64>(0)?;
+            if count == 0 { Ok(None) } else { Ok(Some((count, row.get(1)?, row.get(2)?))) }
+        })
+    }
+
     /// Conversion needs named columns without exposing arbitrary PRAGMA execution.
     pub fn table_columns(&self, table: &str) -> Result<Vec<String>> {
         self.runtime.block_on(async {

@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use vault_store::CancelToken;
 
@@ -85,12 +85,26 @@ fn search(archive: &Archive, word: &str) -> Vec<String> {
     cards
 }
 
-fn read_model_tables(root: &Path) -> Vec<String> {
-    let db = rusqlite::Connection::open_with_flags(
+fn fixture_read_model(root: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(
         root.join(vault_layout::database_path(vault_store::Db::AgentHistoryReadModel)),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The transitional baseline also has ah_events. The ledger distinguishes a
+/// genuine old fixture from a new model with the same projection tables.
+fn ledger(root: &Path) -> (i64, i64, i64) {
+    fixture_read_model(root)
+        .query_row("SELECT count(*),min(version),max(version) FROM __pk_migrations", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap()
+}
+
+fn read_model_tables(root: &Path) -> Vec<String> {
+    let db = fixture_read_model(root);
     let mut statement =
         db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").unwrap();
     statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
@@ -209,6 +223,7 @@ fn make_the_development_archive() {
         tables.iter().any(|t| t == "ah_events"),
         "this build no longer copies every record into the read model; the fixture must come from one that does"
     );
+    assert_eq!(ledger(&f.root), (191, 1, 191), "the fixture must be made with the legacy reader");
     let out = fixture_dir();
     fs::create_dir_all(&out).unwrap();
     let file = fs::File::create(out.join("data.tar.gz")).unwrap();
@@ -219,13 +234,8 @@ fn make_the_development_archive() {
     fs::write(out.join("expected.json"), serde_json::to_vec_pretty(&expected).unwrap()).unwrap();
 }
 
-/// What the first open of a development archive must give: no repair, every conversation
-/// listed and readable, everything the person set, Records search over what was said and the
-/// shell commands run (no other tool input, no tool output), and a read model without the
-/// per-record copy.
-#[test]
-#[ignore = "WORK-AH-ARCHIVE-SIZE: red until the read model's content copies are removed"]
-fn a_development_archive_opens_with_a_rebuilt_read_model_and_every_choice_kept() {
+/// Open a private copy of the committed development archive through the desktop owner.
+fn unpack_development_archive() -> (Fixture, Value) {
     let dir = fixture_dir();
     let expected: Value =
         serde_json::from_slice(&fs::read(dir.join("expected.json")).unwrap()).unwrap();
@@ -238,24 +248,90 @@ fn a_development_archive_opens_with_a_rebuilt_read_model_and_every_choice_kept()
     // The fixture is what it says: its read model holds the per-record copy.
     assert!(read_model_tables(&f.root).iter().any(|t| t == "ah_events"));
 
+    assert_eq!(ledger(&f.root), (191, 1, 191), "expected the committed legacy reader");
+    (f, expected)
+}
+
+fn open_development_archive() -> (Fixture, vault_core::Vault, Value) {
+    let (f, expected) = unpack_development_archive();
     let vault = f.reopen(false);
     // No repair prompt: History and its stores open as they are.
     vault.conversation_availability().unwrap();
     assert!(vault.available_kinds().contains(&vault_layout::DataScope::AgentHistory));
-    let archive = vault.agent_history().unwrap();
+    (f, vault, expected)
+}
 
-    // The read model may be rebuilt in the background; History lists every conversation
-    // once it is done.
+fn listed_when_ready(
+    archive: &Archive,
+    expected: &Value,
+) -> BTreeMap<String, agent_history::query::SessionView> {
     let total = expected["conversations"].as_u64().unwrap() as usize;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let saved = loop {
-        let saved = by_native_id(&archive);
-        if saved.len() == total || Instant::now() > deadline {
-            break saved;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    };
+    let saved = by_native_id(archive);
     assert_eq!(saved.len(), total, "every saved conversation is listed");
+    saved
+}
+
+#[test]
+fn a_development_archive_opens_with_a_rebuilt_read_model_and_every_choice_kept() {
+    let (f, expected) = unpack_development_archive();
+    // Schema and reconciliation writes may change pages. Every saved revision must survive.
+    let before = replacement::saved_bytes(&f.root);
+    let mut events = Vec::new();
+    let session = &f.session;
+    let vault = vault_core::with_archive_upgrade_progress(
+        |event| events.push(serde_json::to_value(event).unwrap()),
+        || session.background_vault().map_err(anyhow::Error::msg),
+    )
+    .unwrap();
+    vault.conversation_availability().unwrap();
+    assert!(vault.available_kinds().contains(&vault_layout::DataScope::AgentHistory));
+    let phases: Vec<_> = events
+        .iter()
+        .filter(|e| !e["done"].as_bool().unwrap())
+        .map(|e| e["phase"].as_str().unwrap())
+        .collect();
+    assert_eq!(phases.first(), Some(&"schemaMigration"), "expected E migration before replacement");
+    let rebuilding = phases.iter().position(|p| *p == "conversationRebuild").unwrap();
+    assert!(
+        events[..rebuilding]
+            .iter()
+            .all(|e| e["phase"] == "schemaMigration" && e["database"] == "AgentHistoryEvidence")
+    );
+    let steps =
+        vault_core::store_schema::schema_version(vault_store::Db::AgentHistoryEvidence) as u64 - 72;
+    let progress: Vec<_> = events[..rebuilding]
+        .iter()
+        .map(|e| (e["processed"].as_u64().unwrap(), e["total"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(progress, (0..=steps).map(|done| (done, steps)).collect::<Vec<_>>());
+    assert!(!phases[rebuilding..].contains(&"schemaMigration"));
+    // The fixture has 63 physical transcripts. Its 62 projected sources
+    // include one current-only copy excluded from the lexical pass.
+    for (phase, sources) in [("conversationRebuild", 63), ("conversationSearch", 61)] {
+        let ticks: Vec<_> = events.iter().filter(|e| e["phase"] == phase).collect();
+        assert!(!ticks.is_empty(), "missing {phase} on open: {events:?}");
+        assert_eq!(ticks.first().unwrap()["processed"], 0);
+        assert_eq!(ticks.last().unwrap()["processed"], sources);
+        assert!(ticks.iter().all(|e| e["total"] == sources && e["done"] == false));
+    }
+    assert_eq!(events.last().unwrap()["done"], true);
+    replacement::assert_current_e(&f.root);
+    // The Tasks ledger joins E74 notices. Its first page must use canonical E
+    // and leave the same empty workspace as the open itself.
+    let runs = vault_worker::data_kinds::backups::list_runs(
+        session,
+        serde_json::from_value(
+            json!({"space":"agent-history","includeArchiveWide":true,"limit":1}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(!runs["items"].as_array().unwrap().is_empty());
+    replacement::assert_stage_clean(&f.root);
+    assert!(replacement::saved_bytes(&f.root) == before);
+
+    let archive = vault.agent_history().unwrap();
+    let saved = listed_when_ready(&archive, &expected);
     for item in saved.values() {
         archive.chat_header(&item.id).unwrap();
     }
@@ -304,6 +380,46 @@ fn a_development_archive_opens_with_a_rebuilt_read_model_and_every_choice_kept()
         expected["insightPreferences"]
     );
 
+    drop(archive);
+    drop(vault);
+    f.session.close_vault().unwrap();
+    assert_eq!(
+        ledger(&f.root),
+        (1, 1000, 1000),
+        "first open must install the fresh reader baseline"
+    );
+    assert!(replacement::saved_bytes(&f.root) == before);
+    let instance = || {
+        fixture_read_model(&f.root)
+            .query_row("SELECT instance FROM ah_reader_instance WHERE id=1", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+    };
+    let first_instance = instance();
+    let mut second = Vec::new();
+    let session = &f.session;
+    let again = vault_core::with_archive_upgrade_progress(
+        |p| second.push(p),
+        || session.background_vault().map_err(anyhow::Error::msg),
+    )
+    .unwrap();
+    assert!(second.iter().all(|p| p.done), "second open started an upgrade: {second:?}");
+    drop(again);
+    f.session.close_vault().unwrap();
+    assert!(replacement::saved_bytes(&f.root) == before);
+    assert_eq!(ledger(&f.root), (1, 1000, 1000));
+    assert_eq!(instance(), first_instance);
+}
+
+#[test]
+#[ignore = "WORK-AH-ARCHIVE-SIZE: pending authored-only search and removal of the per-record copy"]
+fn the_rebuilt_development_archive_searches_authored_text_without_a_per_record_copy() {
+    let (f, vault, expected) = open_development_archive();
+    let archive = vault.agent_history().unwrap();
+    let saved = listed_when_ready(&archive, &expected);
+    let renamed = &saved[expected["renamed"]["nativeId"].as_str().unwrap()];
+
     // What the new build must change. Collected, so one run shows every part still missing.
     archive.synchronize_search().unwrap();
     let native_of =
@@ -338,3 +454,6 @@ fn a_development_archive_opens_with_a_rebuilt_read_model_and_every_choice_kept()
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
+
+#[path = "dev_archive/replacement.rs"]
+mod replacement;

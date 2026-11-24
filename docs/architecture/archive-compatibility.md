@@ -554,7 +554,11 @@ Unreleased development schema versions, including Archive 24 and Intelligence 3,
 
 ### Previous-version handoff
 
-Move-import tables occupy conversation evidence versions 68–72, after the seed correction at 67. The read model keeps its correction at 189 and the two subagent refreshes at 190 and 191. These migrations run in the two Agent stores.
+Move-import tables occupy conversation evidence versions 68–72, after the seed correction at 67. The historical reader applied its seed correction at 189 and the two subagent refreshes at 190 and 191. Those three versions identify development files written before the fresh baseline.
+
+The development reader has one ledger entry at baseline **1000** and retains the transitional projection tables. Builds supporting only R191 refuse R1000 as newer. Pre-release desktop open checks the ledger, reader marker and required tables. Recognized historical ledgers through 191 and older registered baselines from 1000 rebuild from E. The latest baseline opens directly. A future ledger is refused. Fresh creation requires an authorized empty role. After release, schema changes append migrations.
+
+Canonical E migrates at open and commits session 3 reconciliation. Revision digests, manifests and native bytes survive interruption. Desktop open and the staged open used by move import install R and lexical search together with the existing install journal. Recovery completes a committed install and rolls back an unpublished one. The installed R and E receive the ordinary fresh pair ticket. Lexical commits and semantic manifests bind to the reader instance. Repair probes a selected safety copy and uses its original pair proof. CLI open and detached rejoin refuse non-current readers.
 
 The v0.6 owner detaches Agent History and v0.6 safety copies before writing the bare v0.5 control. The four browsing databases stay in place. The sibling `<root>.pathkeep-rollback/<operationId>/` holds the receipt, intent, settings, target control, independently openable `agent-history/` and `copies/`. A confirmed rejoin copies and verifies the pair. Its old password and the current browsing password can differ. A fresh choice leaves the detached conversations intact. A pending receipt suppresses automatic promotion. A 0.5 wipe reaches only the browsing root. Ordinary snapshots, moves and encryption changes act on the live archive. The package keeps its own envelope until the owner resolves it.
 

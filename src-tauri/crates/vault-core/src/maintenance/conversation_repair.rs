@@ -402,7 +402,9 @@ fn prepare(
         } else {
             source_identity = Some(selected.copy(&ROLES, Path::new(""), &work)?);
             let cfg = config(&work, copy_key, &ROLES)?;
-            if Store::verify_copy_pair(&cfg)? {
+            use agent_history::archive::reader_probe::{ReaderGeneration, probe_input};
+            let generation = probe_input(&cfg)?;
+            if Store::verify_copy_pair(&cfg)? && generation == ReaderGeneration::Current {
                 let store = Arc::new(Store::open_detailed(cfg)?);
                 evidence_schema.check(&store, Db::AgentHistoryEvidence)?;
                 model_schema.check(&store, Db::AgentHistoryReadModel)?;

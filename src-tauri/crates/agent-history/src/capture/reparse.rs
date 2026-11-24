@@ -19,7 +19,7 @@ impl Archive {
         self.reinterpret(source_id, options, None)
     }
 
-    // Rebuild runs on a private copy. It has one search synchronization for the
+    // Rebuild stages a fresh reader. It has one search synchronization for the
     // complete generation and never reports a synthetic backup to the user.
     pub(super) fn reinterpret(
         &self,

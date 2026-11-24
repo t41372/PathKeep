@@ -60,6 +60,7 @@ fn assert_open_failure(
 ) {
     use vault_store::{Error, OpenStage};
     let stage = match damage {
+        Damage::Migration if role == Db::AgentHistoryReadModel => OpenStage::Preflight,
         Damage::Migration => OpenStage::Migrate,
         Damage::FirstPageBit | Damage::FirstPageGarbage => {
             if encrypted {
@@ -433,7 +434,12 @@ fn retry_reopens_replaced_roles_before_reporting_availability() {
         let vault = f.reopen(false);
         assert!(vault.agent_history().is_err());
         let why = vault.conversation_availability().unwrap_err();
-        assert_eq!((why.role, why.stage), (db, vault_store::OpenStage::Recover));
+        let stage = if db == Db::AgentHistoryReadModel {
+            vault_store::OpenStage::Preflight
+        } else {
+            vault_store::OpenStage::Recover
+        };
+        assert_eq!((why.role, why.stage), (db, stage));
         fs::rename(saved, &path).unwrap();
         vault.retry_conversations().unwrap();
         vault.conversation_availability().unwrap();

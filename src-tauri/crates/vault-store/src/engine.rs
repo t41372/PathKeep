@@ -56,7 +56,7 @@ impl Settings {
             watched: None,
         }
     }
-    fn builder(&self, read_only: bool) -> turso::Builder {
+    pub(crate) fn builder(&self, read_only: bool) -> turso::Builder {
         let mut b = turso::Builder::new_local(self.path.to_str().unwrap())
             .read_only(read_only)
             .experimental_attach(true)
@@ -87,19 +87,18 @@ pub(crate) fn preflight(config: &Config, roles: &[Db]) -> Result<()> {
     for &db in roles {
         let settings = Settings::new(config, db);
         let checked = preflight_role(&rt, config, db, &settings, |s| {
+            crate::migration::require_openable(
+                s,
+                &config.migrations.get(db),
+                !config.required_existing.contains(&db),
+            )?;
             if config.pair_seals && crate::opening::conversation_role(db) {
                 tickets.push(crate::pair::ticket(s)?);
             }
             Ok(())
         });
         if let Err(error) = checked {
-            let cause = open_error(&settings.path, error);
-            let stage = if matches!(cause, Error::WrongKey { .. }) {
-                OpenStage::KeyCheck
-            } else {
-                OpenStage::Preflight
-            };
-            return Err(cause.at_file(db, stage, &settings.path));
+            return Err(error.at_preflight(db, &settings.path));
         }
     }
     if tickets.len() == 2 && tickets.iter().all(Option::is_some) && tickets[0] != tickets[1] {
@@ -145,6 +144,27 @@ fn preflight_role(
         session.query_one("SELECT count(*) FROM sqlite_schema", (), |r| Ok(r.get::<i64>(0)?))?;
         crate::migration::check_version(session, db, &config.migrations.get(db))?;
         inspect(session)
+    })
+}
+
+/// Validate paths, keys, supported versions and pair identity before constructing
+/// a private generation. No writable worker or Scratch database is required.
+pub fn check_reader_replacement_inputs(config: &Config) -> Result<()> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                check_paths(config, &config.databases)?;
+                let others: Vec<_> = config
+                    .databases
+                    .iter()
+                    .copied()
+                    .filter(|db| *db != Db::AgentHistoryReadModel)
+                    .collect();
+                preflight(config, &others)?;
+                verify_pair(config, false, false).map(drop)
+            })
+            .join()
+            .map_err(|_| Error::JobPanicked { message: "reader input check".into() })?
     })
 }
 
@@ -258,6 +278,19 @@ pub(crate) fn header_encrypted(path: &Path) -> std::io::Result<bool> {
     Err(std::io::Error::new(ErrorKind::InvalidData, "unknown database header"))
 }
 
+impl Error {
+    /// Preserve the distinction between a wrong key and damage to the file
+    /// header at every read-only admission, including external readers.
+    pub fn at_preflight(self, role: Db, path: &Path) -> Self {
+        let cause = open_error(path, self);
+        let stage = if matches!(cause, Self::WrongKey { .. }) {
+            OpenStage::KeyCheck
+        } else {
+            OpenStage::Preflight
+        };
+        cause.at_file(role, stage, path)
+    }
+}
 fn open_error(path: &Path, error: Error) -> Error {
     // With a destroyed header, even the correct key can get a page decryption error.
     // With an intact encrypted header, NotAdb is Turso's missing-key failure.
@@ -308,8 +341,7 @@ fn resolved_path(path: &Path) -> Result<PathBuf> {
             let parent = path
                 .parent()
                 .ok_or_else(|| Error::InvalidConfig("database has no parent".into()))?;
-            fs::create_dir_all(parent)?;
-            Ok(fs::canonicalize(parent)?.join(
+            Ok(resolved_path(parent)?.join(
                 path.file_name()
                     .ok_or_else(|| Error::InvalidConfig("database has no name".into()))?,
             ))
@@ -343,6 +375,9 @@ pub(crate) struct Engine {
 }
 impl Engine {
     pub fn open(settings: &Settings, compiled: Arc<AtomicU64>) -> Result<Self> {
+        if let Some(parent) = settings.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
         let rt = runtime()?;
         let database = rt.block_on(settings.builder(false).build())?;
         let conn = database.connect()?;
