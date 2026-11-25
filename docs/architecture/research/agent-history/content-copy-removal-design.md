@@ -326,7 +326,16 @@ The 124.8 MiB Claude read-model remainder was measured in a file with almost no 
 
 After each backup the file must fit within its live bytes plus the largest number of bytes released in any one backup so far. The tests observe changes in the writer’s freelist and discard samples from rolled-back transactions. Summing observed increases gives a lower bound on releases. This checks allocation separately from the content budget. Subsequent appends reuse pages under the normal storage settings.
 
-Claude’s release CLI measurement on the real Claude Code sample at `4c8f6f2c` reported 699.9 MB native, 184.7 MB evidence (0.264×) and 131.9 MB R (0.188×), with 36 free pages. The same backup before batching took 100 s and left 236.8 MB R, 42% free. With batching it took 55 s. These totals precede progressive publication. The largest parent in the sample was 51.7 MB native. Claude estimated about 10 MB of reusable R pages when that conversation is republished on append.
+The real samples (2026-11-23 copies of PathKeep project chats; totals only), backed up once into a fresh unencrypted archive with a release CLI that publishes as described in step E:
+
+| Sample                 |           Native |          Evidence |                 R | R free pages |  Search | Total | Backup |
+| ---------------------- | ---------------: | ----------------: | ----------------: | -----------: | ------: | ----: | -----: |
+| Claude Code, 977 files |         699.9 MB | 184.7 MB (0.264×) | 133.3 MB (0.190×) | 274 (1.1 MB) | 10.0 MB | 0.47× |   70 s |
+| Codex, 40 rollouts     | 157.7 MB on disk |  97.1 MB (0.615×) |  41.0 MB (0.260×) |            0 |  1.6 MB | 0.89× |   15 s |
+
+Before step E the same samples came to 2.18× and 4.59×. With step E's first version, which published a conversation again whenever a later file in the same run changed its membership (a Claude subagent found before its parent), the Claude backup took 100 s and left 236.8 MB R, 42% of it free pages. Publishing each conversation once per run removed them. Holding every head until the whole root was captured took 55 s but left the list empty for the whole first backup, so step E publishes each conversation as soon as its membership is settled instead.
+
+An append republishes the conversation it changes, so the next backup reuses about one large conversation's R pages. The sample's largest parent is 51.7 MB native; at 0.19× that is about 10 MB, estimated from file sizes, not measured.
 
 The synthetic macOS runs use seed `0x5eed0a4c41ce2026` and three backups. Claude Code has 24,222,039 native bytes and 5,656 physical records. Codex has 12,672,201 native bytes and 6,859 records. Pi and DeepSeek have 1,379,845 native bytes and 2,199 records combined.
 
