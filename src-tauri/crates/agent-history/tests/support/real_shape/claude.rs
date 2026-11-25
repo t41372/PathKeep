@@ -1,7 +1,9 @@
 //! Responsibilities: writing Claude Code transcripts and their subagent files, with every
 //! record kind that makes up the measured bytes: prompts, thinking with signatures, tool
 //! calls with `toolUseResult` copies, images, logged requests, attachment lines and
-//! reminders.
+//! reminders. The 2026-11-24 Claude Code sample measured 242 records per native MiB,
+//! a 4,335-byte mean and a 1,576-byte median. File-history snapshots cover the
+//! project file set. Tool results and signatures vary in length within their byte shares.
 //! Not responsible for: file layout and growth (mod.rs).
 
 use super::*;
@@ -67,6 +69,7 @@ impl Claude {
         map.insert("parentUuid".into(), json!(t.parent));
         map.insert("isSidechain".into(), json!(t.agent.is_some()));
         map.insert("userType".into(), json!("external"));
+        map.insert("entrypoint".into(), json!("cli"));
         map.insert("cwd".into(), json!(p.cwd));
         map.insert("sessionId".into(), json!(t.session));
         map.insert("version".into(), json!(CLAUDE_VERSION));
@@ -102,6 +105,7 @@ impl Claude {
         let mut map = self.envelope(t, p, "user");
         map.insert("message".into(), json!({"role":"user","content":content}));
         if let Some(copy) = copy {
+            map.insert("sourceToolAssistantUUID".into(), map["parentUuid"].clone());
             map.insert("toolUseResult".into(), copy);
         }
         self.steer.push(&mut t.out, &Value::Object(map));
@@ -191,7 +195,7 @@ impl Claude {
     }
 
     pub fn reminder(&mut self, t: &mut Thread, p: &Project) {
-        let size = self.r.range(200, 900);
+        let size = self.r.range(1_000, 9_000);
         let text = tagged(prose(&mut self.r, size), t.marks.injected.take());
         let mut map = self.envelope(t, p, "user");
         map.insert("isMeta".into(), json!(true));
@@ -205,10 +209,9 @@ impl Claude {
     pub fn snapshot(&mut self, t: &mut Thread, p: &Project) {
         let id = self.r.uuid();
         let mut backups = serde_json::Map::new();
-        for _ in 0..self.r.range(1, 6) {
-            let file = p.file(&mut self.r).path.clone();
+        for file in &p.files {
             backups.insert(
-                file,
+                file.path.clone(),
                 json!({"backupFileName":format!("{}@v2", self.r.hex(16)),"version":2,"backupTime":self.tick()}),
             );
         }
@@ -243,7 +246,12 @@ impl Claude {
         } else {
             String::new()
         };
-        let size = self.steer.size(&mut self.r, Class::Signature, 300, 30_000);
+        // Mix short and long signatures while steering their total byte share.
+        let size = if self.r.one_in(2) {
+            self.r.range(200, 500)
+        } else {
+            self.steer.size(&mut self.r, Class::Signature, 300, 40_000)
+        };
         let signature = base64(&self.r.bytes(size * 3 / 4));
         if !self.signature_seen {
             self.signature_seen = true;
@@ -270,7 +278,11 @@ impl Claude {
     pub fn tool(&mut self, t: &mut Thread, p: &Project) -> ToolRun {
         let s = &self.steer;
         let first_marked = t.marks.shell.is_some() || t.marks.tool_output.is_some();
-        let want = self.steer.size(&mut self.r, Class::ToolOutput, 150, 60_000);
+        let want = if !self.r.one_in(4) {
+            150
+        } else {
+            self.steer.size(&mut self.r, Class::ToolOutput, 150, 100_000)
+        };
         if !first_marked && s.want(Class::Image) > 60_000 {
             let image = self.image();
             let note = format!("Took a screenshot of http://localhost:1420/{}", p.name);
@@ -413,7 +425,7 @@ impl Claude {
             Some(run.copy),
         );
         Self::remember(t, &run.text);
-        if self.r.one_in(4) {
+        if self.r.one_in(2) {
             self.snapshot(t, p);
         }
     }

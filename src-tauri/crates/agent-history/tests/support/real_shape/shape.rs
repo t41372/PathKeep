@@ -120,7 +120,7 @@ pub struct Shape {
     pub decoded: u64,
     pub subagent: u64,
     pub classes: BTreeMap<Class, u64>,
-    /// Sorted physical Codex line lengths, including the JSONL terminator.
+    /// Sorted physical Claude Code and Codex line lengths, including the JSONL terminator.
     line_sizes: Vec<usize>,
     kind_bytes: BTreeMap<String, u64>,
 }
@@ -161,6 +161,24 @@ impl Shape {
         let decoded = self.decoded as f64 / self.disk.max(1) as f64;
         if !close_enough(decoded, ratio) {
             drift.push(format!("{decoded:.2} decoded bytes per byte on disk, not {ratio:.2}"));
+        }
+        drift
+    }
+
+    pub fn claude_drift(&self) -> Vec<String> {
+        let mut drift = self.drift(&CLAUDE_SHARES, Some(SUBAGENT_SHARE), 1.0);
+        if self.line_sizes.is_empty() {
+            drift.push("no Claude Code records".into());
+            return drift;
+        }
+        let density = self.records_per_mib();
+        let median = self.percentile(50);
+        if !close_enough(density, 242.0) {
+            drift.push(format!("{density:.1} records per native MiB, expected 242 ± 10%"));
+        }
+        if median.abs_diff(1576) > 236 {
+            drift
+                .push(format!("median Claude Code record is {median} bytes, expected 1,576 ± 15%"));
         }
         drift
     }
@@ -257,8 +275,10 @@ pub fn measure(root: &Path, harness: Harness) -> Shape {
         }
         for line in decoded.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             let value: Value = serde_json::from_slice(line).unwrap();
-            if harness == Harness::Codex {
+            if matches!(harness, Harness::ClaudeCode | Harness::Codex) {
                 shape.line_sizes.push(line.len() + 1);
+            }
+            if harness == Harness::Codex {
                 let mut kind = value["type"].as_str().unwrap().to_owned();
                 for subtype in [&value["payload"]["type"], &value["payload"]["item"]["type"]] {
                     if let Some(name) = subtype.as_str() {

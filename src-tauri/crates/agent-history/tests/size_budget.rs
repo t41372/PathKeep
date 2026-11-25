@@ -7,11 +7,14 @@
 //! scope are docs/architecture/agent-archive-size-tradeoff.md §3 and §4.
 //! Not responsible for: the onboarding estimate's coefficients (preview_growth.rs), or
 //! how the corpus is written and measured (support/real_shape/).
+#[path = "size_budget/labels.rs"]
+mod labels;
 #[path = "support/real_shape/mod.rs"]
 mod real_shape;
+#[path = "support/size_store.rs"]
+mod size_store;
 
 use agent_history::{Archive, Harness, SourceRoot};
-use real_shape::{CLAUDE_SHARES, SUBAGENT_SHARE};
 use real_shape::{Corpus, Marker, Sizes, finder, measure, tiny};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -75,13 +78,24 @@ fn sizes(root: &Path) -> [u64; 3] {
     std::array::from_fn(|id| files_of(root, id).iter().map(|p| tree(p)).sum())
 }
 
-/// Free pages of an unencrypted database, which its file size already counts.
-fn free_bytes(db: &Path) -> Option<u64> {
-    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .ok()?;
-    let pages: i64 = c.query_row("PRAGMA freelist_count", [], |r| r.get(0)).ok()?;
-    let size: i64 = c.query_row("PRAGMA page_size", [], |r| r.get(0)).ok()?;
-    Some((pages * size) as u64)
+/// The closed, checkpointed role keeps the SQLite page size and freelist count
+/// at the same header offsets in both modes (Turso authenticates the header).
+struct PageUsage {
+    free: u64,
+    live_bytes: u64,
+    page_size: u64,
+}
+
+fn page_usage(db: &Path) -> PageUsage {
+    use std::io::Read;
+    assert!(!fs::metadata(db.with_extension("db-wal")).is_ok_and(|m| m.len() > 0));
+    let mut header = [0; 40];
+    fs::File::open(db).unwrap().read_exact(&mut header).unwrap();
+    let size = u16::from_be_bytes(header[16..18].try_into().unwrap());
+    let size = if size == 1 { 65536 } else { u64::from(size) };
+    let count = u32::from_be_bytes(header[36..40].try_into().unwrap());
+    let total = u32::from_be_bytes(header[28..32].try_into().unwrap());
+    PageUsage { free: count.into(), live_bytes: u64::from(total - count) * size, page_size: size }
 }
 
 /// Inspect the page families on a private copy with the original protection.
@@ -215,13 +229,15 @@ fn create(root: &Path, encrypted: bool) {
 }
 
 /// One backup as the app runs it: open, back up, bring search up to date, close.
-fn backup(root: &Path, encrypted: bool, roots: &[SourceRoot], conversations: usize) {
-    let archive = Archive::open(root, if encrypted { PASSWORD } else { b"" }).unwrap();
+fn backup(root: &Path, encrypted: bool, roots: &[SourceRoot], conversations: usize) -> [u64; 2] {
+    let (archive, store) = size_store::open(root, encrypted);
+    size_store::sample(&store, true);
     let report = archive.backup(roots, &Default::default()).unwrap();
     assert_eq!(report.status, "complete", "{:?}", report.issues);
     let counts = archive.chat_counts(&Default::default()).unwrap();
     assert_eq!(counts["savedRoots"], conversations, "every conversation was saved: {counts}");
     archive.synchronize_search().unwrap();
+    size_store::sample(&store, false)
 }
 
 /// Growth of each role when a one-message session is backed up into a new archive.
@@ -243,7 +259,7 @@ fn check_shape(corpus: &Corpus) {
     let codex = measure(&corpus.codex.root, Harness::Codex);
     println!("Claude Code corpus: {}", claude.table());
     println!("Codex corpus: {}", codex.table());
-    let mut drift = claude.drift(&CLAUDE_SHARES, Some(SUBAGENT_SHARE), 1.0);
+    let mut drift = claude.claude_drift();
     drift.extend(codex.codex_drift().into_iter().map(|d| format!("Codex: {d}")));
     assert!(
         drift.is_empty(),
@@ -275,6 +291,8 @@ struct Group {
     before: [u64; 3],
     /// The whole archive folder, to show growth outside the three roles.
     before_all: u64,
+    baseline_live: [u64; 2],
+    most_released: [u64; 2],
 }
 
 fn run_budget(encrypted: bool) {
@@ -293,6 +311,8 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("claude-archive"),
             before: [0; 3],
             before_all: 0,
+            baseline_live: [0; 2],
+            most_released: [0; 2],
         },
         Group {
             name: "Codex",
@@ -302,6 +322,8 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("codex-archive"),
             before: [0; 3],
             before_all: 0,
+            baseline_live: [0; 2],
+            most_released: [0; 2],
         },
         // No budget: printed so a change to them is seen.
         Group {
@@ -312,19 +334,37 @@ fn run_budget(encrypted: bool) {
             archive: dir.path().join("other-archive"),
             before: [0; 3],
             before_all: 0,
+            baseline_live: [0; 2],
+            most_released: [0; 2],
         },
     ];
     for group in &mut groups {
         create(&group.archive, encrypted);
         group.before = sizes(&group.archive);
         group.before_all = tree(&group.archive);
+        group.baseline_live =
+            std::array::from_fn(|i| page_usage(&path(&group.archive, role(i))).live_bytes);
     }
     // The first backup, then one per round of appends: a transcript that grows across
     // the 4 MiB slice boundary, and DeepSeek frames appended to a zstd file.
     let mut backups = 0;
     loop {
-        for group in &groups {
-            backup(&group.archive, encrypted, &group.roots, group.conversations);
+        for group in &mut groups {
+            let released = backup(&group.archive, encrypted, &group.roots, group.conversations);
+            for (id, released) in released.into_iter().enumerate() {
+                let usage = page_usage(&path(&group.archive, role(id)));
+                let free = usage.free;
+                group.most_released[id] = group.most_released[id].max(released);
+                assert!(
+                    sizes(&group.archive)[id]
+                        <= usage.live_bytes + group.most_released[id] * usage.page_size,
+                    "{} {} after backup {}: {free} free pages, largest release {}",
+                    group.name,
+                    ROLES[id],
+                    backups + 1,
+                    group.most_released[id]
+                );
+            }
         }
         backups += 1;
         if !corpus.grow() {
@@ -347,21 +387,27 @@ fn run_budget(encrypted: bool) {
         assert!(records > 0);
         for id in 0..3 {
             let grown = after[id] - group.before[id];
-            let ratio = grown as f64 / source as f64;
+            let (live, free) = if id < 2 {
+                let usage = page_usage(&path(&group.archive, role(id)));
+                (usage.live_bytes - group.baseline_live[id], usage.free * usage.page_size)
+            } else {
+                (grown, 0)
+            };
+            let ratio = live as f64 / source as f64;
             line.push_str(&format!(
-                "; {} {grown} bytes = {ratio:.3} per source byte, {:.3} B/record (fixed cost {})",
+                "; {} charged {grown}, live {live}, free {free} bytes, live ratio {ratio:.4}, {:.3} live B/record (fixed cost {})",
                 ROLES[id],
-                grown as f64 / records as f64,
+                live as f64 / records as f64,
                 fixed[id]
             ));
             if id < 2 {
                 for file in files_of(&group.archive, id) {
                     let name = file.file_name().unwrap().to_string_lossy().into_owned();
                     line.push_str(&format!(", {name} {}", tree(&file)));
-                    if !encrypted && name.ends_with(".db") {
-                        if let Some(free) = free_bytes(&file) {
-                            line.push_str(&format!(" ({free} in free pages)"));
-                        }
+                    if name.ends_with(".db") {
+                        let usage = page_usage(&file);
+                        let (pages, bytes) = (usage.free, usage.free * usage.page_size);
+                        line.push_str(&format!(" ({pages} free pages, {bytes} bytes)"));
                     }
                 }
             }
@@ -381,7 +427,7 @@ fn run_budget(encrypted: bool) {
             }
             if ratio > budget[id] {
                 over.push(format!(
-                    "{} {}: {ratio:.3} bytes per source byte, over the budget of {:.2} ({grown} of {source})",
+                    "{} {}: {ratio:.3} bytes per source byte, over the budget of {:.2} ({live} of {source})",
                     group.name, ROLES[id], budget[id]
                 ));
             }
@@ -420,13 +466,40 @@ fn note(found: &mut Found, finder: &regex::bytes::Regex, bytes: &[u8], place: &s
 }
 
 /// Every TEXT and BLOB value of every table of the read model, zstd pages decoded.
-fn scan_read_model(root: &Path, words: &[&str], copy: &Path) -> (Found, Vec<String>) {
+fn scan_read_model(
+    root: &Path,
+    encrypted: bool,
+    words: &[&str],
+    copy: &Path,
+) -> (Found, Vec<String>) {
     // A copy, so SQLite may write the shared-memory file a WAL database needs.
     fs::create_dir_all(copy).unwrap();
     for file in files_of(root, 1) {
         fs::copy(&file, copy.join(file.file_name().unwrap())).unwrap();
     }
     let db = copy.join(path(root, role(1)).file_name().unwrap());
+    let db = if encrypted {
+        let mut cfg = vault_store::Config::new(copy);
+        let role = vault_store::Db::AgentHistoryReadModel;
+        cfg.databases = vec![vault_store::Db::Scratch, role];
+        cfg.migrations.register(role, agent_history::schema_steps(role));
+        cfg.keys[role as usize] = Some(
+            *size_store::key(root).derive(vault_layout::database_spec(role).key).expose_bytes(),
+        );
+        let dest = cfg.paths.get(role).to_owned();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::rename(db, dest).unwrap();
+        let store = vault_store::Store::open(cfg).unwrap();
+        let clear = copy.join("for-inspection.db");
+        store
+            .pause()
+            .unwrap()
+            .copy_database(role, clear.clone(), None, Default::default(), |_| {})
+            .unwrap();
+        clear
+    } else {
+        db
+    };
     let c = rusqlite::Connection::open(&db).unwrap();
     let finder = finder(words, false);
     let mut found = Found::new();
@@ -474,13 +547,28 @@ fn scan_read_model(root: &Path, words: &[&str], copy: &Path) -> (Found, Vec<Stri
 }
 
 /// Every term of every text and string field in every segment of the search index.
-fn scan_index(root: &Path, markers: &[Marker]) -> Found {
-    let index = tantivy::Index::open_in_dir(path(root, role(2))).unwrap();
+fn scan_index(root: &Path, encrypted: bool, markers: &[Marker]) -> Found {
+    let dir = path(root, role(2));
+    let index = if encrypted {
+        let key = size_store::key(root).derive(vault_layout::spec(role(2)).file_key.unwrap());
+        tantivy::Index::open(
+            vault_crypto::EncryptedDirectory::open_with_subkey(
+                &dir,
+                std::sync::Arc::new(key),
+                1024 * 1024,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    } else {
+        tantivy::Index::open_in_dir(dir).unwrap()
+    };
     let reader =
         index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().unwrap();
     let searcher = reader.searcher();
     let schema = index.schema();
-    let words: Vec<&str> = markers.iter().map(|m| m.text.as_str()).collect();
+    let mut words: Vec<&str> = markers.iter().map(|m| m.text.as_str()).collect();
+    words.extend([labels::TITLE, labels::DESCRIPTION, labels::ARGUMENT]);
     let finder = finder(&words, true);
     let mut found = Found::new();
     for (field, entry) in schema.fields() {
@@ -499,33 +587,59 @@ fn scan_index(root: &Path, markers: &[Marker]) -> Found {
 }
 
 #[test]
-#[ignore = "WORK-AH-ARCHIVE-SIZE: red until the read model's content copies are removed"]
 fn only_what_was_said_reaches_the_read_model_and_the_index() {
+    exclusion(false);
+}
+
+#[test]
+fn encrypted_roles_only_hold_the_allowed_content() {
+    exclusion(true);
+}
+
+fn exclusion(encrypted: bool) {
     let dir = tempfile::tempdir().unwrap();
     let mut corpus = Corpus::write(&dir.path().join("sources"), SEED, SENTINEL_SIZES);
+    labels::add(&mut corpus);
     let unwritten = corpus.unwritten();
     assert!(unwritten.is_empty(), "the generator did not write these markers: {unwritten:?}");
     corpus.rewind();
     let root = dir.path().join("archive");
-    create(&root, false);
+    create(&root, encrypted);
     let roots =
         [corpus.claude.clone(), corpus.codex.clone(), corpus.pi.clone(), corpus.deepseek.clone()];
     let conversations =
         corpus.claude_conversations + corpus.codex_conversations + corpus.other_conversations;
     loop {
-        backup(&root, false, &roots, conversations);
+        backup(&root, encrypted, &roots, conversations);
         if !corpus.grow() {
             break;
         }
     }
 
     let mut words: Vec<&str> = corpus.markers.iter().map(|m| m.text.as_str()).collect();
-    words.push(PROJECT);
-    let (stored, unreadable) = scan_read_model(&root, &words, &dir.path().join("read-model-copy"));
+    words.extend([PROJECT, labels::TITLE, labels::DESCRIPTION, labels::ARGUMENT]);
+    let (stored, unreadable) =
+        scan_read_model(&root, encrypted, &words, &dir.path().join("read-model-copy"));
     // The read model keeps project data (trade-off §3, decision 2); a scan that does not
     // find a project folder is not reading it.
     assert!(stored.contains_key(PROJECT), "the scan did not find {PROJECT} in the read model");
-    let indexed = scan_index(&root, &corpus.markers);
+    // These exact labels may survive. Each one's longer tool input is still
+    // tested above and below against all decoded rows and index term dictionaries.
+    for (word, place) in [
+        (labels::TITLE, "ah_chat_summary.title"),
+        (labels::DESCRIPTION, "ah_chat_call.description"),
+        (labels::ARGUMENT, "ah_reader_blob.data"),
+    ] {
+        assert!(
+            stored.get(word).is_some_and(|places| places.contains(place)),
+            "{word}: {:?}",
+            stored.get(word)
+        );
+    }
+    let indexed = scan_index(&root, encrypted, &corpus.markers);
+    assert_eq!(indexed.get(labels::TITLE), Some(&BTreeSet::from(["field title".into()])));
+    assert!(!indexed.contains_key(labels::DESCRIPTION));
+    assert!(!indexed.contains_key(labels::ARGUMENT));
     let mut failures: Vec<String> = unreadable
         .into_iter()
         .map(|u| format!("a zstd page did not decode, so the scan is incomplete: {u}"))
@@ -632,3 +746,7 @@ fn records_search_reads_only_authored_spans_in_each_harness() {
         );
     }
 }
+
+#[cfg(not(debug_assertions))]
+#[path = "size_budget/preview_growth.rs"]
+mod preview_growth;

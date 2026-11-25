@@ -36,11 +36,11 @@ impl ToolInventory {
 }
 
 // Thousandths of on-disk native source bytes, by evidence, read model and search.
-// Reproduce with agent-history/tests/preview_growth.rs (Linux release).
-const PLAIN: [u128; 3] = [285, 4125, 431];
-const PLAIN_ENCRYPTED: [u128; 3] = [286, 4133, 432];
-const ZSTD: [u128; 3] = [1288, 17674, 2286];
-const ZSTD_ENCRYPTED: [u128; 3] = [1288, 17714, 2289];
+// Reproduce with agent-history/tests/size_budget/preview_growth.rs (Linux release).
+const PLAIN: [u128; 3] = [322, 219, 13];
+const PLAIN_ENCRYPTED: [u128; 3] = [324, 220, 13];
+const ZSTD: [u128; 3] = [1004, 288, 23];
+const ZSTD_ENCRYPTED: [u128; 3] = [1011, 291, 23];
 
 pub(super) fn enumerate(
     permit: &Permit,
@@ -140,7 +140,7 @@ pub(super) fn enumerate(
             "byTool": by_tool,
             "estimatedArchiveBytes": estimated.to_string(),
             "estimateBasis": {
-                "method": "measured-role-growth-v1",
+                "method": "measured-first-backup-v2",
                 "nativeCompressedBytes": totals.compressed_bytes.to_string(),
                 "ordinaryBytes": ordinary.to_string(),
                 "evidenceBytes": evidence.to_string(),

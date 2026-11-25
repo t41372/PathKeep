@@ -336,14 +336,14 @@
             "reasons": []
           }
         },
-        "estimatedArchiveBytes": "40",
+        "estimatedArchiveBytes": "6",
         "estimateBasis": {
-          "method": "measured-role-growth-v1",
+          "method": "measured-first-backup-v2",
           "nativeCompressedBytes": "0",
           "ordinaryBytes": "8",
           "evidenceBytes": "3",
-          "readModelBytes": "33",
-          "indexBytes": "4"
+          "readModelBytes": "2",
+          "indexBytes": "1"
         },
         "availableBytes": "1048576000",
         "archiveMode": "Plaintext",

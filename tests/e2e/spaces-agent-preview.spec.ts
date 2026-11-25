@@ -218,8 +218,8 @@ test('the preview counts what the fixture wrote, opens nothing, and the last ste
  * model, search), as `preview-growth.md` publishes them.
  */
 const GROWTH = {
-  Plaintext: { ordinary: [285, 4125, 431], compressed: [1288, 17674, 2286] },
-  Encrypted: { ordinary: [286, 4133, 432], compressed: [1288, 17714, 2289] },
+  Plaintext: { ordinary: [322, 219, 13], compressed: [1004, 288, 23] },
+  Encrypted: { ordinary: [324, 220, 13], compressed: [1011, 291, 23] },
 } as const
 
 interface GrowthReport {
@@ -248,7 +248,7 @@ test('the growth estimate is the backend’s, from the measured growth of each r
   expect(finished, 'the preview finished').toBeDefined()
   const report = finished!.payload as unknown as GrowthReport
   const basis = report.estimateBasis
-  expect(basis.method).toBe('measured-role-growth-v1')
+  expect(basis.method).toBe('measured-first-backup-v2')
 
   // The estimate's input is every byte the walk counted, ordinary or
   // compressed by the tool itself; with no unrecognized file in the

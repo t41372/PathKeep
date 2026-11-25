@@ -1,25 +1,20 @@
 # Agent backup preview growth estimate
 
-The enable preview can inspect native file sizes before the person grants capture permission. It measures ordinary files and native zstd files separately. The estimate covers the first capture of these sources into an initialized archive.
+The preview reports estimated file growth after the first backup. Discovery counts ordinary bytes and native-zstd bytes. The archive is initialized with an empty search index before each measurement. The test runs one backup, closes it, and subtracts the initial footprint of each role. Charged bytes include reusable pages.
 
-On Linux x86-64, in release mode, the fixture generated 16 sessions per tool with 96 messages per session, alternating prompts and replies. Each message contains deterministic mixed text and identifiers. Ordinary sources use Claude Code, Codex, Pi and DeepSeek. The compressed batch uses Codex and DeepSeek. Each sample starts with an empty initialized search index and closed databases. The fixture subtracts that baseline from the sizes of the same closed roles after a real backup and verifies the number of published roots. File sizes are logical bytes. Native zstd input is measured on disk before decoding.
+`measured-first-backup-v2` uses the committed size-budget generator. Claude Code and Pi supply ordinary files. Codex and DeepSeek each supply both native transports, with complete turns and associated attachments retained. The fixture rewinds the growing files to the first capture boundary and alternates compressed transcripts between ordinary JSON Lines and native zstd. A session with an external file attachment goes into the ordinary cohort with that file. The four coefficient arrays give thousandths of an on-disk native byte, in evidence, read model and search order.
 
-| Archive mode | Input       | Native bytes | Evidence growth | Read-model growth | Search growth |
-| ------------ | ----------- | -----------: | --------------: | ----------------: | ------------: |
-| Plaintext    | Ordinary    |    8,056,480 |       2,289,664 |        33,222,656 |     3,468,324 |
-| Encrypted    | Ordinary    |    8,056,480 |       2,297,856 |        33,271,808 |     3,468,884 |
-| Plaintext    | Native zstd |      909,780 |       1,171,456 |        16,097,280 |     2,083,403 |
-| Encrypted    | Native zstd |      909,780 |       1,171,456 |        16,121,856 |     2,083,859 |
+The provisional macOS arm64 release measurements use two training seeds, each run twice (`0x5eed0a4c41ce2026` and that seed XOR `0x87af`). Each coefficient is `ceil(1000 × summed role growth / summed source bytes)` within its mode and transport. The held-out seed (the base seed XOR `0x162c`) contributes no training bytes. Each preview role rounds up after combining its two weighted inputs. Archive size varies with native compression, record density and indexed vocabulary.
 
-The table above gives the first run in bytes. A second fresh capture used the same inputs. Mean growth across both runs, in bytes per on-disk source byte:
+| Mode      | Transport   | Coefficients (E, R, search) | Held-out predicted bytes       | Held-out measured bytes        | Total error |
+| --------- | ----------- | --------------------------- | ------------------------------ | ------------------------------ | ----------: |
+| Plaintext | Ordinary    | 322, 219, 13                | 12,137,484, 8,254,997, 490,023 | 11,870,208, 7,995,392, 454,159 |      +2.77% |
+| Encrypted | Ordinary    | 324, 220, 13                | 12,212,872, 8,292,691, 490,023 | 11,956,224, 8,105,984, 454,637 |      +2.33% |
+| Plaintext | Native zstd | 1,004, 288, 23              | 7,081,547, 2,031,360, 162,227  | 7,073,792, 2,035,712, 148,071  |      +0.19% |
+| Encrypted | Native zstd | 1,011, 291, 23              | 7,130,920, 2,052,520, 162,227  | 7,122,944, 2,064,384, 148,485  |      +0.11% |
 
-| Archive mode | Input       | Evidence | Read model | Search |
-| ------------ | ----------- | -------: | ---------: | -----: |
-| Plaintext    | Ordinary    |   0.2842 |     4.1250 | 0.4307 |
-| Encrypted    | Ordinary    |   0.2852 |     4.1326 | 0.4313 |
-| Plaintext    | Native zstd |   1.2876 |    17.6733 | 2.2855 |
-| Encrypted    | Native zstd |   1.2876 |    17.7139 | 2.2887 |
+From the repository root, repeat the measurement on Linux with the following command. [Per-run measurements](validation/preview-growth-first-backup.jsonl)
 
-Each coefficient is the mean role growth per native input byte, rounded up to the nearest thousandth. Multiply each input class by its coefficient before adding and rounding the role estimate. Actual growth depends on compression, duplication, record density, attachments and index vocabulary. The estimate excludes transient writer and staging space.
-
-From `src-tauri`, run `cargo test --release -p agent-history --test preview_growth -- --ignored --nocapture --test-threads=1`. [Measurement output](validation/preview-growth-linux.jsonl)
+```sh
+CARGO_INCREMENTAL=0 cargo test --manifest-path src-tauri/Cargo.toml --release -p agent-history --test size_budget measure_preview_growth -- --ignored --nocapture --test-threads=1
+```
