@@ -1,6 +1,52 @@
 //! Production capture and Tasks contracts against a temporary owner.
 use super::*;
 
+/// The quit prompt must see a manual capture during discovery and forget it
+/// by the finished event. The same capture on the schedule stays in the background.
+#[test]
+fn only_person_started_agent_backups_are_foreground_work() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+    use vault_worker::{ForegroundWork, data_kinds::backups, foreground_work};
+
+    for trigger in ["manual", "scheduled"] {
+        let fixture = Fixture::new(true);
+        source_rules::grant(&fixture);
+        let timeout = Duration::from_secs(10);
+        let (started, running) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let resume = Mutex::new(resume);
+        let (finished, terminal) = mpsc::channel();
+        let events: backups::Events = Arc::new(move |name, payload| {
+            if name == "pathkeep://kind-backup-progress" && payload["phase"] == "discovery" {
+                started.send(()).unwrap();
+                resume.lock().unwrap().recv_timeout(timeout).unwrap();
+            } else if name == "pathkeep://kind-backup-finished" {
+                finished.send(payload).unwrap();
+            }
+        });
+
+        if trigger == "scheduled" {
+            backups::register_recovery_events(&fixture.session, events);
+            backups::start_shared(&fixture.session, true).unwrap();
+        } else {
+            let request = from_value(json!({
+                "scope": {"type": "kind", "kind": "agent-history"},
+                "requestId": uuid::Uuid::new_v4().to_string()
+            }))
+            .unwrap();
+            backups::start(&fixture.session, request, events).unwrap();
+        }
+        running.recv_timeout(timeout).unwrap();
+        let listed = foreground_work().contains(&ForegroundWork::Backup);
+        release.send(()).unwrap();
+        let done = terminal.recv_timeout(timeout).unwrap();
+        assert_eq!(done["trigger"], trigger);
+        assert_eq!(listed, trigger == "manual", "held {trigger} capture");
+        assert!(!foreground_work().contains(&ForegroundWork::Backup));
+    }
+}
+
 /// A second backup of just one Claude root must not observe the project of a
 /// different root, even when both roots have previously been backed up.
 #[test]

@@ -62,6 +62,8 @@ pub(crate) use status::BACKUP_PROGRESS_EVENT;
 pub(crate) use status::scheduled_backup_finished;
 #[cfg(any(not(test), feature = "devtools-bridge"))]
 pub(crate) use status::{BackupSource, run_backup};
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) use tray::start_menu_bar_backup;
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use window::on_window_event;
 // The menu bar's menu clicks (macOS); `setup` installs the menus.

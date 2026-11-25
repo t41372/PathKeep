@@ -1,6 +1,7 @@
 //! Short owner transitions serialize publication, admission and cancellation.
 //! The capture lease stays with the background thread until its native report is final.
 use super::{Events, Refusal, ledger::Intent};
+use crate::foreground_work::{self, ForegroundWork, Running};
 use agent_history::{
     Archive,
     capture::{BackupOptions, ReservedBackup},
@@ -59,6 +60,8 @@ pub(super) struct Active {
 }
 pub(super) struct Producer {
     lease: ReservedBackup,
+    /// Keeps a run someone started on the quit prompt's list until the run ends.
+    _quit_hold: Option<Running>,
     archive: Arc<Archive>,
     token: CancelToken,
     index_pause: Arc<agent_history::capture::IndexPause>,
@@ -123,7 +126,10 @@ impl Producer {
             ..Default::default()
         };
         let lease = archive.reserve_backup(options)?;
-        Ok(Self { lease, archive, token, index_pause })
+        // What a person started holds a quit until it ends; a scheduled run comes back by itself.
+        let foreground =
+            (intent.trigger != "scheduled").then(|| foreground_work::begin(ForegroundWork::Backup));
+        Ok(Self { lease, _quit_hold: foreground, archive, token, index_pause })
     }
 
     pub fn launch(

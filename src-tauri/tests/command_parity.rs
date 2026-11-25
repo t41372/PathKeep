@@ -28,7 +28,7 @@ fn unique<'a>(surface: &str, names: impl Iterator<Item = &'a str>) -> BTreeSet<&
 }
 
 fn compare(handler: &str, router: &str, search: &str) {
-    // The two dev-only process controls precede the normal dispatch table.
+    // The dev-only controls precede the normal dispatch table.
     // A new early return must not become an unreviewed command outside parity.
     let direct = unique(
         "early dev route",
@@ -39,7 +39,14 @@ fn compare(handler: &str, router: &str, search: &str) {
                 .map(|(name, _)| name)
         }),
     );
-    assert_eq!(direct, BTreeSet::from(["debug_request_quit", "debug_set_search_indexer_paused"]));
+    assert_eq!(
+        direct,
+        BTreeSet::from([
+            "debug_menu_bar_backup",
+            "debug_request_quit",
+            "debug_set_search_indexer_paused"
+        ])
+    );
     let registered = unique(
         "handler",
         section(handler, "tauri::generate_handler![", "]")

@@ -150,18 +150,18 @@ fn icon() -> Image<'static> {
     }
 }
 
+/// Starts the menu's backup off the main thread. Status and completion events carry the result.
+pub(crate) fn start_menu_bar_backup<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        if let Err(error) = run_backup(&app, BackupSource::MenuBar, false, false) {
+            log::warn!("menu bar backup failed: {}", error.message);
+        }
+    });
+}
+
 fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     match event.id().as_ref() {
-        ITEM_BACK_UP => {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                // The result reaches the user through the status line and
-                // the backup-finished event; log failures for diagnostics.
-                if let Err(error) = run_backup(&app, BackupSource::MenuBar, false, false) {
-                    log::warn!("menu bar backup failed: {}", error.message);
-                }
-            });
-        }
+        ITEM_BACK_UP => start_menu_bar_backup(app.clone()),
         ITEM_SEARCH => {
             super::window::show_main_window(app);
             let _ = app.emit(OPEN_COMMAND_PALETTE_EVENT, ());

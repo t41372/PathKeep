@@ -103,6 +103,12 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         }
         return Ok(Value::Null);
     }
+    // A browser cannot click the native menu bar icon's "Back up now" item.
+    #[cfg(debug_assertions)]
+    if command == "debug_menu_bar_backup" {
+        desktop_integration::start_menu_bar_backup(require_app_handle(state)?);
+        return Ok(Value::Null);
+    }
     #[cfg(debug_assertions)]
     if command == "debug_set_search_indexer_paused" {
         #[derive(serde::Deserialize)]
