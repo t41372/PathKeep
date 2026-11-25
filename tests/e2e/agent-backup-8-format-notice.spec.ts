@@ -393,68 +393,62 @@ async function readings() {
   return read
 }
 
-// Red until records of an unknown type are counted as not read
-// (`@archive-size`, see playwright.config.ts).
-test(
-  'records a newer tool writes are kept, counted as not read, and the rest reads as before',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const keys = Object.values(fixture().agents.scenes.formatChange)
-    const before = new Map<string, { id: string; unparsed: number }>()
-    for (const key of keys) {
-      const chat = await savedChat(agentChat(key))
-      before.set(key, {
-        id: chat.id,
-        unparsed: (await wireHeader(chat.id)).unparsedRecords,
-      })
-    }
-    const neighboursBefore = await readings()
-
-    const agents = changeAgentFormat(fixture().agents)
-    replaceAgents(agents)
-    const changed = keys.map((key) => agentChat(key))
-    const files = new Map(
-      changed.map((conversation) => [
-        conversation.files[0],
-        onDisk(conversation.files[0]),
-      ]),
-    )
-
-    await openBackupPage(page)
-    const run = await backUpNow(page)
-    const detail = await agentRunWhole(run.runRef)
-    await testInfo.attach('the backup after the tools changed format', {
-      body: JSON.stringify(detail, null, 2),
-      contentType: 'application/json',
+test('records a newer tool writes are kept, counted as not read, and the rest reads as before', async ({
+  page,
+}, testInfo) => {
+  const keys = Object.values(fixture().agents.scenes.formatChange)
+  const before = new Map<string, { id: string; unparsed: number }>()
+  for (const key of keys) {
+    const chat = await savedChat(agentChat(key))
+    before.set(key, {
+      id: chat.id,
+      unparsed: (await wireHeader(chat.id)).unparsedRecords,
     })
-    expect(run.result).toBe('success')
-    // A notice this backup raised is put away, so the specs after this one
-    // start without it.
-    for (const notice of detail.formatNotices ?? [])
-      await page
-        .getByRole('button', {
-          name: `Dismiss the notice about ${TOOL_NAMES[notice.tool]} format ${notice.version}`,
-        })
-        .click()
-    for (const [file, was] of files)
-      expect(onDisk(file), `${file} as the tool left it`).toEqual(was)
+  }
+  const neighboursBefore = await readings()
 
-    for (const conversation of changed) {
-      const { id, unparsed } = before.get(conversation.key)!
-      await checkChanged(page, conversation, id, unparsed, testInfo)
-      expect(onDisk(conversation.files[0])).toEqual(
-        files.get(conversation.files[0]),
-      )
-    }
+  const agents = changeAgentFormat(fixture().agents)
+  replaceAgents(agents)
+  const changed = keys.map((key) => agentChat(key))
+  const files = new Map(
+    changed.map((conversation) => [
+      conversation.files[0],
+      onDisk(conversation.files[0]),
+    ]),
+  )
 
-    const ids = new Set([...before.values()].map((item) => item.id))
-    const neighboursAfter = await readings()
-    for (const [id, was] of neighboursBefore)
-      if (!ids.has(id)) expect(neighboursAfter.get(id), id).toEqual(was)
-  },
-)
+  await openBackupPage(page)
+  const run = await backUpNow(page)
+  const detail = await agentRunWhole(run.runRef)
+  await testInfo.attach('the backup after the tools changed format', {
+    body: JSON.stringify(detail, null, 2),
+    contentType: 'application/json',
+  })
+  expect(run.result).toBe('success')
+  // A notice this backup raised is put away, so the specs after this one
+  // start without it.
+  for (const notice of detail.formatNotices ?? [])
+    await page
+      .getByRole('button', {
+        name: `Dismiss the notice about ${TOOL_NAMES[notice.tool]} format ${notice.version}`,
+      })
+      .click()
+  for (const [file, was] of files)
+    expect(onDisk(file), `${file} as the tool left it`).toEqual(was)
+
+  for (const conversation of changed) {
+    const { id, unparsed } = before.get(conversation.key)!
+    await checkChanged(page, conversation, id, unparsed, testInfo)
+    expect(onDisk(conversation.files[0])).toEqual(
+      files.get(conversation.files[0]),
+    )
+  }
+
+  const ids = new Set([...before.values()].map((item) => item.id))
+  const neighboursAfter = await readings()
+  for (const [id, was] of neighboursBefore)
+    if (!ids.has(id)) expect(neighboursAfter.get(id), id).toEqual(was)
+})
 
 /** One changed conversation: what it reads, what it says it could not, its original file. */
 async function checkChanged(

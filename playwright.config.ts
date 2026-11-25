@@ -154,13 +154,6 @@ const headlessLinux = process.platform === 'linux' && !process.env.DISPLAY
 
 export default defineConfig({
   testDir: './tests/e2e',
-  // Tests tagged `@archive-size` are acceptance tests written before the
-  // work that makes them pass (WORK-AH-ARCHIVE-SIZE), so they fail today.
-  // They are left out unless PATHKEEP_E2E_ARCHIVE_SIZE=1: one red test would
-  // otherwise skip every project after its own. Run with the variable to see
-  // why they fail; the session that turns a test green removes its tag.
-  grepInvert:
-    process.env.PATHKEEP_E2E_ARCHIVE_SIZE === '1' ? undefined : /@archive-size/,
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
