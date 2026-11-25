@@ -65,12 +65,14 @@ Subagent files are half the bytes. Across 40 Codex rollouts (311.1 MiB decoded),
 
 ## 4. Budgets
 
-These are acceptance ceilings for the synthetic corpus, in bytes of growth per on-disk source byte. They are not forecasts for any one person's archive.
+These ceilings apply to live role growth per on-disk source byte in the synthetic corpus. Each closed database file must also fit within its live bytes plus the largest single-backup release observed so far. They are not forecasts for any one person's archive.
 
 | Corpus                      | Evidence | Read model | Search |
 | --------------------------- | -------: | ---------: | -----: |
 | Claude Code shaped          |     0.35 |       0.24 |   0.04 |
 | Codex shaped (zstd on disk) |     1.15 |       0.38 |   0.08 |
+
+The Claude Code sample measured on 2026-11-24 had 242 physical records per native MiB, a mean record of 4,335 bytes and a median of 1,576 bytes. The synthetic generator checks density and median alongside the measured byte classes and subagent share.
 
 Evidence for a compressed source can cost about its own size, because the source is stored as it is. Read model and search ceilings sit above the measured remainder after removal of the event copy (0.19 and 0.28), leaving room for the outline and the conversation pages. Today the search index is 0.19 and 0.44.
 

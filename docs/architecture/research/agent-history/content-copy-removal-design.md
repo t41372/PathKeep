@@ -275,7 +275,7 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
   - Physical event pages seek authenticated outline locators and replay their native objects from E. Normalized exports stream each selected segment through its exclusive cut. Markdown and HTML use evidence rows, including the full parts of clipped rows. Originals stream the retained files.
   - Generation gaps check the previous published outline for an object. Verification keeps separate database, retained-byte, coverage and search checks. Folder observations use the structured project paths in `ah_sessions`.
   - Salvage compares the ordered source, revision digest and exclusive cut in the original and recovered publications. A replacement source must be a member with the same digest in the old conversation. An unreadable original line leaves the count unknown. A changed recovered digest or cut cannot prove a whole conversation.
-  - Semantic, Ask and MCP search use the spans described in §6. MCP conversation reads use E. Step E owns the remaining writer and its cleanup.
+  - Semantic, Ask and MCP search use the spans described in §6. MCP conversation reads use E. Baseline 1005 removes the remaining writer and its cleanup.
 - **Acceptance:**
   - `cli_e2e`, `query_export`, `line_export`, `export_stream`, `verification` and `conversation_embeddings` pass.
   - `read_parity` passes; its document adapters keep a path to E.
@@ -284,10 +284,10 @@ Backend work goes to Codex, one step per session. Claude does the reader, Record
 
 **E. Removal**
 
-- **Change:**
-  - Delete `ah_events`, its writer and the dual write, and bump the baseline.
-  - Sweep the repository for `ah_events`.
-  - Recalibrate the onboarding estimate from the generator.
+Baseline 1005 omits the event table, its indexes and its writer. Capture inventories the approved files, keeps pending source and native names in memory, and publishes settled conversation heads after each file. Claude Code supplies its name from the owned layout. A new header-identified JSONL source supplies up to 64 KiB of its first record for planning. A header that cannot be identified leaves the tool’s membership open until that file is processed. Previously saved sources use their published identities. Only capture of the verified revision establishes membership. An unresolved member keeps its durable R ticket. At run completion or cancellation the finalizer settles the remaining tickets using the normal orphan rules. Reopen recovers committed tickets without the capture inventory.
+
+The first-backup preview uses the measured role growth in §8. Reader, search, export, semantic and repair consumers use retained evidence and derived facts as described above.
+
 - **Acceptance:**
   - The size budget and content-exclusion tests turn green in both archive modes.
   - `spaces-agent-preview`, `onboarding-agent` and `agent-sources-1-size` pass, and the full Linux E2E suite passes.
@@ -316,9 +316,42 @@ The Codex R allowance has less than 5 MiB headroom in this calculation. Measure 
 
 The committed generator must measure emitted category bytes and produce independent expected hit locations, occurrence totals and raw digests. Include 1–2% conversation text, distinct tool and injected sentinels, realistic repeated tool outputs/request echoes, seeded high-entropy images and signatures, subagents, single- and multiframe native zstd, and appends crossing slice/page boundaries. Verify the original backup, unchanged run, append, closed reopen and cold rebuild. Fail each role separately. Inspect decoded R pages and typed fact fields, and probe real Tantivy term dictionaries/postings for prohibited sentinel tokens. Looking for a plaintext substring in an encrypted file cannot establish exclusion. Measure optional vectors separately with their grant enabled.
 
-Recalibrate ordinary and native-zstd coefficients independently for plaintext and encrypted archives from repeated Linux release runs of that generator. For each role use `ceil(1000 × total role growth / total on-disk source bytes)` for the specified cohort. Validate with a held-out seed. Keep the preview discovery-only, preserve the existing wide-integer weighted calculation, version `estimateBasis`, and update the four coefficient arrays and preview E2E together. Steady-state estimates exclude migration and index-build peak space.
+Calibrate ordinary and native-zstd files separately in each protection mode. Measure the charged growth of the first backup on a fresh, initialized archive. Pool the training runs and calculate each coefficient as `ceil(1000 × total role growth / total on-disk source bytes)`. Compare the predicted and measured roles on a held-out seed, then rerun the release measurement on the Linux gate. The discovery-only preview applies the four arrays with wide-integer arithmetic and reports the versioned method in `estimateBasis`. The estimate excludes transient index-build and migration space.
 
 Keeping the legacy metadata tables (§2) doesn't change this calculation, because it already charges them.
+
+### Step E measurements
+
+The 124.8 MiB Claude read-model remainder was measured in a file with almost no free pages. The role ceiling therefore applies to **live growth**. For E and R, subtract the initialized live bytes from `(page_count − freelist_count) × page_size` after a checkpointed close. For search, every byte in the directory is live. The denominator is the native input on disk. **Charged growth** includes the files and their companions and subtracts the initialized footprint.
+
+After each backup the file must fit within its live bytes plus the largest number of bytes released in any one backup so far. The tests observe changes in the writer’s freelist and discard samples from rolled-back transactions. Summing observed increases gives a lower bound on releases. This checks allocation separately from the content budget. Subsequent appends reuse pages under the normal storage settings.
+
+Claude’s release CLI measurement on the real Claude Code sample at `4c8f6f2c` reported 699.9 MB native, 184.7 MB evidence (0.264×) and 131.9 MB R (0.188×), with 36 free pages. The same backup before batching took 100 s and left 236.8 MB R, 42% free. With batching it took 55 s. These totals precede progressive publication. The largest parent in the sample was 51.7 MB native. Claude estimated about 10 MB of reusable R pages when that conversation is republished on append.
+
+The synthetic macOS runs use seed `0x5eed0a4c41ce2026` and three backups. Claude Code has 24,222,039 native bytes and 5,656 physical records. Codex has 12,672,201 native bytes and 6,859 records. Pi and DeepSeek have 1,379,845 native bytes and 2,199 records combined.
+
+| Cohort          | Mode        | Role       | Charged growth | Live growth | Free bytes | Live/native |
+| --------------- | ----------- | ---------- | -------------: | ----------: | ---------: | ----------: |
+| Claude Code     | unencrypted | evidence   |      6,307,840 |   5,840,896 |    466,944 |     0.2411× |
+| Claude Code     | unencrypted | read model |      7,426,048 |   5,595,136 |  1,830,912 |     0.2310× |
+| Claude Code     | unencrypted | search     |        346,096 |     346,096 |          0 |     0.0143× |
+| Codex           | unencrypted | evidence   |     12,705,792 |  12,705,792 |          0 |     1.0027× |
+| Codex           | unencrypted | read model |      3,166,208 |   3,162,112 |      4,096 |     0.2495× |
+| Codex           | unencrypted | search     |        157,401 |     157,401 |          0 |     0.0124× |
+| pi and DeepSeek | unencrypted | evidence   |        659,456 |     634,880 |     24,576 |     0.4601× |
+| pi and DeepSeek | unencrypted | read model |      1,798,144 |   1,720,320 |     77,824 |     1.2467× |
+| pi and DeepSeek | unencrypted | search     |        299,907 |     299,907 |          0 |     0.2173× |
+| Claude Code     | encrypted   | evidence   |      6,348,800 |   5,873,664 |    475,136 |     0.2425× |
+| Claude Code     | encrypted   | read model |      7,483,392 |   5,713,920 |  1,769,472 |     0.2359× |
+| Claude Code     | encrypted   | search     |        346,955 |     346,955 |          0 |     0.0143× |
+| Codex           | encrypted   | evidence   |     12,787,712 |  12,787,712 |          0 |     1.0091× |
+| Codex           | encrypted   | read model |      3,198,976 |   3,194,880 |      4,096 |     0.2521× |
+| Codex           | encrypted   | search     |        157,936 |     157,936 |          0 |     0.0125× |
+| pi and DeepSeek | encrypted   | evidence   |        659,456 |     634,880 |     24,576 |     0.4601× |
+| pi and DeepSeek | encrypted   | read model |      1,798,144 |   1,716,224 |     81,920 |     1.2438× |
+| pi and DeepSeek | encrypted   | search     |        300,989 |     300,989 |          0 |     0.2181× |
+
+The preview measures charged growth from the first backup to a fresh initialized archive. Its coefficients and independent held-out results are in [preview-growth.md](preview-growth.md).
 
 ## 9. Record-only edge cases
 
@@ -336,7 +369,7 @@ These still need the named acceptance runs:
 - the window latency from authored pages at target size;
 - the find scan time;
 - peak disk and RSS;
-- role growth.
+- role growth on the Linux gate for this publication schedule.
 
 The Codex compressor writes one zstd frame per rollout, and all 36 checked rollouts were single-frame. The measured window timings establish the replay cost. They don't establish the latency of the new pages.
 
