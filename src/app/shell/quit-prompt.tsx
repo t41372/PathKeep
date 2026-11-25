@@ -49,6 +49,7 @@ const IF_QUIT: Record<ForegroundWork, MessageKey> = {
   'data-wipe': 'shell.quit.ifQuit.wipe',
   'import-undo': 'shell.quit.ifQuit.undo',
   'schema-update': 'shell.quit.ifQuit.schemaUpdate',
+  'agent-semantic-index': 'shell.quit.ifQuit.agentSemanticIndex',
 }
 
 export function QuitPrompt() {

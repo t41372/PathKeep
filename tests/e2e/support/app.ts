@@ -4,7 +4,7 @@
  * (`scripts/pathkeep-dev-desktop-bridge.mjs`, `PATHKEEP_E2E_RESTART_FILE`)
  * starts it again on the same ports and data.
  */
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
 import { resolveDesktopBridgeEnv } from '../../../scripts/pathkeep-dev-desktop-bridge.mjs'
 
@@ -52,6 +52,15 @@ export function restartAppWhenItExits(env: Record<string, string> = {}) {
       'PATHKEEP_E2E_RESTART_FILE is not set; run via the E2E config.',
     )
   writeFileSync(restartFile, JSON.stringify({ env }))
+}
+
+/**
+ * Takes back `restartAppWhenItExits` once the app has stayed up, so a later
+ * unexpected exit ends the run as it should.
+ */
+export function cancelAppRestart() {
+  const restartFile = process.env.PATHKEEP_E2E_RESTART_FILE
+  if (restartFile) rmSync(restartFile, { force: true })
 }
 
 /** Waits until an app other than process `pid` answers the bridge. */

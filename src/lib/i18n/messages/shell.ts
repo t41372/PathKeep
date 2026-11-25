@@ -56,6 +56,8 @@ export const shell = defineMessages({
         'data-wipe': 'Deleting all data',
         'import-undo': 'Undoing or restoring an import',
         'schema-update': 'Updating the archive for this version',
+        'agent-semantic-index':
+          'Indexing Agent conversations for semantic search',
       },
       ifQuit: {
         backup: 'The next backup copies what this one didn’t get to.',
@@ -68,6 +70,7 @@ export const shell = defineMessages({
         undo: 'It stops partway. Undo or restore the import again to finish.',
         schemaUpdate:
           'It stops partway without damaging the archive, and carries on the next time PathKeep opens.',
+        agentSemanticIndex: 'It’s built again the next time PathKeep opens.',
       },
     },
     palette: {
@@ -273,6 +276,7 @@ export const shell = defineMessages({
         'data-wipe': '正在删除所有数据',
         'import-undo': '正在撤销或恢复一次导入',
         'schema-update': '正在为这个版本更新存档',
+        'agent-semantic-index': '正在为 Agent 对话建立语义搜索索引',
       },
       ifQuit: {
         backup: '下次备份会补上这次没做完的部分。',
@@ -283,6 +287,7 @@ export const shell = defineMessages({
         undo: '会停在中途，之后再撤销或恢复这次导入一次就能做完。',
         schemaUpdate:
           '会停在中途，但存档不会损坏，下次打开 PathKeep 会接着做。',
+        agentSemanticIndex: '下次打开 PathKeep 时会重新建立。',
       },
     },
     palette: {
@@ -480,6 +485,7 @@ export const shell = defineMessages({
         'data-wipe': '正在刪除所有資料',
         'import-undo': '正在復原或還原一次匯入',
         'schema-update': '正在為這個版本更新存檔',
+        'agent-semantic-index': '正在為 Agent 對話建立語意搜尋索引',
       },
       ifQuit: {
         backup: '下次備份會補上這次沒做完的部分。',
@@ -490,6 +496,7 @@ export const shell = defineMessages({
         undo: '會停在中途，之後再復原或還原這次匯入一次就能做完。',
         schemaUpdate:
           '會停在中途，但存檔不會損壞，下次打開 PathKeep 會接著做。',
+        agentSemanticIndex: '下次打開 PathKeep 時會重新建立。',
       },
     },
     palette: {

@@ -12,7 +12,9 @@
  *   it is being built and that search by meaning waits for it, with a bar and
  *   the passages read so far; the tasks page lists it under Running with the
  *   Agent space's tile, Pause and Cancel, and links it to Settings; the
- *   rail's list names it.
+ *   rail's list names it. Quitting then asks first, naming the build and
+ *   saying it is built again the next time PathKeep opens; kept open, the
+ *   same app goes on building.
  * - Pause on the tasks page moves it to Waiting with Continue and "You paused
  *   it"; Settings says it is paused and offers Continue, which runs it again,
  *   and the tasks page has it under Running once more.
@@ -43,7 +45,12 @@ import { expect, test, type Page } from '@playwright/test'
 import type { AiSettings, AppConfig, AppSnapshot } from '../../src/lib/types'
 import { resolveDesktopBridgeEnv } from '../../scripts/pathkeep-dev-desktop-bridge.mjs'
 import { openTaskList, taskRow } from './support/agent-backup'
-import { unlockIfLocked } from './support/app'
+import {
+  cancelAppRestart,
+  restartAppWhenItExits,
+  runningPid,
+  unlockIfLocked,
+} from './support/app'
 import {
   startFakeEmbeddings,
   type FakeEmbeddings,
@@ -239,6 +246,34 @@ test('a held build shows in Settings and on the tasks page; paused, continued an
   const list = await openTaskList(page)
   await expect(list).toContainText(TASK)
   await page.keyboard.press('Escape')
+
+  // Quitting (⌘Q, the menu bar icon's Quit) asks first and names the build;
+  // kept open, the same app goes on. Should it quit anyway, the launcher
+  // starts it again, so the specs after this one still run.
+  const pid = await runningPid()
+  restartAppWhenItExits()
+  await backend('debug_request_quit', { via: 'app' })
+  const asking = page.getByRole('alertdialog', {
+    name: 'PathKeep is still working',
+  })
+  await expect(asking).toBeVisible()
+  const work = asking.getByRole('list', { name: 'Running now' })
+  await expect(work).toContainText(
+    'Indexing Agent conversations for semantic search',
+  )
+  await expect(work).toContainText(
+    'It’s built again the next time PathKeep opens.',
+  )
+  await info.attach('quitting during the build', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await asking.getByRole('button', { name: 'Keep PathKeep open' }).click()
+  await expect(asking).toBeHidden()
+  expect(await runningPid(), 'keeping it open did not quit').toBe(pid)
+  cancelAppRestart()
+  expect(await backend('get_quit_request')).toBeNull()
+  expect((await status()).job?.state).toBe('running')
 
   // Pause: it waits, says you paused it, and offers Continue.
   await running.getByRole('button', { name: label('Pause') }).click()
