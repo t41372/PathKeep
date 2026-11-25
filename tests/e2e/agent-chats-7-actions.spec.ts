@@ -23,9 +23,11 @@
  *   the transport;
  * - Continue on a Claude Code conversation recorded by a CLI release whose
  *   resume command was checked shows and copies exactly `cd <folder> &&
- *   CLAUDE_CONFIG_DIR=<root> claude --resume <session>`; a Cowork task (the
- *   Claude desktop app, not the CLI) and a Codex conversation started in
- *   the desktop app only copy their session ID.
+ *   CLAUDE_CONFIG_DIR=<root> claude --resume <session>`; so does a Codex
+ *   thread from a checked CLI release that was continued into three
+ *   rollouts, with `CODEX_HOME=<root> codex resume <thread>`; a Cowork task
+ *   (the Claude desktop app, not the CLI) and a Codex conversation started
+ *   in the desktop app only copy their session ID.
  *
  * In the agent-chats project, on the conversations the projects before it
  * backed up. Exports go to PATHKEEP_TEST_SAVE_DIR under the name the save
@@ -277,6 +279,35 @@ test('Continue copies the checked resume command, or else the session ID', async
   ).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     header.resumeCommand,
+  )
+  await page.keyboard.press('Escape')
+  // The next copy's toast must be the only one: wait until this one goes.
+  await expect(
+    toast(page, 'Command copied. Paste it in a terminal to continue.'),
+  ).toHaveCount(0)
+
+  // Codex 0.167.1 from the command line, a thread continued into three
+  // rollouts: checked too, and resumed by its thread id.
+  const codex = agentChat(fixture().agents.scenes.codexResumed.conversation)
+  const codexChat = await savedChat(codex)
+  const codexHeader = await wireHeader(codexChat.id)
+  if (process.platform !== 'win32')
+    expect(codexHeader.resumeCommand).toBe(
+      `cd ${quote(codex.projectFolder)} && CODEX_HOME=${quote(fixture().agents.roots.codex)} codex resume ${codex.nativeId}`,
+    )
+  await openChat(page, codexChat.id)
+  await reader(page).getByRole('button', { name: 'Continue' }).click()
+  popover = page.getByRole('dialog')
+  await expect(popover).toContainText(
+    `Continue this conversation in a terminal with ${TOOL_NAMES.codex}:`,
+  )
+  await expect(popover.locator('pre')).toHaveText(codexHeader.resumeCommand!)
+  await popover.getByRole('button', { name: 'Copy command' }).click()
+  await expect(
+    toast(page, 'Command copied. Paste it in a terminal to continue.'),
+  ).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    codexHeader.resumeCommand,
   )
   await page.keyboard.press('Escape')
 

@@ -44,7 +44,10 @@
  *   page by page and record by record, and its search
  *   (`search-conversations`) finds what the person said and the shell
  *   commands, the agent's and the person's, but no tool output, other tool
- *   input, injected text or metadata.
+ *   input, injected text or metadata;
+ * - with "MCP can read Agent conversations" turned off in Settings, the
+ *   same connected app can no longer read or search them, while its
+ *   browsing-history search still answers; turned on again, it reads them.
  */
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type {
@@ -623,6 +626,60 @@ test('an app reading one conversation through MCP gets all of it, and its search
   })
   await testInfo.attach('MCP reads and searches', {
     body: JSON.stringify(evidence, null, 2),
+    contentType: 'application/json',
+  })
+})
+
+test('turned off in Settings, MCP can no longer read or search conversations', async ({
+  page,
+}, testInfo) => {
+  const { words, conversation } = scope('claude-code')
+  const chat = await savedChat(agentChat(conversation))
+  const word = words.person[0]
+  const refused: string[] = []
+  const refusal = (call: Promise<unknown>) =>
+    call.then(
+      () => {
+        throw new Error('MCP answered with the switch off')
+      },
+      (error: Error) => {
+        refused.push(error.message)
+      },
+    )
+  await withMcp(page, async (client) => {
+    await foundOverMcp(client, 'claude-code', chat.id, word, [])
+
+    // Off, from Settings, with the app still connected.
+    await page.goto('/#/settings/agent')
+    await unlockIfLocked(page)
+    const mayRead = page.getByRole('switch', {
+      name: 'MCP can read Agent conversations',
+      exact: true,
+    })
+    await expect(mayRead).toHaveAttribute('aria-checked', 'true')
+    await mayRead.click()
+    await expect(mayRead).toHaveAttribute('aria-checked', 'false')
+    await refusal(
+      client.call('read-conversation', { id: chat.id, start: 0, limit: 50 }),
+    )
+    await refusal(
+      client.call('search-conversations', { query: word, limit: 50 }),
+    )
+    expect(refused).toHaveLength(2)
+    // Browsing history is a separate permission: it still answers.
+    const history = (await client.call('search-history', {
+      query: 'a',
+      limit: 1,
+    })) as { items?: unknown[] }
+    expect(Array.isArray(history.items)).toBe(true)
+
+    // On again: the same app reads them.
+    await mayRead.click()
+    await expect(mayRead).toHaveAttribute('aria-checked', 'true')
+    await foundOverMcp(client, 'claude-code', chat.id, word, [])
+  })
+  await testInfo.attach('what MCP said with the switch off', {
+    body: JSON.stringify(refused, null, 2),
     contentType: 'application/json',
   })
 })

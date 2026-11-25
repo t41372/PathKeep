@@ -15,6 +15,10 @@
  * - Manage data types says this computer isn't backing them up yet, with
  *   "Set up backup…"; the Agent backup page says nothing here is backed up
  *   and has no "Back up now".
+ * - turned off by hand and the file opened again, the import check says
+ *   they are kept but hidden; afterwards Agent conversations are still
+ *   off and out of the switcher, the archive holds each conversation once,
+ *   the import added nothing new, and Paused shows them again;
  * - the import recorded every conversation it brought as added (there were
  *   none here), Storage lists it, and Undo, after saying what goes to the
  *   trash and what stays, keeps a copy of them in a folder of their own and
@@ -50,6 +54,17 @@ import { backend, fixture } from './support/fixture'
 const moveFile = () => join(fixture().root, 'move', 'pathkeep-move.pathkeep')
 const FILE_PASSWORD = 'moving day, 2026'
 const WELCOME = 'Keep what gets deleted automatically'
+/** Whether the data-type switcher offers the Agent space. */
+async function switcherHasAgent(page: Page) {
+  await page.getByRole('button', { name: /^Switch data type\. Now: / }).click()
+  const menu = page.getByRole('menu', { name: /^Switch data type/ })
+  await expect(menu).toBeVisible()
+  const has = await menu
+    .getByRole('menuitemradio', { name: /Agent conversations/ })
+    .count()
+  await page.keyboard.press('Escape')
+  return has > 0
+}
 const VIEW_ONLY =
   'This computer isn’t backing conversations up yet. The archive holds conversations saved on another computer, and you can read and search them.'
 
@@ -117,8 +132,8 @@ async function unlockMovedArchive(page: Page, settled: Locator) {
 test('conversations that came with the archive can be read here without turning backup on', async ({
   page,
 }, testInfo) => {
-  // A first backup, then the whole archive written back from the file.
-  test.setTimeout(600_000)
+  // A first backup, then the whole archive written back from the file, twice.
+  test.setTimeout(900_000)
   expect(existsSync(moveFile()), 'move.spec left its file').toBe(true)
   await browsingOnlyFirstRun(page)
 
@@ -231,6 +246,61 @@ test('conversations that came with the archive can be read here without turning 
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Back up now' })).toHaveCount(0)
   expect((await agentKindState())?.state, 'still paused').toBe('paused')
+
+  // Turned off by hand, then the file opened again: the check says they are
+  // kept but hidden, and off stays off.
+  const states = card.getByRole('radiogroup', {
+    name: 'State of Agent conversations',
+  })
+  await page.goto('/#/settings/kinds')
+  await unlockMovedArchive(
+    page,
+    page.getByRole('heading', { name: 'Manage data types', level: 2 }),
+  )
+  await states.getByRole('radio', { name: 'Off' }).click()
+  await expect(
+    page.getByText(
+      'Agent conversations is off. Everything it saved is still there.',
+    ),
+  ).toBeVisible()
+  await expect.poll(async () => (await agentKindState())?.state).toBe('off')
+  await page.goto('/#/settings/storage')
+  await unlockMovedArchive(page, page.getByRole('heading', { name: 'Storage' }))
+  await page.getByRole('button', { name: 'Import…' }).click()
+  const again = page.getByRole('dialog')
+  await again.getByLabel('File').fill(moveFile())
+  await again.getByRole('button', { name: 'Check file' }).click()
+  await expect(again).toContainText(/Agent conversations\s*Kept, hidden/, {
+    timeout: 60_000,
+  })
+  await expect(again).toContainText(
+    'Any Agent conversations in the file are kept in the archive but stay hidden, because Agent conversations are off on this computer. Turn them on in Manage data types to see them.',
+  )
+  await testInfo.attach('the import check, turned off', {
+    body: await again.screenshot(),
+    contentType: 'image/png',
+  })
+  await again.getByLabel('Password of this file').fill(FILE_PASSWORD)
+  await again.getByRole('button', { name: 'Replace my archive' }).click()
+  await expect(page.getByText('Import finished.')).toBeVisible({
+    timeout: 300_000,
+  })
+  await page.goto('/#/settings/kinds')
+  await unlockMovedArchive(
+    page,
+    page.getByRole('heading', { name: 'Manage data types', level: 2 }),
+  )
+  await expect(states.getByRole('radio', { name: 'Off' })).toBeChecked()
+  expect((await agentKindState())?.state, 'still off').toBe('off')
+  expect(await switcherHasAgent(page)).toBe(false)
+  // Each conversation once, and nothing new for Undo to take back.
+  expect(Number((await agentKindState())!.archiveCount)).toBe(held)
+  expect(await conversationImports()).toHaveLength(1)
+  // Paused again: there to read.
+  await states.getByRole('radio', { name: 'Paused' }).click()
+  await expect.poll(async () => (await agentKindState())?.state).toBe('paused')
+  await openHistory(page)
+  await expect(listRows(page).first()).toBeVisible({ timeout: 60_000 })
 
   // The import brought every conversation here: undo takes them all back.
   const [brought] = await conversationImports()

@@ -20,18 +20,25 @@
  *   subagent in its side sheet, find on that word, and the word lit;
  * - a word in one prompt of the long conversation, in the middle of its
  *   112 turns, opens the reader at that prompt with the word lit;
+ * - a conversation put away is still found: its notice says so, its card
+ *   is marked "Put away", and the snippet opens it with the word lit;
  * - ⌘F with no conversation open goes to the search box; Esc there clears
  *   the search and the list comes back.
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
   agentChat,
+  clearMarks,
   hashParam,
   listRows,
+  openChat,
   openHistory,
   reader,
+  readerMenu,
   savedChat,
+  toast,
   transcript,
+  wireHeader,
 } from './support/agent-chats'
 import { findHighlights, wireFind, wireSearch } from './support/agent-search'
 import { backend, fixture } from './support/fixture'
@@ -241,6 +248,50 @@ test('a word in the middle of the long conversation opens the reader there', asy
     0,
   )
   await expect(reader(page)).toBeVisible()
+})
+
+/** A conversation a test put away; whatever happens, it comes back. */
+let putAway: string | undefined
+test.afterEach(async () => {
+  if (putAway) await clearMarks(putAway)
+  putAway = undefined
+})
+
+test('a conversation put away is still found, marked as put away', async ({
+  page,
+}, testInfo) => {
+  const large = fixture().agents.scenes.large
+  const chat = await savedChat(agentChat(large.conversation))
+  const word = large.middleWord
+  putAway = chat.id
+  await openChat(page, chat.id)
+  await readerMenu(page, 'Put away')
+  await expect(
+    toast(page, 'Put away. It no longer shows in the list'),
+  ).toContainText(
+    'Search still finds it; to see them all, pick “Put away” under Filter.',
+  )
+  expect((await wireHeader(chat.id)).summary.archived).toBe(true)
+  const found = await wireSearch(await request(word))
+  expect(found.order, 'the backend still finds it').toContain(chat.id)
+
+  await openHistory(page, `?q=${encodeURIComponent(word)}`)
+  const only = card(page, chat.id)
+  await expect(only).toBeVisible({ timeout: 60_000 })
+  await expect(only.getByRole('img', { name: 'Put away' })).toBeVisible()
+  await expect(cards(page)).toHaveCount(found.order.length)
+  await testInfo.attach('found while put away', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await only.locator('li').first().getByRole('button').click()
+  await expect.poll(() => hashParam(page, 'chat')).toBe(chat.id)
+  await expect(
+    reader(page).locator('header').getByRole('img', { name: 'Put away' }),
+  ).toBeVisible()
+  await expect
+    .poll(async () => (await findHighlights(page)).current?.toLowerCase())
+    .toBe(word.toLowerCase())
 })
 
 test('⌘F goes to the search box with no conversation open; Esc clears it', async ({

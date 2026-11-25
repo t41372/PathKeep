@@ -13,10 +13,15 @@
  *   away;
  * - the Run step shows each ticked tool's progress in files (found, then
  *   saved with their size), never a percentage, and no row for the others;
+ * - while it saves and keeps publishing conversations, every page of the
+ *   list answers to the cursor the page before gave; with the dialog put
+ *   away, History lists what is saved so far and a search answers to the
+ *   end; the dialog opened again shows the same save;
  * - Done's numbers are the run's (`get_archive_run`), and those are what
  *   the fixture says the two tools hold: every conversation and subagent;
  * - "View conversations" opens the space at Insights; History lists them;
- *   its backup page's header counts the same conversations and its recent
+ *   scrolled to the end, its last row is the backend's last; its backup
+ *   page's header counts the same conversations and its recent
  *   backups list the run;
  *   its details name only the two tools and say `.git` was not read;
  * - Pi and DeepSeek Harness were not read: their rows say not backed up,
@@ -31,7 +36,12 @@
  */
 import { expect, test } from '@playwright/test'
 import { unlockIfLocked } from './support/app'
-import { chatList } from './support/agent-chats'
+import {
+  chatList,
+  expectLastRow,
+  wireList,
+  wirePage,
+} from './support/agent-chats'
 import { enableDialog, TOOL_NAMES } from './support/agent-tools'
 import {
   agentOverview,
@@ -81,6 +91,66 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
     body: await dialog.screenshot(),
     contentType: 'image/png',
   })
+
+  // While it saves: once a few conversations are out, the list read in
+  // pages of five, each page asked for with the cursor the one before gave,
+  // while the save goes on publishing.
+  await expect
+    .poll(
+      async () => (await wirePage({ group: 'none', limit: 6 })).items.length,
+      {
+        timeout: 60_000,
+      },
+    )
+    .toBe(6)
+  expect(await agentTasks('running'), 'still saving').toHaveLength(1)
+  let cursor: string | null = null
+  let pages = 0
+  do {
+    const listPage: Awaited<ReturnType<typeof wirePage>> = await wirePage({
+      group: 'none',
+      limit: 5,
+      ...(cursor ? { cursor } : {}),
+    })
+    pages += 1
+    cursor = listPage.nextCursor
+  } while (cursor)
+  expect(pages).toBeGreaterThan(1)
+
+  // The dialog put away: History lists what is saved so far, and a search
+  // answers to the end.
+  await dialog
+    .getByRole('button', { name: 'Keep going in the background' })
+    .click()
+  await expect(dialog).toBeHidden()
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await expect(chatList(page).locator('[data-chat-id]').first()).toBeVisible()
+  await page
+    .getByRole('searchbox', { name: 'Search conversations' })
+    .fill('the')
+  await expect(page.locator('[data-search-status]')).toHaveText(
+    /^[\d,]+ conversations?, [\d,]+ match(es)? in all · searched [\d,]+ conversations?$/,
+    { timeout: 60_000 },
+  )
+  await testInfo.attach('History while the first save runs', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  testInfo.annotations.push({
+    type: 'search during the first save',
+    description:
+      (await agentTasks('running')).length === 1
+        ? 'answered while the save still ran'
+        : 'the save ended before the search did',
+  })
+
+  // Opened again, the dialog shows the same save.
+  await page.getByRole('link', { name: 'Backup', exact: true }).click()
+  await expect(page).toHaveURL(/#\/agent\/backup$/)
+  await page.evaluate(() => {
+    window.location.hash = '#/agent/backup?enable=agent'
+  })
+  await expect(dialog).toBeVisible()
 
   // Done: the run's numbers, which are what the two tools hold.
   await expect(dialog.getByRole('heading', { name: 'Saved' })).toBeVisible({
@@ -153,6 +223,7 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
     page.getByRole('heading', { name: 'History', level: 1 }),
   ).toBeVisible()
   await expect(chatList(page).locator('[data-chat-id]').first()).toBeVisible()
+  await expectLastRow(page, (await wireList()).at(-1)!.id)
   await page.getByRole('link', { name: 'Backup', exact: true }).click()
   await expect(page).toHaveURL(/#\/agent\/backup$/)
   await expect(

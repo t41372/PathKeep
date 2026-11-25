@@ -17,7 +17,8 @@
  *   side sheet with its own transcript; Esc closes the sheet, not the
  *   reader;
  * - the info panel shows the tokens and the cost Pi recorded, and where
- *   it happened; Continue copies the session ID the tool gave;
+ *   it happened; its project opens the project's page, and Back returns
+ *   to the conversation; Continue copies the session ID the tool gave;
  * - a conversation only PathKeep still has says so, cannot be continued,
  *   and has no file to show in the file manager;
  * - a pasted screenshot is drawn from the saved bytes at its own size;
@@ -295,6 +296,20 @@ test('the info panel and Continue, on what Pi recorded', async ({
     body: await page.screenshot(),
     contentType: 'image/png',
   })
+
+  // Its project, from the panel: the project's page, then Back.
+  const project = chat.project!
+  expect(project, 'Pi recorded a working folder').toBeTruthy()
+  await panel.getByRole('button', { name: project.label, exact: true }).click()
+  await expect(page).toHaveURL(
+    new RegExp(`#/agent/projects/${encodeURIComponent(project.id)}$`),
+  )
+  await expect(
+    page.getByRole('heading', { name: project.label, level: 1 }),
+  ).toBeVisible()
+  await page.goBack()
+  await expect.poll(() => hashParam(page, 'chat')).toBe(chat.id)
+  await expect(readerTitle(page)).toBeVisible()
 
   // Continue: Pi's resume command is not confirmed, so the session ID.
   await reader(page).getByRole('button', { name: 'Continue' }).click()
