@@ -187,6 +187,53 @@ fn records_match_authored_spans_and_find_addresses_display_parts() {
 }
 
 #[test]
+fn global_search_reports_lag_during_the_first_save() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = Arc::new(Archive::create_unencrypted(&tmp.path().join("archive")).unwrap());
+    let source = SourceRoot { harness: Harness::ClaudeCode, root: tmp.path().join("claude") };
+    for id in ["first", "second"] {
+        claude_main(&source.root, id, &[claude_user(id, "u", None, "/project", "needle")]);
+    }
+    let search = |a: &Archive, lag: u64, conversations: u64| {
+        let mut frames = Vec::new();
+        a.stream_conversations(
+            None,
+            &ScreenQuery::all("needle".into()),
+            &CancelToken::new(),
+            |kind, p| {
+                match kind {
+                    "started" => frames.push(("started", p["indexLag"].clone())),
+                    "finished" => frames.push(("finished", p["conversations"].clone())),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(frames, [("started", json!(lag)), ("finished", json!(conversations))]);
+    };
+    let reader = archive.clone();
+    let files = Arc::new(AtomicUsize::new(0));
+    let observed = files.clone();
+    let options = BackupOptions {
+        progress: Some(Arc::new(move |event| {
+            // The first conversation is published when capture reaches the second file.
+            if event.phase == "file_found" && observed.fetch_add(1, Ordering::Relaxed) == 1 {
+                search(&reader, 1, 0);
+            }
+        })),
+        ..Default::default()
+    };
+    archive.backup(&[source], &options).unwrap();
+    assert_eq!(files.load(Ordering::Relaxed), 2);
+    search(&archive, 0, 2);
+}
+
+#[test]
 fn global_search_keeps_the_last_commit_during_backup_and_invalidates_a_trashed_card() {
     use agent_history::archive::ConversationMark;
     use std::sync::Arc;

@@ -249,6 +249,9 @@ fn execute(
     options: &BackupOptions,
     report: &mut BackupReport,
 ) -> Result<()> {
+    if !archive.search_path.try_exists()? {
+        archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
+    }
     capture_sources(archive, sources, declared_roots, options, report)?;
     {
         let _gate = archive
