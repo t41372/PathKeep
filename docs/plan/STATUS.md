@@ -52,9 +52,9 @@
 
 ### 3. 程式庫已知的兩個 bug（`WORK-AH-REVIEW-FOLLOWUPS`；用戶 2026-11-13：清單和搜尋接上之前修好）
 
-- [ ] 接續鏈繞成圈時，整份存檔的備份、搜尋、驗證都失敗。
-- [ ] `archive/comparison.rs` 清單比版本短時 panic。
-- [ ] 那一塊其餘待重現的項目。
+- [x] 接續鏈繞成圈時，整份存檔的備份、搜尋、驗證都失敗。修好了：讀到第一個重複的來源就停，已讀到的留著，那幾段對話標成不完整並回報 `lineage_unresolved`，其他照常備份、搜尋（`agent-history/tests/lineage_ambiguity.rs` 的 `native_cycle_keeps_each_conversation_readable`：兩個互指的 Codex rollout 加一段正常的；o48 Linux，2026-11-25）。沒有 E2E：只有工具檔案被改壞才會繞成圈，正常使用碰不到（用戶 2026-11-20：這類情況不另外做）。
+- [x] `archive/comparison.rs` 清單比版本短時 panic。修好了：切片清單比版本短、或候選版本已經不在資料庫裡時，回報那個來源的存檔損毀，保留原本的那一份（`archive/damage_tests.rs` 的 `damaged_source_missing_slice_is_an_integrity_error`、`damaged_source_missing_candidate_revision_is_an_integrity_error`；o48 Linux）。沒有 E2E，理由同上：只有存檔損毀才會碰到。
+- [x] 那一塊其餘待重現的項目。四項都查過：三項重現後修好（長大後改成另一個來源前綴的複本、過期附件記成 `missing`、寫入成功但鏡像或回收失敗時不再回報失敗），一項排除（接續邊界的快取鍵不必含繼承筆數：那個數字讀自上一份自己的第一筆，不同就是不同版本）。測試在 `retire_copy.rs`、`attachment_line.rs`、`damage_tests.rs`，o48 Linux 通過。
 
 ### 4. Agent 對話做進 app（每一步都要前端接上、E2E 證明）
 
