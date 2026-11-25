@@ -7,6 +7,11 @@
  * Proves:
  * - "Back up now" on the backup page backs up only this kind, says it
  *   started, shows the running state in the header, and ends with a notice;
+ * - closing the window while it runs asks first, naming the backup and
+ *   saying the next one copies what it didn't get to; kept open, the same
+ *   app goes on and the backup ends as it would have (a browser cannot
+ *   press the close button, so the debug-only `debug_request_quit` raises
+ *   the same request);
  * - the run counts one new conversation and one with new content
  *   (`get_archive_run`), and its row in Recent backups says the same;
  * - the deleted conversation is still in the archive: the count went up by
@@ -40,7 +45,12 @@ import {
   sourceRow,
   waitForRunAfter,
 } from './support/agent-backup'
-import { fixture, replaceAgents } from './support/fixture'
+import {
+  cancelAppRestart,
+  restartAppWhenItExits,
+  runningPid,
+} from './support/app'
+import { backend, fixture, replaceAgents } from './support/fixture'
 
 /** Conversations a scene points at; the mutators leave those alone here. */
 function sceneConversations(agents: SyntheticAgents) {
@@ -90,6 +100,29 @@ test('a second backup counts what changed, keeps what a tool deleted, and adds n
     body: await page.screenshot(),
     contentType: 'image/png',
   })
+
+  // Closing the window now asks first; kept open, the backup goes on. Should
+  // the app quit anyway, the launcher starts it again for the specs after.
+  const pid = await runningPid()
+  restartAppWhenItExits()
+  await backend('debug_request_quit', { via: 'window' })
+  const asking = page.getByRole('alertdialog', {
+    name: 'PathKeep is still working',
+  })
+  await expect(asking).toBeVisible()
+  const work = asking.getByRole('list', { name: 'Running now' })
+  await expect(work).toContainText('Backing up')
+  await expect(work).toContainText(
+    'The next backup copies what this one didn’t get to.',
+  )
+  await testInfo.attach('closing the window while it backs up', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await asking.getByRole('button', { name: 'Keep PathKeep open' }).click()
+  await expect(asking).toBeHidden()
+  expect(await runningPid(), 'keeping it open did not quit').toBe(pid)
+  cancelAppRestart()
 
   const run = await waitForRunAfter(previous)
   expect(run.trigger).toBe('manual')

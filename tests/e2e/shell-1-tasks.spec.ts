@@ -21,7 +21,12 @@
  *   the backup page, and Continue takes it to the end;
  * - Settings › Schedule and background work keeps the schedule and the
  *   limits only, and leads to this page, where the queues and their data
- *   now are.
+ *   now are;
+ * - the menu bar icon's "Back up now" backs up both kinds: a browsing
+ *   backup and a conversation backup started by the menu bar, which reads
+ *   the tools backed up here and succeeds, and the window announces both.
+ *   A browser cannot press the menu bar item, so the debug-only bridge
+ *   command `debug_menu_bar_backup` runs what the item runs.
  *
  * Conversation backups are paced (`PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US`),
  * so one runs long enough to be seen and cancelled, and their last step
@@ -30,6 +35,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
+  agentRunWhole,
   agentRuns,
   agentTasks,
   browsingRunGroup,
@@ -43,6 +49,7 @@ import {
   waitForRunAfter,
 } from './support/agent-backup'
 import { unlockIfLocked } from './support/app'
+import { backend } from './support/fixture'
 
 const group = (page: Page, name: string) =>
   page.locator(`section[data-task-group="${name}"]`)
@@ -305,4 +312,36 @@ test('Settings keeps the schedule and the limits; the queues are on the tasks pa
   // The header's way back to the settings.
   await page.getByRole('link', { name: 'Schedule and background work' }).click()
   await expect(page).toHaveURL(/#\/settings\/background$/)
+})
+
+test('the menu bar icon’s Back up now backs up both kinds', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/#/tasks')
+  await unlockIfLocked(page)
+  const agentBefore = await newestRunRef()
+  const browsingBefore = (await lastBrowsingRun())?.id
+  await backend('debug_menu_bar_backup', {})
+
+  const agent = await waitForRunAfter(agentBefore)
+  expect(agent.trigger).toBe('menu-bar')
+  expect(agent.result).toBe('success')
+  const detail = await agentRunWhole(agent.runRef)
+  expect((detail.perTool ?? []).map((tool) => tool.tool).sort()).toEqual([
+    'claude-code',
+    'codex',
+    'pi',
+  ])
+  await waitForBrowsingRunAfter(browsingBefore)
+  await expect(
+    page
+      .getByText(/^Backup done · /)
+      .or(page.getByText(/^Backup incomplete · /)),
+  ).toBeVisible()
+  await expect(page.getByText('Agent conversations backed up')).toBeVisible()
+  await testInfo.attach('the window after the menu bar backup', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await expectIdleIndicator(page)
 })
