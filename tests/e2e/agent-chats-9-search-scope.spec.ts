@@ -45,9 +45,6 @@
  *   (`search-conversations`) finds what the person said and the shell
  *   commands, the agent's and the person's, but no tool output, other tool
  *   input, injected text or metadata.
- *
- * Tests tagged `@archive-size` fail until the archive-size work changes
- * what search reads; playwright.config.ts says how they are run.
  */
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type {
@@ -169,186 +166,161 @@ test('what the person said, what the agent said and ran, and its thinking are fo
   await foundAndLit(page, testInfo, SEARCHED)
 })
 
-test(
-  'a command the person ran themselves is found as their words, and opens lit',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const filed: unknown[] = []
-    const wrong: string[] = []
-    for (const { tool, word } of words(['personCommand'])) {
-      const chat = await savedChat(agentChat(scope(tool).conversation))
-      const theirs = await only(word, ['user'])
-      const others = await only(word, ['agent', 'thinking'])
-      filed.push({ tool, word, user: theirs.order, others: others.order })
-      if (theirs.order.join() !== chat.id)
-        wrong.push(
-          `${tool} “${word}” with the person’s words finds ${theirs.order.join() || 'nothing'}`,
-        )
-      if (others.conversations !== 0)
-        wrong.push(
-          `${tool} “${word}” without them finds ${others.order.join()}`,
-        )
-    }
-    await testInfo.attach('commands the person ran, by kind of text', {
-      body: JSON.stringify(filed, null, 2),
-      contentType: 'application/json',
-    })
-    expect(
-      wrong,
-      'commands the person ran not filed under their words',
-    ).toEqual([])
-    await foundAndLit(page, testInfo, ['personCommand'])
-  },
-)
-
-test(
-  'other tool input, tool output, injected text, attachments and metadata are not searched',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const searched: unknown[] = []
-    const wrong: string[] = []
-    for (const { tool, kind, word } of words(NOT_SEARCHED)) {
-      const wire = await everything(word)
-      searched.push({ tool, kind, word, conversations: wire.order })
-      if (wire.conversations !== 0)
-        wrong.push(`${tool} ${kind} “${word}” finds ${wire.conversations}`)
-    }
-    await testInfo.attach('words not searched, on the wire', {
-      body: JSON.stringify(searched, null, 2),
-      contentType: 'application/json',
-    })
-    expect(
-      wrong,
-      'words outside the search scope that the backend finds',
-    ).toEqual([])
-
-    for (const { tool, kind, word } of words(NOT_SEARCHED)) {
-      await openHistory(page, `?q=${encodeURIComponent(word)}`)
-      await expect(
-        page.getByText(`No conversation mentions “${word}”.`),
-        `${tool} ${kind} “${word}”`,
-      ).toBeVisible({ timeout: 60_000 })
-      await expect(cards(page)).toHaveCount(0)
-    }
-    const last = await everything(words(NOT_SEARCHED).at(-1)!.word)
-    await expect(
-      page.getByText(
-        `Searched what you said, what the agent said and thinking in all ${number(last.searched)} conversations.`,
-      ),
-    ).toBeVisible()
-    await testInfo.attach('a metadata word finds nothing', {
-      body: await page.screenshot(),
-      contentType: 'image/png',
-    })
-  },
-)
-
-test(
-  'three kinds of text to choose, and an older link that asked for tool output',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const claude = scope('claude-code')
-    const chat = await savedChat(agentChat(claude.conversation))
-    const roles = page.getByRole('group', { name: 'What to search' })
-    const [person] = claude.words.person
-    const [reply] = claude.words.assistant
-
-    await openHistory(page, `?q=${encodeURIComponent(person)}`)
-    await expect(roles.getByRole('button')).toHaveText([
-      'Your words',
-      'Agent’s words',
-      'Thinking',
-    ])
-    await expect(
-      roles.getByRole('button', { name: 'Tool output' }),
-    ).toHaveCount(0)
-
-    // A link from before: the tool part is dropped, the rest is kept.
-    await openHistory(
-      page,
-      `?q=${encodeURIComponent(person)}&roles=user,tool,thinking`,
-    )
-    await expect(roles.getByRole('button')).toHaveCount(3)
-    await expect(
-      roles.getByRole('button', { name: 'Your words' }),
-    ).toHaveAttribute('aria-pressed', 'true')
-    await expect(
-      roles.getByRole('button', { name: 'Agent’s words' }),
-    ).toHaveAttribute('aria-pressed', 'false')
-    await expect(
-      roles.getByRole('button', { name: 'Thinking' }),
-    ).toHaveAttribute('aria-pressed', 'true')
-    await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
-    await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
-    await testInfo.attach('an older link with tool output in it', {
-      body: await page.screenshot(),
-      contentType: 'image/png',
-    })
-
-    // A link that asked for tool output alone asks for nothing that is left,
-    // so it searches everything: the agent's reply is found.
-    await openHistory(page, `?q=${encodeURIComponent(reply)}&roles=tool`)
-    for (const name of ['Your words', 'Agent’s words', 'Thinking'])
-      await expect(roles.getByRole('button', { name })).toHaveAttribute(
-        'aria-pressed',
-        'true',
+test('a command the person ran themselves is found as their words, and opens lit', async ({
+  page,
+}, testInfo) => {
+  const filed: unknown[] = []
+  const wrong: string[] = []
+  for (const { tool, word } of words(['personCommand'])) {
+    const chat = await savedChat(agentChat(scope(tool).conversation))
+    const theirs = await only(word, ['user'])
+    const others = await only(word, ['agent', 'thinking'])
+    filed.push({ tool, word, user: theirs.order, others: others.order })
+    if (theirs.order.join() !== chat.id)
+      wrong.push(
+        `${tool} “${word}” with the person’s words finds ${theirs.order.join() || 'nothing'}`,
       )
-    await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
-    await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
-  },
-)
+    if (others.conversations !== 0)
+      wrong.push(`${tool} “${word}” without them finds ${others.order.join()}`)
+  }
+  await testInfo.attach('commands the person ran, by kind of text', {
+    body: JSON.stringify(filed, null, 2),
+    contentType: 'application/json',
+  })
+  expect(wrong, 'commands the person ran not filed under their words').toEqual(
+    [],
+  )
+  await foundAndLit(page, testInfo, ['personCommand'])
+})
 
-test(
-  'a shell command counts as the agent’s words',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const searched: unknown[] = []
-    const wrong: string[] = []
-    for (const { tool, word } of words(['shellCommand'])) {
-      const chat = await savedChat(agentChat(scope(tool).conversation))
-      const agent = await only(word, ['agent'])
-      const others = await only(word, ['user', 'thinking'])
-      searched.push({ tool, word, agent: agent.order, others: others.order })
-      if (agent.order.join() !== chat.id)
-        wrong.push(
-          `${tool} “${word}” with the agent’s words finds ${agent.order.join() || 'nothing'}`,
-        )
-      if (others.conversations !== 0)
-        wrong.push(
-          `${tool} “${word}” without them finds ${others.order.join()}`,
-        )
-    }
-    await testInfo.attach('shell commands by kind of text', {
-      body: JSON.stringify(searched, null, 2),
-      contentType: 'application/json',
-    })
-    expect(wrong, 'shell commands not filed under the agent’s words').toEqual(
-      [],
-    )
+test('other tool input, tool output, injected text, attachments and metadata are not searched', async ({
+  page,
+}, testInfo) => {
+  const searched: unknown[] = []
+  const wrong: string[] = []
+  for (const { tool, kind, word } of words(NOT_SEARCHED)) {
+    const wire = await everything(word)
+    searched.push({ tool, kind, word, conversations: wire.order })
+    if (wire.conversations !== 0)
+      wrong.push(`${tool} ${kind} “${word}” finds ${wire.conversations}`)
+  }
+  await testInfo.attach('words not searched, on the wire', {
+    body: JSON.stringify(searched, null, 2),
+    contentType: 'application/json',
+  })
+  expect(
+    wrong,
+    'words outside the search scope that the backend finds',
+  ).toEqual([])
 
-    const claude = scope('claude-code')
-    const chat = await savedChat(agentChat(claude.conversation))
-    const [command] = claude.words.shellCommand
-    await openHistory(page, `?q=${encodeURIComponent(command)}&roles=agent`)
-    await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
-    await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
-    await testInfo.attach(
-      'a shell command, found with the agent’s words only',
-      {
-        body: await page.screenshot(),
-        contentType: 'image/png',
-      },
+  for (const { tool, kind, word } of words(NOT_SEARCHED)) {
+    await openHistory(page, `?q=${encodeURIComponent(word)}`)
+    await expect(
+      page.getByText(`No conversation mentions “${word}”.`),
+      `${tool} ${kind} “${word}”`,
+    ).toBeVisible({ timeout: 60_000 })
+    await expect(cards(page)).toHaveCount(0)
+  }
+  const last = await everything(words(NOT_SEARCHED).at(-1)!.word)
+  await expect(
+    page.getByText(
+      `Searched what you said, what the agent said and thinking in all ${number(last.searched)} conversations.`,
+    ),
+  ).toBeVisible()
+  await testInfo.attach('a metadata word finds nothing', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})
+
+test('three kinds of text to choose, and an older link that asked for tool output', async ({
+  page,
+}, testInfo) => {
+  const claude = scope('claude-code')
+  const chat = await savedChat(agentChat(claude.conversation))
+  const roles = page.getByRole('group', { name: 'What to search' })
+  const [person] = claude.words.person
+  const [reply] = claude.words.assistant
+
+  await openHistory(page, `?q=${encodeURIComponent(person)}`)
+  await expect(roles.getByRole('button')).toHaveText([
+    'Your words',
+    'Agent’s words',
+    'Thinking',
+  ])
+  await expect(roles.getByRole('button', { name: 'Tool output' })).toHaveCount(
+    0,
+  )
+
+  // A link from before: the tool part is dropped, the rest is kept.
+  await openHistory(
+    page,
+    `?q=${encodeURIComponent(person)}&roles=user,tool,thinking`,
+  )
+  await expect(roles.getByRole('button')).toHaveCount(3)
+  await expect(
+    roles.getByRole('button', { name: 'Your words' }),
+  ).toHaveAttribute('aria-pressed', 'true')
+  await expect(
+    roles.getByRole('button', { name: 'Agent’s words' }),
+  ).toHaveAttribute('aria-pressed', 'false')
+  await expect(roles.getByRole('button', { name: 'Thinking' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
+  await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
+  await testInfo.attach('an older link with tool output in it', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+
+  // A link that asked for tool output alone asks for nothing that is left,
+  // so it searches everything: the agent's reply is found.
+  await openHistory(page, `?q=${encodeURIComponent(reply)}&roles=tool`)
+  for (const name of ['Your words', 'Agent’s words', 'Thinking'])
+    await expect(roles.getByRole('button', { name })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     )
-  },
-)
+  await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
+  await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
+})
+
+test('a shell command counts as the agent’s words', async ({
+  page,
+}, testInfo) => {
+  const searched: unknown[] = []
+  const wrong: string[] = []
+  for (const { tool, word } of words(['shellCommand'])) {
+    const chat = await savedChat(agentChat(scope(tool).conversation))
+    const agent = await only(word, ['agent'])
+    const others = await only(word, ['user', 'thinking'])
+    searched.push({ tool, word, agent: agent.order, others: others.order })
+    if (agent.order.join() !== chat.id)
+      wrong.push(
+        `${tool} “${word}” with the agent’s words finds ${agent.order.join() || 'nothing'}`,
+      )
+    if (others.conversations !== 0)
+      wrong.push(`${tool} “${word}” without them finds ${others.order.join()}`)
+  }
+  await testInfo.attach('shell commands by kind of text', {
+    body: JSON.stringify(searched, null, 2),
+    contentType: 'application/json',
+  })
+  expect(wrong, 'shell commands not filed under the agent’s words').toEqual([])
+
+  const claude = scope('claude-code')
+  const chat = await savedChat(agentChat(claude.conversation))
+  const [command] = claude.words.shellCommand
+  await openHistory(page, `?q=${encodeURIComponent(command)}&roles=agent`)
+  await expect(cards(page)).toHaveCount(1, { timeout: 60_000 })
+  await expect(cards(page).first()).toHaveAttribute('data-result-id', chat.id)
+  await testInfo.attach('a shell command, found with the agent’s words only', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})
 
 test('find in the conversation still finds tool output, in the folded call', async ({
   page,
@@ -435,53 +407,47 @@ const LOCALES = [
 ] as const
 
 for (const locale of LOCALES) {
-  test(
-    `the kinds of text and the empty state in ${locale.language}`,
-    {
-      tag: '@archive-size',
-    },
-    async ({ page }, testInfo) => {
-      const [output] = scope('codex').words.toolOutput
-      const before = await backend<AppSnapshot>('app_snapshot')
-      try {
-        await backend('save_config', {
-          config: { ...before.config, preferredLanguage: locale.language },
-        })
-        await page.addInitScript((language) => {
-          localStorage.setItem('pathkeep-language-preference', language)
-        }, locale.language)
-        const wire = await everything(output)
+  test(`the kinds of text and the empty state in ${locale.language}`, async ({
+    page,
+  }, testInfo) => {
+    const [output] = scope('codex').words.toolOutput
+    const before = await backend<AppSnapshot>('app_snapshot')
+    try {
+      await backend('save_config', {
+        config: { ...before.config, preferredLanguage: locale.language },
+      })
+      await page.addInitScript((language) => {
+        localStorage.setItem('pathkeep-language-preference', language)
+      }, locale.language)
+      const wire = await everything(output)
 
-        await page.goto(`/#/agent/chats?q=${encodeURIComponent(output)}`)
-        await unlockIfLocked(page)
-        const roles = page.getByRole('group', { name: locale.group })
-        await expect(roles.getByRole('button')).toHaveText([...locale.kinds], {
-          timeout: 60_000,
-        })
-        await expect(
-          roles.getByRole('button', { name: locale.tool }),
-        ).toHaveCount(0)
-        await expect(page.getByText(locale.nothing(output))).toBeVisible({
-          timeout: 60_000,
-        })
-        await expect(
-          page.getByText(locale.searched(wire.searched)),
-        ).toBeVisible()
-        await testInfo.attach(`nothing found, in ${locale.language}`, {
-          body: await page.screenshot(),
-          contentType: 'image/png',
-        })
-      } finally {
-        const now = await backend<AppSnapshot>('app_snapshot')
-        await backend('save_config', {
-          config: {
-            ...now.config,
-            preferredLanguage: before.config.preferredLanguage,
-          },
-        })
-      }
-    },
-  )
+      await page.goto(`/#/agent/chats?q=${encodeURIComponent(output)}`)
+      await unlockIfLocked(page)
+      const roles = page.getByRole('group', { name: locale.group })
+      await expect(roles.getByRole('button')).toHaveText([...locale.kinds], {
+        timeout: 60_000,
+      })
+      await expect(
+        roles.getByRole('button', { name: locale.tool }),
+      ).toHaveCount(0)
+      await expect(page.getByText(locale.nothing(output))).toBeVisible({
+        timeout: 60_000,
+      })
+      await expect(page.getByText(locale.searched(wire.searched))).toBeVisible()
+      await testInfo.attach(`nothing found, in ${locale.language}`, {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      })
+    } finally {
+      const now = await backend<AppSnapshot>('app_snapshot')
+      await backend('save_config', {
+        config: {
+          ...now.config,
+          preferredLanguage: before.config.preferredLanguage,
+        },
+      })
+    }
+  })
 }
 
 type McpClient = Awaited<ReturnType<typeof startMcpClient>>
@@ -661,51 +627,42 @@ test('an app reading one conversation through MCP gets all of it, and its search
   })
 })
 
-test(
-  'MCP search finds the shell commands, the agent’s and the person’s',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const evidence: unknown[] = []
-    await withMcp(page, async (client) => {
-      for (const { tool, word } of words(['shellCommand', 'personCommand'])) {
-        const chat = await savedChat(agentChat(scope(tool).conversation))
-        await foundOverMcp(client, tool, chat.id, word, evidence)
-      }
-    })
-    await testInfo.attach('MCP searches for shell commands', {
-      body: JSON.stringify(evidence, null, 2),
-      contentType: 'application/json',
-    })
-  },
-)
+test('MCP search finds the shell commands, the agent’s and the person’s', async ({
+  page,
+}, testInfo) => {
+  const evidence: unknown[] = []
+  await withMcp(page, async (client) => {
+    for (const { tool, word } of words(['shellCommand', 'personCommand'])) {
+      const chat = await savedChat(agentChat(scope(tool).conversation))
+      await foundOverMcp(client, tool, chat.id, word, evidence)
+    }
+  })
+  await testInfo.attach('MCP searches for shell commands', {
+    body: JSON.stringify(evidence, null, 2),
+    contentType: 'application/json',
+  })
+})
 
-test(
-  'MCP search does not find tool output, other tool input, injected text or metadata',
-  {
-    tag: '@archive-size',
-  },
-  async ({ page }, testInfo) => {
-    const found: unknown[] = []
-    const wrong: string[] = []
-    await withMcp(page, async (client) => {
-      for (const { tool, kind, word } of words(NOT_SEARCHED)) {
-        const result = (await client.call('search-conversations', {
-          query: word,
-        })) as McpSearch
-        found.push({ tool, kind, word, total: result.total })
-        if (result.total !== 0)
-          wrong.push(`${tool} ${kind} “${word}” finds ${result.total}`)
-      }
-    })
-    await testInfo.attach('MCP search for words outside the scope', {
-      body: JSON.stringify(found, null, 2),
-      contentType: 'application/json',
-    })
-    expect(
-      wrong,
-      'words outside the search scope that MCP search finds',
-    ).toEqual([])
-  },
-)
+test('MCP search does not find tool output, other tool input, injected text or metadata', async ({
+  page,
+}, testInfo) => {
+  const found: unknown[] = []
+  const wrong: string[] = []
+  await withMcp(page, async (client) => {
+    for (const { tool, kind, word } of words(NOT_SEARCHED)) {
+      const result = (await client.call('search-conversations', {
+        query: word,
+      })) as McpSearch
+      found.push({ tool, kind, word, total: result.total })
+      if (result.total !== 0)
+        wrong.push(`${tool} ${kind} “${word}” finds ${result.total}`)
+    }
+  })
+  await testInfo.attach('MCP search for words outside the scope', {
+    body: JSON.stringify(found, null, 2),
+    contentType: 'application/json',
+  })
+  expect(wrong, 'words outside the search scope that MCP search finds').toEqual(
+    [],
+  )
+})
