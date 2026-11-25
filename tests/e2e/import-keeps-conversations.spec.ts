@@ -23,9 +23,12 @@
  *   its own, listed (Agent conversations only) and shown in Free up space;
  *   Storage then lists the import as taken back, with no Undo.
  *
- * And first: with `raw-snapshots/` linked to another disk, the check refuses
- * the file in words that say what to do, and nothing changes (only where a
- * folder on another volume exists, such as Linux's /dev/shm).
+ * And first, with `raw-snapshots/` linked to another disk (only where a
+ * folder on another volume exists, such as Linux's /dev/shm): the import
+ * check refuses the file, a restore from a safety copy stops before it
+ * starts, and turning encryption off is refused at its check, each in the
+ * same words that say what to do; nothing changes, and nothing reaches the
+ * other disk.
  *
  * Runs after upgrade-v05.spec, on the archive PathKeep 0.5.0's move file
  * left (no Agent conversations, App Lock passcode 4826), and opens the file
@@ -35,6 +38,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -53,11 +57,13 @@ import { wireCounts, wireList } from './support/agent-chats'
 import { enableDialog } from './support/agent-tools'
 import {
   conversationImports,
+  type Copy,
   dataRoot,
   enterApp,
   MOVE_FILE_PASSWORD,
   moveFile,
   opensArchive,
+  readControl,
   safetyCopies,
   storageRow,
   v05Expected,
@@ -88,6 +94,35 @@ function folderOnOtherVolume() {
   return null
 }
 
+/**
+ * Runs `run` with `raw-snapshots/` set aside and a link to `elsewhere` in its
+ * place, as someone who moved that folder to another disk leaves it. The
+ * folder comes back and `elsewhere` goes, whatever happens.
+ */
+async function withRawSnapshotsLinkedTo(
+  elsewhere: string,
+  run: () => Promise<void>,
+) {
+  const raw = path.join(dataRoot(), 'raw-snapshots')
+  const away = `${raw}.e2e-away`
+  renameSync(raw, away)
+  symlinkSync(elsewhere, raw)
+  try {
+    await run()
+  } finally {
+    unlinkSync(raw)
+    renameSync(away, raw)
+    rmSync(elsewhere, { recursive: true, force: true })
+  }
+}
+
+/** What every operation says when `raw-snapshots/` is on another disk. */
+const SNAPSHOTS_ON_ANOTHER_DISK =
+  'The raw-snapshots folder inside the data folder is a link to another disk. PathKeep keeps safety copies there by moving files, which can’t cross disks, so it stopped before changing anything. Put raw-snapshots back inside the data folder, or on the same disk, then try again.'
+
+const copyPaths = async () =>
+  (await safetyCopies()).map((copy) => copy.path).sort()
+
 test('a raw-snapshots folder on another disk is refused at the check, and nothing changes', async ({
   page,
 }) => {
@@ -102,29 +137,133 @@ test('a raw-snapshots folder on another disk is refused at the check, and nothin
     page.getByRole('heading', { name: 'Storage' }),
   )
   const visits = await openArchiveVisitTotal()
-  const copies = (await safetyCopies()).map((copy) => copy.path).sort()
+  const copies = await copyPaths()
 
-  const raw = path.join(dataRoot(), 'raw-snapshots')
-  const away = `${raw}.e2e-away`
-  renameSync(raw, away)
-  symlinkSync(elsewhere!, raw)
-  try {
+  await withRawSnapshotsLinkedTo(elsewhere!, async () => {
     await page.getByRole('button', { name: 'Import…' }).click()
     const importing = page.getByRole('dialog')
     await importing.getByLabel('File').fill(moveFile())
     await importing.getByRole('button', { name: 'Check file' }).click()
     await expect(importing.getByRole('alert')).toHaveText(
-      'The raw-snapshots folder inside the data folder is a link to another disk. PathKeep keeps safety copies there by moving files, which can’t cross disks, so it stopped before changing anything. Put raw-snapshots back inside the data folder, or on the same disk, then try again.',
+      SNAPSHOTS_ON_ANOTHER_DISK,
       { timeout: 60_000 },
     )
     await importing.getByRole('button', { name: 'Cancel' }).click()
-  } finally {
-    unlinkSync(raw)
-    renameSync(away, raw)
-    rmSync(elsewhere!, { recursive: true, force: true })
-  }
+  })
   expect(await openArchiveVisitTotal()).toBe(visits)
-  expect((await safetyCopies()).map((copy) => copy.path).sort()).toEqual(copies)
+  expect(await copyPaths()).toEqual(copies)
+})
+
+test('with raw-snapshots on another disk, a restore from a safety copy stops before it starts', async ({
+  page,
+}, testInfo) => {
+  const elsewhere = folderOnOtherVolume()
+  test.skip(elsewhere === null, 'no folder on another volume on this machine')
+  test.setTimeout(300_000)
+  const expected = v05Expected()
+  await page.goto('/#/settings/storage')
+  await enterApp(
+    page,
+    expected.exportPassword,
+    page.getByRole('heading', { name: 'Storage' }),
+  )
+  const visits = await openArchiveVisitTotal()
+  const copies = await copyPaths()
+
+  await withRawSnapshotsLinkedTo(elsewhere!, async () => {
+    // The copy upgrade-v05.spec's import made, under the archive's password
+    // then. It is kept with the archives restores and imports replace
+    // (quarantine/), not in raw-snapshots, so it is still listed.
+    const copy = (
+      (await safetyCopies()) as (Copy & { encrypted: boolean })[]
+    ).find((listed) => listed.sourceOp === 'import' && listed.verifiedOpenable)
+    expect(copy, 'upgrade-v05.spec’s import left its copy').toMatchObject({
+      encrypted: true,
+    })
+    await storageRow(page, 'Restore from a safety copy')
+      .getByRole('button', { name: 'Choose…' })
+      .click()
+    const restoring = page.getByRole('dialog', {
+      name: 'Restore from a safety copy',
+    })
+    await restoring.locator(`[id="restore-${copy!.id}"]`).click()
+    await restoring.getByLabel('Password of this copy').fill(expected.password)
+    await restoring
+      .getByRole('button', { name: 'Restore', exact: true })
+      .click()
+    await expect(restoring.getByRole('alert')).toHaveText(
+      SNAPSHOTS_ON_ANOTHER_DISK,
+      { timeout: 120_000 },
+    )
+    await testInfo.attach('a restore with raw-snapshots on another disk', {
+      body: await restoring.screenshot(),
+      contentType: 'image/png',
+    })
+    expect(readdirSync(elsewhere!), 'nothing reached the other disk').toEqual(
+      [],
+    )
+    await restoring.getByRole('button', { name: 'Cancel' }).click()
+    await expect(restoring).toHaveCount(0)
+  })
+  // Browsing history, the password and the copies are as they were.
+  expect(await openArchiveVisitTotal()).toBe(visits)
+  expect(await opensArchive(expected.exportPassword)).toBe(true)
+  expect(await copyPaths()).toEqual(copies)
+})
+
+test('with raw-snapshots on another disk, turning encryption off is refused at its check', async ({
+  page,
+}, testInfo) => {
+  const elsewhere = folderOnOtherVolume()
+  test.skip(elsewhere === null, 'no folder on another volume on this machine')
+  test.setTimeout(300_000)
+  const expected = v05Expected()
+  await page.goto('/#/settings/security')
+  const encrypted = page.getByRole('switch', { name: 'Encrypt archive' })
+  await enterApp(page, expected.exportPassword, encrypted)
+  await expect(encrypted).toBeChecked()
+  const visits = await openArchiveVisitTotal()
+  const copies = await copyPaths()
+
+  await withRawSnapshotsLinkedTo(elsewhere!, async () => {
+    await encrypted.click()
+    const turningOff = page.getByRole('dialog', {
+      name: 'Turn off encryption?',
+    })
+    await turningOff
+      .getByLabel('Current password')
+      .fill(expected.exportPassword)
+    await turningOff.getByRole('button', { name: 'Continue' }).click()
+    await expect(turningOff.getByRole('alert')).toHaveText(
+      SNAPSHOTS_ON_ANOTHER_DISK,
+      { timeout: 120_000 },
+    )
+    // Stopped at the check: the step that rewrites the archive never came.
+    await expect(
+      turningOff.getByRole('button', {
+        name: 'Turn off encryption',
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await testInfo.attach(
+      'turning encryption off with raw-snapshots elsewhere',
+      {
+        body: await turningOff.screenshot(),
+        contentType: 'image/png',
+      },
+    )
+    expect(readdirSync(elsewhere!), 'nothing reached the other disk').toEqual(
+      [],
+    )
+    await turningOff.getByRole('button', { name: 'Cancel' }).click()
+    await expect(turningOff).toHaveCount(0)
+  })
+  // Still encrypted, under the same password, with the same history.
+  await expect(encrypted).toBeChecked()
+  expect(readControl().archiveMode).toMatchObject({ mode: 'Encrypted' })
+  expect(await opensArchive(expected.exportPassword)).toBe(true)
+  expect(await openArchiveVisitTotal()).toBe(visits)
+  expect(await copyPaths()).toEqual(copies)
 })
 
 test('an import keeps the conversations here, and the copy before it takes back what it added', async ({
