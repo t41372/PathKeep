@@ -1,5 +1,7 @@
 //! Real owner, captured Pi transcripts, stdio-owner tool calls and loopback provider transport.
 //! Private markers distinguish an authorized passage from unrelated transcript or native metadata.
+#[path = "agent_ai/content_removal.rs"]
+mod content_removal;
 #[allow(dead_code)]
 #[path = "../../agent-history/tests/support/fixtures.rs"]
 mod fixtures;
@@ -33,6 +35,11 @@ fn configure(f: &support::Fixture, p: &provider::Provider) {
     configure_with_prefix(f, p, "");
 }
 fn configure_with_prefix(f: &support::Fixture, p: &provider::Provider, prefix: &str) {
+    let source = prepare_source(f, p, prefix);
+    f.vault().agent_history().unwrap().backup(&[source], &Default::default()).unwrap();
+}
+
+fn prepare_source(f: &support::Fixture, p: &provider::Provider, prefix: &str) -> SourceRoot {
     let paths = f.paths();
     let mut c = load_config(&paths).unwrap();
     c.ai.enabled = true;
@@ -70,11 +77,7 @@ fn configure_with_prefix(f: &support::Fixture, p: &provider::Provider, prefix: &
         }
         write(&root.join(format!("sessions/{name}.jsonl")), &fixtures::jsonl(&rows));
     }
-    f.vault()
-        .agent_history()
-        .unwrap()
-        .backup(&[SourceRoot { harness: Harness::Pi, root }], &Default::default())
-        .unwrap();
+    SourceRoot { harness: Harness::Pi, root }
 }
 fn save_reviewed_pi(f: &support::Fixture, native: &Path) {
     let mut preview = kinds::preview::start(
