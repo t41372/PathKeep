@@ -81,11 +81,7 @@ const MODEL = 'e2e-embed'
 const SERVICE = 'E2E conversation embeddings'
 /** What Records searches when every kind of text is on. */
 const ROLES = ['user', 'agent', 'thinking']
-/**
- * What the semantic search reads: tool output is left out, as a person
- * looking for something said would; its numbers share the fake's slots
- * with the search's words and would add thousands of passages.
- */
+/** What the semantic search reads once Thinking is turned off. */
 const SAID = ['user', 'agent']
 const ACTIVE = ['running', 'paused', 'cancelling']
 
@@ -392,7 +388,6 @@ test('a search no record says word for word finds the prompt by meaning, in the 
   )
   // Only what was said: the running search stops and the narrower one runs.
   const kinds = page.getByRole('group', { name: 'What to search' })
-  await kinds.getByRole('button', { name: 'Tool output' }).click()
   await kinds.getByRole('button', { name: 'Thinking' }).click()
   await expect.poll(() => hashParam(page, 'roles')).toBe(SAID.join(','))
   // The first page, and the list says there is more.
