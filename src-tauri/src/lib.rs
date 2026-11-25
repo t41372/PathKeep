@@ -90,7 +90,12 @@ fn run_app() -> Result<()> {
     let launches = owner::LaunchState::default();
     let owner_session = session_state.clone();
     let mut context = tauri::generate_context!();
+    let hide_e2e_window = desktop_integration::hide_e2e_window();
     for window in &mut context.config_mut().app.windows {
+        if hide_e2e_window {
+            window.visible = false;
+            window.focus = false;
+        }
         if background {
             window.create = false;
         }
@@ -146,6 +151,7 @@ fn run_app() -> Result<()> {
     // installs the menus at setup, in the app's language (`app_menu.rs`).
     #[cfg(target_os = "macos")]
     let builder = builder
+        .activate_ignoring_other_apps(!hide_e2e_window)
         .enable_macos_default_menu(false)
         .on_menu_event(desktop_integration::on_app_menu_event);
     // macOS writes its own login LaunchAgent; see `vault_platform::login_item`.
@@ -156,7 +162,7 @@ fn run_app() -> Result<()> {
             .arg(desktop_integration::LAUNCHED_AT_LOGIN_ARG)
             .build(),
     );
-    builder
+    let app = builder
         .setup(move |app| {
             if vault_build::CURRENT.is_distribution() {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -520,25 +526,35 @@ fn run_app() -> Result<()> {
                 } else { dispatch(invoke) }
             }
         })
-        .build(context)?
-        .run(|app, event| match event {
-            // Every `AppHandle::exit` (the menu bar icon's and ⌘Q's Quit) and the last window
-            // closing: running work gets its question first. An update's restart is not held.
-            tauri::RunEvent::ExitRequested { code, api, .. }
-                if code != Some(tauri::RESTART_EXIT_CODE)
-                    && desktop_integration::hold_quit(app) =>
-            {
-                api.prevent_exit();
-            }
-            tauri::RunEvent::ExitRequested {code,api,..}
-                if code!=Some(tauri::RESTART_EXIT_CODE) && desktop_integration::preserve_before_exit(app,code) => {
-                    api.prevent_exit();
-                }
-            // Clicking the Dock icon brings back a window hidden to the menu bar.
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => desktop_integration::show_main_window(app),
-            _ => {}
-        });
+        .build(context)?;
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if hide_e2e_window {
+            // Tao applies the activation policy when its event loop starts, before Tauri setup.
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+    app.run(|app, event| match event {
+        // Every `AppHandle::exit` (the menu bar icon's and ⌘Q's Quit) and the last window
+        // closing: running work gets its question first. An update's restart is not held.
+        tauri::RunEvent::ExitRequested { code, api, .. }
+            if code != Some(tauri::RESTART_EXIT_CODE) && desktop_integration::hold_quit(app) =>
+        {
+            api.prevent_exit();
+        }
+        tauri::RunEvent::ExitRequested { code, api, .. }
+            if code != Some(tauri::RESTART_EXIT_CODE)
+                && desktop_integration::preserve_before_exit(app, code) =>
+        {
+            api.prevent_exit();
+        }
+        // Clicking the Dock icon brings back a window hidden to the menu bar.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => desktop_integration::show_main_window(app),
+        _ => {}
+    });
     Ok(())
 }
 

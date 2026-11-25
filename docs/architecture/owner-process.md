@@ -26,6 +26,15 @@ tray preference is off. Opening PathKeep from the tray or a foreground launch
 creates the window. This launch override does not change the saved preference.
 The dev-only desktop bridge starts after ownership and session initialization.
 
+The E2E supervisor starts and restarts the debug desktop binary directly. On macOS
+and Windows it passes `--e2e-hidden-window`. The foreground owner keeps its usual
+main webview so a bridge request to close it reaches the real close handler.
+The window stays hidden and unfocused, including while Chromium displays a quit
+question. On macOS the unbundled process uses accessory activation policy and
+leaves the active app in front. On Windows the launcher also hides the child's
+console. Linux shows the window because the native-window spec drives it with
+real pointer input. Idle exit is reserved for `--background` launches.
+
 A `--background` launch that never opens a window leaves on its own: once no owner
 request is in flight, no queue worker (Insights, enrichment, page fetching, AI) is
 running and the search index isn't catching up, it waits two idle minutes, closes

@@ -38,6 +38,12 @@ use super::tray::TRAY_ID;
 /// Label of the main window in `tauri.conf.json`.
 pub(crate) const MAIN_WINDOW: &str = "main";
 
+/// The supervised tests on a developer's desktop drive Chromium, even to answer a quit request.
+pub(crate) fn hide_e2e_window() -> bool {
+    cfg!(all(debug_assertions, feature = "devtools-bridge", any(target_os = "macos", windows)))
+        && std::env::args_os().skip(1).any(|arg| arg == "--e2e-hidden-window")
+}
+
 /// What setup does with the (initially hidden) main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartupWindow {
@@ -91,6 +97,9 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 
 fn focus<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     frame(window);
+    if hide_e2e_window() {
+        return;
+    }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

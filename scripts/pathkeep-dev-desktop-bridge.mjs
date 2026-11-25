@@ -160,8 +160,17 @@ async function superviseForE2E(env, tauriConfigOverride, restartFile) {
       process.exit(1)
     })
   }
+  // Linux's native-window spec drives this window directly.
+  const appArgs =
+    process.platform === 'darwin' || process.platform === 'win32'
+      ? ['--e2e-hidden-window']
+      : []
   const start = (extraEnv = {}) => {
-    app = spawn(binary, [], { stdio: 'inherit', env: { ...env, ...extraEnv } })
+    app = spawn(binary, appArgs, {
+      stdio: 'inherit',
+      windowsHide: true,
+      env: { ...env, ...extraEnv },
+    })
     app.on('exit', (code, signal) => {
       if (existsSync(restartFile)) {
         const next = restartEnv(restartFile)

@@ -76,9 +76,9 @@ pub(crate) use quit::QUIT_REQUEST_EVENT;
 pub(crate) use quit::{
     QuitAnswer, QuitRequest, answer_quit_request, hold_quit, preserve_before_exit, quit_request,
 };
-// Only the macOS Dock "reopen" handler in lib.rs needs it from outside.
+// Used by the desktop entrypoint and the single-instance owner.
 #[cfg(not(test))]
-pub(crate) use window::show_main_window;
+pub(crate) use window::{hide_e2e_window, show_main_window};
 // Debug startup and the dev bridge use the configured main window label.
 #[cfg(all(debug_assertions, any(not(test), feature = "devtools-bridge")))]
 pub(crate) use window::MAIN_WINDOW;
