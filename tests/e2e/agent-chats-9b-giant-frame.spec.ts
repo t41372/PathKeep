@@ -317,9 +317,13 @@ test('⌘F finds what was said first, then the scan brings the rest in order', a
   // The reply ends the conversation; the output word is in call 20 of 34.
   const query = `/${scene.reply}|${scene.toolOutput}/`
   const wire = await wireFindFrames(chat.id, query)
-  // ASCII words: the byte range is the character range.
+  // The highlight counts UTF-8 bytes, and the text around a match need not
+  // be ASCII.
   const words = (match: FoundMatch) =>
-    match.text.slice(match.highlight[0], match.highlight[1]).toLowerCase()
+    Buffer.from(match.text)
+      .subarray(match.highlight[0], match.highlight[1])
+      .toString()
+      .toLowerCase()
   const arrival = wire.arrived.map(words)
   expect(arrival[0], 'what was said arrives first').toBe(
     scene.reply.toLowerCase(),
