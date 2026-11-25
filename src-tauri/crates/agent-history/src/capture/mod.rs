@@ -25,6 +25,10 @@ mod raw;
 use raw::capture_raw;
 #[cfg(test)]
 mod git_io_tests;
+#[cfg(test)]
+mod page_reuse_tests;
+#[cfg(test)]
+mod publication_tests;
 mod roots;
 use roots::normalize_sources;
 pub mod files;
@@ -32,6 +36,7 @@ pub(crate) mod git;
 mod observations;
 mod plan;
 mod projection;
+mod publication;
 mod readiness;
 #[cfg(test)]
 mod readiness_tests;
@@ -244,25 +249,13 @@ fn execute(
     options: &BackupOptions,
     report: &mut BackupReport,
 ) -> Result<()> {
-    archive.begin_identity_batch()?;
-    for source in sources {
-        check_cancel(options)?;
-        let root_key = plan::root_identity(source)?;
-        let mut state = RootOutcome::default();
-        let issues =
-            capture_root(archive, source, &root_key, declared_roots, options, report, &mut state)?;
-        state.include(&issues);
-        record_diagnostics(archive, source, &root_key, None, report, issues)?;
-        archive.root_outcome(report.run_id, &root_key, source, state.state())?;
-    }
-    for ((event, tool), count) in archive.finish_identity_batch(
-        crate::archive::MembershipRun::Capture(report.run_id),
-        &options.cancel,
-    )? {
-        let harness = tool.parse()?;
-        for _ in 0..count {
-            notify_phase(options, event, Some(harness));
-        }
+    capture_sources(archive, sources, declared_roots, options, report)?;
+    {
+        let _gate = archive
+            .publication_gate
+            .lock()
+            .map_err(|_| Error::Integrity("publication lock".into()))?;
+        archive.flush_reader_heads_controlled(&options.cancel)?;
     }
     check_cancel(options)?;
     for source in sources {
@@ -311,89 +304,109 @@ fn execute(
     check_cancel(options)
 }
 
-fn capture_root(
+/// Source projections commit individually. Publish conversation heads once their
+/// membership, including children discovered before their parents, is settled.
+fn capture_sources(
     archive: &Archive,
-    source: &SourceRoot,
-    root_key: &str,
+    sources: &[SourceRoot],
     declared_roots: &[SourceRoot],
     options: &BackupOptions,
     report: &mut BackupReport,
-    state: &mut RootOutcome,
-) -> Result<Vec<Diagnostic>> {
-    let mut discovery_issues = Vec::new();
-    let pin = match options.directory(&source.root)? {
-        Some(expected) => match directory_handle(&source.root) {
-            Ok(handle) if directory_identity(&handle).is_ok_and(|now| now == expected) => {
-                Some((source.root.clone(), Arc::new(handle)))
-            }
-            _ => {
-                issue(&mut discovery_issues, "root_changed", source.root.to_str());
-                archive.set_coverage(root_key, false)?;
-                return Ok(discovery_issues);
-            }
-        },
-        None => None,
-    };
-    if !files::root_readable(&source.root) {
-        issue(&mut discovery_issues, "root_unreadable", source.root.to_str());
-        archive.set_coverage(root_key, false)?;
-        return Ok(discovery_issues);
+) -> Result<()> {
+    let _batch = archive
+        .reader_capture_batch
+        .lock()
+        .map_err(|_| Error::Integrity("capture batch lock".into()))?;
+    archive.begin_identity_batch()?;
+    let mut planned = Vec::new();
+    for source in sources {
+        check_cancel(options)?;
+        planned.push(publication::inventory(source, options)?);
     }
-    let discovery = Discovery::new(&options.cancel, pin);
+    let mut pending = publication::Pending::plan(archive, sources, &mut planned, options)?;
+    for (source, plan) in sources.iter().zip(planned) {
+        check_cancel(options)?;
+        capture_root(archive, source, plan, declared_roots, options, report, &mut pending)?;
+    }
+    for ((event, tool), count) in archive.finish_identity_batch(
+        crate::archive::MembershipRun::Capture(report.run_id),
+        &options.cancel,
+    )? {
+        let harness = tool.parse()?;
+        for _ in 0..count {
+            notify_phase(options, event, Some(harness));
+        }
+    }
+    Ok(())
+}
 
-    let mut callback_error = None;
-    let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
-    let discovered = adapter(source.harness).discover_cancellable(
-        &discovery,
-        source,
-        &mut |mut artifact| {
+fn capture_root(
+    archive: &Archive,
+    source: &SourceRoot,
+    plan: publication::Inventory,
+    declared_roots: &[SourceRoot],
+    options: &BackupOptions,
+    report: &mut BackupReport,
+    pending: &mut publication::Pending,
+) -> Result<()> {
+    let root_key = plan::root_identity(source)?;
+    let mut state = RootOutcome::default();
+    let publication::Inventory { discovery, files, mut issues, complete, tickets } = plan;
+    if let Some(discovery) = discovery {
+        let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
+        for mut artifact in files {
+            check_cancel(options)?;
             notify_phase(options, "file_found", Some(source.harness));
             debug_delay::wait(delay, &options.cancel)?;
             if !discovery.still_selected() {
-                return Err(Error::SourceChanged("reviewed root changed".into()));
+                issue(&mut issues, "root_changed", source.root.to_str());
+                break;
             }
-            // Declared aliases constrain native references. A reference is never a new grant.
             let earlier = std::mem::take(&mut report.issues);
             let processed =
                 process_artifact(archive, source, &mut artifact, declared_roots, options, report);
-            let issues = std::mem::replace(&mut report.issues, earlier);
-            state.include(&issues);
-            let recorded = processed.and_then(|()| {
-                record_diagnostics(
-                    archive,
-                    source,
-                    root_key,
-                    Some(&artifact.relative_path),
-                    report,
-                    issues,
-                )
-            });
-            if let Err(error) = recorded {
-                callback_error = Some(error);
-                return Err(Error::Integrity("capture callback failed".into()));
-            }
+            let file_issues = std::mem::replace(&mut report.issues, earlier);
+            state.include(&file_issues);
+            let receipt = processed?;
+            record_diagnostics(
+                archive,
+                source,
+                &root_key,
+                Some(&artifact.relative_path),
+                report,
+                file_issues,
+            )?;
             if !discovery.still_selected() {
-                return Err(Error::SourceChanged("reviewed root changed".into()));
+                issue(&mut issues, "root_changed", source.root.to_str());
+                break;
             }
-            Ok(())
-        },
-        &mut discovery_issues,
-    );
-    if let Some(error) = callback_error {
-        return Err(error);
+            if let Ok(id) = source_identity(source, &artifact) {
+                pending.finish(source.harness, &id);
+            }
+            pending.publish(archive, options)?;
+            if let Some(unit) = receipt {
+                notify_phase(options, unit, Some(source.harness));
+            }
+        }
+        check_cancel(options)?;
+        if !complete {
+            issue(&mut issues, "source_discovery_failed", source.root.to_str());
+        }
+        if options.validate_root(&source.root).is_err() {
+            issue(&mut issues, "root_changed", source.root.to_str());
+        }
+        if issues.is_empty() && !archive.observe_missing(report.run_id, source, &discovery)? {
+            issue(&mut issues, "root_changed", source.root.to_str());
+        }
     }
-    check_cancel(options)?;
-    if discovered.is_err() {
-        issue(&mut discovery_issues, "source_discovery_failed", source.root.to_str());
+    archive.set_coverage(&root_key, issues.is_empty())?;
+    state.include(&issues);
+    record_diagnostics(archive, source, &root_key, None, report, issues)?;
+    archive.root_outcome(report.run_id, &root_key, source, state.state())?;
+    for id in tickets {
+        pending.finish(source.harness, &id);
     }
-    if options.validate_root(&source.root).is_err() {
-        issue(&mut discovery_issues, "root_changed", source.root.to_str());
-    }
-    if discovery_issues.is_empty() && !archive.observe_missing(report.run_id, source, &discovery)? {
-        issue(&mut discovery_issues, "root_changed", source.root.to_str());
-    }
-    archive.set_coverage(root_key, discovery_issues.is_empty())?;
-    Ok(discovery_issues)
+    pending.publish(archive, options)
 }
 
 /// Keep the raw CLI samples bounded. Product status and note identities were
@@ -437,13 +450,13 @@ fn process_artifact(
     roots: &[SourceRoot],
     options: &BackupOptions,
     report: &mut BackupReport,
-) -> Result<()> {
+) -> Result<Option<&'static str>> {
     check_cancel(options)?;
     let source_id = match source_identity(source, artifact) {
         Ok(identity) => identity,
         Err(_) => {
             issue(&mut report.issues, "source_path_unrepresentable", artifact.path.to_str());
-            return Ok(());
+            return Ok(None);
         }
     };
     let audit_role = archive.cowork_audit_role(source, artifact, report.run_id)?;
@@ -452,7 +465,7 @@ fn process_artifact(
     }
     let Some(captured) = capture_raw(archive, &source_id, source, artifact, options, report, None)?
     else {
-        return Ok(());
+        return Ok(None);
     };
     if audit_role == Some(ArtifactKind::Metadata) {
         let id = source_id.clone();
@@ -471,12 +484,12 @@ fn process_artifact(
     {
         archive.retire_source_view(&source_id, false)?;
         archive.set_coverage(&source_id, captured.complete)?;
-        return Ok(());
+        return Ok(None);
     }
     if captured.byte_len == 0 && adapter(source.harness).needs_first_line_end() {
         issue(&mut report.issues, "empty_transcript", Some(&artifact.relative_path));
         archive.set_coverage(&source_id, false)?;
-        return Ok(());
+        return Ok(None);
     }
     let prepared = match projection::prepare(
         archive,
@@ -491,7 +504,7 @@ fn process_artifact(
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => {
             archive.file_problem(report.run_id, &source_id, "unstable")?;
-            return Ok(());
+            return Ok(None);
         }
         projection::Preparation::Unreadable(parsed) => {
             let identified = unreadable::publish(
@@ -522,7 +535,7 @@ fn process_artifact(
                 )?;
             }
             archive.unreadable_coverage(&source_id, captured.revision_id)?;
-            return Ok(());
+            return Ok(None);
         }
     };
     for diagnostic in &prepared.report.diagnostics {
@@ -540,7 +553,7 @@ fn process_artifact(
         )?
     {
         archive.unreadable_coverage(&source_id, captured.revision_id)?;
-        return Ok(());
+        return Ok(None);
     }
     if prepared.report.diagnostics.iter().any(|d| {
         d.code.contains("unsupported")
@@ -598,18 +611,16 @@ fn process_artifact(
         }
     }
     if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
-        if let Some(unit) = archive.observe_membership(
+        return archive.observe_membership(
             Some(report.run_id),
             &source_id,
             captured.revision_id,
             !captured.unchanged,
             prior,
             &options.cancel,
-        )? {
-            notify_phase(options, unit, Some(source.harness));
-        }
+        );
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn check_cancel(options: &BackupOptions) -> Result<()> {

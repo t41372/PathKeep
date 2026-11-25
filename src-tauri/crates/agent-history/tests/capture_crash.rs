@@ -257,9 +257,9 @@ fn recover_at(phase: &str) {
         json!(true),
     );
     let current = archive.session(&previous.id).unwrap();
-    if phase == "raw_committed" {
+    if matches!(phase, "raw_committed" | "projection_staged") {
         evidence.equal(
-            "raw-only commit leaves the previous projection visible",
+            "previous projection remains visible until the source switch",
             json!(current.revision_id),
             json!(previous.revision_id),
         );
@@ -340,6 +340,11 @@ fn recover_at(phase: &str) {
 #[test]
 fn retry_after_raw_commit_recovers_projection_without_duplicating_evidence() {
     recover_at("raw_committed");
+}
+
+#[test]
+fn retry_after_projection_staging_recovers_the_saved_revision() {
+    recover_at("projection_staged");
 }
 
 #[test]

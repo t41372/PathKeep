@@ -176,6 +176,10 @@ impl<'a> Session<'a> {
         let _running = self.watch(sql);
         let result = work(&mut statement);
         self.return_statement(sql, statement);
+        #[cfg(feature = "test-page-accounting")]
+        if result.is_ok() {
+            self.sample_reusable_pages()?;
+        }
         result
     }
     /// Says this connection is running `sql` until the guard is dropped. Every way a job can
@@ -312,14 +316,21 @@ pub(crate) fn transaction<T>(
     // Each database already has one writer. IMMEDIATE would also reserve the
     // attached scratch writer, unnecessarily serializing unrelated databases.
     session.runtime.block_on(session.conn.execute("BEGIN", ()))?;
+    #[cfg(feature = "test-page-accounting")]
+    let checkpoint = crate::page_accounting::checkpoint();
     let result = catch_job(|| work(session));
-    match result {
+    let committed = match result {
         Ok(value) => match session.runtime.block_on(session.conn.execute("COMMIT", ())) {
             Ok(_) => Ok(value),
             Err(error) => rollback(session, Error::from(error)),
         },
         Err(error) => rollback(session, error),
+    };
+    #[cfg(feature = "test-page-accounting")]
+    if committed.is_err() {
+        crate::page_accounting::rolled_back(checkpoint);
     }
+    committed
 }
 fn rollback<T>(s: &Session<'_>, original: Error) -> Result<T> {
     // Some engine errors auto-rollback; only rollback a transaction that remains open.

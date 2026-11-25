@@ -90,6 +90,8 @@ pub struct Archive {
     pub(crate) chat_days: Arc<Mutex<crate::chats::DayCounts>>,
     pub(crate) initial_search: crate::search::InitialSearch,
     pub(crate) reader_finalization_pending: AtomicBool,
+    /// Held by the single capture producer while sources are recording dirty tickets.
+    pub(crate) reader_capture_batch: Mutex<()>,
     /// The publication gate serializes head switches. Initialize the notification
     /// count from this generation once, then apply only the switched heads' delta.
     pub(crate) awaiting_reader_heads: Mutex<Option<i64>>,
@@ -198,6 +200,7 @@ impl Archive {
             chat_days: Default::default(),
             initial_search: Default::default(),
             reader_finalization_pending: AtomicBool::new(false),
+            reader_capture_batch: Mutex::new(()),
             awaiting_reader_heads: Mutex::new(None),
             state_mirror_pending: AtomicBool::new(false),
             state_gate: Mutex::new(()),

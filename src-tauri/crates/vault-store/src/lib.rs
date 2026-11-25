@@ -15,6 +15,8 @@ mod maintenance;
 mod maintenance_windows;
 mod migration;
 mod opening;
+#[cfg(feature = "test-page-accounting")]
+mod page_accounting;
 mod pair;
 #[cfg(any(windows, test))]
 mod windows_disposition;

@@ -7,6 +7,9 @@ rust-version = "1.96"
 license.workspace = true
 description = "Thread-owned, synchronous Turso storage for PathKeep"
 
+[features]
+test-page-accounting = []
+
 [dependencies]
 vault-fs = { path = "../vault-fs" }
 vault-layout = { path = "../vault-layout" }

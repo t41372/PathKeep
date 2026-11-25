@@ -126,6 +126,8 @@ fn awaiting_in_batch(tx: &Session<'_>) -> vault_store::Result<i64> {
     )
 }
 
+type SettledTicket<'a> = dyn FnMut(&str, &str) -> Result<bool> + 'a;
+
 struct ServingHead {
     owner: String,
     input: String,
@@ -134,6 +136,9 @@ struct ServingHead {
 }
 
 impl Archive {
+    fn collecting_sources(&self) -> bool {
+        matches!(self.reader_capture_batch.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+    }
     pub(crate) fn resume_reader_finalization(&self) -> Result<()> {
         if self.reader_finalization_pending.load(std::sync::atomic::Ordering::Acquire) {
             match self.finalize_reader_work() {
@@ -162,6 +167,9 @@ impl Archive {
                 }
             }
         };
+        if self.collecting_sources() {
+            return Ok(());
+        }
         let parked = self.recover_reader_heads(&token)?;
         self.reader_finalization_pending.store(false, Ordering::Release);
         if parked {
@@ -175,31 +183,39 @@ impl Archive {
         self.flush_reader_heads_controlled(&CancelToken::new())
     }
     pub(crate) fn flush_reader_heads_controlled(&self, cancel: &CancelToken) -> Result<()> {
+        if self.collecting_sources() {
+            return cancel.check().map_err(|_| Error::Cancelled);
+        }
         // Each parked decision is already durable and its own header reports it.
         // A producer publishing another source can continue processing its files.
         self.recover_reader_heads(cancel).map(|_| ())
     }
+    pub(crate) fn publish_settled_reader_heads(
+        &self,
+        cancel: &CancelToken,
+        settled: &mut SettledTicket<'_>,
+    ) -> Result<()> {
+        self.publish_reader_heads(cancel, Some(settled)).map(|_| ())
+    }
     pub(crate) fn recover_reader_heads(&self, cancel: &CancelToken) -> Result<bool> {
+        self.publish_reader_heads(cancel, None)
+    }
+    fn publish_reader_heads(
+        &self,
+        cancel: &CancelToken,
+        mut settled: Option<&mut SettledTicket<'_>>,
+    ) -> Result<bool> {
         cancel.check().map_err(|_| Error::Cancelled)?;
         let mut parked = false;
-        let pending = self.store.read(DB, |tx| {
-            tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_dirty)", (), |r| {
+        let pending = self.store.read(DB, |s| {
+            s.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_dirty)", (), |r| {
                 Ok(r.get::<i64>(0)? != 0)
             })
         })?;
         if !pending {
             return Ok(false);
         }
-        self.store.write(DB, Priority::Batch, |tx| {
-            tx.execute(
-                "INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT publication FROM ah_reader_build",
-                (),
-            )?;
-            tx.execute("DELETE FROM ah_reader_build", ())?;
-            tx.execute("DELETE FROM ah_reader_verified", ())?;
-            tx.report_reader_repair(|| Ok(true));
-            Ok(())
-        })?;
+        let mut prepared = false;
         let mut cursor = String::new();
         loop {
             let after = cursor.clone();
@@ -212,10 +228,23 @@ impl Archive {
             for (id, ticket) in dirty {
                 cancel.check().map_err(|_| Error::Cancelled)?;
                 cursor.clone_from(&id);
+                if let Some(ready) = settled.as_deref_mut()
+                    && !ready(&id, &ticket)?
+                {
+                    continue;
+                }
+                if !prepared {
+                    self.discard_abandoned_heads()?;
+                    prepared = true;
+                }
                 parked |= self.prepare_decision(id, ticket, cancel)?;
             }
         }
         cancel.check().map_err(|_| Error::Cancelled)?;
+        if !prepared {
+            return Ok(false);
+        }
+        let capturing = settled.is_some();
         #[cfg(test)]
         super::tests::before_head_switch(self)?;
         parked |= self.revalidate_noops(cancel)?;
@@ -229,11 +258,11 @@ impl Archive {
                 LEFT JOIN ah_reader_dirty d ON d.conversation=n.conversation
                 LEFT JOIN ah_reader_head h ON h.conversation=n.conversation
                 WHERE d.ticket IS NOT n.ticket OR (n.publication<>'' AND h.publication IS NOT n.publication))",(),|r|Ok(r.get::<i64>(0)?!=0))?;
-            let missed=tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_dirty d WHERE NOT EXISTS(
+            let missed=!capturing && tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_dirty d WHERE NOT EXISTS(
                 SELECT 1 FROM ah_reader_verified n WHERE n.conversation=d.conversation AND n.ticket=d.ticket)
                 AND NOT EXISTS(SELECT 1 FROM ah_reader_build b WHERE b.conversation=d.conversation AND b.ticket=d.ticket))",(),|r|Ok(r.get::<i64>(0)?!=0))?;
             if invalid_noop || missed{return Err(operation(Error::StaleCursor))}
-            tx.execute("DELETE FROM ah_reader_parked WHERE conversation IN (SELECT conversation FROM ah_reader_dirty)",())?;
+            tx.execute("DELETE FROM ah_reader_parked WHERE conversation IN (SELECT conversation FROM ah_reader_build UNION ALL SELECT conversation FROM ah_reader_verified)",())?;
             tx.execute("INSERT OR REPLACE INTO ah_reader_parked SELECT conversation,ticket FROM ah_reader_verified WHERE publication=''",())?;
             tx.execute("DELETE FROM ah_reader_dirty WHERE conversation IN (SELECT conversation FROM ah_reader_verified)",())?;
             tx.execute("DELETE FROM ah_reader_verified",())?;
@@ -278,6 +307,21 @@ impl Archive {
         *self.awaiting_reader_heads.lock().expect("awaiting reader heads") = awaiting;
         self.jobs.request_collection();
         Ok(parked)
+    }
+
+    fn discard_abandoned_heads(&self) -> Result<()> {
+        self.store.write(DB, Priority::Batch, |tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO ah_reader_retired(publication)
+                        SELECT publication FROM ah_reader_build",
+                (),
+            )?;
+            tx.execute("DELETE FROM ah_reader_build", ())?;
+            tx.execute("DELETE FROM ah_reader_verified", ())?;
+            tx.report_reader_repair(|| Ok(true));
+            Ok(())
+        })?;
+        Ok(())
     }
 
     fn prepare_decision(&self, id: String, ticket: String, cancel: &CancelToken) -> Result<bool> {

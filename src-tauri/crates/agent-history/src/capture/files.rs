@@ -117,6 +117,11 @@ pub(super) fn inspect_bound(
     })
 }
 
+/// Grant the capture planner a regular file handle under the reviewed directory.
+pub(super) fn open_header(path: &Path, root: &Path, directory: Option<&str>) -> Result<File> {
+    open_source(path, root, directory).map(|(_, file)| file)
+}
+
 /// Writes only an inspected version and verifies its digest before returning.
 /// On any error the output may contain provisional bytes; callers must discard
 /// their unpublished revision. Destination write errors remain ordinary I/O errors.

@@ -50,7 +50,10 @@ impl Statement<'_, '_> {
     pub fn execute(&mut self, params: impl turso::IntoParams) -> Result<u64> {
         let runtime = self.session.runtime;
         let _running = self.session.watch(&self.sql);
-        Ok(runtime.block_on(self.native().execute(params))?)
+        let changed = runtime.block_on(self.native().execute(params))?;
+        #[cfg(feature = "test-page-accounting")]
+        self.session.sample_reusable_pages()?;
+        Ok(changed)
     }
 
     /// Keeps the cursor tied to both this statement and its owning transaction.
