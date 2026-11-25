@@ -117,34 +117,50 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
   } while (cursor)
   expect(pages).toBeGreaterThan(1)
 
-  // The dialog put away: History lists what is saved so far, and a search
-  // answers to the end.
+  // Put away and opened again, the dialog shows the same save.
   await dialog
     .getByRole('button', { name: 'Keep going in the background' })
     .click()
   await expect(dialog).toBeHidden()
+  await page.evaluate(() => {
+    window.location.hash = '#/agent/backup?enable=agent'
+  })
+  await expect(dialog).toBeVisible()
+  await expect(tools.getByRole('listitem')).toHaveCount(CHOSEN.length)
+  await dialog
+    .getByRole('button', { name: 'Keep going in the background' })
+    .click()
+  await expect(dialog).toBeHidden()
+
+  // History lists what is saved so far. A search answers from the index the
+  // save started with and says how many conversations that index doesn't
+  // have yet; when the save ends, it answers again in full.
   await page.getByRole('link', { name: 'History', exact: true }).click()
   await expect(chatList(page).locator('[data-chat-id]').first()).toBeVisible()
   await page
     .getByRole('searchbox', { name: 'Search conversations' })
     .fill('the')
-  await expect(page.locator('[data-search-status]')).toHaveText(
+  const status = page.locator('[data-search-status]')
+  const behind = page.getByText(
+    /^[\d,]+ conversations? (isn’t|aren’t) in the search index yet/,
+  )
+  await expect(status).toHaveText(
     /^[\d,]+ conversations?, [\d,]+ match(es)? in all · searched [\d,]+ conversations?$/,
     { timeout: 60_000 },
   )
-  await testInfo.attach('History while the first save runs', {
+  await expect(behind).toBeVisible()
+  await testInfo.attach('a search while the first save runs', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })
-  testInfo.annotations.push({
-    type: 'search during the first save',
-    description:
-      (await agentTasks('running')).length === 1
-        ? 'answered while the save still ran'
-        : 'the save ended before the search did',
+  await expect(behind).toBeHidden({ timeout: 120_000 })
+  await expect(status).toHaveText(
+    /^[1-9][\d,]* conversations?, [\d,]+ match(es)? in all · searched [1-9][\d,]* conversations?$/,
+  )
+  await testInfo.attach('the same search once the save ended', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
   })
-
-  // Opened again, the dialog shows the same save.
   await page.getByRole('link', { name: 'Backup', exact: true }).click()
   await expect(page).toHaveURL(/#\/agent\/backup$/)
   await page.evaluate(() => {

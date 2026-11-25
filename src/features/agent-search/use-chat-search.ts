@@ -7,7 +7,9 @@
  * before (a new query, other filters, leaving the page); keeping the cards
  * outside React state and showing them once per frame; the numbers while
  * it runs and when it ends; stopping on request (the cards so far stay);
- * starting again when the archive changed under it (`stale_cursor`).
+ * starting again when the archive changed under it (`stale_cursor`), and
+ * when a backup ends while the answer shown left out conversations the
+ * index didn't have yet.
  * Not responsible for: drawing, or any copy.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -22,6 +24,7 @@ import {
 } from '@/lib/ipc/agent-read-stream'
 import { describeError } from '@/lib/errors'
 import { commandErrorCode } from '@/lib/ipc/command-error'
+import { subscribeToAgentConversations } from '@/lib/ipc/agent-chats-events'
 
 /** The cards in arrival order, and each by its id. */
 export interface SearchCards {
@@ -65,6 +68,29 @@ export function useChatSearch(request: SearchRequest | null) {
   const [state, setState] = useState<SearchState>(initial)
   const stream = useRef<AgentReadStream | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // The answer shown skips conversations a backup is still saving.
+  const behind = useRef(false)
+  useEffect(() => {
+    behind.current =
+      state.indexLag > 0 &&
+      (state.phase === 'searching' || state.phase === 'done')
+  }, [state.indexLag, state.phase])
+
+  // A backup's end brings the index up to date: answer again in full.
+  useEffect(() => {
+    let stopped = false
+    let unsubscribe: (() => void) | undefined
+    void subscribeToAgentConversations((event) => {
+      if (event.id === null && behind.current) setAttempt((n) => n + 1)
+    }).then((stop) => {
+      if (stopped) stop()
+      else unsubscribe = stop
+    })
+    return () => {
+      stopped = true
+      unsubscribe?.()
+    }
+  }, [])
 
   useEffect(() => {
     if (!key) return

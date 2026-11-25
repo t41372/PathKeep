@@ -87,7 +87,12 @@ function NoResults({
     <div className="animate-rise flex flex-col items-center gap-2 px-8 py-10 text-center">
       <SearchX className="size-6 text-muted-foreground/70" aria-hidden />
       <p className="text-[14px] font-medium">
-        {t('agentSearch.empty.title', { query })}
+        {t(
+          state.indexLag > 0
+            ? 'agentSearch.empty.titleBehind'
+            : 'agentSearch.empty.title',
+          { query },
+        )}
       </p>
       <p className="text-[12.5px] text-muted-foreground">
         {all

@@ -559,6 +559,7 @@
   - 真實樣本（977 份 Claude Code、40 份 Codex）上，分類後只剩 2 筆 Codex 紀錄算讀不懂：模型收到的使用者文字和旁邊介面那份不一樣，證明不了是誰寫的。那兩段對話的標頭會說「1 筆沒整理進對話」。
   - Codex 的 subagent 對話帶 `subagent_history_start_ordinal`，但現有的繼承前段規則沒用它；子對話裡實際抄進來的上層助手文字或指令，可能被算成子對話自己的內容（Codex 2b 的旁支發現）。
   - MCP 的 `search-conversations` 沒有回傳「有紀錄沒讀懂、搜尋涵蓋不完整」的旗標，外部 app 從成功的回應看不出來（Codex 2c 的旁支發現；app 內的搜尋也沒有讀這個旗標）。
+  - MCP 的 `search-conversations` 和 Ask 的 `search_agent_conversations` 要求索引完全追上（`search/query.rs`），備份途中只要發布過新的對話就回 `index_behind`，直到備份最後更新完索引。app 裡的搜尋照「讀最後一次存好的索引、說落後多少」回答。有變動的排程備份每次都有幾秒碰得到；要做時讓它也照落後的規則回答，並在回應裡帶落後幾段（2026-11-25 查第一次備份途中的搜尋時看到，只記錄）。
   - 專案分組比對的是兩種寫法可能不同的路徑：git 資訊從資料夾的實際路徑讀（macOS 的 `/var` 會變成 `/private/var`），對話記下的工作資料夾照工具寫的。2026-11-23 查過：Claude Code 記的是實際路徑（PathKeep 專案的對話裡 `/private/tmp` 2 個、`/tmp` 0 個），pi 和 Codex 照理也是取系統的目前資料夾（實際路徑），但沒有用真實資料驗過；所以正常使用應該不會重複。只有工具記下捷徑寫法時，同一個專案才會分成兩個；要修就在觀察資料夾時記下實際路徑，分組用它比對。
   - macOS 的對話畫面測試用暫存目錄的 `/var` 寫法替換來源路徑；存檔裡記的是 `/private/var`，所以兩個欄位比預期的 `/fixtures/pi` 多了 `/private`。
   - 在 macOS 沙箱裡，兩個背景啟動測試和首次啟動測試都等不到程式連線。背景啟動的紀錄顯示 Launch Services 打不開暫存的 `PathKeep Test.app`（`kLSNoExecutableErr`）。

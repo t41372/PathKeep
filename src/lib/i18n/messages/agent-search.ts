@@ -82,6 +82,7 @@ export const agentSearch = defineMessages({
     },
     empty: {
       title: 'No conversation mentions “{query}”.',
+      titleBehind: 'No conversation in the search index mentions “{query}”.',
       all_one:
         'Searched what you said, what the agent said and thinking in {count} conversation.',
       all_other:
@@ -216,6 +217,7 @@ export const agentSearch = defineMessages({
     },
     empty: {
       title: '没有对话提到「{query}」。',
+      titleBehind: '已进索引的对话都没有提到「{query}」。',
       all_one: '搜索涵盖全部 {count} 段对话里你说的、Agent 说的和思考。',
       all_other: '搜索涵盖全部 {count} 段对话里你说的、Agent 说的和思考。',
       some_one: '搜索涵盖符合筛选的 {count} 段对话里{kinds}。',
@@ -344,6 +346,7 @@ export const agentSearch = defineMessages({
     },
     empty: {
       title: '沒有對話提到「{query}」。',
+      titleBehind: '已進索引的對話都沒有提到「{query}」。',
       all_one: '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的和思考。',
       all_other: '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的和思考。',
       some_one: '搜尋涵蓋符合篩選的 {count} 段對話裡{kinds}。',
