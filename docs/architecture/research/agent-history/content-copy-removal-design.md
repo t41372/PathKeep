@@ -337,28 +337,28 @@ Before step E the same samples came to 2.18× and 4.59×. With step E's first ve
 
 An append republishes the conversation it changes, so the next backup reuses about one large conversation's R pages. The sample's largest parent is 51.7 MB native; at 0.19× that is about 10 MB, estimated from file sizes, not measured.
 
-The synthetic macOS runs use seed `0x5eed0a4c41ce2026` and three backups. Claude Code has 24,222,039 native bytes and 5,656 physical records. Codex has 12,672,201 native bytes and 6,859 records. Pi and DeepSeek have 1,379,845 native bytes and 2,199 records combined.
+The synthetic Linux release runs (the four-core gate machine) use seed `0x5eed0a4c41ce2026` and three backups. Claude Code has 24,222,039 native bytes and 5,656 physical records. Codex has 12,672,201 native bytes and 6,859 records. Pi and DeepSeek have 1,379,845 native bytes and 2,199 records combined.
 
 | Cohort          | Mode        | Role       | Charged growth | Live growth | Free bytes | Live/native |
 | --------------- | ----------- | ---------- | -------------: | ----------: | ---------: | ----------: |
 | Claude Code     | unencrypted | evidence   |      6,307,840 |   5,840,896 |    466,944 |     0.2411× |
-| Claude Code     | unencrypted | read model |      7,426,048 |   5,595,136 |  1,830,912 |     0.2310× |
-| Claude Code     | unencrypted | search     |        346,096 |     346,096 |          0 |     0.0143× |
+| Claude Code     | unencrypted | read model |      7,446,528 |   5,632,000 |  1,814,528 |     0.2325× |
+| Claude Code     | unencrypted | search     |        346,309 |     346,309 |          0 |     0.0143× |
 | Codex           | unencrypted | evidence   |     12,705,792 |  12,705,792 |          0 |     1.0027× |
-| Codex           | unencrypted | read model |      3,166,208 |   3,162,112 |      4,096 |     0.2495× |
-| Codex           | unencrypted | search     |        157,401 |     157,401 |          0 |     0.0124× |
-| pi and DeepSeek | unencrypted | evidence   |        659,456 |     634,880 |     24,576 |     0.4601× |
-| pi and DeepSeek | unencrypted | read model |      1,798,144 |   1,720,320 |     77,824 |     1.2467× |
-| pi and DeepSeek | unencrypted | search     |        299,907 |     299,907 |          0 |     0.2173× |
-| Claude Code     | encrypted   | evidence   |      6,348,800 |   5,873,664 |    475,136 |     0.2425× |
-| Claude Code     | encrypted   | read model |      7,483,392 |   5,713,920 |  1,769,472 |     0.2359× |
-| Claude Code     | encrypted   | search     |        346,955 |     346,955 |          0 |     0.0143× |
+| Codex           | unencrypted | read model |      3,133,440 |   3,129,344 |      4,096 |     0.2469× |
+| Codex           | unencrypted | search     |        157,481 |     157,481 |          0 |     0.0124× |
+| pi and DeepSeek | unencrypted | evidence   |        655,360 |     638,976 |     16,384 |     0.4631× |
+| pi and DeepSeek | unencrypted | read model |      1,785,856 |   1,716,224 |     69,632 |     1.2438× |
+| pi and DeepSeek | unencrypted | search     |        299,889 |     299,889 |          0 |     0.2173× |
+| Claude Code     | encrypted   | evidence   |      6,352,896 |   5,885,952 |    466,944 |     0.2430× |
+| Claude Code     | encrypted   | read model |      7,487,488 |   5,701,632 |  1,785,856 |     0.2354× |
+| Claude Code     | encrypted   | search     |        347,171 |     347,171 |          0 |     0.0143× |
 | Codex           | encrypted   | evidence   |     12,787,712 |  12,787,712 |          0 |     1.0091× |
-| Codex           | encrypted   | read model |      3,198,976 |   3,194,880 |      4,096 |     0.2521× |
-| Codex           | encrypted   | search     |        157,936 |     157,936 |          0 |     0.0125× |
-| pi and DeepSeek | encrypted   | evidence   |        659,456 |     634,880 |     24,576 |     0.4601× |
-| pi and DeepSeek | encrypted   | read model |      1,798,144 |   1,716,224 |     81,920 |     1.2438× |
-| pi and DeepSeek | encrypted   | search     |        300,989 |     300,989 |          0 |     0.2181× |
+| Codex           | encrypted   | read model |      3,166,208 |   3,162,112 |      4,096 |     0.2495× |
+| Codex           | encrypted   | search     |        157,765 |     157,765 |          0 |     0.0124× |
+| pi and DeepSeek | encrypted   | evidence   |        655,360 |     638,976 |     16,384 |     0.4631× |
+| pi and DeepSeek | encrypted   | read model |      1,794,048 |   1,703,936 |     90,112 |     1.2349× |
+| pi and DeepSeek | encrypted   | search     |        300,576 |     300,576 |          0 |     0.2178× |
 
 The preview measures charged growth from the first backup to a fresh initialized archive. Its coefficients and independent held-out results are in [preview-growth.md](preview-growth.md).
 
