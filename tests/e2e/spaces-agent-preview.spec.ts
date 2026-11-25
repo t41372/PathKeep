@@ -218,8 +218,8 @@ test('the preview counts what the fixture wrote, opens nothing, and the last ste
  * model, search), as `preview-growth.md` publishes them.
  */
 const GROWTH = {
-  Plaintext: { ordinary: [322, 219, 13], compressed: [1004, 288, 23] },
-  Encrypted: { ordinary: [324, 220, 13], compressed: [1011, 291, 23] },
+  Plaintext: { ordinary: [322, 218, 13], compressed: [1004, 283, 23] },
+  Encrypted: { ordinary: [324, 219, 13], compressed: [1011, 289, 23] },
 } as const
 
 interface GrowthReport {

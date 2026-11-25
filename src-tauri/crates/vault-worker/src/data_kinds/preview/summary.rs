@@ -37,10 +37,10 @@ impl ToolInventory {
 
 // Thousandths of on-disk native source bytes, by evidence, read model and search.
 // Reproduce with agent-history/tests/size_budget/preview_growth.rs (Linux release).
-const PLAIN: [u128; 3] = [322, 219, 13];
-const PLAIN_ENCRYPTED: [u128; 3] = [324, 220, 13];
-const ZSTD: [u128; 3] = [1004, 288, 23];
-const ZSTD_ENCRYPTED: [u128; 3] = [1011, 291, 23];
+const PLAIN: [u128; 3] = [322, 218, 13];
+const PLAIN_ENCRYPTED: [u128; 3] = [324, 219, 13];
+const ZSTD: [u128; 3] = [1004, 283, 23];
+const ZSTD_ENCRYPTED: [u128; 3] = [1011, 289, 23];
 
 pub(super) fn enumerate(
     permit: &Permit,
