@@ -516,6 +516,8 @@
   - 現況：`src-tauri/src/worker_bridge/mod.rs` 的 `pub(crate) use agent_insights::*`、`projects::*`、`chats::*` 在預設 feature 的測試建置沒人用，只有開 `devtools-bridge` 時才用到。gate 的 clippy 帶 `--all-features` 且 `cargo test` 不加 `-D warnings`，所以不會紅。同檔下一行的 `data_kinds::*` 已經有 `#[cfg_attr(test, allow(unused_imports))]`。
   - 要做時：三行照 `data_kinds::*` 的寫法處理，或把它們放進 `devtools-bridge` 的 cfg。
 
+- [ ] **WORK-AH-FAMILY-TOTALS** — 每發布一個子代理，父對話就會重讀整棵子樹來加總用量；量測子代理很多的單一對話，確認能否只更新有變動的用量。
+
 - [x] **WORK-AH-READ-MODEL-SIZE** — 對話的讀取模型比來源大很多（2026-11-20 量到，只記錄）
   - 2026-11-23 搬上 STATUS，成為 `WORK-AH-ARCHIVE-SIZE`。當時歸成「只記錄」是錯的：正常使用就會把磁碟寫滿。
 

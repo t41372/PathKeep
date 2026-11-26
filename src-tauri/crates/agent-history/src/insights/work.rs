@@ -49,8 +49,8 @@ pub(super) fn split(facts: &[Fact]) -> BTreeMap<i64, Input> {
     hours
 }
 pub(crate) fn switching(s: &Session<'_>) -> vault_store::Result<()> {
-    s.execute("INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_reader_build b JOIN ah_chat_summary c ON c.id=b.conversation
-        JOIN ah_insight_clock_input i ON i.publication=c.publication WHERE c.root=1 AND (c.live=1 OR c.publication=b.publication)",())?;
+    s.execute("INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_reader_build b CROSS JOIN ah_chat_summary c ON c.id=b.conversation
+        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication WHERE c.root=1 AND (c.live=1 OR c.publication=b.publication)",())?;
     Ok(())
 }
 pub(crate) fn visibility(s: &Session<'_>, id: &str, trash: Option<i64>) -> vault_store::Result<()> {

@@ -414,10 +414,11 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         (),
     )?;
     tx.execute("UPDATE ah_chat_clock SET publication=publication+1 WHERE id=1 AND EXISTS(SELECT 1 FROM ah_reader_build)",())?;
-    tx.execute("INSERT OR IGNORE INTO ah_project_dirty SELECT s.folder FROM ah_reader_build b JOIN ah_chat_summary s ON s.id=b.conversation
+    tx.execute("INSERT OR IGNORE INTO ah_project_dirty SELECT s.folder FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation
         WHERE s.folder IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",())?;
-    let parents=tx.query("SELECT DISTINCT s.parent FROM ah_reader_build b JOIN ah_chat_summary s ON s.id=b.conversation WHERE s.parent IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",(),|r|Ok(r.get::<String>(0)?))?;
-    tx.execute("UPDATE ah_chat_summary SET live=0 WHERE live=1 AND id IN (SELECT conversation FROM ah_reader_build)",())?;
+    let parents=tx.query("SELECT DISTINCT s.parent FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation WHERE s.parent IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",(),|r|Ok(r.get::<String>(0)?))?;
+    tx.execute("UPDATE ah_chat_summary SET live=0 WHERE publication IN (
+        SELECT s.publication FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation AND s.live=1)",())?;
     tx.execute("UPDATE ah_chat_summary SET live=1 WHERE publication IN (SELECT publication FROM ah_reader_build)",())?;
     super::subagents::apply_launch_details(tx)?;
     let mut roots: BTreeSet<String> = parents.into_iter().collect();

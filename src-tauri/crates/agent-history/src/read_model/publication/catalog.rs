@@ -267,25 +267,22 @@ impl Archive {
             tx.execute("DELETE FROM ah_reader_dirty WHERE conversation IN (SELECT conversation FROM ah_reader_verified)",())?;
             tx.execute("DELETE FROM ah_reader_verified",())?;
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT h.publication FROM
-                ah_reader_build b JOIN ah_reader_head h ON h.conversation=b.conversation
-                WHERE b.conversation=h.conversation",())?;
+                ah_reader_build b CROSS JOIN ah_reader_head h ON h.conversation=b.conversation",())?;
             // This child-owned receipt also identifies old membership when a head row was lost.
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT w.publication
-                FROM ah_reader_build b JOIN ah_reader_serving w ON w.conversation=b.conversation",())?;
+                FROM ah_reader_build b CROSS JOIN ah_reader_serving w ON w.conversation=b.conversation",())?;
             tx.execute("DELETE FROM ah_reader_serving WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
             let unchanged_awaiting = match prior_awaiting {
                 Some(n) if n > 0 => awaiting_in_batch(tx).ok().map(|removed| n - removed).filter(|n| *n >= 0),
                 known => known,
             };
-            tx.execute("DELETE FROM ah_reader_head WHERE conversation IN (SELECT b.conversation FROM
-                ah_reader_build b JOIN ah_reader_head h ON h.conversation=b.conversation
-                WHERE b.conversation=h.conversation)",())?;
+            tx.execute("DELETE FROM ah_reader_head WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
             tx.execute("INSERT INTO ah_reader_head(conversation,publication,current_source,input_digest,parent,parent_status,awaiting_rebuild,manifest,members,stamp)
                 SELECT b.conversation,b.publication,b.current_source,b.input_digest,
                 json_extract(m.descriptor,'$.parent_id'), json_extract(m.descriptor,'$.parent_status'), EXISTS(SELECT 1 FROM ah_reader_member x WHERE x.publication=b.publication AND x.version=''),b.manifest,b.members,b.stamp
                 FROM ah_reader_build b JOIN ah_reader_member m ON m.publication=b.publication AND m.source=b.current_source",())?;
             tx.execute("INSERT INTO ah_reader_serving SELECT h.conversation,h.publication,h.parent,h.stamp
-                FROM ah_reader_build b JOIN ah_reader_head h ON h.publication=b.publication",())?;
+                FROM ah_reader_build b CROSS JOIN ah_reader_head h ON h.publication=b.publication",())?;
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT b.publication FROM ah_reader_build b
                 WHERE NOT EXISTS(SELECT 1 FROM ah_reader_head h WHERE h.publication=b.publication)",())?;
             tx.execute("DELETE FROM ah_reader_dirty WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
