@@ -89,6 +89,8 @@ pub(crate) struct RecordFacts {
     pub interrupted: bool,
     pub completed: bool,
     pub duration: Option<i64>,
+    /// Codex task completion time (Unix ms) and recorded duration (ms), when supplied together.
+    pub codex_task_timing: Option<(i64, i64)>,
     pub set_model: Option<String>,
     pub detail: Vec<(Detail, String)>,
     pub pr: Option<PullRequest>,
@@ -152,6 +154,9 @@ impl RecordFacts {
             ops: operations::record(kind, v, content, codex, deep, false),
             ..Default::default()
         };
+        if codex && let Some(seconds) = p["completed_at"].as_i64() {
+            facts.codex_task_timing = seconds.checked_mul(1000).zip(p["duration_ms"].as_i64());
+        }
         if matches!(kind, "session_meta" | "turn_context" | "model_change" | "request/header") {
             facts.set_model = p
                 .get("model")

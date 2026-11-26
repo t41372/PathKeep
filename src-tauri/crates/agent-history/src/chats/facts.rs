@@ -145,6 +145,8 @@ pub(crate) struct Turn {
     #[serde(skip)]
     recorded_ms: Option<i64>,
     #[serde(skip)]
+    ended_by_marker: bool,
+    #[serde(skip)]
     pub(crate) edits: BTreeMap<String, (Option<i64>, Value)>,
     #[serde(skip)]
     pub(crate) named_calls: Vec<(Option<i64>, String)>,
@@ -228,6 +230,7 @@ pub(crate) struct Interpreter {
     child: bool,
     deep_version: Option<u64>,
     pending_start: Option<i64>,
+    codex_task_prompt: Option<i64>,
 }
 impl Interpreter {
     pub fn new(harness: String, child: bool, counter: Counter) -> Self {
@@ -236,6 +239,7 @@ impl Interpreter {
             harness,
             child,
             pending_start: None,
+            codex_task_prompt: None,
             counter,
             turn: None,
             model: None,
@@ -260,6 +264,14 @@ impl Interpreter {
         }
         let prompt = prompt_text.is_some() && !self.child;
         let mut finished = None;
+        let follows_codex_markers = self.harness == "codex" && !self.child;
+        if follows_codex_markers {
+            if kind == "event_msg.task_started" {
+                self.codex_task_prompt = None;
+            } else if prompt {
+                self.codex_task_prompt.get_or_insert(n);
+            }
+        }
         if kind == "turn/start" {
             self.pending_start = time;
         }
@@ -343,25 +355,41 @@ impl Interpreter {
             });
         }
         let Some(t) = self.turn.as_mut() else { return (finished, vec![]) };
-        if f.footer {
-            t.footer_ordinal = n;
-        }
-        let ended =
-            matches!(kind, "turn/end" | "event_msg.task_complete" | "event_msg.turn_complete");
-        let interrupted = matches!(kind, "event_msg.turn_aborted" | "turn/abort") || f.interrupted;
-        let duration = f.duration;
-        if prompt || work || ended || interrupted || duration.is_some() || kind == "tool/call" {
-            t.last_ordinal = n;
-            t.ended_at = time;
-        }
-        if duration.is_some() {
-            t.recorded_ms = duration;
-        }
-        if interrupted {
-            t.footer_ordinal = n;
-            t.end_reason = "interrupted";
-        } else if ended || duration.is_some() || assistant && f.completed {
-            t.end_reason = "completed";
+        if !t.ended_by_marker {
+            let codex_end = matches!(
+                kind,
+                "event_msg.task_complete" | "event_msg.turn_complete" | "event_msg.turn_aborted"
+            );
+            let ended = codex_end || kind == "turn/end";
+            let interrupted =
+                matches!(kind, "event_msg.turn_aborted" | "turn/abort") || f.interrupted;
+            if f.footer || interrupted {
+                t.footer_ordinal = n;
+            }
+            if prompt || work || ended || interrupted || f.duration.is_some() || kind == "tool/call"
+            {
+                t.last_ordinal = n;
+                t.ended_at = time;
+            }
+            if f.duration.is_some() {
+                t.recorded_ms = f.duration;
+            }
+            if follows_codex_markers && codex_end {
+                t.ended_by_marker = true;
+                let opening_prompt = self.codex_task_prompt.take();
+                if let Some((end, ms)) = f.codex_task_timing {
+                    t.ended_at = Some(end);
+                    // A follow-up owns only the time since its own prompt.
+                    if opening_prompt == Some(t.ordinal) {
+                        t.recorded_ms = Some(ms);
+                    }
+                }
+            }
+            if interrupted {
+                t.end_reason = "interrupted";
+            } else if ended || f.duration.is_some() || assistant && f.completed {
+                t.end_reason = "completed";
+            }
         }
         let model = f.model.clone().or_else(|| self.model.clone());
         let response_key = || f.response.clone().unwrap_or_else(|| n.to_string());

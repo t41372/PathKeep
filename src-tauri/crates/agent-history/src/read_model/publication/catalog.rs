@@ -474,7 +474,7 @@ impl Archive {
         let mut cursor = String::new();
         let mut current = None;
         let mut digest = Sha256::new();
-        digest.update(b"agent-insights-facts-v1");
+        digest.update(b"agent-insights-facts-v2");
         digest.update(crate::chats::pricing::VERSION.as_bytes());
         loop {
             cancel.check().map_err(|_| Error::Cancelled)?;

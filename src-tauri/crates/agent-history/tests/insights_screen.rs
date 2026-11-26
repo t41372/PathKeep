@@ -324,3 +324,6 @@ fn skipped_local_midnight_starts_the_day_at_its_first_instant() {
     assert_eq!(data["overview"]["conversationsWithUsage"], 1);
     assert_eq!(data["series"]["buckets"][0]["tokens"]["input"], 10);
 }
+
+#[path = "insights_screen/work_time.rs"]
+mod work_time;
