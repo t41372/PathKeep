@@ -7,6 +7,7 @@ use crate::{
     query::operation,
     read_model::publication::{
         SourceMember,
+        copies::Ownership,
         fact_pages::{self, VersionInput},
     },
 };
@@ -103,25 +104,15 @@ pub(crate) fn stage_summary(
         let source = m.source_id.as_str();
         let (p, src) = (publication.to_owned(), source.to_owned());
         let member = m.clone();
-        let (input, initial, origins, after, unresolved_seed) =
-            archive.store.read(DB, move |tx| {
-                let input = VersionInput::member(tx, &p, &src)?;
-                let initial = if member.harness == "codex" {
-                    fact_pages::initial_counter(tx, &p, &member)?
-                } else {
-                    Default::default()
-                };
-                let origins = if let Some(id) = member.fork_id {
-                    tx.query("SELECT v.token,v.records FROM ah_sessions s JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.source=s.id AND v.state='published' WHERE s.conversation_id=?1", [id], |r| {
-                        Ok((r.get::<String>(0)?, r.get::<i64>(1)? as u64))
-                    })?
-                } else {
-                    Vec::new()
-                };
-                let (after, unresolved_seed) =
-                    if member.harness == "deepseek" { input.seed_cut(tx)? } else { (-1, false) };
-                Ok((input, initial, origins, after, unresolved_seed))
-            })?;
+        let (input, initial) = archive.store.read(DB, move |tx| {
+            let input = VersionInput::member(tx, &p, &src)?;
+            let initial = if member.harness == "codex" {
+                fact_pages::initial_counter(tx, &p, &member)?
+            } else {
+                Default::default()
+            };
+            Ok((input, initial))
+        })?;
         if harness == "pi" {
             input.variants(
                 archive,
@@ -134,46 +125,44 @@ pub(crate) fn stage_summary(
                 cancel,
             )?;
         }
-        let unresolved_fork = m.fork_id.is_none()
-            && (m.relation.fork_path.is_some() || m.relation.forked_from_native_id.is_some());
-        if contributes && (unresolved_fork || unresolved_seed) {
-            own.ownership_partial = true;
-            // Claude envelopes identify the originating session even when its
-            // transcript has not arrived. Other missing boundaries stay unknown.
-            if harness != "claude-code" || unresolved_seed {
-                contributes = false;
-            }
+        let ownership = Ownership::resolve(archive, m, &input)?;
+        if contributes {
+            own.ownership_partial |= ownership.partial;
+            contributes &= !ownership.unknown;
         }
         let child = m.parent_id.is_some()
             || m.relation.parent_native_id.is_some()
             || m.relation.parent_path.is_some();
         let mut parser = Interpreter::new(harness.clone(), child, initial);
-        // Preserve the complete displayed prefix; charge only records produced
-        // by this source. Native identity in the resolved origin proves a copy.
-        let mut owned_parser = (m.fork_id.is_some() || unresolved_fork || after >= 0)
-            .then(|| Interpreter::new(harness.clone(), child, initial));
+        // The reader includes inherited history. Insights and own totals share the owned reducer.
+        let mut owned_parser =
+            ownership.has_copies().then(|| Interpreter::new(harness.clone(), child, initial));
         let mut insight = crate::insights::Writer::new(publication, source);
         let mut displayed = Totals::default();
         let mut display_title = None;
-        input.visit(archive, 0..input.records, &origins, true, cancel, |row| {
+        input.visit(archive, 0..input.records, &ownership.origins, true, cancel, |row| {
             let entry = row.entry;
             let n = entry.locator.ordinal.0 as i64;
             let time = entry.timestamp;
             let kind = &entry.kind;
             let role = entry.role.as_deref();
             let obs = row.obs;
-            if obs.mirror {
+            if let Some(first) = obs.mirror_of {
                 tx.execute(
                     "INSERT INTO ah_chat_mirror VALUES(?1,?2,?3,?4)",
-                    params![publication, source, n, n - 1],
+                    params![publication, source, n, first as i64],
                 )?;
+                // A Claude resume physically replays a row, including its attachments.
+                if harness == "claude-code" {
+                    return Ok(());
+                }
             }
             let mut ops = vec![];
             let mut finished = None;
             let facts = &obs.facts;
             let sample = row.sample.as_ref();
             let prompt = if child { obs.assignment.as_deref() } else { row.prompt.as_deref() };
-            if !obs.mirror {
+            if obs.mirror_of.is_none() {
                 (finished, ops) = parser.reduce(n, kind, role, time, prompt, facts, sample);
             }
             for (key, name, display_kind, reason) in row.refs {
@@ -196,14 +185,14 @@ pub(crate) fn stage_summary(
                     ],
                 )?;
             }
-            if obs.mirror {
+            if obs.mirror_of.is_some() {
                 return Ok(());
             }
             let inherited = row.copied
-                || n <= after
-                || unresolved_fork
-                    && harness == "claude-code"
-                    && obs.envelope_session.as_ref().is_some_and(|id| id != &m.native_id);
+                || ownership.inherited(entry.locator.ordinal.0, time, obs.envelope_session.as_deref());
+            if inherited && let (Some(original), Some(sample)) = (&mut owned_parser, sample) {
+                original.inherit_sample(sample);
+            }
             if contributes
                 && !inherited
                 && let Some(original) = owned_parser.as_mut()

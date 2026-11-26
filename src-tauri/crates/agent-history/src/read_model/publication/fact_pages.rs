@@ -1,5 +1,6 @@
 //! Sparse publication inputs owned by one immutable reader version. The outline
 //! supplies physical identity and time; only payload-dependent observations live here.
+use super::copies::ForkOrigin;
 use super::{
     authored::Span,
     pages::{self, Buffer},
@@ -34,16 +35,27 @@ pub(crate) struct Observations {
     pub envelope_session: Option<String>,
     pub seeded: bool,
     pub end_seed: bool,
-    pub mirror: bool,
+    pub mirror_of: Option<u64>,
+    pub copy_boundary: Option<CopyBoundary>,
     pub launches: Vec<Launch>,
     pub images: Vec<attachments::Descriptor>,
     pub filename: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum CopyBoundary {
+    CodexOrdinal(u64),
+    PiHeaderTime(i64),
 }
 
 pub(super) struct Writer {
     records: Buffer,
     checkpoints: Buffer,
     previous: Option<(u64, String, Option<String>, bool)>,
+    /// Claude Code rows by `uuid` and time. A resume writes earlier rows into the
+    /// same file again with both unchanged, sometimes under a newer CLI with other
+    /// fields changed or output cut short; the first occurrence stays.
+    claude_rows: std::collections::HashMap<(String, Option<i64>), u64>,
     child: bool,
     named: bool,
 }
@@ -54,6 +66,7 @@ impl Writer {
             records: Buffer::new(FACTS, pages::META_BYTES),
             checkpoints: Buffer::new(CHECKPOINTS, pages::META_BYTES),
             previous: None,
+            claude_rows: Default::default(),
             child,
             named: false,
         }
@@ -66,6 +79,15 @@ impl Writer {
         event: &NativeEvent,
     ) -> Result<Observations> {
         let v = &event.payload;
+        if harness == "claude-code"
+            && let Some(uuid) = v["uuid"].as_str()
+        {
+            let key = (uuid.to_owned(), event.timestamp);
+            let first = self.claude_rows.entry(key).or_insert(event.ordinal);
+            if *first != event.ordinal {
+                return Ok(Observations { mirror_of: Some(*first), ..Default::default() });
+            }
+        }
         let prefix = if event.text.len() > 1024 {
             &event.text[..event.text.char_indices().nth(1024).map_or(event.text.len(), |(i, _)| i)]
         } else {
@@ -79,6 +101,10 @@ impl Writer {
         let mut obs = Observations { facts, ..Default::default() };
         if harness == "codex" {
             let p = &v["payload"];
+            if event.ordinal == 0 && event.kind == "session_meta" {
+                obs.copy_boundary =
+                    p["subagent_history_start_ordinal"].as_u64().map(CopyBoundary::CodexOrdinal);
+            }
             if event.kind == "session_meta" {
                 self.child |= p["parent_thread_id"].is_string()
                     || p.pointer("/source/subagent/thread_spawn/parent_thread_id")
@@ -96,10 +122,11 @@ impl Writer {
                         "event_msg.item_completed.AgentMessage" | "event_msg.agent_message"
                     )
                 };
-                obs.mirror = n + 1 == event.ordinal
+                obs.mirror_of = (n + 1 == event.ordinal
                     && matching_kind
                     && event.text == text
-                    && (id.is_none() || event.native_id.is_none() || id == event.native_id);
+                    && (id.is_none() || event.native_id.is_none() || id == event.native_id))
+                    .then_some(n);
             }
             if event.kind == "response_item.message"
                 && matches!(event.role.as_deref(), Some("user" | "assistant"))
@@ -112,6 +139,9 @@ impl Writer {
                     event.role.as_deref() == Some("user"),
                 ));
             }
+        }
+        if harness == "pi" && event.kind == "session" && v["parentSession"].is_string() {
+            obs.copy_boundary = event.timestamp.map(CopyBoundary::PiHeaderTime);
         }
         if harness == "deepseek" {
             obs.seeded = event.kind == "session" && v["isSeeded"] == true;
@@ -330,29 +360,11 @@ impl VersionInput {
             })
         })
     }
-    pub(crate) fn seed_cut(&self, tx: &Session<'_>) -> vault_store::Result<(i64, bool)> {
-        let (count, _) = extents(tx, &self.owner)?;
-        let mut rank = 0;
-        let mut after = -1;
-        let mut seeded = false;
-        while rank < count {
-            let (first, rows) =
-                pages::in_snapshot::<(u64, Observations)>(tx, &self.owner, FACTS, rank)?;
-            rank = first + rows.len() as u64;
-            for (n, obs) in rows {
-                seeded |= obs.seeded;
-                if obs.end_seed {
-                    after = n as i64;
-                }
-            }
-        }
-        Ok((after, seeded && after < 0))
-    }
     pub(crate) fn visit(
         &self,
         a: &Archive,
         range: std::ops::Range<u64>,
-        origins: &[(String, u64)],
+        origins: &[ForkOrigin],
         references: bool,
         cancel: &CancelToken,
         mut visit: impl FnMut(Physical) -> crate::Result<()>,
@@ -375,15 +387,15 @@ impl VersionInput {
                     .take((next - at) as usize)
                     .collect::<Vec<_>>();
                 let mut copied = vec![false; entries.len()];
-                for (version, count) in &origins {
+                for origin in &origins {
                     let mut n = at;
-                    while n < next.min(*count) {
+                    while n < next.min(origin.records) {
                         let (base, page) =
-                            pages::in_snapshot::<OutlineEntry>(tx, version, OUTLINE, n)?;
+                            pages::in_snapshot::<OutlineEntry>(tx, &origin.version, OUTLINE, n)?;
                         for old in page
                             .into_iter()
                             .skip((n - base) as usize)
-                            .take((next.min(*count) - n) as usize)
+                            .take((next.min(origin.records) - n) as usize)
                         {
                             let i = (n - at) as usize;
                             copied[i] |= old.id.is_some() && old.id == entries[i].id;
@@ -500,4 +512,35 @@ pub(crate) fn initial_counter(
         }
     }
     Ok(Counter::default())
+}
+
+pub(crate) fn copy_boundary(
+    tx: &Session<'_>,
+    owner: &str,
+) -> vault_store::Result<Option<CopyBoundary>> {
+    super::manifest::verify_version(tx, owner)?;
+    let (facts, header) = tx.query_one(
+        "SELECT fact_count,coalesce(header_ordinal,0) FROM ah_reader_version WHERE token=?1",
+        [owner],
+        |r| Ok((r.get::<i64>(0)? as u64, r.get::<i64>(1)? as u64)),
+    )?;
+    let mut cursor = Cursor::<Observations>::new(tx, owner, FACTS, facts, header)?;
+    Ok(cursor.at(tx, owner, header)?.and_then(|obs| obs.copy_boundary))
+}
+pub(crate) fn seed_cut(tx: &Session<'_>, owner: &str) -> vault_store::Result<(i64, bool)> {
+    let (count, _) = extents(tx, owner)?;
+    let mut rank = 0;
+    let mut after = -1;
+    let mut seeded = false;
+    while rank < count {
+        let (first, rows) = pages::in_snapshot::<(u64, Observations)>(tx, owner, FACTS, rank)?;
+        rank = first + rows.len() as u64;
+        for (n, obs) in rows {
+            seeded |= obs.seeded;
+            if obs.end_seed {
+                after = n as i64;
+            }
+        }
+    }
+    Ok((after, seeded && after < 0))
 }

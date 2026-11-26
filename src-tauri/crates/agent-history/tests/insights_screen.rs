@@ -327,3 +327,6 @@ fn skipped_local_midnight_starts_the_day_at_its_first_instant() {
 
 #[path = "insights_screen/work_time.rs"]
 mod work_time;
+
+#[path = "insights_screen/copies.rs"]
+mod copies;

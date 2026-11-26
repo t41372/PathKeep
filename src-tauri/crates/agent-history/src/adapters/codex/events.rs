@@ -163,7 +163,7 @@ pub(crate) fn boundary(payload: &Value) -> Option<crate::read_model::StructuralB
 pub(crate) fn counter(v: &Value) -> Option<crate::read_model::usage::Tokens> {
     let mut n = crate::read_model::usage::fields(
         v,
-        ["input_tokens", "cache_creation_input_tokens", "cached_input_tokens", "output_tokens"],
+        ["input_tokens", "cache_write_input_tokens", "cached_input_tokens", "output_tokens"],
     )?;
     n.input -= n.cache_read;
     (n.input >= 0).then_some(n)

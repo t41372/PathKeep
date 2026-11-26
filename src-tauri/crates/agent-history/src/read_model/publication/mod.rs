@@ -5,6 +5,7 @@ mod branches;
 mod build;
 mod catalog;
 mod cleanup;
+pub(crate) mod copies;
 mod evidence;
 pub(crate) mod fact_pages;
 mod leaves;
@@ -38,7 +39,7 @@ use vault_store::Db;
 
 const DB: Db = Db::AgentHistoryReadModel;
 pub(crate) const CODEC: i64 = 4;
-pub(crate) const RENDERER: i64 = 7;
+pub(crate) const RENDERER: i64 = 8;
 const REPLAY_LIMIT: u64 = 32 * 1024 * 1024;
 const OUTLINE: i64 = 1;
 const LOOKUP: i64 = 2;

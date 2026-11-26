@@ -248,6 +248,10 @@ impl Interpreter {
             assignment: None,
         }
     }
+    /// Advance only the cumulative meter when replaying inherited Codex usage.
+    pub fn inherit_sample(&mut self, sample: &Checkpoint) {
+        sample.apply(&mut self.counter);
+    }
     pub fn reduce(
         &mut self,
         n: i64,
