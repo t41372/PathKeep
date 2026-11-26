@@ -5,6 +5,7 @@ mod branches;
 mod build;
 mod catalog;
 mod cleanup;
+mod codex_forks;
 pub(crate) mod copies;
 mod evidence;
 pub(crate) mod fact_pages;

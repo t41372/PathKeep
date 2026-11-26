@@ -1,8 +1,9 @@
 //! Sparse publication inputs owned by one immutable reader version. The outline
 //! supplies physical identity and time; only payload-dependent observations live here.
-use super::copies::ForkOrigin;
 use super::{
     authored::Span,
+    codex_forks::{FORK_KEYS, Key},
+    copies::Ownership,
     pages::{self, Buffer},
     *,
 };
@@ -56,6 +57,7 @@ pub(super) struct Writer {
     /// same file again with both unchanged, sometimes under a newer CLI with other
     /// fields changed or output cut short; the first occurrence stays.
     claude_rows: std::collections::HashMap<(String, Option<i64>), u64>,
+    codex_fork: super::codex_forks::Writer,
     child: bool,
     named: bool,
 }
@@ -67,6 +69,7 @@ impl Writer {
             checkpoints: Buffer::new(CHECKPOINTS, pages::META_BYTES),
             previous: None,
             claude_rows: Default::default(),
+            codex_fork: Default::default(),
             child,
             named: false,
         }
@@ -100,6 +103,7 @@ impl Writer {
         }
         let mut obs = Observations { facts, ..Default::default() };
         if harness == "codex" {
+            self.codex_fork.observe(a, owner, event)?;
             let p = &v["payload"];
             if event.ordinal == 0 && event.kind == "session_meta" {
                 obs.copy_boundary =
@@ -207,7 +211,8 @@ impl Writer {
         }
         Ok(())
     }
-    pub fn finish(mut self, a: &Archive, owner: &str) -> Result<()> {
+    pub fn finish(mut self, a: &Archive, owner: &str, count: u64) -> Result<()> {
+        self.codex_fork.finish(a, owner, count)?;
         self.records.flush(a, owner)?;
         self.checkpoints.flush(a, owner)?;
         let owner = owner.to_owned();
@@ -277,6 +282,7 @@ pub(crate) struct Reader {
     records: Cursor<Observations>,
     checkpoints: Cursor<Checkpoint>,
     spans: (u64, Vec<Span>),
+    fork_keys: Option<Cursor<Key>>,
 }
 impl Reader {
     pub fn new(tx: &Session<'_>, version: String, start: u64) -> vault_store::Result<Self> {
@@ -286,6 +292,7 @@ impl Reader {
             checkpoints: Cursor::new(tx, &version, CHECKPOINTS, samples, start)?,
             version,
             spans: (0, vec![]),
+            fork_keys: None,
         })
     }
     pub fn at(
@@ -337,6 +344,7 @@ pub(crate) struct Physical {
     pub prompt: Option<String>,
     pub sample: Option<Checkpoint>,
     pub copied: bool,
+    pub fork_key: Option<Key>,
     pub refs: Vec<(String, Option<String>, Option<String>, Option<String>)>,
 }
 pub(crate) struct VersionInput {
@@ -364,7 +372,7 @@ impl VersionInput {
         &self,
         a: &Archive,
         range: std::ops::Range<u64>,
-        origins: &[ForkOrigin],
+        ownership: Option<&Ownership>,
         references: bool,
         cancel: &CancelToken,
         mut visit: impl FnMut(Physical) -> crate::Result<()>,
@@ -372,8 +380,16 @@ impl VersionInput {
         let end = range.end.min(self.records);
         let mut at = range.start;
         let owner = self.owner.clone();
-        let mut reader = a.store.read(DB, move |tx| Reader::new(tx, owner, at))?;
-        let mut origins = origins.to_vec();
+        let candidates = ownership.map_or(0, Ownership::fork_candidates);
+        let mut reader = a.store.read(DB, move |tx| {
+            let mut reader = Reader::new(tx, owner, at)?;
+            if candidates > 0 {
+                reader.fork_keys =
+                    Some(Cursor::new(tx, &reader.version, FORK_KEYS, candidates, at)?);
+            }
+            Ok(reader)
+        })?;
+        let mut origins = ownership.map(|o| o.origins.clone()).unwrap_or_default();
         let (attempt, revision) = (self.projection, self.revision);
         while at < end {
             cancel.check()?;
@@ -432,6 +448,10 @@ impl VersionInput {
                         prompt,
                         sample,
                         copied,
+                        fork_key: match &mut reader.fork_keys {
+                            Some(keys) => keys.at(tx, &reader.version, n)?,
+                            None => None,
+                        },
                         refs: refs.remove(&n).unwrap_or_default(),
                     });
                 }

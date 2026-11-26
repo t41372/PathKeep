@@ -125,7 +125,7 @@ pub(crate) fn stage_summary(
                 cancel,
             )?;
         }
-        let ownership = Ownership::resolve(archive, m, &input)?;
+        let ownership = Ownership::resolve(archive, m, &input, cancel)?;
         if contributes {
             own.ownership_partial |= ownership.partial;
             contributes &= !ownership.unknown;
@@ -140,7 +140,7 @@ pub(crate) fn stage_summary(
         let mut insight = crate::insights::Writer::new(publication, source);
         let mut displayed = Totals::default();
         let mut display_title = None;
-        input.visit(archive, 0..input.records, &ownership.origins, true, cancel, |row| {
+        input.visit(archive, 0..input.records, Some(&ownership), true, cancel, |row| {
             let entry = row.entry;
             let n = entry.locator.ordinal.0 as i64;
             let time = entry.timestamp;
@@ -189,7 +189,7 @@ pub(crate) fn stage_summary(
                 return Ok(());
             }
             let inherited = row.copied
-                || ownership.inherited(entry.locator.ordinal.0, time, obs.envelope_session.as_deref());
+                || ownership.inherited(entry.locator.ordinal.0, time, obs.envelope_session.as_deref(), row.fork_key.as_ref());
             if inherited && harness == "codex" && let Some(original) = &mut owned_parser {
                 original.inherit_context(facts, sample);
             }

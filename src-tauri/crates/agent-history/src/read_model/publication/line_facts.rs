@@ -233,7 +233,7 @@ impl Archive {
                 let v = version.to_owned();
                 unread +=
                     self.store.read(super::DB, move |s| unread_in_range(s, &v, lo, lo + count))?;
-                input.visit(self, lo..lo + count, &[], false, &job.cancel, |row| {
+                input.visit(self, lo..lo + count, None, false, &job.cancel, |row| {
                     let n = row.entry.locator.ordinal.0 as i64;
                     let prompt =
                         if child { row.obs.assignment.as_deref() } else { row.prompt.as_deref() };

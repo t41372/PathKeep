@@ -26,7 +26,7 @@ fn rows(a: &Archive, id: &str) -> Vec<Value> {
     a.chat_window(&q, &Default::default()).unwrap()["rows"].as_array().unwrap().clone()
 }
 
-fn assert_insights(a: &Archive, prompts: i64, ms: i64, input: i64) {
+fn assert_insights(a: &Archive, prompts: i64, ms: i64, input: i64) -> Value {
     let data =
         report(a, json!({"range":"today"}), "UTC", "2026-11-10T23:00:00Z", Default::default());
     let k = &data["overview"];
@@ -38,6 +38,7 @@ fn assert_insights(a: &Archive, prompts: i64, ms: i64, input: i64) {
     for key in ["summedMs", "busyMs"] {
         assert_eq!(buckets.iter().filter_map(|b| b[key].as_i64()).sum::<i64>(), ms);
     }
+    data
 }
 
 fn stamped(mut row: Value, offset: i64) -> Value {
@@ -240,3 +241,6 @@ fn claude_subagent_file_copied_under_fork() {
     assert!(rows(&a, &id).iter().any(|r| r.to_string().contains("Assignment")));
     assert_insights(&a, 2, 30_000, 15);
 }
+
+#[path = "copies/codex_forks.rs"]
+mod codex_forks;

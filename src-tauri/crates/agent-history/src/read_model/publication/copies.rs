@@ -1,9 +1,14 @@
 //! Decides which records of one file were inherited from another conversation
 //! and so produce nothing of the file's own. The chat reducers own display,
 //! turn boundaries and accounting.
-use super::{SourceMember, fact_pages::CopyBoundary, fact_pages::VersionInput};
+use super::{
+    SourceMember,
+    codex_forks::{Fork, Key},
+    fact_pages::{CopyBoundary, VersionInput},
+};
 use crate::{Archive, Result};
-use vault_store::Session;
+use std::collections::HashSet;
+use vault_store::{CancelToken, Session};
 
 /// A published version of a resolved fork origin, compared record by record.
 #[derive(Clone)]
@@ -26,6 +31,7 @@ enum Inherited {
     None,
     Ordinals(std::ops::Range<u64>),
     Before(i64),
+    CodexFork { candidates: u64, origin: HashSet<Key> },
     ForeignSession(String),
 }
 
@@ -38,7 +44,12 @@ pub(crate) struct Ownership {
 }
 
 impl Ownership {
-    pub fn resolve(a: &Archive, m: &SourceMember, input: &VersionInput) -> Result<Self> {
+    pub fn resolve(
+        a: &Archive,
+        m: &SourceMember,
+        input: &VersionInput,
+        cancel: &CancelToken,
+    ) -> Result<Self> {
         let unresolved = m.fork_id.is_none()
             && (m.relation.forked_from_native_id.is_some() || m.relation.fork_path.is_some());
         let mut ownership = Self {
@@ -47,6 +58,18 @@ impl Ownership {
             partial: unresolved,
             unknown: unresolved,
         };
+        if m.harness == "codex" {
+            let owner = input.owner.clone();
+            if let Some(fork) = a.store.read(super::DB, move |tx| Fork::load(tx, &owner))? {
+                let job =
+                    crate::read_model::JobControl { cancel: cancel.clone(), ..Default::default() };
+                ownership.local = Inherited::CodexFork {
+                    candidates: fork.keys,
+                    origin: fork.origin_keys(a, &job)?,
+                };
+                return Ok(ownership);
+            }
+        }
         if let Some(id) = m.fork_id.clone() {
             ownership.origins = a.store.read(super::DB, move |tx| fork_origins(tx, &id))?;
         }
@@ -94,9 +117,23 @@ impl Ownership {
         !matches!(self.local, Inherited::None) || !self.origins.is_empty()
     }
 
-    pub fn inherited(&self, n: u64, time: Option<i64>, session: Option<&str>) -> bool {
+    pub fn fork_candidates(&self) -> u64 {
+        match &self.local {
+            Inherited::CodexFork { candidates, origin } if !origin.is_empty() => *candidates,
+            _ => 0,
+        }
+    }
+
+    pub fn inherited(
+        &self,
+        n: u64,
+        time: Option<i64>,
+        session: Option<&str>,
+        fork_key: Option<&Key>,
+    ) -> bool {
         match &self.local {
             Inherited::None => false,
+            Inherited::CodexFork { origin, .. } => fork_key.is_some_and(|key| origin.contains(key)),
             Inherited::Ordinals(range) => range.contains(&n),
             Inherited::Before(header) => time.is_some_and(|at| at < *header),
             Inherited::ForeignSession(owner) => session.is_some_and(|id| id != owner),

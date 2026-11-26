@@ -323,7 +323,7 @@ impl Builder {
         } else if self.display.len() > 0 {
             archive.discard_private_display(owner)?;
         }
-        self.facts.finish(archive, owner)?;
+        self.facts.finish(archive, owner, count)?;
         Ok(self.spans.len())
     }
 }

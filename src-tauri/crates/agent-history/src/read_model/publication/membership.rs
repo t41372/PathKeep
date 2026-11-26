@@ -182,6 +182,12 @@ pub(super) fn prepare(
         {
             batch.dependencies.insert(format!("native/{}/{native}", member.harness));
         }
+        if member.harness == "codex"
+            && !member.awaiting_rebuild
+            && let Some(fork) = super::codex_forks::Fork::load(tx, &version)?
+        {
+            batch.dependencies.insert(fork.dependency(tx, &mut digest)?);
+        }
         if elected {
             batch.elected = Some(after.clone());
         }
