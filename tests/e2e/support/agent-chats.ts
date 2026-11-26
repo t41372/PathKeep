@@ -158,6 +158,35 @@ export async function savedChat(conversation: AgentConversation) {
   )
 }
 
+/** A conversation's counts as the info panel reads them. */
+export interface WireChatFacts {
+  messages: number
+  turns: number
+  calls: number
+  tokens: {
+    input: number
+    cacheWrite: number
+    cacheRead: number
+    output: number
+  } | null
+  recordedUsd?: number | null
+  estimatedUsd?: number | null
+  agentMs: number | null
+  recordedTurns: number
+  derivedTurns: number
+  unknownDurationTurns: number
+}
+
+/** `get_agent_conversation_info`: its own work, and with its subagents. */
+export function wireInfo(id: string) {
+  return backend<{
+    own: WireChatFacts
+    total: WireChatFacts
+    subagentTokens: number | null
+    timeSource: string
+  }>('get_agent_conversation_info', { request: { id } })
+}
+
 /**
  * Takes every mark off a conversation through the backend (no star, not
  * put away, out of the trash, the tool's title), so a spec that failed
@@ -241,6 +270,42 @@ export const readerTitle = (page: Page) =>
 /** The conversation's rows in the reader (not the raw records). */
 export const transcript = (page: Page) =>
   reader(page).locator('[data-transcript]')
+
+/**
+ * Opens the reader's info panel ("About this conversation"). It starts
+ * closed for each conversation the reader opens.
+ */
+export async function openInfo(page: Page) {
+  await reader(page).getByRole('button', { name: 'Info', exact: true }).click()
+  const panel = page.getByRole('complementary', {
+    name: 'About this conversation',
+  })
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+/** A row of the info panel, by its label ("Agent work", "Estimate"). */
+export const infoRow = (panel: Locator, label: string) =>
+  panel
+    .locator('dt')
+    .filter({ hasText: new RegExp(`^${label}$`) })
+    .locator('xpath=following-sibling::dd[1]')
+
+/** The reader's turn footers, each "This turn … · … · model". */
+export const turnFooters = (page: Page) =>
+  transcript(page).locator('[data-turn-footer]')
+
+/** A time as the reader writes it: "45 s", "4 min 20 s", "2 h 5 min". */
+export function durationText(ms: number) {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 10 && seconds % 60 > 0)
+    return `${minutes} min ${seconds % 60} s`
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
+}
 
 /** Picks an item of the reader's ⋯ menu. */
 export async function readerMenu(page: Page, item: string | RegExp) {

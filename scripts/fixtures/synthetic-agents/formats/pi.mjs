@@ -144,6 +144,82 @@ export function piTurns(base, turns, state) {
   return out
 }
 
+/**
+ * pi entries at times a scene chose. `events` are in order, each `at`
+ * seconds after `start`: `{ prompt }` (a message the person typed),
+ * `{ call, args, result, took }` (a reply that only calls the tool `call`,
+ * `toolUse`, and its result `took` seconds later) and `{ say }` (a reply
+ * that ends the turn, `stop`). Every reply carries drawn usage and what pi
+ * says it cost. Returns the entries, the counts, and each reply's usage.
+ */
+export function piTimeline(base, start, events, state) {
+  const out = rendered([base.model.model])
+  out.usage.cost = 0
+  const replies = []
+  const reply = (content, stopReason) => {
+    const usage = piUsage(state.random, base.model.price)
+    replies.push(usage)
+    out.usage.input += usage.input
+    out.usage.output += usage.output
+    out.usage.cacheRead += usage.cacheRead
+    out.usage.cacheWrite += usage.cacheWrite
+    out.usage.cost = round(out.usage.cost + usage.cost.total)
+    return piEntry(state, 'message', {
+      message: {
+        role: 'assistant',
+        content,
+        api: base.model.api,
+        provider: base.model.provider,
+        model: base.model.model,
+        usage,
+        stopReason,
+        timestamp: state.at,
+      },
+    })
+  }
+  for (const event of events) {
+    state.at = start + event.at * 1000
+    if (event.prompt !== undefined) {
+      out.rows.push(
+        piEntry(state, 'message', {
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: event.prompt }],
+            timestamp: state.at,
+          },
+        }),
+      )
+      out.firstUserMessage ??= event.prompt
+      out.user += 1
+    } else if (event.say !== undefined) {
+      out.rows.push(reply([{ type: 'text', text: event.say }], 'stop'))
+      out.assistant += 1
+    } else {
+      const id = `toolu_01${chars(state.random, ALNUM, 22)}`
+      out.rows.push(
+        reply(
+          [{ type: 'toolCall', id, name: event.call, arguments: event.args }],
+          'toolUse',
+        ),
+      )
+      state.at = start + (event.at + event.took) * 1000
+      out.rows.push(
+        piEntry(state, 'message', {
+          message: {
+            role: 'toolResult',
+            toolCallId: id,
+            toolName: event.call,
+            content: [{ type: 'text', text: event.result }],
+            isError: false,
+            timestamp: state.at,
+          },
+        }),
+      )
+    }
+  }
+  return { ...out, replies }
+}
+
 /** The session format SessionManager writes today. */
 export const PI_FORMAT = 3
 

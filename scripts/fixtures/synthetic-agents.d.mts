@@ -62,17 +62,23 @@ export interface AgentUsage {
   cost?: number
 }
 
-/** A Claude Code subagent: `<session>/subagents/agent-<agentId>.jsonl`. */
+/**
+ * A subagent: a Claude Code `<session>/subagents/agent-<agentId>.jsonl`,
+ * or a Codex rollout whose header names its parent thread (its `agentId`
+ * is then its thread id).
+ */
 export interface AgentSubagent {
   agentId: string
   file: string
-  metaFile: string
-  /** The parent's `Task` tool call that started it. */
-  toolUseId: string
+  /** Claude Code only: the subagent's `.meta.json`. */
+  metaFile?: string
+  /** Claude Code only: the parent's `Task` tool call that started it. */
+  toolUseId?: string
   /**
    * Its title in the reader (`agent-history.md` §4: a name you gave it, then
    * the title its tool saved, then the description the parent wrote in the
-   * `Task` call, then its first prompt). Here the `Task` description.
+   * `Task` call, then its first prompt). For Claude Code the `Task`
+   * description; for Codex the first message in its file.
    */
   title: string
   /** The task prompt: the first message the subagent got. */
@@ -343,6 +349,14 @@ export interface AgentScenes {
    * project only it works in.
    */
   codexDesktopTasks: CodexDesktopTasksScene
+  /** Claude desktop app: one turn whose stretches are days apart. */
+  claudeDesktopWakes: ClaudeDesktopWakesScene
+  /** Claude Code CLI: one turn of three loops, each timed by the CLI. */
+  claudeCliLoops: ClaudeCliLoopsScene
+  /** Forks, a subagent and a resumed transcript that copy earlier records. */
+  copies: CopiesScene
+  /** Responses that each need their own price. */
+  pricing: PricingScene
   /** Written by `addGiantCodexConversation`, once a spec has called it. */
   giantFrame?: GiantFrameScene
 }
@@ -352,7 +366,8 @@ export interface AgentScenes {
  * `agent-history.md` §1.4: it starts at the person's message; the task's
  * end record (`task_complete`, `turn_aborted`) ends it at Codex's
  * `completed_at`, and records after that do not move it; a turn without
- * one ends at the next message.
+ * one ends at the next message, which the person sent while the task
+ * still ran, however long after the work before it.
  */
 export interface CodexDesktopTurn {
   /** Milliseconds: the person's message. */
@@ -377,7 +392,8 @@ export interface CodexDesktopTurn {
  * second and third tasks start with the two `function_call_output` records
  * Codex writes about the app's open page, with no `call_id`, before the
  * person's message. The second task has a second message, sent while it
- * ran. Nobody worked in the days between the tasks. Every number here is
+ * ran, a minute after the work before it had stopped. Nobody worked in
+ * the days between the tasks. Every number here is
  * worked out from what was written, not from PathKeep.
  */
 export interface CodexDesktopTasksScene {
@@ -404,6 +420,179 @@ export interface CodexDesktopTasksScene {
   summedMs: number
   /** How many of `turns` the tool recorded. */
   recordedTurns: number
+}
+
+/** Tokens in the four kinds PathKeep counts (`agent-history.md` §1.7). */
+export interface AgentTokens {
+  input: number
+  cacheWrite: number
+  cacheRead: number
+  output: number
+}
+
+/** A stretch of work, in milliseconds. */
+export interface WorkPiece {
+  start: number
+  end: number
+}
+
+/**
+ * What one conversation of a scene should count as its own, worked out
+ * from what the scene wrote (each scene states its rule), not from
+ * PathKeep.
+ */
+export interface ExpectedConversation {
+  conversation: string
+  /** One per message the prompt rule counts as the person's. */
+  turns: number
+  /** Tool calls, where the scene counts them (Claude Code); else null. */
+  calls: number | null
+  /** The stretches of work its Agent work time is made of, oldest first. */
+  pieces: WorkPiece[]
+  /** The pieces added up: its own Agent work time. */
+  agentMs: number
+  /** `recorded`: the tool timed every turn; `derived`: none. */
+  source: 'recorded' | 'derived'
+  /**
+   * Its own responses. Records it copied from another conversation count
+   * where they were first written.
+   */
+  tokens: AgentTokens
+  /** Its own responses at the list prices of the price table; 0 for pi. */
+  estimatedUsd: number
+  /** What pi recorded its own replies cost; 0 for the other tools. */
+  recordedUsd: number
+}
+
+/** What Insights filtered to a scene's project should count. */
+export interface ExpectedProject {
+  /** The project key (`AgentProject.key`); no other conversation is in it. */
+  project: string
+  conversations: number
+  subagents: number
+  /** Agent work time: every conversation's pieces joined, overlaps once. */
+  agentWorkMs: number
+  /** The split sum: each conversation's own time, added up. */
+  summedMs: number
+  /** Conversations every turn of which the tool timed. */
+  recordedConversations: number
+  /** The conversations' tokens and their subagents'. */
+  tokens: AgentTokens
+  estimatedUsd: number
+  recordedUsd: number
+}
+
+/**
+ * A Claude desktop app conversation (no `turn_duration`) of one turn in
+ * four stretches over a week: the person's message and a short answer; a
+ * task notification three days later and the work it woke; an `isMeta`
+ * record later that day after which the agent did nothing; four days
+ * later a message whose `promptSource` the prompt rule doesn't know, and
+ * work in which a `Write` call waited more than three hours for the
+ * person's approval. The days between and the wait count nothing.
+ */
+export interface ClaudeDesktopWakesScene extends ExpectedProject {
+  conversation: string
+  file: string
+  /** The conversation's own numbers: its one turn. */
+  turn: ExpectedConversation
+  /**
+   * Between one piece and the next: two gaps of days, then the wait for
+   * the approval.
+   */
+  gaps: { from: number; to: number }[]
+}
+
+/**
+ * A Claude Code CLI conversation of one turn in three loops on one day,
+ * each followed by the CLI's `turn_duration`: a little under the first
+ * loop; counted from the person's message for the second, so far longer
+ * than the loop; and for the third, which waited most of an hour on
+ * `AskUserQuestion`, a little under its unpaused time.
+ */
+export interface ClaudeCliLoopsScene extends ExpectedProject {
+  conversation: string
+  file: string
+  /** The conversation's own numbers: its one turn. */
+  turn: ExpectedConversation
+  /**
+   * Each loop: the CLI's clock, the loop's time without the wait for the
+   * person, and what counts, the CLI's clock cut at that time.
+   */
+  loops: { clockMs: number; unpausedMs: number; countedMs: number }[]
+}
+
+/**
+ * Conversations that copy earlier records, in one project: a Codex
+ * Desktop thread, a fork of it (`forked_from_id`, the origin's first task
+ * written again within two seconds after the header) and a subagent it
+ * started (`subagent_history_start_ordinal` after the history it was
+ * handed); a Claude Code transcript in which a resumed session wrote the
+ * first turn's records again with their `uuid` and `timestamp`; a pi
+ * session and a fork of it (`parentSession`, the copied entries older
+ * than the header). Copies count once, where they were first written.
+ */
+export interface CopiesScene extends ExpectedProject {
+  codex: {
+    origin: ExpectedConversation & { file: string }
+    fork: ExpectedConversation & {
+      file: string
+      /** Records after the header that copy the origin's first task. */
+      copiedRecords: number
+      /** The origin's first message, which the fork's copy holds too. */
+      copiedPrompt: string
+    }
+    /** A subagent: its time is no conversation's Agent work time. */
+    subagent: {
+      thread: string
+      file: string
+      /** The line (0-based) of its first record of its own. */
+      firstOwnRecord: number
+      tokens: AgentTokens
+      estimatedUsd: number
+      recordedUsd: number
+    }
+  }
+  claude: ExpectedConversation & {
+    file: string
+    /** Lines in the file, the copies included. */
+    records: number
+    /** Each copy's line (0-based) and the line it repeats. */
+    replayed: { line: number; of: number }[]
+    prompts: [string, string]
+    replies: [string, string]
+  }
+  pi: {
+    origin: ExpectedConversation & { file: string }
+    fork: ExpectedConversation & { file: string; copiedPrompt: string }
+  }
+}
+
+/** One response's tokens and its cost at list prices. */
+export interface PricedResponse {
+  tokens: AgentTokens
+  usd: number
+}
+
+/**
+ * A Claude Code conversation and a Codex Desktop thread whose responses
+ * each need their own price, with the price table their costs come from.
+ */
+export interface PricingScene extends ExpectedProject {
+  /** The price table the expected costs are worked out with. */
+  priceTable: string
+  claude: ExpectedConversation & {
+    file: string
+    /** Fast mode on US-only inference; an hour's cache writes; an advisor. */
+    responses: [PricedResponse, PricedResponse, PricedResponse]
+    /** The advisor that answered inside the last response, and its tokens. */
+    advisor: { model: string; tokens: AgentTokens }
+  }
+  codex: ExpectedConversation & {
+    file: string
+    /** The priority tier, then a prompt past 272,000 tokens. */
+    responses: [PricedResponse, PricedResponse]
+  }
 }
 
 /**

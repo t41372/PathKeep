@@ -40,10 +40,16 @@ import {
   deepseekPlainScene,
   newerVersionScene,
 } from './scenes/deepseek.mjs'
+import { copiesScene } from './scenes/copies.mjs'
 import { branchScene, piUsageScene } from './scenes/pi.mjs'
+import { pricingScene } from './scenes/pricing.mjs'
 import { formatChangeScene, searchScopeScene } from './scenes/search-scope.mjs'
+import {
+  claudeCliLoopsScene,
+  claudeDesktopWakesScene,
+} from './scenes/work-stretches.mjs'
 
-/** Background conversations per tool; with the scenes, 58 in all. */
+/** Background conversations per tool; with the scenes, 67 in all. */
 const BACKGROUND = { 'claude-code': 11, codex: 9, pi: 9, deepseek: 7 }
 
 export const WRITERS = {
@@ -118,6 +124,10 @@ export function writeSyntheticAgents(
   scenes.searchScope = searchScopeScene(ctx)
   scenes.formatChange = formatChangeScene(ctx)
   scenes.codexDesktopTasks = codexDesktopTasksScene(ctx)
+  scenes.claudeDesktopWakes = claudeDesktopWakesScene(ctx)
+  scenes.claudeCliLoops = claudeCliLoopsScene(ctx)
+  scenes.copies = copiesScene(ctx)
+  scenes.pricing = pricingScene(ctx)
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )

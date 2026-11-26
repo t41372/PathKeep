@@ -179,7 +179,8 @@ export function malformedScene(ctx) {
  * ends at Codex's `completed_at`: when its message opened the task, its
  * time is Codex's `duration_ms` and the tool recorded it; otherwise it runs
  * from its message and is worked out. An earlier turn ends at the next
- * message and is worked out.
+ * message, since the task was still running when the person sent it, and
+ * is worked out.
  */
 function taskTurns(task) {
   const at = (seconds) => task.startedAt + seconds * 1000
@@ -187,20 +188,10 @@ function taskTurns(task) {
   return prompts.map((prompt, index) => {
     const next = prompts[index + 1]
     const recorded = index === 0 && !next
-    // Two instants are pinned so that each turn has one span however a
-    // reader places it: a recorded turn's message is at the task's start,
-    // so its span is Codex's window; a follow-up comes just as the work
-    // before it ends, so the turn before ends there either way.
-    const work = task.events.filter((event) => event.prompt === undefined)
-    const before = next
-      ? Math.max(
-          ...work
-            .filter((event) => event.at < next.at)
-            .map((event) => event.at + (event.took ?? 0)),
-        )
-      : undefined
-    if ((recorded && prompt.at !== 0) || (next && before !== next.at))
-      throw new Error('a turn of this scene ends in two places')
+    // A recorded turn's message is at the task's start, so its span is
+    // Codex's window however a reader places it.
+    if (recorded && prompt.at !== 0)
+      throw new Error('a recorded turn of this scene starts with its task')
     const startedAt = at(prompt.at)
     const endedAt = at(next ? next.at : task.end.at)
     return {
@@ -233,9 +224,10 @@ function unionMs(turns) {
  * tasks start with the two records about the app's open page that Codex
  * Desktop writes before the person's message, and that message comes a
  * second after Codex's `started_at`. The second task also has a message the
- * person sent while it ran, and the person stopped the third
- * (`turn_aborted`). The facts give each turn and the Agent work time,
- * worked out from what is written here (`taskTurns`), not from PathKeep.
+ * person sent while it ran, a minute after the work before it had stopped,
+ * and the person stopped the third (`turn_aborted`). The facts give each
+ * turn and the Agent work time, worked out from what is written here
+ * (`taskTurns`), not from PathKeep.
  */
 export function codexDesktopTasksScene(ctx) {
   const c = begin(
@@ -356,16 +348,17 @@ export function codexDesktopTasksScene(ctx) {
           ),
           took: 30,
         },
-        // Sent while the task ran, as the tests finished.
-        { at: 330, prompt: 'Leave the names off the printed list.' },
+        // Sent while the task still ran, a minute after the tests had
+        // finished: the turn before ends here, not at the tests.
+        { at: 395, prompt: 'Leave the names off the printed list.' },
         {
-          at: 352,
+          at: 417,
           shell: "rg -n '@media print' styles.css",
           output: '41:@media print {\n',
           took: 1,
         },
         {
-          at: 470,
+          at: 535,
           patch: 'print.css',
           lines: [
             '@media print {',
@@ -378,7 +371,7 @@ export function codexDesktopTasksScene(ctx) {
           took: 1,
         },
         {
-          at: 610,
+          at: 675,
           shell: 'node --test',
           output: tests(
             'lists the plots nobody holds',
@@ -387,12 +380,12 @@ export function codexDesktopTasksScene(ctx) {
           took: 35,
         },
         {
-          at: 841,
+          at: 906,
           say: 'Taken plots show first names on screen, and print.css leaves them off the printed list.',
           final: true,
         },
       ],
-      end: { at: 841 },
+      end: { at: 906 },
     },
     {
       startedAt: dayAt(ctx.today, 12, 10, 40),

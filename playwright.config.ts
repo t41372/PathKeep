@@ -109,8 +109,8 @@ function prepareFixture() {
     PATHKEEP_TEST_EXPORT_ROW_DELAY_US: '500',
     // Slows each file a conversation backup reads, so the agent-backup specs
     // can watch its progress, cancel it, pause, lock or kill the app while it
-    // runs: Claude Code and Codex have about 45 files in the fixture, so a
-    // backup of the two takes about 13 s. Debug only.
+    // runs: Claude Code and Codex have about 52 files in the fixture, so a
+    // backup of the two takes about 16 s. Debug only.
     PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US: '300000',
     // Holds a conversation backup's last step (making what it saved
     // searchable) this long before it starts, so shell-1-tasks.spec can
@@ -311,8 +311,9 @@ export default defineConfig({
     // order: the report puts back the choices it changes; the project spec
     // backs up one more Codex conversation (without usage); the zone spec
     // ends in the zone it found; the alerts spec leaves the keychain
-    // available and the last automatic run a success; the idle-days spec
-    // only reads, and puts back the range it chose.
+    // available and the last automatic run a success; the idle-days,
+    // work-stretches and copies-and-prices specs only read, and put back
+    // the choices they made.
     project(
       'agent-insights',
       [
@@ -321,6 +322,8 @@ export default defineConfig({
         'agent-insights-3-zone.spec.ts',
         'agent-insights-4-alerts.spec.ts',
         'agent-insights-5-idle-days.spec.ts',
+        'agent-insights-6-work-stretches.spec.ts',
+        'agent-insights-7-copies-and-prices.spec.ts',
       ],
       'agent-chats',
     ),

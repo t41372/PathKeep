@@ -108,7 +108,7 @@ test('a backup of both kinds from ⌘K runs on the tasks page; cancelled, tried 
     contentType: 'image/png',
   })
 
-  // Cancel, while it still runs (paced to about 13 s): it stops, keeps what
+  // Cancel, while it still runs (paced to about 16 s): it stops, keeps what
   // it saved, and moves to Done today.
   await agentRow
     .getByRole('button', { name: 'Cancel “Back up Agent conversations”' })

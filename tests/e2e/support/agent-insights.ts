@@ -5,10 +5,15 @@
  * against; the saved choices; the page's parts; and the numbers written
  * the way the English screen writes them.
  */
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
+import type {
+  ExpectedProject,
+  WorkPiece,
+} from '../../../scripts/fixtures/synthetic-agents.mjs'
 import { resolveDesktopBridgeEnv } from '../../../scripts/pathkeep-dev-desktop-bridge.mjs'
+import { wireProjectList } from './agent-projects'
 import { unlockIfLocked } from './app'
-import { backend } from './fixture'
+import { backend, fixture } from './fixture'
 
 export interface WireTokens {
   input: number
@@ -65,6 +70,12 @@ export interface WireBreakdowns {
     conversationId: string
     title: string | null
     agentMsInRange: number
+  }[]
+  /** Tokens per model; a subagent's and an advisor's for their own model. */
+  models: {
+    model: string | null
+    tokens: WireTokens | null
+    primaryConversations: number
   }[]
 }
 
@@ -258,4 +269,177 @@ export function hashParams(page: Page) {
   const hash = new URL(page.url()).hash
   const at = hash.indexOf('?')
   return new URLSearchParams(at < 0 ? '' : hash.slice(at + 1))
+}
+
+/** The day `ms` falls on in `zone`, as the report names days. */
+export function dayIn(ms: number, zone: string) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(ms)
+}
+
+/** Each piece's time on the day it falls on in `zone`, split at midnight. */
+export function workPerDay(pieces: readonly WorkPiece[], zone: string) {
+  const days = new Map<string, number>()
+  for (const { start, end } of pieces) {
+    let at = start
+    while (at < end) {
+      // Midnight is on a whole minute in every zone.
+      const next = Math.min(end, (Math.floor(at / 60_000) + 1) * 60_000)
+      const day = dayIn(at, zone)
+      days.set(day, (days.get(day) ?? 0) + next - at)
+      at = next
+    }
+  }
+  return days
+}
+
+/** Every day from `first` to `last` in `zone`, oldest first. */
+export function daysFrom(first: number, last: number, zone: string) {
+  const days = new Set<string>()
+  for (let at = first; at < last; at += 3_600_000) days.add(dayIn(at, zone))
+  days.add(dayIn(last, zone))
+  return [...days]
+}
+
+/** The project a scene's conversations are alone in, from the backend. */
+export async function sceneProject(scene: ExpectedProject) {
+  const folder = fixture().agents.projects.find(
+    (project) => project.key === scene.project,
+  )!.folder
+  const project = (await wireProjectList()).items.find(
+    (item) => item.mainFolder === folder,
+  )
+  expect(project, `${scene.project} is a project`).toBeDefined()
+  expect(project!.conversationCount, 'the scene’s conversations only').toBe(
+    scene.conversations,
+  )
+  return project!
+}
+
+/**
+ * Insights for all time, filtered to a scene's project, from the backend
+ * and on screen, against what the scene says they count: Agent work time
+ * and its split sum, how many conversations' turn times the tools
+ * recorded, the tokens, and the cost, split into what the tools recorded
+ * and what the price table estimates. Needs the range on all time and
+ * both cost switches on.
+ */
+export async function expectProjectInsights(
+  page: Page,
+  testInfo: TestInfo,
+  scene: ExpectedProject,
+) {
+  const project = await sceneProject(scene)
+  const report = await wireInsights({ range: 'all', projectId: project.id })
+  const overview = report.overview
+  expect(overview.conversationCount).toBe(scene.conversations)
+  expect(overview.subagentCount).toBe(scene.subagents)
+  expect(overview.agentBusyMs).toBe(scene.agentWorkMs)
+  expect(overview.agentSummedMs).toBe(scene.summedMs)
+  expect(overview.recordedDurationConversations).toBe(
+    scene.recordedConversations,
+  )
+  expect(overview.derivedDurationConversations).toBe(
+    scene.conversations - scene.recordedConversations,
+  )
+  expect(overview.conversationsWithUsage).toBe(scene.conversations)
+  expect(overview.tokens).toEqual(scene.tokens)
+  const cost = overview.cost!
+  expect(cost.includeEstimates).toBe(true)
+  expect(cost.unpricedConversations).toBe(0)
+  expect(cost.estimatedUsd ?? 0).toBeCloseTo(scene.estimatedUsd, 9)
+  expect(cost.recordedUsd ?? 0).toBeCloseTo(scene.recordedUsd, 9)
+
+  await openInsights(page, `?project=${encodeURIComponent(project.id)}`)
+  await expect(page.getByText('Only this project:')).toContainText(
+    project.displayName,
+  )
+  await expect(conversationsTile(page)).toHaveAccessibleName(
+    conversationsName(scene.conversations),
+  )
+  const work = kpi(page, 'Agent work time')
+  await expect(work).toContainText(hoursText(scene.agentWorkMs))
+  const atOnce = Math.round((scene.summedMs / scene.agentWorkMs) * 10) / 10
+  await expect(work).toContainText(
+    `Summed ${hoursText(scene.summedMs)} · ${atOnce.toLocaleString('en-US')} at once on average`,
+  )
+  await expect(kpi(page, 'Tokens')).toContainText(
+    compact(tokenSum(scene.tokens)),
+  )
+  // A kind of cost nobody has is a dash, not $0.
+  const money = (value: number) => (value === 0 ? '—' : usd(value))
+  const costTile = kpi(page, 'Cost (at API prices)')
+  await expect(costTile).toContainText(
+    usd(scene.recordedUsd + scene.estimatedUsd),
+  )
+  await expect(costTile).toContainText(
+    `Recorded ${money(scene.recordedUsd)} · estimated ${money(scene.estimatedUsd)}`,
+  )
+  await testInfo.attach(`Insights of ${scene.project}, all time`, {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: 'image/png',
+  })
+
+  // ⓘ counts conversations by where their turn times come from.
+  await work.getByRole('button', { name: 'How this is counted' }).hover()
+  const n = scene.conversations
+  await expect(
+    page.getByRole('tooltip').filter({ hasText: 'By the clock' }),
+  ).toContainText(
+    `${scene.recordedConversations} of ${n} ${n === 1 ? 'conversation’s' : 'conversations’'} turn times were recorded by the tool`,
+  )
+  await page.mouse.move(0, 0)
+  return { project, report }
+}
+
+/**
+ * The year calendar of a project against `pieces`: every day from the
+ * first piece to the last, in the report's zone, has the pieces' time on
+ * that day, on screen and from the backend; a day without one has none.
+ * Returns the days and the work on each.
+ */
+export async function expectCalendar(
+  page: Page,
+  testInfo: TestInfo,
+  {
+    pieces,
+    projectId,
+    zone,
+  }: {
+    pieces: readonly WorkPiece[]
+    projectId: string
+    zone: string
+  },
+) {
+  const perDay = workPerDay(pieces, zone)
+  const days = daysFrom(pieces[0].start, pieces.at(-1)!.end, zone)
+  const years = [...new Set(days.map((day) => Number(day.slice(0, 4))))]
+  // Newest first: the calendar opens on this year and steps back.
+  for (const year of years.reverse()) {
+    await showYear(page, year)
+    const calendar = page.getByRole('group', {
+      name: `Agent work per day in ${year}`,
+    })
+    const wire = await wireCalendar({ year, projectId })
+    for (const day of days.filter((d) => d.startsWith(`${year}-`))) {
+      const busyMs = perDay.get(day) ?? 0
+      const cell = dayCell({ day, busyMs, active: busyMs > 0, future: false })
+      await expect(
+        calendar.getByRole('button', { name: cell, exact: true }),
+      ).toBeVisible()
+      expect(
+        wire.days.find((d) => d.day === day)?.busyMs ?? 0,
+        `the backend's Agent work on ${day}`,
+      ).toBe(busyMs)
+    }
+    await testInfo.attach(`the year ${year}`, {
+      body: await calendar.screenshot(),
+      contentType: 'image/png',
+    })
+  }
+  return { days, perDay }
 }

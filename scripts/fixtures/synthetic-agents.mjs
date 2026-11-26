@@ -22,7 +22,9 @@
  * basics (random streams, dates, encodings), bank (the conversations),
  * projects (the home's layout and git), context (writing and facts), one
  * format writer per tool, one scene module per tool and one for the Claude
- * desktop app, generate and mutators.
+ * desktop app, the scenes of work stretches, copies and pricing with the
+ * list prices (prices) and the arithmetic of what they expect (expected),
+ * generate and mutators.
  *
  * Output is deterministic for a given `now` and `seed` on one Node version
  * (zlib and zstd output can change between releases). Every date is a day

@@ -9,7 +9,8 @@
  * Desktop writes about the app's open page, before the person's message.
  * Those records are tool output, but nobody was working: the days before
  * them are idle. The second task also has a message the person sent while
- * it ran, and the person stopped the third.
+ * it ran, a minute after the work before it had stopped, and the person
+ * stopped the third.
  *
  * Proves, against the fixture's numbers (worked out from what it wrote,
  * see `CodexDesktopTasksScene`) and the backend's report for the same
@@ -17,7 +18,9 @@
  * - Insights for all time, filtered to the project, give the Agent work
  *   time and the split sum of the turns alone. The records at a task's
  *   start don't move the end of the turn before it, which Codex had ended,
- *   and a turn starts at the person's message, not at `task_started`;
+ *   and a turn starts at the person's message, not at `task_started`; a
+ *   message sent while a task still ran ends the turn before it there,
+ *   not at that turn's last record;
  * - the year has no work on the days between the tasks, and each task's
  *   day has that task's work;
  * - ⓘ says how many conversations' turn times the tool recorded: none of
@@ -28,65 +31,24 @@
  * Changes nothing in the archive; the saved range is put back.
  */
 import { expect, test } from '@playwright/test'
-import type { CodexDesktopTurn } from '../../scripts/fixtures/synthetic-agents.mjs'
-import { agentChat, openChat, reader, savedChat } from './support/agent-chats'
 import {
-  dayCell,
+  agentChat,
+  openChat,
+  reader,
+  savedChat,
+  wireInfo,
+} from './support/agent-chats'
+import {
+  expectCalendar,
   hoursText,
   kpi,
   openInsights,
   setPreferences,
-  showYear,
-  wireCalendar,
   wireInsights,
   wirePreferences,
 } from './support/agent-insights'
 import { wireProjectList } from './support/agent-projects'
-import { backend, fixture } from './support/fixture'
-
-interface WireInfo {
-  own: {
-    agentMs: number | null
-    turns: number
-    recordedTurns: number
-    derivedTurns: number
-    unknownDurationTurns: number
-  }
-}
-
-function dayIn(ms: number, zone: string) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(ms)
-}
-
-/** Each turn's time on the day it falls on in `zone`, split at midnight. */
-function workPerDay(turns: CodexDesktopTurn[], zone: string) {
-  const days = new Map<string, number>()
-  for (const turn of turns) {
-    const end = turn.startedAt + turn.durationMs
-    let at = turn.startedAt
-    while (at < end) {
-      // Midnight is on a whole minute in every zone.
-      const next = Math.min(end, (Math.floor(at / 60_000) + 1) * 60_000)
-      const day = dayIn(at, zone)
-      days.set(day, (days.get(day) ?? 0) + next - at)
-      at = next
-    }
-  }
-  return days
-}
-
-/** Every day from `first` to `last` in `zone`, oldest first. */
-function daysFrom(first: number, last: number, zone: string) {
-  const days = new Set<string>()
-  for (let at = first; at < last; at += 3_600_000) days.add(dayIn(at, zone))
-  days.add(dayIn(last, zone))
-  return [...days]
-}
+import { fixture } from './support/fixture'
 
 test('Agent work time leaves out the idle days between a Codex Desktop conversation’s tasks', async ({
   page,
@@ -155,42 +117,19 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
 
     // The year: every day from the first task to the last, in the zone
     // Insights count days in. The days between the tasks have none.
-    const zone = report.started.timeZone
-    const perDay = workPerDay(scene.turns, zone)
-    const days = daysFrom(
-      scene.turns[0].startedAt,
-      scene.turns.at(-1)!.endedAt,
-      zone,
-    )
+    const { days, perDay } = await expectCalendar(page, testInfo, {
+      pieces: scene.turns.map((turn) => ({
+        start: turn.startedAt,
+        end: turn.startedAt + turn.durationMs,
+      })),
+      projectId,
+      zone: report.started.timeZone,
+    })
     // The first gap is over five days, so at least four whole days in any zone.
     expect(
       days.filter((day) => !perDay.has(day)).length,
       'whole idle days between the tasks',
     ).toBeGreaterThanOrEqual(4)
-    const years = [...new Set(days.map((day) => Number(day.slice(0, 4))))]
-    // Newest first: the calendar opens on this year and steps back.
-    for (const year of years.reverse()) {
-      await showYear(page, year)
-      const calendar = page.getByRole('group', {
-        name: `Agent work per day in ${year}`,
-      })
-      const wire = await wireCalendar({ year, projectId })
-      for (const day of days.filter((d) => d.startsWith(`${year}-`))) {
-        const busyMs = perDay.get(day) ?? 0
-        const cell = dayCell({ day, busyMs, active: busyMs > 0, future: false })
-        await expect(
-          calendar.getByRole('button', { name: cell, exact: true }),
-        ).toBeVisible()
-        expect(
-          wire.days.find((d) => d.day === day)?.busyMs ?? 0,
-          `the backend's Agent work on ${day}`,
-        ).toBe(busyMs)
-      }
-      await testInfo.attach(`the year ${year}`, {
-        body: await calendar.screenshot(),
-        contentType: 'image/png',
-      })
-    }
 
     // The reader counts turns: the tool recorded the two tasks with a
     // single message; the task with a follow-up is worked out.
@@ -209,9 +148,7 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
       body: await page.screenshot(),
       contentType: 'image/png',
     })
-    const info = await backend<WireInfo>('get_agent_conversation_info', {
-      request: { id: chat.id },
-    })
+    const info = await wireInfo(chat.id)
     expect(info.own.turns).toBe(turns)
     expect(info.own.recordedTurns).toBe(recorded)
     expect(info.own.derivedTurns).toBe(turns - recorded)

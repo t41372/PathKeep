@@ -442,7 +442,11 @@ export function deleteAgentConversation(agents, key) {
   const conversation = agentConversation(agents, key)
   const gone = [
     ...conversation.files,
-    ...conversation.subagents.flatMap((s) => [s.file, s.metaFile]),
+    // A Claude Code subagent goes with the session's folder; a Codex
+    // subagent's rollout is a file of its own and stays.
+    ...conversation.subagents
+      .filter((s) => s.metaFile)
+      .flatMap((s) => [s.file, s.metaFile]),
   ]
   for (const file of conversation.files) rmSync(file, { force: true })
   if (conversation.root === 'claude-desktop') {

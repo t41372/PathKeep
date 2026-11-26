@@ -114,14 +114,17 @@ function promptRows(base, turnId, text, at, random, out) {
   ]
 }
 
-/** The usage of a turn's responses, added to the running totals Codex keeps. */
-function tokenCountRow(state, out, at) {
-  const last = codexUsage(state.random)
+/**
+ * The usage of a turn's responses (`last`, drawn unless given), added to
+ * the running totals Codex keeps.
+ */
+function tokenCountRow(state, out, at, last = codexUsage(state.random)) {
   for (const [field, value] of Object.entries(last))
     state.totals[field] = (state.totals[field] ?? 0) + value
   out.usage.input += last.input_tokens
   out.usage.output += last.output_tokens
   out.usage.cacheRead += last.cached_input_tokens
+  out.usage.cacheWrite += last.cache_write_input_tokens
   return {
     timestamp: iso(at),
     type: 'event_msg',
@@ -130,7 +133,7 @@ function tokenCountRow(state, out, at) {
       info: {
         total_token_usage: { ...state.totals },
         last_token_usage: last,
-        model_context_window: 272000,
+        model_context_window: state.contextWindow ?? 272000,
       },
       rate_limits: null,
     },
@@ -249,9 +252,10 @@ export function codexTurns(base, turns, state) {
  * the record that ends it. Codex writes its own window on that last
  * record: `started_at` and `completed_at` in Unix seconds, `duration_ms`.
  *
- * In order: `thread_settings_applied` for each of `task.settings` (when the
- * person came back to the thread); `task_started`; with `task.context`,
- * the developer and context items Codex puts in and `world_state`;
+ * In order: `thread_settings_applied` for each of `task.settings` (when
+ * the person came back to the thread or changed a setting);
+ * `task_started`; with `task.context`, the developer and context items
+ * Codex puts in and `world_state`;
  * `turn_context`; with `task.appsPage`, two `function_call_output` records
  * about the app's open page, with no `call_id` and no call (Codex writes
  * them at some task starts, before the person's message); then
@@ -259,13 +263,16 @@ export function codexTurns(base, turns, state) {
  * `turn_aborted` and the `<turn_aborted>` item when `task.end.aborted`.
  *
  * `task.startedAt` is a whole second (Codex's `started_at`). Every other
- * time is in seconds after it: `settings` are before 0, each event has an
- * `at`, and `task.end.at` is `completed_at`. Events are `{ at, prompt }`
- * (a message from the person), `{ at, say, final }` (a reply),
+ * time is in seconds after it: `settings` are before 0 (a number, or
+ * `{ at, serviceTier }` for a record that also names the service tier),
+ * each event has an `at`, and `task.end.at` is `completed_at`. Events
+ * are `{ at, prompt }` (a message from the person), `{ at, say, final }`
+ * (a reply),
  * `{ at, shell, output, took }` (a shell call, its output `took` seconds
  * later) and `{ at, patch, lines, output, took }` (apply_patch adding a
  * file). Nothing may come after `task.end.at`, so the task's last work is
- * at `completed_at`.
+ * at `completed_at`. `task.usage` is the `last_token_usage` Codex writes
+ * at the end, in its own fields; without it the usage is drawn.
  */
 export function codexDesktopTask(base, task, state) {
   const out = rendered([base.model])
@@ -297,21 +304,27 @@ export function codexDesktopTask(base, task, state) {
   if (task.startedAt % 1000 !== 0 || last > end.at)
     throw new Error('a task starts on a whole second and ends after its work')
 
-  for (const seconds of task.settings ?? [])
+  for (const setting of task.settings ?? []) {
+    const { at, serviceTier } =
+      typeof setting === 'number' ? { at: setting } : setting
     out.rows.push(
-      row(seconds, 'event_msg', {
+      row(at, 'event_msg', {
         type: 'thread_settings_applied',
         thread_id: base.thread,
-        thread_settings: { model: base.model },
+        thread_settings: {
+          model: base.model,
+          ...(serviceTier && { service_tier: serviceTier }),
+        },
       }),
     )
+  }
   out.rows.push(
     row(0, 'event_msg', {
       type: 'task_started',
       turn_id: turnId,
       root_turn_id: turnId,
       started_at: time(0) / 1000,
-      model_context_window: 272000,
+      model_context_window: state.contextWindow ?? 272000,
       collaboration_mode_kind: 'default',
       turn_attribution: 'user',
     }),
@@ -448,7 +461,7 @@ export function codexDesktopTask(base, task, state) {
     }
   }
 
-  out.rows.push(tokenCountRow(state, out, time(end.at)))
+  out.rows.push(tokenCountRow(state, out, time(end.at), task.usage))
   const window = {
     turn_id: turnId,
     root_turn_id: turnId,

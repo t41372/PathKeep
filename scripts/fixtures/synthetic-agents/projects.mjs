@@ -45,6 +45,13 @@ export const PROJECTS = {
   // Only the Codex Desktop conversation of scenes/codex.mjs works here, so
   // Insights filtered to it count that conversation alone.
   'garden-plots': { folder: 'garden-plots', stacks: ['web'] },
+  // Each of these holds one scene alone, for the same reason: the two of
+  // scenes/work-stretches.mjs, then scenes/copies.mjs, then
+  // scenes/pricing.mjs.
+  'bird-counts': { folder: 'bird-counts', stacks: ['python'] },
+  'kiln-log': { folder: 'kiln-log', stacks: ['python'] },
+  'recipe-box': { folder: 'recipe-box', stacks: ['web'] },
+  'bike-routes': { folder: 'bike-routes', stacks: ['web'] },
 }
 
 /** The projects each tool's background conversations are spread over. */
