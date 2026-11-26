@@ -36,6 +36,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   agentRunWhole,
+  agentSources,
   agentRuns,
   agentTasks,
   browsingRunGroup,
@@ -326,12 +327,19 @@ test('the menu bar icon’s Back up now backs up both kinds', async ({
   const agent = await waitForRunAfter(agentBefore)
   expect(agent.trigger).toBe('menu-bar')
   expect(agent.result).toBe('success')
+  // Every tool that is turned on was read, and no other.
+  const turnedOn = [
+    ...new Set(
+      (await agentSources())
+        .filter((source) => source.enabled)
+        .map((source) => source.tool),
+    ),
+  ].sort()
+  expect(turnedOn.length).toBeGreaterThan(0)
   const detail = await agentRunWhole(agent.runRef)
-  expect((detail.perTool ?? []).map((tool) => tool.tool).sort()).toEqual([
-    'claude-code',
-    'codex',
-    'pi',
-  ])
+  expect((detail.perTool ?? []).map((tool) => tool.tool).sort()).toEqual(
+    turnedOn,
+  )
   await waitForBrowsingRunAfter(browsingBefore)
   await expect(
     page
