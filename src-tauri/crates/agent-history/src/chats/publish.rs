@@ -133,10 +133,13 @@ pub(crate) fn stage_summary(
         let child = m.parent_id.is_some()
             || m.relation.parent_native_id.is_some()
             || m.relation.parent_path.is_some();
-        let mut parser = Interpreter::new(harness.clone(), child, initial);
         // The reader includes inherited history. Insights and own totals share the owned reducer.
         let mut owned_parser =
             ownership.has_copies().then(|| Interpreter::new(harness.clone(), child, initial));
+        let mut parser = Interpreter::new(harness.clone(), child, initial);
+        if owned_parser.is_some() {
+            parser = parser.showing_copies();
+        }
         let mut insight = crate::insights::Writer::new(publication, source);
         let mut displayed = Totals::default();
         let mut display_title = None;

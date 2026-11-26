@@ -84,6 +84,13 @@ fn root_keeps_the_repeated_prompt_and_reused_message_id_after_the_burst() {
     assert_eq!(own["usageResponses"], 1);
     assert_eq!(own["agentMs"], 120_000);
     assert!(rows(&a, &copy.id).iter().any(|r| r["ordinal"] == 2));
+    // The reader shows the copied task with the time Codex recorded for it.
+    let copied = rows(&a, &copy.id)
+        .into_iter()
+        .find_map(|r| r.get("footer").filter(|f| f.is_object()).cloned())
+        .unwrap();
+    assert_eq!(copied["facts"]["agentMs"], 60_000);
+    assert_eq!(copied["durationSource"], "recorded");
     let data = assert_insights(&a, 3, 180_000, 130);
     for clock in ["busyMs", "summedMs"] {
         let buckets = &data["work"]["buckets"];

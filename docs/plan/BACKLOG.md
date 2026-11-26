@@ -7,6 +7,9 @@
 
 ## 工作塊佇列（按順序）
 
+- [ ] Agent 對話清單的日期篩選仍會選到工作間隔中的空白日：同一回合隔幾天再次工作時，查詢用了整個回合的起訖時間。
+- [ ] Pi 的錯誤回覆若沒有可顯示的內容，閱讀器會略過掛著回合頁尾的那一列；檢查這種回合的耗時應顯示在哪一列。
+
 - [x] **WORK-SEMANTIC-UPDATE-CONSISTENCY** — 第一輪修復原始索引進度與續跑範圍（2026-11-14）。
   - 讀先：[第一輪方案](../architecture/research/2026-11-semantic-progress-round1.md)、[原始證據](../architecture/research/2026-11-semantic-progress.md)、`docs/architecture/semantic-index-control.md`、`embedding-text.md`、`docs/features/intelligence.md` §1、`docs/design/` 核心四份、`program/quality-matrix.md`。
   - 本輪：固定實際造訪集合、核對量與結果量分離、階段及未知總量、暫停／續跑的持久化範圍。完整 `bun run check` 已通過，136 個 E2E 全過；[驗證證據](../../artifacts/investigations/2026-11-14-semantic-progress-round1/verification.json)。

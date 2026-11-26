@@ -212,6 +212,10 @@ fn measured_zero_and_the_two_local_one_oclocks() {
     let mut u = pi_message("u", None, "user", "work");
     u["timestamp"] = json!("2026-11-01T04:00:00Z");
     let mut r = pi_message("a", Some("u"), "assistant", "one");
+    // Both samples occur while the tool loop is running across the repeated hour.
+    r["message"]["stopReason"] = json!("toolUse");
+    r["message"]["content"] =
+        json!([{"type":"toolCall","id":"sample","name":"read","arguments":{}}]);
     r["timestamp"] = json!("2026-11-01T05:30:00Z");
     r["message"]["usage"] = json!({"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"total":0.}});
     let mut r2 = r.clone();
@@ -333,3 +337,6 @@ mod copies;
 
 #[path = "insights_screen/pricing.rs"]
 mod pricing;
+
+#[path = "insights_screen/stretches.rs"]
+mod stretches;

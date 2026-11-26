@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     operations::Operation,
-    record_facts::{Checkpoint, Detail, Notice, RecordFacts},
+    record_facts::{Activity, Checkpoint, Detail, Notice, RecordFacts},
+    work_time::{Piece, WorkTime, WorkTracker},
 };
 use crate::read_model::usage::Counter;
 pub(crate) use crate::read_model::usage::Tokens;
@@ -145,7 +146,9 @@ pub(crate) struct Turn {
     #[serde(skip)]
     recorded_ms: Option<i64>,
     #[serde(skip)]
-    ended_by_marker: bool,
+    pub(crate) work: WorkTime,
+    #[serde(skip)]
+    uses_stretches: bool,
     #[serde(skip)]
     pub(crate) edits: BTreeMap<String, (Option<i64>, Value)>,
     #[serde(skip)]
@@ -207,13 +210,32 @@ impl Turn {
         }
         self.facts.turns = i64::from(self.prompt.is_some() || self.native_turn);
         self.facts.messages = i64::from(self.prompt.is_some());
-        self.facts.agent_ms = self.recorded_ms.or_else(|| {
-            self.ended_at.zip(self.started_at).and_then(|(e, s)| {
-                (e >= s && (self.last_ordinal != self.ordinal || self.end_reason == "nextPrompt"))
-                    .then_some(e - s)
-            })
-        });
-        self.duration_source = if self.recorded_ms.is_some() {
+        self.work.finish_stretch();
+        if !self.uses_stretches {
+            let elapsed = self.recorded_ms.or_else(|| {
+                self.ended_at.zip(self.started_at).and_then(|(e, s)| {
+                    (e >= s
+                        && (self.last_ordinal != self.ordinal || self.end_reason == "nextPrompt"))
+                        .then_some(e - s)
+                })
+            });
+            if let Some(ms) = elapsed
+                && let Some(start) = self.started_at.or_else(|| self.ended_at.map(|end| end - ms))
+            {
+                self.work.pieces.push(Piece {
+                    start,
+                    end: start + ms,
+                    recorded: self.recorded_ms.is_some(),
+                });
+                self.work.first_end = Some(start + ms);
+            } else {
+                self.work.first_end = self.ended_at;
+            }
+        }
+        let pieces = &self.work.pieces;
+        self.facts.agent_ms =
+            (!pieces.is_empty()).then(|| pieces.iter().map(|p| p.end - p.start).sum());
+        self.duration_source = if !pieces.is_empty() && pieces.iter().all(|p| p.recorded) {
             self.facts.recorded_turns = 1;
             "recorded"
         } else if self.facts.agent_ms.is_some() {
@@ -239,7 +261,7 @@ pub(crate) struct Interpreter {
     child: bool,
     deep_version: Option<u64>,
     pending_start: Option<i64>,
-    codex_task_prompt: Option<i64>,
+    tracker: WorkTracker,
 }
 impl Interpreter {
     pub fn new(harness: String, child: bool, counter: Counter) -> Self {
@@ -248,7 +270,7 @@ impl Interpreter {
             harness,
             child,
             pending_start: None,
-            codex_task_prompt: None,
+            tracker: WorkTracker::default(),
             counter,
             priority: false,
             turn: None,
@@ -257,6 +279,13 @@ impl Interpreter {
             details: json!({}),
             assignment: None,
         }
+    }
+    /// The reader's reducer for a conversation with detected copies. Insights and own
+    /// totals come from the owned reducer, so a copied turn can show the time its
+    /// origin recorded.
+    pub fn showing_copies(mut self) -> Self {
+        self.tracker.copied_times = true;
+        self
     }
     /// Inherited Codex records establish the baseline and settings for subsequent own usage.
     pub fn inherit_context(&mut self, f: &RecordFacts, sample: Option<&Checkpoint>) {
@@ -290,26 +319,31 @@ impl Interpreter {
         }
         let prompt = prompt_text.is_some() && !self.child;
         let mut finished = None;
-        let follows_codex_markers = self.harness == "codex" && !self.child;
-        if follows_codex_markers {
-            if kind == "event_msg.task_started" {
-                self.codex_task_prompt = None;
-            } else if prompt {
-                self.codex_task_prompt.get_or_insert(n);
-            }
+        let uses_stretches = matches!(self.harness.as_str(), "claude-code" | "codex" | "pi");
+        if kind == "event_msg.task_started" {
+            self.tracker.start_task(time, self.turn.as_mut());
+        }
+        if !prompt && f.activity == Activity::Input {
+            self.tracker.input(time);
         }
         if kind == "turn/start" {
             self.pending_start = time;
         }
         if prompt || self.child && kind == "turn/start" {
             if let Some(mut old) = self.turn.take() {
+                if uses_stretches {
+                    self.tracker.next_prompt(&mut old, time);
+                }
                 if old.end_reason == "open" {
                     old.end_reason = "nextPrompt";
-                    old.ended_at = time;
+                    if !uses_stretches {
+                        old.ended_at = time;
+                    }
                 }
                 finished = Some(old.finish());
             }
             self.turn = Some(Turn {
+                uses_stretches,
                 ordinal: n,
                 last_ordinal: n,
                 footer_ordinal: n,
@@ -363,8 +397,9 @@ impl Interpreter {
             || role == Some("tool")
             || self.child && role == Some("user")
             || kind == "event_msg.token_count";
-        if self.turn.is_none() && work {
+        if self.turn.is_none() && (work || f.activity == Activity::Work) {
             self.turn = Some(Turn {
+                uses_stretches,
                 ordinal: n,
                 last_ordinal: n,
                 footer_ordinal: n,
@@ -379,14 +414,14 @@ impl Interpreter {
             });
         }
         let Some(t) = self.turn.as_mut() else { return (finished, vec![]) };
-        if !t.ended_by_marker {
-            let codex_end = matches!(
-                kind,
-                "event_msg.task_complete" | "event_msg.turn_complete" | "event_msg.turn_aborted"
-            );
-            let ended = codex_end || kind == "turn/end";
-            let interrupted =
-                matches!(kind, "event_msg.turn_aborted" | "turn/abort") || f.interrupted;
+        if uses_stretches {
+            if prompt {
+                self.tracker.prompt(t, time);
+            }
+            self.tracker.observe(t, n, kind, time, f, self.harness == "claude-code", self.child);
+        } else {
+            let interrupted = kind == "turn/abort" || f.interrupted;
+            let ended = kind == "turn/end";
             if f.footer || interrupted {
                 t.footer_ordinal = n;
             }
@@ -395,19 +430,8 @@ impl Interpreter {
                 t.last_ordinal = n;
                 t.ended_at = time;
             }
-            if f.duration.is_some() {
-                t.recorded_ms = f.duration;
-            }
-            if follows_codex_markers && codex_end {
-                t.ended_by_marker = true;
-                let opening_prompt = self.codex_task_prompt.take();
-                if let Some((end, ms)) = f.codex_task_timing {
-                    t.ended_at = Some(end);
-                    // A follow-up owns only the time since its own prompt.
-                    if opening_prompt == Some(t.ordinal) {
-                        t.recorded_ms = Some(ms);
-                    }
-                }
+            if let Some(ms) = f.duration {
+                t.recorded_ms = Some(ms);
             }
             if interrupted {
                 t.end_reason = "interrupted";

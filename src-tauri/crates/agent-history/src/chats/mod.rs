@@ -20,6 +20,7 @@ mod publish;
 mod reader;
 pub(crate) mod schema;
 mod subagents;
+mod work_time;
 pub(crate) use list::DayCounts;
 pub use list::{Flag, Group, ListQuery, Sort};
 pub(crate) use publish::{stage_summary, switch_summaries};

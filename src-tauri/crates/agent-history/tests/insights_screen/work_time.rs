@@ -80,8 +80,8 @@ fn desktop_rollout(root: &Path, thread: &str) {
 fn assert_clocks(a: &Archive) {
     let data =
         report(a, json!({"range":"today"}), "UTC", "2026-11-10T23:00:00Z", Default::default());
-    assert_eq!(data["overview"]["agentBusyMs"], 315_000);
-    assert_eq!(data["overview"]["agentSummedMs"], 315_000);
+    assert_eq!(data["overview"]["agentBusyMs"], 320_000);
+    assert_eq!(data["overview"]["agentSummedMs"], 320_000);
     // Project reports compute the union directly from the published facts.
     let project = &a.project_list().unwrap()["items"][0]["id"];
     let scoped = report(
@@ -91,8 +91,8 @@ fn assert_clocks(a: &Archive) {
         "2026-11-10T23:00:00Z",
         Default::default(),
     );
-    assert_eq!(scoped["overview"]["agentBusyMs"], 315_000);
-    assert_eq!(scoped["overview"]["agentSummedMs"], 315_000);
+    assert_eq!(scoped["overview"]["agentBusyMs"], 320_000);
+    assert_eq!(scoped["overview"]["agentSummedMs"], 320_000);
 
     let buckets = data["work"]["buckets"].as_array().unwrap();
     assert_eq!(buckets.len(), 24);
@@ -104,7 +104,7 @@ fn assert_clocks(a: &Archive) {
         }
         let ms = match hour {
             12 => 110_000,
-            16 => 205_000,
+            16 => 210_000,
             _ => 0,
         };
         assert_eq!(bucket["busyMs"], ms, "UTC hour {hour}");
@@ -135,7 +135,7 @@ fn desktop_markers_bound_work_time() {
     assert_eq!(turns.len(), 4);
     let expected = [
         ("recorded", 110_000, "12:02:00", 3),
-        ("derived", 60_000, "16:01:05", 17),
+        ("derived", 65_000, "16:01:10", 17),
         ("derived", 120_000, "16:03:10", 20),
         ("recorded", 25_000, "16:04:30", 23),
     ];
@@ -154,7 +154,7 @@ fn desktop_markers_bound_work_time() {
 }
 
 #[test]
-fn claude_turn_keeps_its_latest_recorded_duration() {
+fn claude_duration_without_another_stretch_is_ignored() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("claude");
     let duration = |ms: i64| {
@@ -172,5 +172,5 @@ fn claude_turn_keeps_its_latest_recorded_duration() {
     a.backup(&[SourceRoot { harness: Harness::ClaudeCode, root }], &Default::default()).unwrap();
     let rows = a.chat_list(&Default::default()).unwrap();
     let id = rows["items"][0]["id"].as_str().unwrap();
-    assert_eq!(a.chat_info(id).unwrap()["own"]["agentMs"], 60_000);
+    assert_eq!(a.chat_info(id).unwrap()["own"]["agentMs"], 30_000);
 }

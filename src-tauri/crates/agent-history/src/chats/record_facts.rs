@@ -93,12 +93,24 @@ fn hour_write(usage: &Value) -> i64 {
     usage.pointer("/cache_creation/ephemeral_1h_input_tokens").and_then(Value::as_i64).unwrap_or(0)
 }
 
+/// Timing evidence survives publication so every reader path replays the same clock.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) enum Activity {
+    #[default]
+    Other,
+    Input,
+    Work,
+    ClosingReply,
+    SyntheticClose,
+}
+
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecordFacts {
     pub prompt_like: bool,
     pub footer: bool,
     pub interrupted: bool,
     pub completed: bool,
+    pub(super) activity: Activity,
     pub duration: Option<i64>,
     /// Codex task completion time (Unix ms) and recorded duration (ms), when supplied together.
     pub codex_task_timing: Option<(i64, i64)>,
@@ -269,6 +281,42 @@ impl RecordFacts {
                 facts.hour_write = hour_write(u);
                 facts.response_ms = m["durationMs"].as_i64();
             }
+        }
+        if matches!(harness, "claude-code" | "codex" | "pi") {
+            let claude = harness == "claude-code";
+            let closes = assistant
+                && match harness {
+                    "claude-code" => matches!(
+                        m["stop_reason"].as_str(),
+                        Some("end_turn" | "stop_sequence" | "refusal")
+                    ),
+                    "pi" => {
+                        facts.completed || m["stopReason"].as_str().is_some_and(|r| r != "toolUse")
+                    }
+                    _ => false,
+                };
+            facts.activity = if claude && facts.model.as_deref() == Some("<synthetic>") {
+                if closes { Activity::SyntheticClose } else { Activity::Other }
+            } else if closes {
+                Activity::ClosingReply
+            } else if assistant
+                || facts.ops.iter().any(|op| {
+                    matches!(op, Operation::Call { .. } | Operation::Result { id: Some(_), .. })
+                })
+                || role == Some("tool")
+                    && p.get("call_id").or(p["item"].get("call_id")).is_some_and(Value::is_string)
+                || checkpoint.as_ref().is_some_and(|s| s.total.is_some() || s.last.is_some())
+            {
+                Activity::Work
+            } else if role == Some("user") && !tool_result
+                || claude
+                    && (v["attachment"]["type"] == "queued_command"
+                        || v["subtype"] == "scheduled_task_fire")
+            {
+                Activity::Input
+            } else {
+                Activity::Other
+            };
         }
         (facts, checkpoint)
     }

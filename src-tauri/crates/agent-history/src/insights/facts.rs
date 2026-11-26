@@ -196,29 +196,36 @@ impl<'a> Writer<'a> {
         s: &mut crate::chats::inserts::Inserts<'_>,
         t: &Turn,
     ) -> vault_store::Result<()> {
-        let duration = match t.duration_source {
-            "recorded" => DurationKind::Recorded,
-            "derived" => DurationKind::Derived,
-            _ => DurationKind::Unknown,
-        };
-        let at = t
-            .started_at
-            .or_else(|| t.ended_at.zip(t.facts.agent_ms).map(|(e, n)| e.saturating_sub(n)));
-        let end = at.zip(t.facts.agent_ms).map(|(t, n)| t.saturating_add(n.max(0)));
-        if t.facts.turns > 0 || end.is_some() {
+        for (i, piece) in t.work.pieces.iter().enumerate() {
             self.push(
                 s,
                 Fact::Work {
-                    at,
-                    end,
-                    source: duration,
-                    elapsed: t.facts.agent_ms,
-                    turn: t.facts.turns > 0,
+                    at: Some(piece.start),
+                    end: Some(piece.end),
+                    source: if piece.recorded {
+                        DurationKind::Recorded
+                    } else {
+                        DurationKind::Derived
+                    },
+                    elapsed: Some(piece.end - piece.start),
+                    turn: i == 0 && t.facts.turns > 0,
+                },
+            )?;
+        }
+        if t.work.pieces.is_empty() && t.facts.turns > 0 {
+            self.push(
+                s,
+                Fact::Work {
+                    at: t.started_at,
+                    end: None,
+                    source: DurationKind::Unknown,
+                    elapsed: None,
+                    turn: true,
                 },
             )?;
         }
         if t.prompt.is_some() {
-            self.push(s, Fact::Prompt { at: t.prompt_at, end: end.or(t.ended_at) })?;
+            self.push(s, Fact::Prompt { at: t.prompt_at, end: t.work.first_end })?;
         }
         for r in t.responses.values() {
             let model = r.model.as_deref().unwrap_or_default();
