@@ -31,6 +31,7 @@ import {
 import { claudeDesktopScene } from './scenes/claude-desktop.mjs'
 import {
   codexArchivedScene,
+  codexDesktopTasksScene,
   codexResumedScene,
   malformedScene,
 } from './scenes/codex.mjs'
@@ -42,7 +43,7 @@ import {
 import { branchScene, piUsageScene } from './scenes/pi.mjs'
 import { formatChangeScene, searchScopeScene } from './scenes/search-scope.mjs'
 
-/** Background conversations per tool; with the scenes, 57 in all. */
+/** Background conversations per tool; with the scenes, 58 in all. */
 const BACKGROUND = { 'claude-code': 11, codex: 9, pi: 9, deepseek: 7 }
 
 export const WRITERS = {
@@ -116,6 +117,7 @@ export function writeSyntheticAgents(
   // everything else and leave the earlier files as they were.
   scenes.searchScope = searchScopeScene(ctx)
   scenes.formatChange = formatChangeScene(ctx)
+  scenes.codexDesktopTasks = codexDesktopTasksScene(ctx)
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )

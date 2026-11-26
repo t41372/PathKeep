@@ -338,8 +338,72 @@ export interface AgentScenes {
    * `changeAgentFormat` appends records of a newer format to.
    */
   formatChange: { claude: string; codex: string }
+  /**
+   * Codex Desktop: one conversation of three tasks, days apart, in a
+   * project only it works in.
+   */
+  codexDesktopTasks: CodexDesktopTasksScene
   /** Written by `addGiantCodexConversation`, once a spec has called it. */
   giantFrame?: GiantFrameScene
+}
+
+/**
+ * One turn of `CodexDesktopTasksScene` and its time, by the rule of
+ * `agent-history.md` §1.4: it starts at the person's message; the task's
+ * end record (`task_complete`, `turn_aborted`) ends it at Codex's
+ * `completed_at`, and records after that do not move it; a turn without
+ * one ends at the next message.
+ */
+export interface CodexDesktopTurn {
+  /** Milliseconds: the person's message. */
+  startedAt: number
+  /** Milliseconds: `completed_at`, or the next message. */
+  endedAt: number
+  /**
+   * Codex's `duration_ms` when the turn opened the task and holds its end
+   * record (`recorded`); otherwise `endedAt - startedAt` (`derived`). Each
+   * recorded turn's message is at its task's `started_at`, so both
+   * readings give one span.
+   */
+  durationMs: number
+  source: 'recorded' | 'derived'
+}
+
+/**
+ * A Codex Desktop thread of three tasks, days apart, as Codex Desktop 0.165
+ * and later writes it: each task between `task_started` and `task_complete`
+ * (the third `turn_aborted`, stopped by the person), each end record with
+ * Codex's own window (`started_at`, `completed_at`, `duration_ms`). The
+ * second and third tasks start with the two `function_call_output` records
+ * Codex writes about the app's open page, with no `call_id`, before the
+ * person's message. The second task has a second message, sent while it
+ * ran. Nobody worked in the days between the tasks. Every number here is
+ * worked out from what was written, not from PathKeep.
+ */
+export interface CodexDesktopTasksScene {
+  conversation: string
+  /** The project key (`AgentProject.key`); no other conversation is in it. */
+  project: string
+  file: string
+  /** Codex's own window of each task, in milliseconds. */
+  tasks: {
+    startedAt: number
+    completedAt: number
+    durationMs: number
+    end: 'task_complete' | 'turn_aborted'
+    /** Starts with the two records about the app's open page. */
+    appsPage: boolean
+  }[]
+  /** Oldest first, one per message from the person. */
+  turns: CodexDesktopTurn[]
+  /** From one task's `completedAt` to the next task's `startedAt`. */
+  idle: { from: number; to: number }[]
+  /** Agent work time: the turns' spans joined, overlaps counted once. */
+  agentWorkMs: number
+  /** The split sum: every turn's `durationMs` added up. */
+  summedMs: number
+  /** How many of `turns` the tool recorded. */
+  recordedTurns: number
 }
 
 /**

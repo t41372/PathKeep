@@ -311,7 +311,8 @@ export default defineConfig({
     // order: the report puts back the choices it changes; the project spec
     // backs up one more Codex conversation (without usage); the zone spec
     // ends in the zone it found; the alerts spec leaves the keychain
-    // available and the last automatic run a success.
+    // available and the last automatic run a success; the idle-days spec
+    // only reads, and puts back the range it chose.
     project(
       'agent-insights',
       [
@@ -319,6 +320,7 @@ export default defineConfig({
         'agent-insights-2-project.spec.ts',
         'agent-insights-3-zone.spec.ts',
         'agent-insights-4-alerts.spec.ts',
+        'agent-insights-5-idle-days.spec.ts',
       ],
       'agent-chats',
     ),

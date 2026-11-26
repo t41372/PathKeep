@@ -1,7 +1,8 @@
 /**
  * Responsibilities: the Codex scenes: a thread continued over three rollouts
- * after two reverts, an archived thread, and a rollout with a line cut off
- * in the middle.
+ * after two reverts, an archived thread, a rollout with a line cut off in
+ * the middle, and a Codex Desktop thread of three tasks days apart with the
+ * Agent work time it holds.
  * Not responsible for: the rollout format (formats/codex.mjs).
  */
 
@@ -9,6 +10,7 @@ import { MODELS, TEMPLATES, turnsFrom } from '../bank.mjs'
 import { dayAt, jsonl, uuid7 } from '../basics.mjs'
 import { begin, count, finish, unreadWord, word } from '../context.mjs'
 import {
+  codexDesktopTask,
   codexFile,
   codexMeta,
   codexTurns,
@@ -169,4 +171,291 @@ export function malformedScene(ctx) {
     },
   })
   return { conversation: c.key, file, line }
+}
+
+/**
+ * A task's turns by the rule in `agent-history.md` §1.4. Each message from
+ * the person starts a turn. The last one holds the task's end record and
+ * ends at Codex's `completed_at`: when its message opened the task, its
+ * time is Codex's `duration_ms` and the tool recorded it; otherwise it runs
+ * from its message and is worked out. An earlier turn ends at the next
+ * message and is worked out.
+ */
+function taskTurns(task) {
+  const at = (seconds) => task.startedAt + seconds * 1000
+  const prompts = task.events.filter((event) => event.prompt !== undefined)
+  return prompts.map((prompt, index) => {
+    const next = prompts[index + 1]
+    const recorded = index === 0 && !next
+    // Two instants are pinned so that each turn has one span however a
+    // reader places it: a recorded turn's message is at the task's start,
+    // so its span is Codex's window; a follow-up comes just as the work
+    // before it ends, so the turn before ends there either way.
+    const work = task.events.filter((event) => event.prompt === undefined)
+    const before = next
+      ? Math.max(
+          ...work
+            .filter((event) => event.at < next.at)
+            .map((event) => event.at + (event.took ?? 0)),
+        )
+      : undefined
+    if ((recorded && prompt.at !== 0) || (next && before !== next.at))
+      throw new Error('a turn of this scene ends in two places')
+    const startedAt = at(prompt.at)
+    const endedAt = at(next ? next.at : task.end.at)
+    return {
+      startedAt,
+      endedAt,
+      durationMs: recorded ? task.end.at * 1000 : endedAt - startedAt,
+      source: recorded ? 'recorded' : 'derived',
+    }
+  })
+}
+
+/** Clock time covered by the turns, where they overlap counted once. */
+function unionMs(turns) {
+  const spans = turns
+    .map((turn) => [turn.startedAt, turn.startedAt + turn.durationMs])
+    .sort((a, b) => a[0] - b[0])
+  let total = 0
+  let reach = -Infinity
+  for (const [start, end] of spans)
+    if (end > reach) {
+      total += end - Math.max(start, reach)
+      reach = end
+    }
+  return total
+}
+
+/**
+ * A Codex Desktop thread of three tasks, days apart, in a project only it
+ * works in. Nobody worked in the days between them. The second and third
+ * tasks start with the two records about the app's open page that Codex
+ * Desktop writes before the person's message, and that message comes a
+ * second after Codex's `started_at`. The second task also has a message the
+ * person sent while it ran, and the person stopped the third
+ * (`turn_aborted`). The facts give each turn and the Agent work time,
+ * worked out from what is written here (`taskTurns`), not from PathKeep.
+ */
+export function codexDesktopTasksScene(ctx) {
+  const c = begin(
+    ctx,
+    'codex-desktop-tasks',
+    'codex',
+    'garden-plots',
+    dayAt(ctx.today, 19, 11, 20),
+  )
+  const w = word(c)
+  const thread = uuid7(c.random, c.start)
+  const base = { thread, cwd: c.cwd, model: MODELS.codex[0], desktop: true }
+  c.state.totals = {}
+  const added = (file) => `Success. Updated the following files:\nA ${file}\n`
+  const tests = (...names) =>
+    [
+      ...names.map((name) => `✔ ${name}`),
+      `ℹ tests ${names.length}`,
+      `ℹ pass ${names.length}`,
+      'ℹ fail 0',
+      '',
+    ].join('\n')
+  const tasks = [
+    {
+      startedAt: c.start,
+      context: true,
+      events: [
+        {
+          at: 0,
+          prompt: `The sign-up page should list the free plots: the rows of plots.csv with nobody in the holder column (${w}).`,
+        },
+        {
+          at: 18,
+          shell: "sed -n '1,20p' plots.csv",
+          output:
+            'plot,bed,holder\nA1,raised,Okafor\nA2,raised,\nB1,ground,Lindqvist\nB2,ground,\nC1,shade,Moreau\n',
+          took: 1,
+        },
+        {
+          at: 95,
+          patch: 'free-plots.js',
+          lines: [
+            "export async function freePlots(url = 'plots.csv') {",
+            '  const text = await (await fetch(url)).text()',
+            "  const [, ...rows] = text.trim().split('\\n')",
+            '  return rows',
+            "    .map((line) => line.split(','))",
+            '    .filter(([, , holder]) => !holder)',
+            '    .map(([plot, bed]) => ({ plot, bed }))',
+            '}',
+          ],
+          output: added('free-plots.js'),
+          took: 1,
+        },
+        {
+          at: 150,
+          say: 'free-plots.js reads plots.csv and keeps the rows with an empty holder. Checking it with the test runner next.',
+        },
+        {
+          at: 240,
+          shell: 'node --test',
+          output: tests('lists the plots nobody holds'),
+          took: 22,
+        },
+        {
+          at: 420,
+          say: 'The sign-up page now lists A2 and B2, the two plots nobody holds. free-plots.js reads plots.csv when the page loads.',
+          final: true,
+        },
+      ],
+      end: { at: 420 },
+    },
+    {
+      startedAt: dayAt(ctx.today, 14, 13, 5),
+      settings: [-41, -1],
+      context: true,
+      appsPage: true,
+      events: [
+        // A second after Codex's `started_at`, as in real rollouts: the
+        // turn starts at the message, not at `task_started`.
+        {
+          at: 1,
+          prompt: 'Taken plots should show who holds them, first names only.',
+        },
+        {
+          at: 25,
+          shell: 'rg -n holder free-plots.js',
+          output: '6:    .filter(([, , holder]) => !holder)\n',
+          took: 1,
+        },
+        {
+          at: 140,
+          patch: 'taken-plots.js',
+          lines: [
+            'export function takenPlots(rows) {',
+            '  return rows',
+            '    .filter(([, , holder]) => holder)',
+            '    .map(([plot, bed, holder]) => ({',
+            '      plot,',
+            '      bed,',
+            '      holder: holder.trim().split(/\\s+/)[0],',
+            '    }))',
+            '}',
+          ],
+          output: added('taken-plots.js'),
+          took: 1,
+        },
+        {
+          at: 200,
+          say: 'Taken plots now show the first word of the holder column. Running the tests.',
+        },
+        {
+          at: 300,
+          shell: 'node --test',
+          output: tests(
+            'lists the plots nobody holds',
+            'shows first names only',
+          ),
+          took: 30,
+        },
+        // Sent while the task ran, as the tests finished.
+        { at: 330, prompt: 'Leave the names off the printed list.' },
+        {
+          at: 352,
+          shell: "rg -n '@media print' styles.css",
+          output: '41:@media print {\n',
+          took: 1,
+        },
+        {
+          at: 470,
+          patch: 'print.css',
+          lines: [
+            '@media print {',
+            '  .holder {',
+            '    display: none;',
+            '  }',
+            '}',
+          ],
+          output: added('print.css'),
+          took: 1,
+        },
+        {
+          at: 610,
+          shell: 'node --test',
+          output: tests(
+            'lists the plots nobody holds',
+            'shows first names only',
+          ),
+          took: 35,
+        },
+        {
+          at: 841,
+          say: 'Taken plots show first names on screen, and print.css leaves them off the printed list.',
+          final: true,
+        },
+      ],
+      end: { at: 841 },
+    },
+    {
+      startedAt: dayAt(ctx.today, 12, 10, 40),
+      settings: [-2],
+      context: true,
+      appsPage: true,
+      events: [
+        {
+          at: 0,
+          prompt: 'Add a waiting list for when every plot is taken.',
+        },
+        {
+          at: 30,
+          shell: 'ls',
+          output:
+            'free-plots.js\nindex.html\nplots.csv\nprint.css\nstyles.css\ntaken-plots.js\ntest\n',
+          took: 1,
+        },
+        {
+          at: 75,
+          say: 'I’ll keep the waiting list in waiting.csv and show it under the free plots. First a look at how the page is served.',
+        },
+        // Still serving when the person stopped the task.
+        {
+          at: 120,
+          shell: 'npx serve .',
+          output: 'Serving on http://localhost:3000\nInterrupted.\n',
+          took: 60,
+        },
+      ],
+      end: { at: 180, aborted: true },
+    },
+  ]
+  const rows = [codexMeta(base, c.start)]
+  for (const task of tasks) {
+    const out = codexDesktopTask(base, task, c.state)
+    rows.push(...out.rows)
+    count(c, out)
+  }
+  const file = codexFile(ctx, c.start, thread)
+  writeCodexRollout(c, file, rows)
+  finish(c, thread)
+
+  const windows = tasks.map((task) => ({
+    startedAt: task.startedAt,
+    completedAt: task.startedAt + task.end.at * 1000,
+    durationMs: task.end.at * 1000,
+    end: task.end.aborted ? 'turn_aborted' : 'task_complete',
+    appsPage: Boolean(task.appsPage),
+  }))
+  const turns = tasks.flatMap(taskTurns)
+  return {
+    conversation: c.key,
+    project: 'garden-plots',
+    file,
+    tasks: windows,
+    turns,
+    idle: windows.slice(1).map((task, index) => ({
+      from: windows[index].completedAt,
+      to: task.startedAt,
+    })),
+    agentWorkMs: unionMs(turns),
+    summedMs: turns.reduce((sum, turn) => sum + turn.durationMs, 0),
+    recordedTurns: turns.filter((turn) => turn.source === 'recorded').length,
+  }
 }

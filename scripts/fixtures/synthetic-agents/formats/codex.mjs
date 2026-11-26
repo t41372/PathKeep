@@ -1,7 +1,8 @@
 /**
  * Responsibilities: Codex rollouts as the tool writes them:
  * `sessions/YYYY/MM/DD/rollout-<local time>-<thread>.jsonl`, compressed once
- * older than a month, in the paginated record format.
+ * older than a month, in the paginated record format; and a whole task as
+ * Codex Desktop writes it, with the records around it and its own window.
  * Not responsible for: chains of rollouts or archiving (scenes/codex.mjs).
  */
 
@@ -79,6 +80,64 @@ export function codexMeta(base, at, extra = {}) {
 }
 
 /**
+ * The person's message, which Codex records twice: as a model input item
+ * and as a completed `UserMessage`. It counts once.
+ */
+function promptRows(base, turnId, text, at, random, out) {
+  out.firstUserMessage ??= text
+  out.user += 1
+  return [
+    {
+      timestamp: iso(at),
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text }],
+      },
+    },
+    {
+      timestamp: iso(at),
+      type: 'event_msg',
+      payload: {
+        type: 'item_completed',
+        thread_id: base.thread,
+        turn_id: turnId,
+        item: {
+          type: 'UserMessage',
+          id: `item_${hex(random, 16)}`,
+          content: [{ type: 'text', text, text_elements: [] }],
+        },
+        completed_at_ms: at,
+      },
+    },
+  ]
+}
+
+/** The usage of a turn's responses, added to the running totals Codex keeps. */
+function tokenCountRow(state, out, at) {
+  const last = codexUsage(state.random)
+  for (const [field, value] of Object.entries(last))
+    state.totals[field] = (state.totals[field] ?? 0) + value
+  out.usage.input += last.input_tokens
+  out.usage.output += last.output_tokens
+  out.usage.cacheRead += last.cached_input_tokens
+  return {
+    timestamp: iso(at),
+    type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { ...state.totals },
+        last_token_usage: last,
+        model_context_window: 272000,
+      },
+      rate_limits: null,
+    },
+  }
+}
+
+/**
  * Renders turns the way a paginated Codex rollout records them (the
  * library's paginated.jsonl): the user message as a model input item and as a
  * completed UserMessage, tool calls as function calls, replies as completed
@@ -106,21 +165,8 @@ export function codexTurns(base, turns, state) {
       }),
     )
     out.rows.push(
-      row('response_item', {
-        type: 'message',
-        role: 'user',
-        content: [{ type: 'input_text', text: turn.user }],
-      }),
+      ...promptRows(base, turnId, turn.user, state.at, state.random, out),
     )
-    out.rows.push(
-      completed(turnId, {
-        type: 'UserMessage',
-        id: `item_${hex(state.random, 16)}`,
-        content: [{ type: 'text', text: turn.user, text_elements: [] }],
-      }),
-    )
-    out.firstUserMessage ??= turn.user
-    out.user += 1
     turn.steps.forEach((step, index) => {
       later(state, 4, 40)
       if (step.text) {
@@ -192,24 +238,248 @@ export function codexTurns(base, turns, state) {
         }),
       )
     })
-    const last = codexUsage(state.random)
-    for (const [field, value] of Object.entries(last))
-      state.totals[field] = (state.totals[field] ?? 0) + value
-    out.usage.input += last.input_tokens
-    out.usage.output += last.output_tokens
-    out.usage.cacheRead += last.cached_input_tokens
+    out.rows.push(tokenCountRow(state, out, state.at))
+  }
+  return out
+}
+
+/**
+ * One task as Codex Desktop writes it from 0.165 on: the records that open
+ * it, the person's messages, the agent's work and replies, the usage, and
+ * the record that ends it. Codex writes its own window on that last
+ * record: `started_at` and `completed_at` in Unix seconds, `duration_ms`.
+ *
+ * In order: `thread_settings_applied` for each of `task.settings` (when the
+ * person came back to the thread); `task_started`; with `task.context`,
+ * the developer and context items Codex puts in and `world_state`;
+ * `turn_context`; with `task.appsPage`, two `function_call_output` records
+ * about the app's open page, with no `call_id` and no call (Codex writes
+ * them at some task starts, before the person's message); then
+ * `task.events`; then `token_count` and `task_complete`, or
+ * `turn_aborted` and the `<turn_aborted>` item when `task.end.aborted`.
+ *
+ * `task.startedAt` is a whole second (Codex's `started_at`). Every other
+ * time is in seconds after it: `settings` are before 0, each event has an
+ * `at`, and `task.end.at` is `completed_at`. Events are `{ at, prompt }`
+ * (a message from the person), `{ at, say, final }` (a reply),
+ * `{ at, shell, output, took }` (a shell call, its output `took` seconds
+ * later) and `{ at, patch, lines, output, took }` (apply_patch adding a
+ * file). Nothing may come after `task.end.at`, so the task's last work is
+ * at `completed_at`.
+ */
+export function codexDesktopTask(base, task, state) {
+  const out = rendered([base.model])
+  const turnId = uuid7(state.random, task.startedAt)
+  const time = (seconds) => task.startedAt + seconds * 1000
+  const row = (seconds, type, payload) => ({
+    timestamp: iso(time(seconds)),
+    type,
+    payload,
+  })
+  const message = (seconds, role, text) =>
+    row(seconds, 'response_item', {
+      type: 'message',
+      role,
+      content: [{ type: 'input_text', text }],
+    })
+  const completed = (seconds, item) =>
+    row(seconds, 'event_msg', {
+      type: 'item_completed',
+      thread_id: base.thread,
+      turn_id: turnId,
+      item,
+      completed_at_ms: time(seconds),
+    })
+  const { end } = task
+  const last = Math.max(
+    ...task.events.map((event) => event.at + (event.took ?? 0)),
+  )
+  if (task.startedAt % 1000 !== 0 || last > end.at)
+    throw new Error('a task starts on a whole second and ends after its work')
+
+  for (const seconds of task.settings ?? [])
     out.rows.push(
-      row('event_msg', {
-        type: 'token_count',
-        info: {
-          total_token_usage: { ...state.totals },
-          last_token_usage: last,
-          model_context_window: 272000,
+      row(seconds, 'event_msg', {
+        type: 'thread_settings_applied',
+        thread_id: base.thread,
+        thread_settings: { model: base.model },
+      }),
+    )
+  out.rows.push(
+    row(0, 'event_msg', {
+      type: 'task_started',
+      turn_id: turnId,
+      root_turn_id: turnId,
+      started_at: time(0) / 1000,
+      model_context_window: 272000,
+      collaboration_mode_kind: 'default',
+      turn_attribution: 'user',
+    }),
+  )
+  if (task.context) {
+    out.rows.push(
+      message(
+        0,
+        'developer',
+        '<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write.\n</permissions instructions>',
+      ),
+      message(
+        0,
+        'developer',
+        '<apps_instructions>\nThe person may have an app page open beside the thread.\n</apps_instructions>',
+      ),
+      row(0, 'response_item', {
+        type: 'additional_tools',
+        id: `tools_${hex(state.random, 16)}`,
+        role: 'developer',
+        tools: ['codex_apps'],
+      }),
+      message(
+        0,
+        'user',
+        `<environment_context>\n  <cwd>${base.cwd}</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <shell>zsh</shell>\n</environment_context>`,
+      ),
+      row(0, 'world_state', {
+        full: true,
+        state: {
+          agents_md: { directory: base.cwd, text: '' },
+          apps_instructions: '',
+          cloud_skills: [],
+          collaboration_mode: {
+            instructions: '',
+            mode: 'default',
+            model: base.model,
+          },
         },
-        rate_limits: null,
       }),
     )
   }
+  out.rows.push(
+    row(0, 'turn_context', {
+      cwd: base.cwd,
+      model: base.model,
+      turn_id: turnId,
+    }),
+  )
+  if (task.appsPage)
+    for (const [name, output] of [
+      ['codex_apps_open_page', 'No app page is open.'],
+      ['codex_apps_selected_page_part_1_of_1', 'Nothing is selected.'],
+    ])
+      out.rows.push(
+        row(0, 'response_item', {
+          type: 'function_call_output',
+          id: `item_${hex(state.random, 16)}`,
+          internal_chat_message_metadata_passthrough: {},
+          name,
+          namespace: 'agent',
+          output,
+        }),
+      )
+
+  let reply = null
+  for (const event of task.events) {
+    if (event.prompt !== undefined) {
+      out.rows.push(
+        ...promptRows(
+          base,
+          turnId,
+          event.prompt,
+          time(event.at),
+          state.random,
+          out,
+        ),
+      )
+    } else if (event.say !== undefined) {
+      out.rows.push(
+        completed(event.at, {
+          type: 'AgentMessage',
+          id: `item_${hex(state.random, 16)}`,
+          content: [{ type: 'Text', text: event.say }],
+          phase: event.final ? 'final_answer' : 'commentary',
+        }),
+      )
+      out.assistant += 1
+      reply = event.say
+    } else if (event.patch !== undefined) {
+      const callId = `call_${chars(state.random, ALNUM, 24)}`
+      out.rows.push(
+        row(event.at, 'response_item', {
+          type: 'custom_tool_call',
+          status: 'completed',
+          call_id: callId,
+          name: 'apply_patch',
+          input: [
+            '*** Begin Patch',
+            `*** Add File: ${event.patch}`,
+            ...event.lines.map((line) => `+${line}`),
+            '*** End Patch',
+            '',
+          ].join('\n'),
+        }),
+        row(event.at + event.took, 'response_item', {
+          type: 'custom_tool_call_output',
+          call_id: callId,
+          output: JSON.stringify({
+            output: event.output,
+            metadata: { exit_code: 0, duration_seconds: 0.1 },
+          }),
+        }),
+      )
+    } else {
+      const callId = `call_${chars(state.random, ALNUM, 24)}`
+      out.rows.push(
+        row(event.at, 'response_item', {
+          type: 'function_call',
+          id: `fc_${hex(state.random, 24)}`,
+          call_id: callId,
+          name: 'shell',
+          arguments: JSON.stringify({
+            command: ['bash', '-lc', event.shell],
+            workdir: base.cwd,
+          }),
+        }),
+        row(event.at + event.took, 'response_item', {
+          type: 'function_call_output',
+          call_id: callId,
+          output: event.output,
+        }),
+      )
+    }
+  }
+
+  out.rows.push(tokenCountRow(state, out, time(end.at)))
+  const window = {
+    turn_id: turnId,
+    root_turn_id: turnId,
+    started_at: time(0) / 1000,
+    completed_at: time(end.at) / 1000,
+    duration_ms: end.at * 1000,
+  }
+  if (end.aborted) {
+    out.rows.push(
+      row(end.at, 'event_msg', {
+        type: 'turn_aborted',
+        ...window,
+        reason: 'interrupted',
+      }),
+      message(
+        end.at,
+        'user',
+        '<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running commands were stopped.\n</turn_aborted>',
+      ),
+    )
+  } else {
+    out.rows.push(
+      row(end.at, 'event_msg', {
+        type: 'task_complete',
+        ...window,
+        time_to_first_token_ms: between(state.random, 800, 3000),
+        last_agent_message: reply,
+      }),
+    )
+  }
+  state.at = time(end.at)
   return out
 }
 

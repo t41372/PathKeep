@@ -42,6 +42,9 @@ export const PROJECTS = {
   'old-prototype': { folder: 'old-prototype', stacks: ['web'], gone: true },
   // The folder a Cowork task in the Claude desktop app worked in.
   'trip-notes': { folder: 'trip-notes', base: 'Documents', stacks: [] },
+  // Only the Codex Desktop conversation of scenes/codex.mjs works here, so
+  // Insights filtered to it count that conversation alone.
+  'garden-plots': { folder: 'garden-plots', stacks: ['web'] },
 }
 
 /** The projects each tool's background conversations are spread over. */

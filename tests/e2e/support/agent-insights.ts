@@ -21,6 +21,14 @@ export interface WireOverview {
   agentBusyMs: number | null
   agentSummedMs: number | null
   presentMs: number | null
+  /**
+   * Conversations by where their turn times come from: every turn's from
+   * the tool, every turn's from the timestamps, some of each, or none known.
+   */
+  recordedDurationConversations: number
+  derivedDurationConversations: number
+  mixedDurationConversations: number
+  unknownDurationConversations: number
   conversationCount: number
   subagentCount: number
   projectCount: number
