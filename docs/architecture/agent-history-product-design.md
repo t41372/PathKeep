@@ -355,12 +355,42 @@ publication as today.
   from timestamps, tokens by kind, model, tool calls, lines changed. Insights
   and the per-turn footer read these rows.
 
-Usage rules are per harness and live in the adapter, with the evidence in the
-research notes: Claude Code repeats `message.usage` on every streamed row of one
-response, so usage counts once per `message.id`; Codex writes cumulative
-`token_count` records, so a turn's usage is a difference; Pi writes usage and
-cost per message. A conversation with no usage record has no totals. It is never
-counted as zero. A record that a fork, a resume or a revert copied or inherited
+**Usage and cost.** Claude Code repeats a response across streamed rows.
+PathKeep counts it once per `message.id`. When `message.usage.iterations` is
+present, the response total is the sum of its message, advisor and fallback
+iterations. Each iteration takes its own model, with a null model inheriting
+the response model. Without an iteration list, the top-level meter supplies
+the total. Pi supplies usage and cost per message.
+
+Codex writes cumulative `token_count` records, so a response's usage is the
+difference from the previous total, and a repeated total adds nothing. Its input
+includes the cached part, which is subtracted, and its output already includes
+reasoning. The model comes from the active `turn_context`.
+
+A recorded charge takes precedence. For a response without one, PathKeep
+estimates USD using the exact model IDs in `standard-2026-11-26`. An unknown
+model or an unpublished rate for a category used leaves the response unpriced.
+A response whose four token counts are all zero costs nothing. A conversation without a usage
+record has unknown usage.
+
+- Claude uses the response's speed and inference region. Fast rates apply only
+  to models with a published fast price. US inference adds 10% to every category
+  on Claude 4.6 and later. Haiku 5.5 uses its higher rate above 100,000 prompt
+  tokens, including cache reads and writes. Each iteration is priced for its
+  answering model. One-hour cache writes use the one-hour rate and the remaining
+  writes use the five-minute rate. With no retention split, all writes use five minutes.
+- Codex uses short-context rates through 272,000 inclusive input tokens per
+  response and long-context rates above that. The latest
+  `thread_settings_applied.thread_settings.service_tier` in the file selects
+  default or priority pricing for subsequent responses. Before the first setting,
+  default pricing applies. Cache writes use the 30-minute rate because the
+  records omit retention.
+
+The price table uses the providers' USD-per-million-token rates fetched on
+2026-11-26. [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing.md)
+and [OpenAI pricing](https://developers.openai.com/api/docs/pricing.md).
+
+A record that a fork, a resume or a revert copied or inherited
 from another transcript is counted where it was first produced, not again in the
 copy. The reader keeps inherited history visible. Only the producing conversation
 owns its prompts, turns, calls, usage, cost and work time.

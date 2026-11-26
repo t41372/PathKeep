@@ -162,6 +162,9 @@ pub(crate) struct Response {
     pub at: Option<i64>,
     pub(crate) estimated_usd: Option<f64>,
     pub(crate) tokens: Tokens,
+    /// The response row carries the total. Insights also needs each answering model's share.
+    #[serde(skip)]
+    pub(crate) iteration_tokens: BTreeMap<String, Tokens>,
     #[serde(rename = "reasoningTokens")]
     reasoning: Option<i64>,
     #[serde(rename = "recordedUsd")]
@@ -184,7 +187,12 @@ impl Turn {
             add_known(&mut self.facts.estimated_usd, r.estimated_usd);
             self.facts.unpriced_responses +=
                 i64::from(r.usd.is_none() && r.estimated_usd.is_none());
-            if let Some(m) = &r.model {
+            if !r.iteration_tokens.is_empty() {
+                for (model, tokens) in &r.iteration_tokens {
+                    self.facts.measured_models.insert(model.clone());
+                    *self.facts.models.entry(model.clone()).or_default() += tokens.output;
+                }
+            } else if let Some(m) = &r.model {
                 self.facts.measured_models.insert(m.clone());
                 *self.facts.models.entry(m.clone()).or_default() += r.tokens.output;
             }
@@ -224,6 +232,7 @@ pub(crate) struct Interpreter {
     pub turn: Option<Turn>,
     pub model: Option<String>,
     counter: Counter,
+    priority: bool,
     pub details: Value,
     pub assignment: Option<String>,
     pub structure: Totals,
@@ -241,6 +250,7 @@ impl Interpreter {
             pending_start: None,
             codex_task_prompt: None,
             counter,
+            priority: false,
             turn: None,
             model: None,
             structure: Totals::default(),
@@ -248,9 +258,21 @@ impl Interpreter {
             assignment: None,
         }
     }
-    /// Advance only the cumulative meter when replaying inherited Codex usage.
-    pub fn inherit_sample(&mut self, sample: &Checkpoint) {
-        sample.apply(&mut self.counter);
+    /// Inherited Codex records establish the baseline and settings for subsequent own usage.
+    pub fn inherit_context(&mut self, f: &RecordFacts, sample: Option<&Checkpoint>) {
+        self.update_context(f);
+        if let Some(sample) = sample {
+            sample.apply(&mut self.counter);
+        }
+    }
+
+    fn update_context(&mut self, f: &RecordFacts) {
+        if let Some(model) = &f.set_model {
+            self.model = Some(model.clone());
+        }
+        if let Some(priority) = f.set_priority {
+            self.priority = priority;
+        }
     }
     pub fn reduce(
         &mut self,
@@ -310,9 +332,7 @@ impl Interpreter {
                 ..Default::default()
             });
         }
-        if let Some(model) = &f.set_model {
-            self.model = Some(model.clone());
-        }
+        self.update_context(f);
         for (key, value) in &f.detail {
             if *key != Detail::Commit || self.details[key.name()].is_null() {
                 self.details[key.name()] = json!(value);
@@ -407,15 +427,18 @@ impl Interpreter {
         if let Some(tokens) = amount {
             let key = response_key();
             let usd = f.usd;
-            let estimated_usd = if usd.is_none() && !f.local {
-                super::pricing::estimate(model.as_deref(), tokens, f.hour_write)
-            } else {
-                None
-            };
+            let estimated_usd =
+                super::pricing::estimate_response(f, model.as_deref(), tokens, self.priority);
+            let mut iteration_tokens = BTreeMap::<String, Tokens>::new();
+            for item in &f.iterations {
+                let name = item.model.as_ref().or(model.as_ref()).cloned().unwrap_or_default();
+                iteration_tokens.entry(name).or_default().add(item.tokens);
+            }
             t.responses.insert(
                 key,
                 Response {
                     tokens,
+                    iteration_tokens,
                     ordinal: n,
                     at: time,
                     duration_ms: f.response_ms,

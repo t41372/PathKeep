@@ -190,8 +190,8 @@ pub(crate) fn stage_summary(
             }
             let inherited = row.copied
                 || ownership.inherited(entry.locator.ordinal.0, time, obs.envelope_session.as_deref());
-            if inherited && let (Some(original), Some(sample)) = (&mut owned_parser, sample) {
-                original.inherit_sample(sample);
+            if inherited && harness == "codex" && let Some(original) = &mut owned_parser {
+                original.inherit_context(facts, sample);
             }
             if contributes
                 && !inherited

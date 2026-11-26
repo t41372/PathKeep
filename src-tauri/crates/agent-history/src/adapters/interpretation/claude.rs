@@ -236,7 +236,7 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
         };
     if assistant {
         row.response_id = string(&message["id"]);
-        row.meter(crate::adapters::claude::usage(&message["usage"]), false);
+        row.meter(crate::adapters::claude::usage(&message["usage"], |_, _| {}), false);
     }
     let suppressed = nonhuman_input
         || v["isMeta"] == true

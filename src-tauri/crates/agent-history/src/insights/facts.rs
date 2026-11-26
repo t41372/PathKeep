@@ -41,6 +41,12 @@ pub(super) enum Fact {
         added: Option<i64>,
         removed: Option<i64>,
     },
+    /// Another model's share of a response whose Reply already carries the charge.
+    IterationTokens {
+        at: Option<i64>,
+        model: String,
+        tokens: Tokens,
+    },
 }
 impl Fact {
     pub fn at(&self) -> Option<i64> {
@@ -49,6 +55,7 @@ impl Fact {
             | Self::Prompt { at, .. }
             | Self::Reply { at, .. }
             | Self::Call { at, .. }
+            | Self::IterationTokens { at, .. }
             | Self::Edit { at, .. } => *at,
         }
     }
@@ -139,6 +146,10 @@ impl Brief {
                     self.first_usage = self.first_usage.into_iter().chain(*at).min();
                 }
             }
+            Fact::IterationTokens { model, tokens: share, at } => {
+                tokens(&mut self.models.entry(model.clone()).or_default().tokens, Some(*share));
+                self.first_usage = self.first_usage.into_iter().chain(*at).min();
+            }
             Fact::Call { name, .. } => *self.tools.entry(name.clone()).or_default() += 1,
             Fact::Edit { added, removed, .. } => {
                 self.edits += 1;
@@ -210,12 +221,26 @@ impl<'a> Writer<'a> {
             self.push(s, Fact::Prompt { at: t.prompt_at, end: end.or(t.ended_at) })?;
         }
         for r in t.responses.values() {
+            let model = r.model.as_deref().unwrap_or_default();
+            let main_tokens = if r.iteration_tokens.is_empty() {
+                r.tokens
+            } else {
+                r.iteration_tokens.get(model).copied().unwrap_or_default()
+            };
+            for (name, share) in &r.iteration_tokens {
+                if name != model {
+                    self.push(
+                        s,
+                        Fact::IterationTokens { at: r.at, model: name.clone(), tokens: *share },
+                    )?;
+                }
+            }
             self.push(
                 s,
                 Fact::Reply {
                     at: r.at,
                     model: r.model.clone().unwrap_or_default(),
-                    tokens: Some(r.tokens),
+                    tokens: Some(main_tokens),
                     recorded: r.usd,
                     estimated: r.estimated_usd,
                 },

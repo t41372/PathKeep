@@ -330,3 +330,6 @@ mod work_time;
 
 #[path = "insights_screen/copies.rs"]
 mod copies;
+
+#[path = "insights_screen/pricing.rs"]
+mod pricing;

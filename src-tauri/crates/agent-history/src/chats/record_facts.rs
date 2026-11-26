@@ -82,6 +82,17 @@ impl Checkpoint {
         (delta, reasoning)
     }
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Iteration {
+    pub model: Option<String>,
+    pub tokens: Tokens,
+    pub hour_write: i64,
+}
+
+fn hour_write(usage: &Value) -> i64 {
+    usage.pointer("/cache_creation/ephemeral_1h_input_tokens").and_then(Value::as_i64).unwrap_or(0)
+}
+
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecordFacts {
     pub prompt_like: bool,
@@ -105,6 +116,10 @@ pub(crate) struct RecordFacts {
     pub usd: Option<f64>,
     pub local: bool,
     pub hour_write: i64,
+    pub iterations: Vec<Iteration>,
+    pub fast: bool,
+    pub us: bool,
+    pub set_priority: Option<bool>,
     pub response_ms: Option<i64>,
     pub ops: Vec<Operation>,
 }
@@ -198,6 +213,10 @@ impl RecordFacts {
                 v.get("retried").or(v.pointer("/payload/retried")).and_then(Value::as_bool);
         }
         let assistant = role == Some("assistant") && (!deep || kind == "assistant/message");
+        if kind == "event_msg.thread_settings_applied" {
+            facts.set_priority =
+                p["thread_settings"]["service_tier"].as_str().map(|s| s == "priority");
+        }
         let checkpoint =
             (codex && kind == "event_msg.token_count").then(|| Checkpoint::read(&p["info"]));
         if assistant || checkpoint.is_some() {
@@ -224,7 +243,17 @@ impl RecordFacts {
             let u = if deep { &v["data"]["usage"] } else { &m["usage"] };
             (facts.tokens, facts.reasoning) = match harness {
                 "pi" => crate::adapters::pi::usage(u),
-                "claude-code" => crate::adapters::claude::usage(u),
+                "claude-code" => {
+                    facts.fast = u["speed"] == "fast";
+                    facts.us = u["inference_geo"] == "us";
+                    crate::adapters::claude::usage(u, |item, tokens| {
+                        facts.iterations.push(Iteration {
+                            model: item["model"].as_str().map(str::to_owned),
+                            tokens,
+                            hour_write: hour_write(item),
+                        });
+                    })
+                }
                 "deepseek" => crate::adapters::deepseek::usage(u),
                 _ => (None, None),
             };
@@ -237,10 +266,7 @@ impl RecordFacts {
                         .or(m.pointer("/source/provider").and_then(Value::as_str)),
                     Some("ollama" | "local" | "llama.cpp" | "lmstudio")
                 );
-                facts.hour_write = u
-                    .pointer("/cache_creation/ephemeral_1h_input_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
+                facts.hour_write = hour_write(u);
                 facts.response_ms = m["durationMs"].as_i64();
             }
         }

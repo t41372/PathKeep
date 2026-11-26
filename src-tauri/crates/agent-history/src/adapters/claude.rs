@@ -1,9 +1,9 @@
 //! Responsibilities: retain Claude transcript events and expose conservative session facts.
-//! Not responsible for choosing a visible branch, summing usage, or repairing Claude storage.
+//! Not responsible for choosing a visible branch, pricing responses, or repairing Claude storage.
 
 mod discovery;
 
-use crate::read_model::{PartKind, RecordPart, parts};
+use crate::read_model::{PartKind, RecordPart, parts, usage::Tokens};
 use std::{collections::HashSet, io::BufRead};
 
 use serde_json::Value;
@@ -390,18 +390,29 @@ pub(crate) fn boundary(
     })
 }
 
-/// Convert this tool's per-response usage to the reader's four disjoint units.
-pub(crate) fn usage(v: &Value) -> (Option<crate::read_model::usage::Tokens>, Option<i64>) {
-    (
-        crate::read_model::usage::fields(
-            v,
-            [
-                "input_tokens",
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-                "output_tokens",
-            ],
-        ),
-        v["reasoningTokens"].as_i64().or(v["reasoning_tokens"].as_i64()),
+fn token_fields(v: &Value) -> Option<Tokens> {
+    crate::read_model::usage::fields(
+        v,
+        ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"],
     )
+}
+
+/// An iteration list replaces the top-level meter, including advisor and fallback work.
+pub(crate) fn usage(
+    v: &Value,
+    mut observe_iteration: impl FnMut(&Value, Tokens),
+) -> (Option<Tokens>, Option<i64>) {
+    let tokens = if let Some(items) = v["iterations"].as_array() {
+        let mut total = Tokens::default();
+        for item in items {
+            if let Some(tokens) = token_fields(item) {
+                total.add(tokens);
+                observe_iteration(item, tokens);
+            }
+        }
+        Some(total)
+    } else {
+        token_fields(v)
+    };
+    (tokens, v["reasoningTokens"].as_i64().or(v["reasoning_tokens"].as_i64()))
 }
