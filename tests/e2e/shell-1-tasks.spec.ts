@@ -318,13 +318,27 @@ test('Settings keeps the schedule and the limits; the queues are on the tasks pa
 test('the menu bar icon’s Back up now backs up both kinds', async ({
   page,
 }, testInfo) => {
+  test.setTimeout(300_000)
   await page.goto('/#/tasks')
   await unlockIfLocked(page)
   const agentBefore = await newestRunRef()
   const browsingBefore = (await lastBrowsingRun())?.id
   await backend('debug_menu_bar_backup', {})
 
-  const agent = await waitForRunAfter(agentBefore)
+  // Each kind says it finished in a notice that closes after a few seconds,
+  // and the two finish at different times: watch for both while they run.
+  const [agent] = await Promise.all([
+    waitForRunAfter(agentBefore),
+    waitForBrowsingRunAfter(browsingBefore),
+    expect(
+      page
+        .getByText(/^Backup done · /)
+        .or(page.getByText(/^Backup incomplete · /)),
+    ).toBeVisible({ timeout: 180_000 }),
+    expect(page.getByText('Agent conversations backed up')).toBeVisible({
+      timeout: 180_000,
+    }),
+  ])
   expect(agent.trigger).toBe('menu-bar')
   expect(agent.result).toBe('success')
   // Every tool that is turned on was read, and no other.
@@ -340,13 +354,6 @@ test('the menu bar icon’s Back up now backs up both kinds', async ({
   expect((detail.perTool ?? []).map((tool) => tool.tool).sort()).toEqual(
     turnedOn,
   )
-  await waitForBrowsingRunAfter(browsingBefore)
-  await expect(
-    page
-      .getByText(/^Backup done · /)
-      .or(page.getByText(/^Backup incomplete · /)),
-  ).toBeVisible()
-  await expect(page.getByText('Agent conversations backed up')).toBeVisible()
   await testInfo.attach('the window after the menu bar backup', {
     body: await page.screenshot(),
     contentType: 'image/png',
