@@ -158,7 +158,10 @@ fn media_only_prompts_require_a_person_as_the_producer() {
         }
         let prompts = rows(&archive, &card["id"], "prompts");
         assert_eq!(prompts.len(), expected.len(), "{tool}");
+        let visible = rows(&archive, &card["id"], "visible");
         for (prompt, (ordinal, preview)) in prompts.iter().zip(expected) {
+            let row = visible.iter().find(|r| r["ordinal"] == ordinal).unwrap();
+            assert_eq!(row["sender"], "person", "{tool} ordinal {ordinal}");
             assert_eq!(prompt["ordinal"], ordinal, "{tool}");
             assert_eq!(prompt["preview"], preview, "{tool}");
         }

@@ -37,7 +37,8 @@ import {
   openChat,
   openInfo,
   rowText,
-  sentRows,
+  personRows,
+  toolRows,
   readerMenu,
   savedChat,
   turnFooters,
@@ -155,8 +156,12 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
       'one footer per task, with Codex’s time',
     ).toEqual(scene.turns.map((turn) => ['recorded', turn.durationMs]))
     const sent = scene.turns.flatMap((turn) => turn.prompts)
-    const said = sentRows(rows, sent)
+    const said = personRows(rows)
     expect(said.map(rowText), 'every message the person’s').toEqual(sent)
+    expect(
+      toolRows(rows).map(rowText),
+      'the context Codex gave the model at each task is the tool’s',
+    ).toContainEqual(expect.stringMatching(/^<environment_context>/))
     const perTurn = new Map<number | null, number>()
     for (const row of said)
       perTurn.set(row.turnOrdinal, (perTurn.get(row.turnOrdinal) ?? 0) + 1)

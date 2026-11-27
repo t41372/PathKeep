@@ -42,6 +42,23 @@ fn unsettled_child(tail: Vec<Value>, seconds: i64) {
 }
 
 #[test]
+fn reader_sender_subagent_task() {
+    // The agent that sent the subagent wrote its task: a program's message, not the person's.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("logs");
+    claude_main(&root, "c", &[prompt()]);
+    child_file(&root, "worker", vec![prompt(), answer("done", 60)]);
+    let (a, id) = backup(&root, Harness::ClaudeCode, &temp.path().join("archive"));
+    let child = a.reader_children(&a.reader_header(&id).unwrap(), None, 1).unwrap().remove(0);
+    let q = serde_json::from_value(json!({ "id": child })).unwrap();
+    let page = a.chat_window(&q, &Default::default()).unwrap();
+    let task = page["rows"].as_array().unwrap().iter().find(|r| r["role"] == "user").unwrap();
+    assert_eq!(task["sender"], "program");
+    assert_eq!(task["turnNumber"], Value::Null);
+    assert_eq!(a.chat_info(&child).unwrap()["own"]["messages"], 0);
+}
+
+#[test]
 fn task_notification_after_thirty_idle_hours() {
     let at = 60 + 30 * HOUR;
     unsettled_child(vec![wake("wake", at), answer("last", at + 120)], 180);

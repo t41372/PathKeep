@@ -121,6 +121,7 @@ pub(super) enum Activity {
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecordFacts {
+    pub user_row: bool,
     pub prompt_like: bool,
     pub queued_message: bool,
     pub(crate) program_message: bool,
@@ -153,6 +154,17 @@ pub(crate) struct RecordFacts {
     pub ops: Vec<Operation>,
 }
 impl RecordFacts {
+    /// A native tool result can have an empty body and still occupy a user envelope.
+    fn envelope(role: Option<&str>, content: &Value) -> Self {
+        let has_block = |kind: &str| {
+            content.as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == kind))
+        };
+        let prompt_like = role == Some("user") && !has_block("tool_result");
+        // The display decoder also accepts the hyphenated result block.
+        let user_row = prompt_like && !has_block("tool-result");
+        Self { user_row, prompt_like, ..Default::default() }
+    }
+
     pub(crate) fn extract(
         harness: &str,
         kind: &str,
@@ -171,10 +183,9 @@ impl RecordFacts {
             &v["message"]
         };
         let content = m.get("content").unwrap_or(&v["content"]);
-        let tool_result =
-            content.as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "tool_result"));
-        let prompt_like = role == Some("user")
-            && !tool_result
+        let envelope = Self::envelope(role, content);
+        let user_input = envelope.prompt_like;
+        let prompt_like = user_input
             && match harness {
                 "codex" => matches!(
                     kind,
@@ -202,7 +213,7 @@ impl RecordFacts {
                 || text.starts_with("[Request interrupted"),
             duration: (v["subtype"] == "turn_duration").then(|| v["durationMs"].as_i64()).flatten(),
             ops: operations::record(kind, v, content, codex, deep, false),
-            ..Default::default()
+            ..envelope
         };
         if codex && let Some(seconds) = p["completed_at"].as_i64() {
             facts.codex_task_timing = seconds.checked_mul(1000).zip(p["duration_ms"].as_i64());
@@ -338,7 +349,7 @@ impl RecordFacts {
                 && (facts.interrupted || claude_wake(v, role, text))
             {
                 Activity::Wake
-            } else if role == Some("user") && !tool_result
+            } else if user_input
                 || claude
                     && (v["attachment"]["type"] == "queued_command"
                         || v["subtype"] == "scheduled_task_fire")

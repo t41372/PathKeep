@@ -1,7 +1,9 @@
 /**
  * One row of the conversation as the reader draws it (`agent-history.md`
  * §4.5): a divider where the context was compacted or edited, a prompt in
- * a bubble with its versions and attachments, a thought folded to one
+ * a bubble with its versions and attachments (the person's, or a
+ * program's, which says so), text the tool added folded to one line with
+ * its size, a thought folded to one
  * line, the reply in Markdown, tool calls folded to one line with the
  * subagents they sent, what the tool noted (an interruption, a retry, an
  * error), and at a turn's end, while the pointer or focus is in the turn,
@@ -41,13 +43,14 @@ import { useI18n, type Formatters, type MessageKey } from '@/lib/i18n'
 import { useChatVersions } from '@/lib/queries/agent-chats'
 import { Attachments } from './attachments'
 import { useReveal } from './find-target'
-import { OmittedText, ReadingFromBackup } from './omitted'
+import { OmittedText, ReadingFromBackup, ToolText } from './omitted'
 import { durationText, tokenTotal, tokensText } from './reader-words'
 import {
   COLUMN,
   hasText,
   isPersonCommand,
   isPrompt,
+  isToolText,
   omittedTextIndexes,
   partIndexes,
   partTokensOf,
@@ -193,9 +196,15 @@ function VersionSwitch({
   )
 }
 
+/**
+ * A message in a bubble on the right: the person's, or one a program sent
+ * (`codex exec`, `claude -p`, a scheduled Cowork task), which says so and
+ * is drawn quieter, since it isn't what the person said.
+ */
 function Prompt({ context, row }: { context: RowContext; row: ChatRow }) {
   const { t } = useI18n()
   const switched = context.switched?.key === rowKey(row)
+  const program = row.sender === 'program'
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
@@ -204,13 +213,25 @@ function Prompt({ context, row }: { context: RowContext; row: ChatRow }) {
         )}
         <span>
           {row.at === null
-            ? t('agentReader.rows.youUndated')
-            : t('agentReader.rows.you', { time: context.f.time(row.at) })}
+            ? t(
+                program
+                  ? 'agentReader.rows.programUndated'
+                  : 'agentReader.rows.youUndated',
+              )
+            : t(program ? 'agentReader.rows.program' : 'agentReader.rows.you', {
+                time: context.f.time(row.at),
+              })}
         </span>
       </div>
       <div
         data-part={partTokensOf(row, 'text')}
-        className="max-w-[85%] rounded-[18px] bg-user-bubble px-4 py-2.5 text-[14px] leading-normal whitespace-pre-wrap text-user-bubble-foreground [overflow-wrap:anywhere]"
+        data-sender={row.sender}
+        className={cn(
+          'max-w-[85%] rounded-[18px] px-4 py-2.5 text-[14px] leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]',
+          program
+            ? 'border border-dashed bg-muted/40 text-foreground'
+            : 'bg-user-bubble text-user-bubble-foreground',
+        )}
       >
         {textOf(row)}
       </div>
@@ -449,7 +470,11 @@ export const RowView = memo(function RowView({
   } else if (place.kind === 'alone') {
     if (isPrompt(row))
       parts.push(<Prompt key="prompt" context={context} row={row} />)
-    else if (isPersonCommand(row))
+    else if (isToolText(row)) {
+      parts.push(<ToolText key="tool" row={row} />)
+      if (omittedTextIndexes(row).length > 0)
+        parts.push(<OmittedText key="omitted" row={row} />)
+    } else if (isPersonCommand(row))
       parts.push(<PersonCommand key="command" row={row} f={context.f} />)
     else {
       if (

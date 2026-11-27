@@ -593,6 +593,7 @@ function programRuns(ctx, workspace) {
     const piece = taskWindow(task)
     runs.push({
       file,
+      sent: { person: [], program: [task.events[0].prompt] },
       messages: 0,
       ...conversationTotals(c.key, {
         turns: 1,
@@ -625,13 +626,14 @@ function programRuns(ctx, workspace) {
       at: 40,
       say: 'Two jobs failed last night: backup and sync-eu.',
     }
+    const asked = `Read report.md and write a one-line summary for the team channel (${w}).`
     const { file, responses } = writeClaudeCli(
       c,
       base,
       [
         {
           at: 0,
-          prompt: `Read report.md and write a one-line summary for the team channel (${w}).`,
+          prompt: asked,
         },
         {
           at: 5,
@@ -648,6 +650,7 @@ function programRuns(ctx, workspace) {
     const piece = span(start, start + done.at * 1000)
     runs.push({
       file,
+      sent: { person: [], program: [asked] },
       messages: 0,
       ...conversationTotals(c.key, {
         turns: 1,
@@ -680,13 +683,14 @@ function programRuns(ctx, workspace) {
       at: 110,
       say: 'Saved outputs/summary.md: two jobs failed last night, backup and sync-eu.',
     }
+    const fired = `Every morning, read report.md in nightly-reports and save the day’s summary as summary.md (${w}).`
     const timeline = claudeTimeline(
       base,
       start,
       [
         {
           at: 0,
-          prompt: `Every morning, read report.md in nightly-reports and save the day’s summary as summary.md (${w}).`,
+          prompt: fired,
         },
         {
           at: 6,
@@ -711,6 +715,7 @@ function programRuns(ctx, workspace) {
     runs.push({
       file,
       card: session.card,
+      sent: { person: [], program: [fired] },
       messages: 0,
       ...conversationTotals(c.key, {
         turns: 1,
@@ -817,6 +822,10 @@ function programRuns(ctx, workspace) {
     ]
     runs.push({
       file,
+      sent: {
+        person: [morning.prompt],
+        program: [night.prompt, script.prompt],
+      },
       messages: 1,
       ...conversationTotals(c.key, {
         turns: 3,
@@ -836,10 +845,11 @@ function programRuns(ctx, workspace) {
   return {
     ...projectTotals('nightly-reports', runs),
     runs: runs.map(
-      ({ conversation, file, card, messages, turns, agentMs }) => ({
+      ({ conversation, file, card, sent, messages, turns, agentMs }) => ({
         conversation,
         file,
         ...(card && { card }),
+        sent,
         messages,
         turns,
         agentMs,

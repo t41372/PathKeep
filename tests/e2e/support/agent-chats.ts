@@ -138,6 +138,8 @@ export interface WireRow {
   sourceId: string
   ordinal: number
   role: string | null
+  /** Who wrote a `user` row that isn't a tool's result. */
+  sender: 'person' | 'program' | 'tool' | null
   at: number | null
   parts: { kind: string; text: string }[]
   /** The ordinal of the record that opened the row's turn. */
@@ -170,17 +172,24 @@ export async function wireTranscript(id: string) {
   }
 }
 
-/**
- * The person's messages in the reader's rows, by the rule the reader
- * labels them "You": their words, not a tool's result handed back.
- */
-export const personRows = (rows: readonly WireRow[]) =>
+/** Rows in words a `sender` wrote, by the rule the reader draws them. */
+const wroteBy = (rows: readonly WireRow[], sender: WireRow['sender']) =>
   rows.filter(
     (row) =>
-      row.role === 'user' &&
+      row.sender === sender &&
       row.parts.some((part) => part.kind === 'text' && part.text.trim()) &&
       !row.parts.some((part) => part.kind === 'callResult'),
   )
+
+/** The person's messages in the reader's rows: the ones labelled "You". */
+export const personRows = (rows: readonly WireRow[]) => wroteBy(rows, 'person')
+
+/** Messages a program sent: "Sent by a program". */
+export const programRows = (rows: readonly WireRow[]) =>
+  wroteBy(rows, 'program')
+
+/** Text the tool added: folded to "Text the tool added". */
+export const toolRows = (rows: readonly WireRow[]) => wroteBy(rows, 'tool')
 
 /** A row's text, its parts joined. */
 export const rowText = (row: WireRow) =>
@@ -189,16 +198,6 @@ export const rowText = (row: WireRow) =>
     .map((part) => part.text)
     .join('')
     .trim()
-
-/**
- * The reader's rows holding the messages the person sent, in order. The
- * reader also draws text Codex adds as a user message
- * (`<environment_context>` and the like) as the person's (BACKLOG
- * `WORK-AH-READER-TOOL-TEXT`), so those are left out here by matching what
- * the fixture says the person sent.
- */
-export const sentRows = (rows: readonly WireRow[], sent: readonly string[]) =>
-  personRows(rows).filter((row) => sent.includes(rowText(row)))
 
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
 

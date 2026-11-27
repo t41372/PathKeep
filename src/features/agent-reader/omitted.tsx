@@ -1,11 +1,14 @@
 /**
- * What a very large conversation's pages leave to the backed-up records
- * (`agent-history.md` §4.5): text the tool added, such as instructions or
- * context it gave the model, folds to one line with its size and is read
- * when opened; reading shows at once, and a failed read can be retried.
- * Tool outputs read the same way inside their call (`tool-group.tsx`).
+ * Text the tool added to the conversation (`agent-history.md` §4.5), such
+ * as instructions or context it gave the model, or a notification: it is
+ * not the person's, so it folds to one line with its size. A very large
+ * conversation's pages leave that text to the backed-up records, so there
+ * it is read when opened; reading shows at once, and a failed read can be
+ * retried. Tool outputs read the same way inside their call
+ * (`tool-group.tsx`).
  */
 import { ChevronDown, Loader2 } from 'lucide-react'
+import { useMemo, type ReactNode } from 'react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -14,8 +17,36 @@ import {
 import type { ChatRow } from '@/lib/backend-client/agent-chats'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useReveal } from './find-target'
-import { omittedTextIndexes } from './row-model'
+import { omittedTextIndexes, partIndexes } from './row-model'
 import { useEvidenceRow } from './use-evidence-row'
+
+const BODY =
+  'mt-1.5 rounded-md bg-muted/60 p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]'
+
+function Fold({
+  label,
+  open,
+  setOpen,
+  children,
+}: {
+  label: string
+  open: boolean
+  setOpen: (open: boolean) => void
+  children: ReactNode
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group flex items-center gap-1.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:text-foreground">
+        {label}
+        <ChevronDown
+          className="size-3 transition-transform duration-200 group-data-[state=open]:rotate-180"
+          aria-hidden
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>{open && children}</CollapsibleContent>
+    </Collapsible>
+  )
+}
 
 export function ReadingFromBackup({
   failed,
@@ -62,7 +93,7 @@ function OmittedBody({ row, indexes }: { row: ChatRow; indexes: number[] }) {
         <p
           key={index}
           data-part={`${row.sourceId}:${row.ordinal}:${index}`}
-          className="mt-1.5 rounded-md bg-muted/60 p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]"
+          className={BODY}
         >
           {evidence.row.parts[index]?.text}
         </p>
@@ -85,17 +116,51 @@ export function OmittedText({ row }: { row: ChatRow }) {
     0,
   )
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group flex items-center gap-1.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:text-foreground">
-        {t('agentReader.rows.added', { size: f.bytes(bytes) })}
-        <ChevronDown
-          className="size-3 transition-transform duration-200 group-data-[state=open]:rotate-180"
-          aria-hidden
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        {open && <OmittedBody row={row} indexes={indexes} />}
-      </CollapsibleContent>
-    </Collapsible>
+    <Fold
+      label={t('agentReader.rows.added', { size: f.bytes(bytes) })}
+      open={open}
+      setOpen={setOpen}
+    >
+      <OmittedBody row={row} indexes={indexes} />
+    </Fold>
+  )
+}
+
+/** Text the tool added that the row holds itself, folded until opened. */
+export function ToolText({ row }: { row: ChatRow }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const indexes = partIndexes(row, 'text').filter(
+    (index) => !row.parts[index].omitted && row.parts[index].text.trim(),
+  )
+  const [open, setOpen] = useReveal(
+    indexes.map((index) => `${row.sourceId}:${row.ordinal}:${index}`),
+  )
+  const bytes = useMemo(() => {
+    const encoder = new TextEncoder()
+    return row.parts.reduce(
+      (sum, part) =>
+        part.kind === 'text' && !part.omitted
+          ? sum + encoder.encode(part.text).length
+          : sum,
+      0,
+    )
+  }, [row.parts])
+  return (
+    <Fold
+      label={t('agentReader.rows.added', { size: f.bytes(bytes) })}
+      open={open}
+      setOpen={setOpen}
+    >
+      {indexes.map((index) => (
+        <p
+          key={index}
+          data-part={`${row.sourceId}:${row.ordinal}:${index}`}
+          className={BODY}
+        >
+          {row.parts[index].text}
+        </p>
+      ))}
+    </Fold>
   )
 }

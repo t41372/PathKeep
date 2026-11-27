@@ -389,6 +389,14 @@ export interface ChatBoundary {
   tokens_before?: number | null
 }
 
+/**
+ * Who wrote a `user` row that isn't a tool's result: the person; a program
+ * that started or drove the run (`codex exec`, `claude -p`, a scheduled
+ * Cowork task); or the tool itself (context and instructions it gave the
+ * model, notifications). The same rule counts the person's messages.
+ */
+export type ChatSender = 'person' | 'program' | 'tool'
+
 /** One row of the conversation as the reader shows it. */
 export interface ChatRow {
   sourceId: string
@@ -398,6 +406,8 @@ export interface ChatRow {
   /** The tool's own record type. */
   kind: string
   role: string | null
+  /** Set on `user` rows that aren't a tool's result; null on the rest. */
+  sender: ChatSender | null
   at: number | null
   parts: ChatPart[]
   notices: ChatNotice[]

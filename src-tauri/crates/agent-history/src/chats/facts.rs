@@ -266,6 +266,20 @@ impl Turn {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Sender {
+    Person,
+    Program,
+    Tool,
+}
+
+pub(crate) struct Reduction {
+    pub finished: Option<Turn>,
+    pub operations: Vec<Value>,
+    pub sender: Option<Sender>,
+}
+
 pub(crate) struct Interpreter {
     pub harness: String,
     pub turn: Option<Turn>,
@@ -331,7 +345,7 @@ impl Interpreter {
         prompt_text: Option<&str>,
         f: &RecordFacts,
         checkpoint: Option<&Checkpoint>,
-    ) -> (Option<Turn>, Vec<Value>) {
+    ) -> Reduction {
         if self.child && self.assignment.is_none() {
             self.assignment =
                 prompt_text.filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(160).collect());
@@ -431,7 +445,13 @@ impl Interpreter {
                 ..Default::default()
             });
         }
-        let Some(t) = self.turn.as_mut() else { return (finished, vec![]) };
+        // A subagent's task is a message the agent that sent it wrote.
+        let author =
+            if self.child && prompt_text.is_some() { Sender::Program } else { Sender::Tool };
+        let mut sender = f.user_row.then_some(author);
+        let Some(t) = self.turn.as_mut() else {
+            return Reduction { finished, operations: vec![], sender };
+        };
         if uses_stretches {
             if prompt {
                 self.tracker.prompt(t, time);
@@ -458,7 +478,13 @@ impl Interpreter {
             }
         }
         if message {
-            if !self.scheduled_cowork && !f.program_message {
+            let author = if self.scheduled_cowork || f.program_message {
+                Sender::Program
+            } else {
+                Sender::Person
+            };
+            sender = f.user_row.then_some(author);
+            if author == Sender::Person {
                 t.work.message(time);
                 t.facts.messages += 1;
             }
@@ -523,6 +549,6 @@ impl Interpreter {
                 t.edits.remove(id);
             }
         }
-        (finished, ops)
+        Reduction { finished, operations: ops, sender }
     }
 }

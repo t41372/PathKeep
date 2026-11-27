@@ -14,7 +14,10 @@ pub(crate) fn stage_prompts(s: &Session<'_>, publication: &str) -> vault_store::
         }
         let selected = leaves::selection(s, &version)?;
         let mut rank = RankCursor::default();
-        let mut statement=s.prepare("SELECT ordinal,json_extract(facts,'$.prompt') FROM ah_chat_turn WHERE publication=?1 AND source=?2 AND ordinal<?3 AND json_extract(facts,'$.prompt') IS NOT NULL ORDER BY ordinal")?;
+        let mut statement=s.prepare("SELECT t.ordinal,json_extract(t.facts,'$.prompt') FROM ah_chat_turn t
+            JOIN ah_chat_operation a ON a.publication=t.publication AND a.source=t.source AND a.ordinal=t.ordinal
+            WHERE t.publication=?1 AND t.source=?2 AND t.ordinal<?3 AND json_extract(t.facts,'$.prompt') IS NOT NULL
+            AND json_extract(a.facts,'$.sender')='person' ORDER BY t.ordinal")?;
         let origin=s.query_one("SELECT coalesce((SELECT ?1 FROM ah_reader_member WHERE publication=?1 AND source=?2),(SELECT c.publication FROM ah_sessions a JOIN ah_chat_summary c ON c.id=a.conversation_id AND c.live=1 WHERE a.id=?2))",params![publication,source.as_str()],|r|Ok(r.get::<Option<String>>(0)?))?;
         let mut rows = statement.query(params![origin, source.as_str(), records])?;
         while let Some(row) = rows.next()? {

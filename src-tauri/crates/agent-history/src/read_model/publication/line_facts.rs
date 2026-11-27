@@ -3,7 +3,7 @@
 use super::{Entry, OUTLINE, leaves, pages};
 use crate::{
     Archive, Result,
-    chats::facts::{Interpreter, Tokens, Turn},
+    chats::facts::{Interpreter, Sender, Tokens, Turn},
     query::operation,
     read_model::{JobControl, RecordCoverage},
 };
@@ -237,7 +237,7 @@ impl Archive {
                     let n = row.entry.locator.ordinal.0 as i64;
                     let prompt =
                         if child { row.obs.assignment.as_deref() } else { row.prompt.as_deref() };
-                    let (finished, _) = parser.reduce(
+                    let reduced = parser.reduce(
                         n,
                         &row.entry.kind,
                         row.entry.role.as_deref(),
@@ -246,7 +246,7 @@ impl Archive {
                         &row.obs.facts,
                         row.sample.as_ref(),
                     );
-                    if let Some(t) = finished {
+                    if let Some(t) = reduced.finished {
                         save(&mut writer, t)?;
                     }
                     let ordinary = row.entry.visible;
@@ -270,11 +270,12 @@ impl Archive {
                         added += 1;
                     }
                     if ordinary || extra {
-                        if let Some(prompt) = parser
-                            .turn
-                            .as_ref()
-                            .filter(|t| t.ordinal == n)
-                            .and_then(|t| t.prompt.as_deref())
+                        if reduced.sender == Some(Sender::Person)
+                            && let Some(prompt) = parser
+                                .turn
+                                .as_ref()
+                                .filter(|t| t.ordinal == n)
+                                .and_then(|t| t.prompt.as_deref())
                         {
                             writer.execute(
                                 "INSERT INTO ah_chat_prompt VALUES(?1,?2,?3,?4,?5,?6,?7)",

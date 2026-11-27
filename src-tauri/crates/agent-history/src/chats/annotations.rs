@@ -100,13 +100,20 @@ pub(super) fn annotate(
     }
     let mut out = Vec::with_capacity(records.len());
     for r in records {
-        let (turn, footer, ops, response, versions, turn_number) =
+        let (turn, footer, annotation, response, versions, turn_number) =
             annotations.remove(&(r.source_id.clone(), r.ordinal.0 as i64)).unwrap_or_default();
+        // A message's annotation is `{"sender", "operations"?}`; others are the operations.
+        let (sender, ops) = match annotation {
+            Value::Object(mut a) => (a.remove("sender"), a.remove("operations")),
+            ops => (None, Some(ops)),
+        };
         let mut chips =
             attachments.remove(&(r.source_id.clone(), r.ordinal.0 as i64)).unwrap_or_default();
         let mut diffs = r.diffs.into_iter().peekable();
         let mut operations = vec![];
-        for (i, mut op) in ops.as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+        for (i, mut op) in
+            ops.and_then(|ops| ops.as_array().cloned()).unwrap_or_default().into_iter().enumerate()
+        {
             if let Some(edit) = op.get_mut("edit") {
                 let diff = diffs.next_if(|(index, _, _)| *index == i);
                 edit["truncated"] =
@@ -136,8 +143,9 @@ pub(super) fn annotate(
             use crate::read_model::PartKind::*;
             json!({"kind":match p.kind{Text=>"text",Thinking=>"thinking",CallInput=>"callInput",CallResult=>"callResult"},"text":p.text,"omitted":p.omitted})
         }).collect::<Vec<_>>();
+        let sender = sender.filter(|_| r.role.as_deref() == Some("user"));
         out.push(json!({"sourceId":r.source_id,"ordinal":r.ordinal,"nativeId":r.native_id,"parentId":r.parent_id,"kind":r.kind,"role":r.role,"at":r.timestamp,
-            "parts":parts,"notices":banners,"bytes":r.record_bytes,"truncated":r.truncated,"boundary":r.boundary,"turnOrdinal":turn,"turnNumber":turn_number,"versionCount":versions,"footer":footer,"response":response,"operations":operations,"attachments":chips}));
+            "sender":sender,"parts":parts,"notices":banners,"bytes":r.record_bytes,"truncated":r.truncated,"boundary":r.boundary,"turnOrdinal":turn,"turnNumber":turn_number,"versionCount":versions,"footer":footer,"response":response,"operations":operations,"attachments":chips}));
     }
     Ok(out)
 }

@@ -1,6 +1,6 @@
 //! Materialize list keys, native turn intervals and operation annotations while
 //! the new reader publication is private. The head switch makes them visible.
-use super::facts::{Interpreter, Tokens, Totals, Turn};
+use super::facts::{Interpreter, Sender, Tokens, Totals, Turn};
 use super::inserts::Inserts;
 use crate::{
     Archive,
@@ -62,6 +62,29 @@ fn turn(
     )?;
     Ok(())
 }
+/// Operations alone stay the bare array they always were. A message also says
+/// who sent it: `{"sender", "operations"?}`.
+fn annotate_row(
+    tx: &mut Inserts<'_>,
+    publication: &str,
+    source: &str,
+    ordinal: i64,
+    sender: Option<Sender>,
+    operations: &[serde_json::Value],
+) -> Result<()> {
+    let facts = match sender {
+        Some(sender) if operations.is_empty() => serde_json::json!({ "sender": sender }),
+        Some(sender) => serde_json::json!({ "sender": sender, "operations": operations }),
+        None if operations.is_empty() => return Ok(()),
+        None => serde_json::json!(operations),
+    };
+    tx.execute(
+        "INSERT INTO ah_chat_operation VALUES(?1,?2,?3,?4)",
+        params![publication, source, ordinal, facts.to_string()],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn stage_summary(
     archive: &Archive,
     id: &str,
@@ -164,14 +187,12 @@ pub(crate) fn stage_summary(
                     return Ok(());
                 }
             }
-            let mut ops = vec![];
-            let mut finished = None;
             let facts = &obs.facts;
             let sample = row.sample.as_ref();
             let prompt = if child { obs.assignment.as_deref() } else { row.prompt.as_deref() };
-            if obs.mirror_of.is_none() {
-                (finished, ops) = parser.reduce(n, kind, role, time, prompt, facts, sample);
-            }
+            let reduced = obs.mirror_of.is_none().then(|| {
+                parser.reduce(n, kind, role, time, prompt, facts, sample)
+            });
             for (key, name, display_kind, reason) in row.refs {
                 let display = if kind == "attachment" {
                     parser.turn.as_ref().map_or(-1, |t| t.ordinal)
@@ -192,9 +213,8 @@ pub(crate) fn stage_summary(
                     ],
                 )?;
             }
-            if obs.mirror_of.is_some() {
-                return Ok(());
-            }
+            let Some(reduced) = reduced else { return Ok(()) };
+            let mut ops = reduced.operations;
             let inherited = row.copied
                 || ownership.inherited(entry.locator.ordinal.0, time, obs.envelope_session.as_deref(), row.fork_key.as_ref());
             if inherited && harness == "codex" && let Some(original) = &mut owned_parser {
@@ -204,8 +224,8 @@ pub(crate) fn stage_summary(
                 && !inherited
                 && let Some(original) = owned_parser.as_mut()
             {
-                let (prior, _) = original.reduce(n, kind, role, time, prompt, facts, sample);
-                if let Some(t) = prior {
+                let prior = original.reduce(n, kind, role, time, prompt, facts, sample);
+                if let Some(t) = prior.finished {
                     insight.turn(&mut tx, &t,&mut reading)?;
                     own.merge(&t.facts);
                 }
@@ -228,7 +248,7 @@ pub(crate) fn stage_summary(
                     params![publication, source, n],
                 )?;
             }
-            if let Some(t) = finished {
+            if let Some(t) = reduced.finished {
                 if contributes && owned_parser.is_none() {
                     insight.turn(&mut tx, &t,&mut reading)?;
                 }
@@ -277,17 +297,7 @@ pub(crate) fn stage_summary(
                     )?;
                 }
             }
-            if !ops.is_empty() {
-                tx.execute(
-                    "INSERT INTO ah_chat_operation VALUES(?1,?2,?3,?4)",
-                    params![
-                        publication,
-                        source,
-                        n,
-                        serde_json::to_string(&ops).map_err(operation)?
-                    ],
-                )?;
-            }
+            annotate_row(&mut tx, publication, source, n, reduced.sender, &ops)?;
             Ok(())
         })?;
         if let Some(t) = parser.turn.take() {

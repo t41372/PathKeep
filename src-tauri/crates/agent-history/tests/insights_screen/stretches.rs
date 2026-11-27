@@ -411,6 +411,16 @@ fn presence_reading_the_reply() {
 
 fn check_program(harness: Harness, rows: &[Value]) {
     let (_temp, a, id) = capture(harness, rows);
+    let q = serde_json::from_value(json!({"id":id})).unwrap();
+    let page = a.chat_window(&q, &Default::default()).unwrap();
+    let row = page["rows"].as_array().unwrap().iter().find(|r| r["role"] == "user").unwrap();
+    assert_eq!(row["sender"], "program");
+    assert_eq!(row["turnNumber"], Value::Null);
+    assert_eq!(a.chat_header(&id).unwrap()["promptCount"], 0);
+    let q = serde_json::from_value(json!({"id":id,"view":"prompts"})).unwrap();
+    let prompts = a.chat_window(&q, &Default::default()).unwrap();
+    assert_eq!(prompts["rows"], json!([]));
+    assert_eq!(prompts["total"], 0);
     let own = &a.chat_info(&id).unwrap()["own"];
     assert_eq!(own["messages"], 0);
     assert_eq!(own["turns"], 1);

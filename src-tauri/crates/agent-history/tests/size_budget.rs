@@ -24,7 +24,7 @@ use vault_layout::{ArtifactId, path};
 const SEED: u64 = 0x5eed_0a4c_41ce_2026;
 const ROLES: [&str; 3] = ["evidence", "read model", "search"];
 /// Bytes of growth per on-disk source byte (trade-off §4).
-const CLAUDE_BUDGET: [f64; 3] = [0.35, 0.24, 0.04];
+const CLAUDE_BUDGET: [f64; 3] = [0.35, 0.30, 0.04];
 const CODEX_BUDGET: [f64; 3] = [1.15, 0.38, 0.08];
 /// A one-message backup must cost under this share of every budget, so the ratios
 /// measure the corpus and not the archive's fixed cost.

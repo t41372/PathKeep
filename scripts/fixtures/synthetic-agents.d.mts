@@ -705,6 +705,8 @@ export interface ProgramRunsScene extends ExpectedProject, ExpectedPresence {
     file: string
     /** The scheduled Cowork task's card. */
     card?: string
+    /** What the person and the program sent, in order: each opens a turn. */
+    sent: { person: string[]; program: string[] }
     /** The person's messages in it. */
     messages: number
     turns: number

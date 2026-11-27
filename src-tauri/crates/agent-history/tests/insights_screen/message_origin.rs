@@ -15,9 +15,117 @@ fn claude_continuations() -> Vec<Value> {
     rows
 }
 
+fn window(a: &Archive, id: &str, view: &str) -> Value {
+    let q = serde_json::from_value(json!({"id":id,"view":view})).unwrap();
+    a.chat_window(&q, &Default::default()).unwrap()
+}
+
+fn check_directory(a: &Archive, id: &str, previews: &[&str]) {
+    let page = window(a, id, "prompts");
+    assert_eq!(page["total"], json!(previews.len()));
+    assert_eq!(a.chat_header(id).unwrap()["promptCount"], page["total"]);
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), previews.len());
+    for (index, (row, preview)) in rows.iter().zip(previews).enumerate() {
+        assert_eq!(row["turn"], json!(index + 1));
+        assert_eq!(row["preview"], *preview);
+    }
+}
+
+fn check_senders(a: &Archive, id: &str, expected: &[(u64, Option<&str>)]) {
+    let page = window(a, id, "visible");
+    let rows = page["rows"].as_array().unwrap();
+    for &(ordinal, sender) in expected {
+        let row = rows.iter().find(|row| row["ordinal"] == ordinal).unwrap();
+        assert_eq!(row.get("sender"), Some(&json!(sender)), "ordinal {ordinal}");
+    }
+}
+
+#[test]
+fn reader_sender_codex_tasks() {
+    let mut header = codex_meta(SHARED_ID, "/work");
+    header["payload"]["originator"] = json!("Codex Desktop");
+    let context = codex_user("<environment_context>/work</environment_context>");
+    let agents =
+        codex_user("# AGENTS.md instructions for /work\n<INSTRUCTIONS>Review</INSTRUCTIONS>");
+    let rows = [
+        header,
+        start(0),
+        context.clone(),
+        agents.clone(),
+        codex_user("First"),
+        reply("a", 5),
+        at(codex_user("Follow up"), 8),
+        end(21, 20, 20),
+        start(60),
+        at(context, 60),
+        at(agents, 61),
+        at(codex_user("Second"), 62),
+        reply("b", 65),
+        end(71, 70, 10),
+    ];
+    let (_temp, a, id) = capture(Harness::Codex, &rows);
+    assert_eq!(a.chat_info(&id).unwrap()["own"]["messages"], 3);
+    check_senders(
+        &a,
+        &id,
+        &[
+            (2, Some("tool")),
+            (3, Some("tool")),
+            (4, Some("person")),
+            (5, None),
+            (6, Some("person")),
+            (9, Some("tool")),
+            (10, Some("tool")),
+            (11, Some("person")),
+        ],
+    );
+    check_directory(&a, &id, &["First", "Second"]);
+}
+
+#[test]
+fn reader_sender_claude_runtime_and_queue() {
+    let mut meta = input("meta", "Context", 5);
+    meta["isMeta"] = json!(true);
+    let rows = [
+        prompt(),
+        meta,
+        wake("task", 10),
+        wait_call("Read", 20),
+        result(25),
+        queued(),
+        answer("a", 1200),
+    ];
+    let (_temp, a, id) = capture(Harness::ClaudeCode, &rows);
+    check_senders(
+        &a,
+        &id,
+        &[
+            (0, Some("person")),
+            (1, Some("tool")),
+            (2, Some("tool")),
+            (3, None),
+            (4, None),
+            (5, Some("person")),
+            (6, None),
+        ],
+    );
+    check_directory(&a, &id, &["Question"]);
+}
+
+fn check_continuation_reader(a: &Archive, id: &str) {
+    check_directory(a, id, &["two"]);
+    check_senders(a, id, &[(0, Some("program")), (2, Some("person")), (4, Some("program"))]);
+    let page = window(a, id, "visible");
+    let numbers: Vec<_> =
+        page["rows"].as_array().unwrap().iter().map(|r| &r["turnNumber"]).collect();
+    assert_eq!(json!(numbers), json!([null, null, 1, 1, null, null]));
+}
+
 #[test]
 fn review_claude_continuations_count_the_interactive_message() {
     let (_temp, a, id) = capture(Harness::ClaudeCode, &claude_continuations());
+    check_continuation_reader(&a, &id);
     let turns = footers(&a, &id);
     assert_eq!(turns.len(), 3);
     for (turn, (messages, ms)) in turns.iter().zip([(0, 60_000), (1, 120_000), (0, 180_000)]) {
@@ -103,7 +211,7 @@ fn review_stale_readers_rebuild_independently_on_open() {
     let damaged = conversation_id("other");
     assert_eq!(
         model
-            .execute("UPDATE ah_reader_version SET renderer=8 WHERE state='published'", [])
+            .execute("UPDATE ah_reader_version SET renderer=11 WHERE state='published'", [])
             .unwrap(),
         2
     );
@@ -135,6 +243,7 @@ fn review_stale_readers_rebuild_independently_on_open() {
     let a = Archive::open(&archive, b"").unwrap();
     let head = a.reader_header(&healthy).unwrap().publication.0;
     assert_ne!(head, old_head);
+    check_continuation_reader(&a, &healthy);
     assert_eq!(a.chat_info(&healthy).unwrap()["own"]["messages"], 1);
     assert_eq!(footers(&a, &healthy).len(), 3);
     assert_eq!(overview(&a)["presentMs"], 120_000);
@@ -163,6 +272,8 @@ fn review_queued_messages_use_their_own_entrypoint() {
     program["uuid"] = json!("sdk-queue");
     program["entrypoint"] = json!("sdk-cli");
     let (_temp, a, id) = capture(Harness::ClaudeCode, &[start, human, program, answer("a", 1200)]);
+    check_directory(&a, &id, &[]);
+    check_senders(&a, &id, &[(1, Some("person")), (2, Some("program"))]);
     let k = overview(&a);
     assert_eq!(k["timedHumanMessages"], 1);
     assert_eq!(k["presentMs"], 600_000);

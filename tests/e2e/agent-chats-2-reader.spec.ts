@@ -14,7 +14,8 @@
  * - Pi's rewritten prompt shows the version the tool used last, and the
  *   other version with the branch that followed it;
  * - the three subagents sent together fold into one line; one opens in a
- *   side sheet with its own transcript; Esc closes the sheet, not the
+ *   side sheet with its own transcript, whose task (the parent agent wrote
+ *   it) says it was sent by a program; Esc closes the sheet, not the
  *   reader;
  * - the info panel shows the tokens and the cost Pi recorded, and where
  *   it happened; its project opens the project's page, and Back returns
@@ -252,6 +253,13 @@ test('subagents sent together, one opened in the side sheet', async ({
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('heading', { name: sub.title })).toBeVisible()
   await expect(sheet).toContainText('subagent · general-purpose')
+  // Its task, written by the agent that sent it, is a program's message.
+  await expect(
+    sheet.locator('[data-sender="program"]', {
+      hasText: sub.firstUserMessage.slice(0, 40),
+    }),
+  ).toBeVisible()
+  await expect(sheet.getByText(/^Sent by a program · /).first()).toBeVisible()
   await expect(
     sheet.locator('[data-transcript]').getByText(sub.words[0]).first(),
   ).toBeVisible()

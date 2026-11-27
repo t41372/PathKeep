@@ -58,10 +58,27 @@ export function isPersonCommand(row: ChatRow) {
   return row.role === 'bashExecution'
 }
 
-/** A person's prompt: their words, not a tool's result handed back as "user". */
+/**
+ * A message with words in it, drawn as a bubble: the person's prompt, or a
+ * program's. Who wrote it is the backend's call (`sender`), by the rule
+ * that counts the person's messages.
+ */
 export function isPrompt(row: ChatRow) {
   return (
-    row.role === 'user' &&
+    (row.sender === 'person' || row.sender === 'program') &&
+    hasText(row) &&
+    !row.parts.some((part) => part.kind === 'callResult')
+  )
+}
+
+/**
+ * Text the tool put in the conversation as a user message (context and
+ * instructions it gave the model, notifications): not the person's words,
+ * so it folds to one line (`agent-history.md` §4.5).
+ */
+export function isToolText(row: ChatRow) {
+  return (
+    row.sender === 'tool' &&
     hasText(row) &&
     !row.parts.some((part) => part.kind === 'callResult')
   )

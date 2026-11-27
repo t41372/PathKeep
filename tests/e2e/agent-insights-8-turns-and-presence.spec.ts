@@ -30,19 +30,27 @@
  * - a program's messages are not the person's: they count no message and
  *   no time the person was there, a program's message after a reply adds
  *   no reading time, and the turns, work, tokens and cost of those
- *   conversations still count.
+ *   conversations still count; the reader says "Sent by a program" on
+ *   them, and its outline ("What you said") lists only the person's turns;
+ * - the context Codex puts in at each task's start is the tool's: the
+ *   reader folds it to "Text the tool added", and the outline lists each
+ *   task once.
  * Changes nothing in the archive; the saved choices are put back.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import {
   agentChat,
   durationText,
   openChat,
   personRows,
-  sentRows,
+  programRows,
+  reader,
   readerMenu,
   readerRow,
+  rowText,
   savedChat,
+  toolRows,
+  transcript,
   turnFooters,
   wireInfo,
   wireTranscript,
@@ -59,12 +67,15 @@ import { fixture } from './support/fixture'
 /** The key the reader puts on every row of a turn (`data-turn`). */
 const turnOf = (row: WireRow) => `${row.sourceId}:${row.turnOrdinal}`
 
-const textOf = (row: WireRow) =>
-  row.parts
-    .filter((part) => part.kind === 'text')
-    .map((part) => part.text)
-    .join('')
-    .trim()
+/** The reader's outline ("What you said"), opened from its ⋯ menu. */
+async function openOutline(page: Page) {
+  await readerMenu(page, 'What you said (outline)')
+  const outline = reader(page).getByRole('navigation', {
+    name: 'What you said',
+  })
+  await expect(outline).toBeVisible()
+  return outline
+}
 
 let before: Awaited<ReturnType<typeof wirePreferences>>
 
@@ -108,8 +119,12 @@ test('a message sent while a Codex task runs stays in that task’s turn', async
       row.footer ? [[row.footer.durationSource, row.footer.facts.agentMs]] : [],
     ),
   ).toEqual(scene.turns.map((turn) => ['recorded', turn.durationMs]))
-  const said = sentRows(rows, messages)
-  expect(said.map(textOf), 'every message the person’s').toEqual(messages)
+  const said = personRows(rows)
+  expect(said.map(rowText), 'every message the person’s').toEqual(messages)
+  expect(
+    toolRows(rows).map(rowText),
+    'the context Codex gave the model at each task is the tool’s',
+  ).toContainEqual(expect.stringMatching(/^<environment_context>/))
   expect(turnOf(said[1]), 'the follow-up in the first task’s turn').toBe(
     turnOf(said[0]),
   )
@@ -127,6 +142,33 @@ test('a message sent while a Codex task runs stays in that task’s turn', async
   await readerMenu(page, 'Jump to the end')
   await expect(turnFooters(page).last()).toContainText(
     `This turn ${durationText(scene.turns[1].durationMs)} ·`,
+  )
+
+  // What Codex put in at each task's start is folded to one line, not a
+  // message of the person's; opened, it is the context Codex gave the model.
+  await transcript(page).evaluate((element) => element.scrollTo(0, 0))
+  const added = transcript(page)
+    .getByRole('button', { name: /^Text the tool added · / })
+    .first()
+  await expect(added).toBeVisible()
+  await added.click()
+  await expect(
+    transcript(page).getByText('<environment_context>').first(),
+  ).toBeVisible()
+  await expect(
+    transcript(page).locator('[data-sender="person"]', {
+      hasText: '<environment_context>',
+    }),
+  ).toHaveCount(0)
+  await testInfo.attach('the text Codex added, opened', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+
+  // The outline lists each task once: the message mid-task is in its turn.
+  const outline = await openOutline(page)
+  await expect(outline.getByRole('heading')).toHaveText(
+    `What you said · ${scene.turns.length}`,
   )
 })
 
@@ -150,7 +192,7 @@ test('a message Claude Code queued while it worked is the person’s, in that tu
   // reply, in the prompt's turn, with one footer for the turn.
   const rows = await wireTranscript(chat.id)
   const said = personRows(rows)
-  expect(said.map(textOf)).toEqual([scene.prompt, scene.queued])
+  expect(said.map(rowText)).toEqual([scene.prompt, scene.queued])
   const queued = said[1]
   expect(queued.at).toBe(scene.queuedAt)
   expect(turnOf(queued)).toBe(turnOf(said[0]))
@@ -220,5 +262,43 @@ test('messages a program sent are not the person’s, and its work still counts'
     )
     expect(info.own.turns, run.conversation).toBe(run.turns)
     expect(info.own.agentMs, run.conversation).toBe(run.agentMs)
+    // The reader says the same of each message.
+    const rows = await wireTranscript(chat.id)
+    expect(
+      personRows(rows).map(rowText),
+      `${run.conversation}: drawn as the person’s`,
+    ).toEqual(run.sent.person)
+    expect(
+      programRows(rows).map(rowText),
+      `${run.conversation}: drawn as a program’s`,
+    ).toEqual(run.sent.program)
   }
+
+  // On screen, the `claude -p` session the person went on with: the
+  // program's messages say so, the person's is "You", and the outline
+  // lists only the person's turn.
+  const mixed = scene.runs.find(
+    (run) => run.sent.person.length > 0 && run.sent.program.length > 0,
+  )!
+  const chat = await savedChat(agentChat(mixed.conversation))
+  await openChat(page, chat.id)
+  const night = await readerRow(page, mixed.sent.program[0])
+  await expect(night).toContainText('Sent by a program ·')
+  await expect(night).not.toContainText('You ·')
+  const morning = await readerRow(page, mixed.sent.person[0])
+  await expect(morning).toContainText('You ·')
+  await testInfo.attach('a program’s message and the person’s', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  const outline = await openOutline(page)
+  await expect(outline.getByRole('heading')).toHaveText(
+    `What you said · ${mixed.sent.person.length}`,
+  )
+  await expect(outline.getByRole('button')).toHaveCount(
+    mixed.sent.person.length,
+  )
+  await expect(outline.getByRole('button').first()).toContainText(
+    mixed.sent.person[0].slice(0, 20),
+  )
 })

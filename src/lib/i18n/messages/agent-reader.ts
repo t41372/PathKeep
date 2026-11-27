@@ -131,6 +131,8 @@ export const agentReader = defineMessages({
     rows: {
       you: 'You · {time}',
       youUndated: 'You',
+      program: 'Sent by a program · {time}',
+      programUndated: 'Sent by a program',
       command: 'Your command · {time}',
       commandUndated: 'Your command',
       commandOutput: 'Output',
@@ -344,6 +346,8 @@ export const agentReader = defineMessages({
     rows: {
       you: '你 · {time}',
       youUndated: '你',
+      program: '程序发送 · {time}',
+      programUndated: '程序发送',
       command: '你执行的命令 · {time}',
       commandUndated: '你执行的命令',
       commandOutput: '输出',
@@ -551,6 +555,8 @@ export const agentReader = defineMessages({
     rows: {
       you: '你 · {time}',
       youUndated: '你',
+      program: '程式送出 · {time}',
+      programUndated: '程式送出',
       command: '你執行的指令 · {time}',
       commandUndated: '你執行的指令',
       commandOutput: '輸出',

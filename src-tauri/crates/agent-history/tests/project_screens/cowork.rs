@@ -115,6 +115,10 @@ fn presence_scheduled_cowork() {
     let chats = a.chat_list(&Default::default()).unwrap();
     let chat =
         chats["items"].as_array().unwrap().iter().find(|p| p["title"] == "scheduled").unwrap();
+    let q = serde_json::from_value(json!({"id":chat["id"]})).unwrap();
+    let page = a.chat_window(&q, &Default::default()).unwrap();
+    assert_eq!(page["rows"][0]["sender"], "program");
+    assert_eq!(a.chat_header(chat["id"].as_str().unwrap()).unwrap()["promptCount"], 0);
     let own = &a.chat_info(chat["id"].as_str().unwrap()).unwrap()["own"];
     assert_eq!(own["messages"], 0);
     assert_eq!(own["turns"], 1);

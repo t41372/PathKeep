@@ -1,4 +1,4 @@
-//! Compare each result relation with its frozen output from candidate 7cbfffab.
+//! Compare each result relation with its frozen output.
 //! Normalize installation addresses and capture clocks. Keep all native ordinals,
 //! byte ranges, response bodies, turn/operation facts and binary insight pages.
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
@@ -68,7 +68,13 @@ pub fn compare(archive: &agent_history::Archive, case: &str) {
         } else {
             "*"
         };
-        let mut q=db.prepare(&format!("SELECT {columns} FROM {table} WHERE publication IN (SELECT publication FROM ah_reader_head)")).unwrap();
+        // A message's sender is newer than the frozen relation; its operations are not.
+        let filter = if table == "ah_chat_operation" {
+            "AND (json_type(facts)='array' OR json_type(facts,'$.operations') IS NOT NULL)"
+        } else {
+            ""
+        };
+        let mut q=db.prepare(&format!("SELECT {columns} FROM {table} WHERE publication IN (SELECT publication FROM ah_reader_head) {filter}")).unwrap();
         let count = q.column_count();
         let mut rows = q
             .query_map([], |r| {
@@ -90,6 +96,12 @@ pub fn compare(archive: &agent_history::Archive, case: &str) {
                             );
                             let mut val =
                                 serde_json::from_str::<Value>(&t).unwrap_or(Value::String(t));
+                            // The frozen relation holds a message's operations without its sender.
+                            if table == "ah_chat_operation"
+                                && let Some(ops) = val.get_mut("operations").map(Value::take)
+                            {
+                                val = ops;
+                            }
                             // Diff display has its own wire assertion. This oracle compares the counts and paths.
                             if table == "ah_chat_operation"
                                 && let Some(ops) = val.as_array_mut()

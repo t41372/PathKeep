@@ -65,11 +65,11 @@ Subagent files are half the bytes. Across 40 Codex rollouts (311.1 MiB decoded),
 
 ## 4. Budgets
 
-These ceilings apply to live role growth per on-disk source byte in the synthetic corpus. Each closed database file must also fit within its live bytes plus the largest single-backup release observed so far. They are not forecasts for any one person's archive.
+These ceilings apply to live role growth per on-disk source byte in the synthetic corpus. Each closed database file must also fit within its live bytes plus the largest single-backup release observed so far. They are not forecasts for any one person's archive. They are tripwires in a test, not limits in the app: nothing in PathKeep stops or warns when an archive grows past them. They exist to catch an accidental blow-up like the two- to fourfold growth found on 2026-11-23, so each sits well above the measured value; the exact number does not matter (user, 2026-11-27). The Claude Code read model's went from 0.24 to 0.30 when every row started to say who sent it, which put the measurement at 0.24.
 
 | Corpus                      | Evidence | Read model | Search |
 | --------------------------- | -------: | ---------: | -----: |
-| Claude Code shaped          |     0.35 |       0.24 |   0.04 |
+| Claude Code shaped          |     0.35 |       0.30 |   0.04 |
 | Codex shaped (zstd on disk) |     1.15 |       0.38 |   0.08 |
 
 The Claude Code sample measured on 2026-11-24 had 242 physical records per native MiB, a mean record of 4,335 bytes and a median of 1,576 bytes. The synthetic generator checks density and median alongside the measured byte classes and subagent share.
