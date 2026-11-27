@@ -170,10 +170,20 @@ pub(crate) struct Writer<'a> {
     hi: Option<i64>,
     undated: bool,
     events: Vec<Fact>,
+    own_spans: &'a mut Vec<Span>,
 }
 impl<'a> Writer<'a> {
-    pub fn new(publication: &'a str, source: &'a str) -> Self {
-        Self { publication, source, page: 0, lo: None, hi: None, undated: false, events: vec![] }
+    pub fn new(publication: &'a str, source: &'a str, own_spans: &'a mut Vec<Span>) -> Self {
+        Self {
+            publication,
+            source,
+            own_spans,
+            page: 0,
+            lo: None,
+            hi: None,
+            undated: false,
+            events: vec![],
+        }
     }
     fn push(
         &mut self,
@@ -294,6 +304,7 @@ impl<'a> Writer<'a> {
             b.observe(f);
         }
         b.spans = union(b.spans);
+        self.own_spans.extend(&b.spans);
         b.presence = merge_clusters(b.presence);
         let brief = postcard::to_allocvec(&b).map_err(operation)?;
         let detail = postcard::to_allocvec(&self.events).map_err(operation)?;

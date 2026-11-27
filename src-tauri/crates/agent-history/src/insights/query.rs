@@ -275,7 +275,6 @@ impl Archive {
                     }
                 }
                 if let Some(c) = calendar
-                    && idx == src.root
                     && let Some((s, e)) = start.zip(end)
                 {
                     if c.single_day(s, e) {

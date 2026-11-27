@@ -48,14 +48,48 @@ pub(super) fn split(facts: &[Fact]) -> BTreeMap<i64, Input> {
     }
     hours
 }
+pub(crate) fn elapsed(spans: Vec<clock::Span>) -> Option<i64> {
+    clock::duration(&clock::union(spans))
+}
+
+/// Read the family's published intervals once when its membership or work changes.
+pub(crate) fn family_elapsed(tx: &Session<'_>, id: &str) -> vault_store::Result<i64> {
+    let mut spans = Vec::new();
+    tx.for_each(
+        "WITH RECURSIVE family(id) AS (SELECT ?1 UNION ALL
+        SELECT c.id FROM family f JOIN ah_chat_summary c ON c.parent=f.id AND c.live=1)
+        SELECT i.hour,i.data FROM family f CROSS JOIN ah_chat_summary c ON c.id=f.id AND c.live=1
+        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",
+        [id],
+        |r| {
+            let base = r.get::<i64>(0)? * HOUR;
+            let input: Input = postcard::from_bytes(&r.get::<Vec<u8>>(1)?).map_err(operation)?;
+            spans.extend(
+                input.spans.into_iter().map(|(s, e)| (base + i64::from(s), base + i64::from(e))),
+            );
+            Ok(())
+        },
+    )?;
+    Ok(elapsed(spans).unwrap_or(0))
+}
+
 pub(crate) fn switching(s: &Session<'_>) -> vault_store::Result<()> {
-    s.execute("INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_reader_build b CROSS JOIN ah_chat_summary c ON c.id=b.conversation
-        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication WHERE c.root=1 AND (c.live=1 OR c.publication=b.publication)",())?;
+    s.execute("WITH RECURSIVE changed(id) AS (
+        SELECT conversation FROM ah_reader_build UNION
+        SELECT c.id FROM changed JOIN ah_chat_summary c ON c.parent=changed.id AND c.live=1)
+        INSERT OR IGNORE INTO ah_insight_clock_dirty
+        SELECT i.hour FROM changed CROSS JOIN ah_chat_summary c ON c.id=changed.id AND c.live=1
+        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication
+        UNION ALL SELECT i.hour FROM ah_reader_build b CROSS JOIN ah_insight_clock_input i ON i.publication=b.publication", ())?;
     Ok(())
 }
 pub(crate) fn visibility(s: &Session<'_>, id: &str, trash: Option<i64>) -> vault_store::Result<()> {
-    s.execute("INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_chat_summary c JOIN ah_insight_clock_input i ON i.publication=c.publication
-        LEFT JOIN ah_user_state u ON u.conversation_id=c.id WHERE c.id=?1 AND c.live=1 AND c.root=1 AND (u.trashed_at IS NULL)<>(?2 IS NULL)",params![id,trash])?;
+    s.execute("WITH RECURSIVE changed(id) AS (
+        SELECT ?1 WHERE EXISTS(SELECT 1 FROM ah_user_state WHERE conversation_id=?1 AND trashed_at IS NOT NULL)<>(?2 IS NOT NULL)
+        UNION SELECT c.id FROM changed JOIN ah_chat_summary c ON c.parent=changed.id AND c.live=1)
+        INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM changed
+        CROSS JOIN ah_chat_summary c ON c.id=changed.id AND c.live=1
+        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",params![id,trash])?;
     Ok(())
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -67,7 +101,12 @@ fn rebuild(s: &Session<'_>, hour: i64, cancel: &CancelToken) -> vault_store::Res
     let mut edges = BTreeMap::<u32, i64>::new();
     let mut points = BTreeMap::<u32, bool>::new();
     s.for_each("SELECT i.data FROM ah_insight_clock_input i JOIN ah_chat_summary c ON c.publication=i.publication
-        LEFT JOIN ah_user_state u ON u.conversation_id=c.id WHERE i.hour=?1 AND c.root=1 AND c.live=1 AND u.trashed_at IS NULL",[hour],|r|{
+        LEFT JOIN ah_user_state u ON u.conversation_id=c.id WHERE i.hour=?1 AND c.live=1 AND u.trashed_at IS NULL AND
+        (c.root=1 OR EXISTS(WITH RECURSIVE ancestors(parent,root) AS (
+            SELECT c.parent,c.root UNION SELECT p.parent,p.root FROM ancestors a
+            JOIN ah_chat_summary p ON p.id=a.parent AND p.live=1
+            WHERE NOT EXISTS(SELECT 1 FROM ah_user_state m WHERE m.conversation_id=p.id AND m.trashed_at IS NOT NULL))
+            SELECT 1 FROM ancestors WHERE root=1))",[hour],|r|{
         cancel.check()?;
         let input:Input=postcard::from_bytes(&r.get::<Vec<u8>>(0)?).map_err(operation)?;
         for (s,e) in input.spans{*edges.entry(s).or_default()+=1;*edges.entry(e).or_default()-=1;}

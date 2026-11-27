@@ -90,6 +90,7 @@ pub(crate) fn stage_summary(
     let mut tx = Inserts::new(archive);
     let elected = members.iter().find(|m| m.source_id == current).expect("elected membership");
     let mut own = Totals::default();
+    let mut own_spans = Vec::new();
     let mut activity = std::collections::BTreeMap::<i64, (i64, i64)>::new();
     let mut first_prompt: Option<(i64, String)> = None;
     let mut detail = json!({});
@@ -143,7 +144,7 @@ pub(crate) fn stage_summary(
             owned.scheduled_cowork = parser.scheduled_cowork;
             parser = parser.showing_copies();
         }
-        let mut insight = crate::insights::Writer::new(publication, source);
+        let mut insight = crate::insights::Writer::new(publication, source, &mut own_spans);
         let mut displayed = Totals::default();
         let mut display_title = None;
         input.visit(archive, 0..input.records, Some(&ownership), true, cancel, |row| {
@@ -362,6 +363,7 @@ pub(crate) fn stage_summary(
     let root = elected.parent_id.is_none()
         && elected.relation.parent_native_id.is_none()
         && elected.relation.parent_path.is_none();
+    own.clock_ms = crate::insights::work::elapsed(own_spans);
     own.conversations = 1;
     own.usage_conversations = i64::from(own.tokens.is_some());
     let totals = serde_json::to_string(&own).map_err(operation)?;
@@ -388,7 +390,7 @@ pub(crate) fn stage_summary(
             totals,
             order_key(last, id),
             order_key(started, id),
-            order_key(own.agent_ms, id),
+            order_key(own.clock_ms, id),
             order_key(own.tokens.map(Tokens::total), id),
             order_key(Some(own.turns), id),
             detail.to_string(),
@@ -445,19 +447,46 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         crate::projects::rollups::dirty_conversation(tx, &id)?;
         let mut total = Totals::default();
         let mut children = 0;
+        let mut own_time = None;
+        let mut own_clock = None;
+        let mut is_root = false;
         tx.for_each("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT c.id FROM tree t JOIN ah_chat_summary c ON c.parent=t.id AND c.live=1)
-          SELECT s.id,s.own FROM tree JOIN ah_chat_summary s ON s.id=tree.id AND s.live=1",[id.as_str()],|r|{
-            let mut facts:Totals=serde_json::from_str(&r.get::<String>(1)?).map_err(operation)?;
-            if r.get::<String>(0)?!=id {children+=1;facts.agent_ms=None;facts.messages=0;facts.turns=0;facts.recorded_turns=0;facts.derived_turns=0;facts.unknown_duration_turns=0;}
-            total.merge(&facts);Ok(())
+          SELECT s.id,s.own,s.root FROM tree JOIN ah_chat_summary s ON s.id=tree.id AND s.live=1",[id.as_str()],|r|{
+            let mut facts: Totals = serde_json::from_str(&r.get::<String>(1)?).map_err(operation)?;
+            if r.get::<String>(0)? == id {
+                own_time = facts.agent_ms;
+                own_clock = facts.clock_ms;
+                is_root = r.get::<i64>(2)? != 0;
+            } else {
+                children += 1;
+                facts.messages = 0;
+                facts.turns = 0;
+                facts.recorded_turns = 0;
+                facts.derived_turns = 0;
+                facts.unknown_duration_turns = 0;
+            }
+            total.merge(&facts);
+            Ok(())
         })?;
+        if !is_root {
+            total.agent_ms = own_time;
+        }
+        total.clock_ms = if is_root && children > 0 {
+            match total.agent_ms {
+                Some(ms) if ms > 0 => Some(crate::insights::work::family_elapsed(tx, &id)?),
+                zero_or_unknown => zero_or_unknown,
+            }
+        } else {
+            own_clock
+        };
         tx.execute(
-            "UPDATE ah_chat_summary SET totals=?1,children=?2,tokens_key=?3,tokens_total=?5,has_edits=?6,has_pr=?7 WHERE id=?4 AND live=1",
+            "UPDATE ah_chat_summary SET totals=?1,children=?2,tokens_key=?3,tokens_total=?5,has_edits=?6,has_pr=?7,agent_ms=?8,agent_key=?9 WHERE id=?4 AND live=1",
             params![
                 serde_json::to_string(&total).map_err(operation)?,
                 children,
                 order_key(total.tokens.map(Tokens::total), &id),
-                id,total.tokens.map(Tokens::total),i64::from(!total.edited_files.is_empty()),i64::from(!total.pull_requests.is_empty())
+                id.as_str(),total.tokens.map(Tokens::total),i64::from(!total.edited_files.is_empty()),i64::from(!total.pull_requests.is_empty()),
+                total.agent_ms, order_key(total.clock_ms, &id)
             ],
         )?;
     }

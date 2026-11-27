@@ -70,7 +70,11 @@ pub(crate) struct Totals {
     pub estimated_usd: Option<f64>,
     pub unpriced_responses: i64,
     pub models: BTreeMap<String, i64>,
+    /// Sum of the owned work pieces. A root summary includes each descendant once.
     pub agent_ms: Option<i64>,
+    /// Elapsed time over the union of the summary’s pieces, computed at publication.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_ms: Option<i64>,
     pub recorded_turns: i64,
     pub derived_turns: i64,
     pub unknown_duration_turns: i64,
@@ -90,6 +94,12 @@ impl Totals {
             "tokens":self.tokens,"reasoningTokens":self.reasoning_tokens,"recordedUsd":self.recorded_usd,"estimatedUsd":self.estimated_usd,"unpricedResponses":self.unpriced_responses,
             "agentMs":self.agent_ms,"recordedTurns":self.recorded_turns,"derivedTurns":self.derived_turns,"unknownDurationTurns":self.unknown_duration_turns,
             "usageResponses":self.usage_responses,"ownershipPartial":self.ownership_partial})
+    }
+    pub(super) fn conversation_wire(&self) -> Value {
+        let mut value = self.wire();
+        value["summedAgentMs"] = json!(self.agent_ms);
+        value["agentMs"] = json!(self.clock_ms);
+        value
     }
     pub fn merge(&mut self, x: &Self) {
         self.conversations += x.conversations;
@@ -335,8 +345,8 @@ impl Interpreter {
         if kind == "event_msg.task_started" {
             self.tracker.start_task(time, self.turn.as_mut());
         }
-        if !prompt && f.activity == Activity::Input {
-            self.tracker.input(time);
+        if !prompt && matches!(f.activity, Activity::Input | Activity::Wake) {
+            self.tracker.input(time, f.activity == Activity::Wake, self.turn.as_mut());
         }
         if kind == "turn/start" {
             self.pending_start = time;

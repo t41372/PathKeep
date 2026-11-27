@@ -26,16 +26,16 @@ fn rows(a: &Archive, id: &str) -> Vec<Value> {
     a.chat_window(&q, &Default::default()).unwrap()["rows"].as_array().unwrap().clone()
 }
 
-fn assert_insights(a: &Archive, prompts: i64, ms: i64, input: i64) -> Value {
+fn assert_insights(a: &Archive, prompts: i64, clock: i64, summed: i64, input: i64) -> Value {
     let data =
         report(a, json!({"range":"today"}), "UTC", "2026-11-10T23:00:00Z", Default::default());
     let k = &data["overview"];
     assert_eq!(k["timedHumanMessages"], prompts);
-    assert_eq!(k["agentBusyMs"], ms);
-    assert_eq!(k["agentSummedMs"], ms);
+    assert_eq!(k["agentBusyMs"], clock);
+    assert_eq!(k["agentSummedMs"], summed);
     assert_eq!(k["tokens"]["input"], input);
     let buckets = data["work"]["buckets"].as_array().unwrap();
-    for key in ["summedMs", "busyMs"] {
+    for (key, ms) in [("summedMs", summed), ("busyMs", clock)] {
         assert_eq!(buckets.iter().filter_map(|b| b[key].as_i64()).sum::<i64>(), ms);
     }
     data
@@ -120,7 +120,7 @@ fn codex_subagent(opening: Opening) {
     assert_eq!(own["tokens"], json!({"input":15,"cacheWrite":2,"cacheRead":0,"output":0}));
     assert_eq!(copy.parent_id, Some(session(&a, ORIGIN).id));
     assert!(rows(&a, &copy.id).iter().any(|r| r.to_string().contains("Origin question")));
-    assert_insights(&a, 1, 60_000, 115);
+    assert_insights(&a, 1, 120_000, 120_000, 115);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn pi_parent_session_predates_fork_header() {
     assert_eq!(own["tokens"]["input"], 10);
     assert!(copy.forked_from_id.is_none());
     assert!(rows(&a, &copy.id).iter().any(|r| r.to_string().contains("Origin question")));
-    assert_insights(&a, 2, 90_000, 20);
+    assert_insights(&a, 2, 90_000, 90_000, 20);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn claude_resume_repeats_a_block_among_new_rows() {
     assert_eq!(own["messages"], 2);
     assert_eq!(own["agentMs"], 90_000);
     assert_eq!(own["tokens"]["input"], 20);
-    assert_insights(&a, 2, 90_000, 20);
+    assert_insights(&a, 2, 90_000, 90_000, 20);
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn claude_subagent_file_copied_under_fork() {
     assert!(own["agentMs"].is_null());
     assert!(own["tokens"].is_null());
     assert!(rows(&a, &id).iter().any(|r| r.to_string().contains("Assignment")));
-    assert_insights(&a, 2, 30_000, 15);
+    assert_insights(&a, 2, 60_000, 90_000, 15);
 }
 
 #[path = "copies/codex_forks.rs"]

@@ -91,7 +91,7 @@ fn root_keeps_the_repeated_prompt_and_reused_message_id_after_the_burst() {
         .unwrap();
     assert_eq!(copied["facts"]["agentMs"], 60_000);
     assert_eq!(copied["durationSource"], "recorded");
-    let data = assert_insights(&a, 3, 180_000, 130);
+    let data = assert_insights(&a, 3, 180_000, 180_000, 130);
     for clock in ["busyMs", "summedMs"] {
         let buckets = &data["work"]["buckets"];
         assert_eq!(buckets[12][clock], 60_000, "origin");

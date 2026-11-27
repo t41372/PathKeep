@@ -69,7 +69,7 @@ const JOIN: &str = " FROM ah_chat_summary s LEFT JOIN ah_user_state u ON u.conve
 const FIELDS:&str="s.id,s.harness,(SELECT json_object('id',p.project,'label',p.label,'kind',p.kind) FROM ah_project_folder p WHERE p.path=s.folder),coalesce(u.title,s.title),CASE WHEN u.title IS NULL THEN s.title_source ELSE 'user' END,
     s.started,s.last_activity,coalesce(u.starred,0),coalesce(u.put_away,0),u.trashed_at,s.missing,s.children,
     s.messages,s.turns,s.agent_ms,
-    s.tokens_total,s.bytes,s.saved,s.publication";
+    s.tokens_total,s.bytes,s.saved,s.publication,json_extract(s.totals,'$.clockMs'),json_extract(s.own,'$.agentMs')";
 pub(crate) fn project_chip(r: &vault_store::Row, column: usize) -> vault_store::Result<Value> {
     r.get::<Option<String>>(column)?
         .map(|raw| serde_json::from_str(&raw).map_err(operation))
@@ -81,7 +81,7 @@ fn row(r: &vault_store::Row) -> vault_store::Result<Value> {
         json!({"id":r.get::<String>(0)?,"harness":r.get::<String>(1)?,"project":project_chip(r,2)?,"title":r.get::<Option<String>>(3)?,
         "titleSource":r.get::<String>(4)?,"startedAt":r.get::<Option<i64>>(5)?,"lastActivityAt":r.get::<Option<i64>>(6)?,"starred":r.get::<i64>(7)?!=0,
         "archived":r.get::<i64>(8)?!=0,"trashed":r.get::<Option<i64>>(9)?.is_some(),"onlyInPathKeep":r.get::<i64>(10)?!=0,"childCount":r.get::<i64>(11)?,
-        "messages":r.get::<i64>(12)?,"turns":r.get::<i64>(13)?,"agentMs":r.get::<Option<i64>>(14)?,"tokensTotal":r.get::<Option<i64>>(15)?,
+        "messages":r.get::<i64>(12)?,"turns":r.get::<i64>(13)?,"agentMs":r.get::<Option<i64>>(19)?,"summedAgentMs":r.get::<Option<i64>>(14)?,"ownAgentMs":r.get::<Option<i64>>(20)?,"tokensTotal":r.get::<Option<i64>>(15)?,
         "sourceBytes":r.get::<i64>(16)?,"lastSavedAt":r.get::<Option<i64>>(17)?,"publication":r.get::<String>(18)?}),
     )
 }
@@ -311,7 +311,7 @@ impl Archive {
             let mut args=f.args.clone();
             let seek=if let Some(k)=key{args.push(Sql::Text(k));format!(" AND s.{column}<?")}else{String::new()};
             args.push(Sql::Integer(limit as i64+1));
-            let mut rows=tx.query(&format!("SELECT {FIELDS},s.{column}{JOIN} WHERE {}{seek} ORDER BY s.{column} DESC LIMIT ?",f.sql),args,|r|Ok((row(r)?,r.get::<String>(19)?)))?;
+            let mut rows=tx.query(&format!("SELECT {FIELDS},s.{column}{JOIN} WHERE {}{seek} ORDER BY s.{column} DESC LIMIT ?",f.sql),args,|r|Ok((row(r)?,r.get::<String>(21)?)))?;
             let more=rows.len()>limit;rows.truncate(limit);
             let next=more.then(||encode(rows.last().unwrap().1.clone()));
             let mut groups=vec![];let mut items=vec![];

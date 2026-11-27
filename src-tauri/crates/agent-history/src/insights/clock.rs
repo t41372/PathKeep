@@ -22,6 +22,11 @@ pub(super) fn union(mut spans: Vec<Span>) -> Vec<Span> {
     }
     out
 }
+/// Elapsed milliseconds of disjoint work intervals, including a measured zero.
+pub(super) fn duration(disjoint: &[Span]) -> Option<i64> {
+    (!disjoint.is_empty()).then(|| disjoint.iter().map(|(s, e)| e - s).sum())
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(super) struct Cluster {
     pub first: i64,

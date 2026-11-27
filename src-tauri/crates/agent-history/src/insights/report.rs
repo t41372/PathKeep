@@ -15,7 +15,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Default)]
 struct Root {
     turns: u64,
-    ms: Option<i64>,
+    summed: Option<i64>,
+    own: Option<i64>,
+    clock: Option<i64>,
+    spans: Vec<Span>,
     recorded: bool,
     derived: bool,
     unknown: bool,
@@ -55,7 +58,6 @@ pub(super) struct Report {
     roots: HashMap<usize, Root>,
     children: HashSet<usize>,
     buckets: Vec<Bucket>,
-    spans: Vec<Span>,
     presence: Vec<Cluster>,
     pub(super) reading: Vec<Span>,
     located: bool,
@@ -93,7 +95,6 @@ impl Report {
             buckets,
             roots: Default::default(),
             children: Default::default(),
-            spans: vec![],
             presence: vec![],
             reading: vec![],
             located: false,
@@ -122,14 +123,7 @@ impl Report {
             self.children.insert(idx);
         } else {
             root.turns += u64::from(b.turns);
-            root.recorded |= b.recorded > 0;
-            root.derived |= b.derived > 0;
-            root.unknown |= b.unknown > 0;
-            add(&mut root.ms, b.summed);
-            self.located |= !b.spans.is_empty();
-            if self.precomputed_busy.is_none() {
-                self.spans.extend(&b.spans);
-            }
+            add(&mut root.own, b.summed);
             if at.is_some() {
                 self.timed_prompts += u64::from(b.prompts)
             } else {
@@ -144,6 +138,12 @@ impl Report {
                     u64::from(b.prompts);
             }
         }
+        root.recorded |= b.recorded > 0;
+        root.derived |= b.derived > 0;
+        root.unknown |= b.unknown > 0;
+        add(&mut root.summed, b.summed);
+        root.spans.extend(&b.spans);
+        self.located |= !b.spans.is_empty();
         root.edited |= b.edits != 0;
         self.known_edits += u64::from(b.edits - b.unknown_edits);
         self.unknown_edits += u64::from(b.unknown_edits);
@@ -160,9 +160,7 @@ impl Report {
         if let Some(i) = bin {
             let bin = &mut self.buckets[i];
             bin.active.insert(src.root);
-            if !child {
-                add(&mut bin.summed, b.summed);
-            }
+            add(&mut bin.summed, b.summed);
         }
         for (model, charge) in &b.models {
             root.money.merge(charge);
@@ -210,15 +208,15 @@ impl Report {
                 // every bucket it crosses. The normal bulk path handles one bucket.
                 let duration = b.summed.take();
                 self.bulk(idx, src, &b, Some(start))?;
+                let root = self.roots.get_mut(&src.root).unwrap();
+                add(&mut root.summed, duration);
                 if idx == src.root {
-                    add(&mut self.roots.get_mut(&idx).unwrap().ms, duration);
+                    add(&mut root.own, duration);
                 }
                 self.axis.pieces(start, end, |i, n| {
                     let b = &mut self.buckets[i];
                     b.active.insert(src.root);
-                    if idx == src.root {
-                        add(&mut b.summed, Some(n));
-                    }
+                    add(&mut b.summed, Some(n));
                 });
             } else {
                 let inside = at.map_or(self.axis.all, |t| self.axis.bin(t).is_some());
@@ -246,7 +244,15 @@ impl Report {
     ) -> Result<Value> {
         let mut tick = std::time::Instant::now();
         let mut busy = 0;
-        for (s, e) in clock::union(self.spans) {
+        let mut spans = Vec::new();
+        for root in self.roots.values_mut() {
+            let family = clock::union(std::mem::take(&mut root.spans));
+            root.clock = clock::duration(&family);
+            if self.precomputed_busy.is_none() {
+                spans.extend(family);
+            }
+        }
+        for (s, e) in clock::union(spans) {
             self.axis.pieces(s, e, |i, n| {
                 self.buckets[i].busy += n;
                 busy += n;
@@ -291,7 +297,7 @@ impl Report {
             }
             let src = &cat.sources[idx];
             tokens(&mut usage, r.usage);
-            add(&mut sum, r.ms);
+            add(&mut sum, r.summed);
             known += usize::from(r.usage.is_some());
             edited += usize::from(r.edited);
             match (r.recorded, r.derived, r.unknown) {
@@ -320,8 +326,8 @@ impl Report {
             let update = |g: &mut Group| {
                 g.roots += 1;
                 g.known += u64::from(r.usage.is_some());
-                g.timed += u64::from(r.ms.is_some());
-                add(&mut g.ms, r.ms);
+                g.timed += u64::from(r.summed.is_some());
+                add(&mut g.ms, r.summed);
                 tokens(&mut g.usage, r.usage);
                 g.harnesses.insert(src.harness.clone());
             };
@@ -348,9 +354,9 @@ impl Report {
                 "recordedConversations":paid,"estimatedConversations":estimated,"bothConversations":overlap,"unpricedConversations":unpriced,"includeEstimates":prefs.estimate_cost,
                 "priceTableVersion":crate::chats::pricing::VERSION});
         }
-        let mut longest: Vec<_> = self.roots.iter().filter(|(_, r)| r.ms.is_some()).collect();
+        let mut longest: Vec<_> = self.roots.iter().filter(|(_, r)| r.clock.is_some()).collect();
         let order = |(a, x): &(&usize, &Root), (b, y): &(&usize, &Root)| {
-            y.ms.cmp(&x.ms).then_with(|| cat.sources[**a].id.cmp(&cat.sources[**b].id))
+            y.clock.cmp(&x.clock).then_with(|| cat.sources[**a].id.cmp(&cat.sources[**b].id))
         };
         if longest.len() > 6 {
             longest.select_nth_unstable_by(6, order);
@@ -358,7 +364,7 @@ impl Report {
         }
         longest.sort_unstable_by(order);
         let longest:Vec<_>=longest.into_iter().take(6).map(|(&i,r)|{let s=&cat.sources[i];json!({"conversationId":s.id,"title":s.title,"titleSource":s.title_source,"harness":s.harness,
-            "project":cat.project(s),"turnsInRange":r.turns,"agentMsInRange":r.ms})}).collect();
+            "project":cat.project(s),"turnsInRange":r.turns,"agentMsInRange":r.clock,"summedAgentMsInRange":r.summed,"ownAgentMsInRange":r.own})}).collect();
         let mut ranked: Vec<_> = projects.into_iter().collect();
         ranked.sort_by(|a, b| b.1.ms.cmp(&a.1.ms).then(a.0.cmp(b.0)));
         let projects:Vec<_>=ranked.into_iter().take(8).map(|(id,g)|json!({"project":cat.projects.get(id),"harnesses":g.harnesses,"conversations":g.roots,

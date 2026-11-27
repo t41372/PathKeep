@@ -40,7 +40,7 @@ fn footers(a: &Archive, id: &str) -> Vec<Value> {
 }
 
 fn clock_intervals(a: &Archive) -> Vec<(i64, i64)> {
-    // The report excludes children. Inspect its published hourly inputs directly.
+    // Inspect the individual pieces before the report merges overlapping work.
     let db = rusqlite::Connection::open_with_flags(
         vault_layout::path(a.root(), vault_layout::ArtifactId::AgentHistoryReadModel),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -458,3 +458,6 @@ fn presence_sdk_cli() {
 
 #[path = "message_origin.rs"]
 mod message_origin;
+
+#[path = "subagent_time.rs"]
+mod subagent_time;

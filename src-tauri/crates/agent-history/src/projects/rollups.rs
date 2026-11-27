@@ -14,7 +14,7 @@ pub(crate) fn dirty_conversation(tx: &Session<'_>, id: &str) -> vault_store::Res
     )?;
     Ok(())
 }
-// The published root already includes its children's attributed tokens. Most archives can use
+// The published root already includes its children's work and attributed tokens. Most archives can use
 // those totals directly. An independently trashed child requires the visible family walk.
 const FROM_ROOTS: &str = "WITH totals AS MATERIALIZED (
     SELECT s.harness,count(*) n,sum(s.children) ch,sum(s.agent_ms) ms,sum(s.tokens_total) tokens,count(s.tokens_total) known,
@@ -29,11 +29,12 @@ const FROM_FAMILIES: &str = "WITH RECURSIVE roots AS MATERIALIZED (
         SELECT r.id,r.id,s.own FROM roots r JOIN ah_chat_summary s ON s.id=r.id AND s.live=1 WHERE r.children>0
         UNION ALL SELECT f.root,c.id,c.own FROM family f JOIN ah_chat_summary c ON c.parent=f.id AND c.live=1
         WHERE NOT EXISTS(SELECT 1 FROM ah_user_state u WHERE u.conversation_id=c.id AND u.trashed_at IS NOT NULL)),
-    families AS (SELECT root,count(*)-1 children,sum(json_extract(own,'$.tokens.input')+json_extract(own,'$.tokens.output')
+    families AS (SELECT root,count(*)-1 children,sum(json_extract(own,'$.agentMs')) summed_ms,sum(json_extract(own,'$.tokens.input')+json_extract(own,'$.tokens.output')
         +json_extract(own,'$.tokens.cacheRead')+json_extract(own,'$.tokens.cacheWrite')) tokens FROM family GROUP BY root),
-    amounts AS (SELECT r.*,coalesce(f.children,0) subagents,CASE WHEN r.children=0 THEN r.tokens_total ELSE f.tokens END known_tokens
+    amounts AS (SELECT r.*,coalesce(f.children,0) subagents,
+        CASE WHEN r.children=0 THEN r.agent_ms ELSE f.summed_ms END visible_ms,CASE WHEN r.children=0 THEN r.tokens_total ELSE f.tokens END known_tokens
         FROM roots r LEFT JOIN families f ON f.root=r.id),
-    totals AS (SELECT harness,count(*) n,sum(subagents) ch,sum(agent_ms) ms,sum(known_tokens) tokens,count(known_tokens) known,
+    totals AS (SELECT harness,count(*) n,sum(subagents) ch,sum(visible_ms) ms,sum(known_tokens) tokens,count(known_tokens) known,
         min(started) first_at,max(last_activity) last_at,max(recent_key) latest FROM amounts GROUP BY harness)";
 const SAVE: &str = "INSERT INTO ah_project_rollup SELECT ?1,t.harness,t.n,t.ch,t.ms,t.tokens,t.known,t.first_at,t.last_at,t.latest,
     (SELECT coalesce(u.title,s.title) FROM ah_chat_summary s LEFT JOIN ah_user_state u ON u.conversation_id=s.id

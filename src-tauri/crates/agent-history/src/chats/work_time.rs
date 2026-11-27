@@ -37,6 +37,8 @@ struct Stretch {
     resumed: Option<i64>,
     before_waits: Vec<(i64, i64)>,
     waiting: BTreeSet<String>,
+    pending_calls: BTreeSet<String>,
+    last_work: Option<i64>,
     end: Option<i64>,
     state: State,
     limit: Option<i64>,
@@ -46,6 +48,8 @@ struct Stretch {
 enum State {
     Open,
     Settled(Option<String>),
+    // The CLI may still report the duration of this loop before the next work.
+    SettledByWake(i64),
 }
 
 impl WorkTime {
@@ -69,6 +73,8 @@ impl WorkTime {
             resumed: at,
             before_waits: vec![],
             waiting: BTreeSet::new(),
+            pending_calls: BTreeSet::new(),
+            last_work: None,
             end: None,
             state: State::Open,
             limit: None,
@@ -93,14 +99,16 @@ impl WorkTime {
     }
 
     fn settle(&mut self, reply: Option<&str>) {
-        if let Some(s) = &mut self.current {
+        if let Some(s) = &mut self.current
+            && !matches!(s.state, State::SettledByWake(_))
+        {
             s.state = State::Settled(reply.map(str::to_owned));
         }
     }
 
-    fn claude_duration(&mut self, time: Option<i64>, ms: i64) -> bool {
+    fn claude_duration(&mut self, time: Option<i64>, ms: i64, pending_input: bool) -> bool {
         let Some(s) = &mut self.current else { return false };
-        if s.limit.is_some() {
+        if s.limit.is_some() || pending_input && matches!(s.state, State::Settled(_)) {
             return false;
         }
         if matches!(s.state, State::Open) {
@@ -111,11 +119,13 @@ impl WorkTime {
         true
     }
 
-    fn waits(&mut self, time: Option<i64>, ops: &[Operation]) {
+    fn claude_work(&mut self, time: Option<i64>, ops: &[Operation]) {
         let Some(s) = &mut self.current else { return };
+        s.last_work = time;
         for op in ops {
             match op {
-                Operation::Call { id: Some(id), name, .. }
+                Operation::Call { id: Some(id), name, .. } => {
+                    s.pending_calls.insert(id.clone());
                     if matches!(
                         name.as_str(),
                         "AskUserQuestion"
@@ -124,17 +134,18 @@ impl WorkTime {
                             | "Edit"
                             | "MultiEdit"
                             | "NotebookEdit"
-                    ) =>
-                {
-                    if let Some(piece) = s.resumed.take().zip(time) {
-                        s.before_waits.push(piece);
+                    ) {
+                        if let Some(piece) = s.resumed.take().zip(time) {
+                            s.before_waits.push(piece);
+                        }
+                        s.waiting.insert(id.clone());
                     }
-                    s.waiting.insert(id.clone());
                 }
-                Operation::Result { id: Some(id), .. }
-                    if s.waiting.remove(id) && s.waiting.is_empty() =>
-                {
-                    s.resumed = time;
+                Operation::Result { id: Some(id), .. } => {
+                    s.pending_calls.remove(id);
+                    if s.waiting.remove(id) && s.waiting.is_empty() {
+                        s.resumed = time;
+                    }
                 }
                 _ => {}
             }
@@ -169,7 +180,7 @@ impl WorkTime {
 
     pub fn finish_stretch(&mut self) {
         let Some(s) = self.current.take() else { return };
-        if let State::Settled(_) = s.state
+        if !matches!(s.state, State::Open)
             && let Some(end) = s.end
         {
             self.settles.push(end);
@@ -180,7 +191,11 @@ impl WorkTime {
         self.first_pending = self.stretch_messages;
         let recorded = s.limit.is_some();
         let mut remaining = s.limit.unwrap_or(i64::MAX);
-        for (start, stop) in s.before_waits.into_iter().chain(s.resumed.zip(s.end)) {
+        let end = match s.state {
+            State::SettledByWake(wake) if recorded => Some(wake),
+            _ => s.end,
+        };
+        for (start, stop) in s.before_waits.into_iter().chain(s.resumed.zip(end)) {
             if stop < start {
                 continue;
             }
@@ -242,7 +257,23 @@ impl WorkTracker {
         self.claim_task();
     }
 
-    pub fn input(&mut self, time: Option<i64>) {
+    pub fn input(&mut self, time: Option<i64>, wake: bool, turn: Option<&mut Turn>) {
+        let stretch = turn.and_then(|t| t.work.current.as_mut());
+        if let Some(s) = stretch {
+            if wake
+                && matches!(s.state, State::Open)
+                && s.pending_calls.is_empty()
+                && let Some((last, at)) = s.last_work.zip(time)
+                && at > last
+            {
+                s.end = Some(last);
+                s.state = State::SettledByWake(at);
+            }
+            if let State::SettledByWake(at) = s.state {
+                self.input = Some(at).max(self.input).max(time);
+                return;
+            }
+        }
         self.input = time;
     }
 
@@ -274,8 +305,8 @@ impl WorkTracker {
         if !continuation {
             self.input = None;
         }
-        if claude && !f.ops.is_empty() {
-            t.work.waits(time, &f.ops);
+        if claude {
+            t.work.claude_work(time, &f.ops);
         }
         t.ended_at = time;
     }
@@ -312,7 +343,7 @@ impl WorkTracker {
             return;
         }
         if let Some(ms) = f.duration {
-            if (t.work.is_open() || self.input.is_none()) && t.work.claude_duration(time, ms) {
+            if t.work.claude_duration(time, ms, self.input.is_some()) {
                 t.last_ordinal = n;
                 t.ended_at = t.work.current.as_ref().and_then(|s| s.end);
                 t.end_reason = "completed";

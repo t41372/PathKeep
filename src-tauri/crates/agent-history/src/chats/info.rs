@@ -46,7 +46,7 @@ impl Archive {
             .tokens
             .filter(|_| total.usage_conversations > own.usage_conversations)
             .map(|n| n.total() - own.tokens.map_or(0, |v| v.total()));
-        let mut info = json!({"publication":h.publication,"own":own.wire(),"total":total.wire(),"subagentTokens":child_tokens,"usageCoverage":{"known":total.usage_conversations,"conversations":total.conversations},
+        let mut info = json!({"publication":h.publication,"own":own.conversation_wire(),"total":total.conversation_wire(),"subagentTokens":child_tokens,"usageCoverage":{"known":total.usage_conversations,"conversations":total.conversations},
             "models":model_rows,"primaryModel":primary,"nativeSessionId":(!native.is_empty()).then_some(native),"launchOrigin":origin,"toolVersion":version,"folder":folder,"folderObservation":observation["observation"],
             "sourceCount":paths,"physicalRecords":h.physical_records,"visibleRecords":h.visible_records,"resumeCommand":self.resume_command(&h)?,"estimatedUsd":total.estimated_usd,"priceTable":super::pricing::VERSION});
         let key = h.publication.0.clone();

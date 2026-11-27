@@ -93,6 +93,20 @@ fn hour_write(usage: &Value) -> i64 {
     usage.pointer("/cache_creation/ephemeral_1h_input_tokens").and_then(Value::as_i64).unwrap_or(0)
 }
 
+/// Claude can deliver the same notification directly or through a queued attachment.
+fn claude_wake(v: &Value, role: Option<&str>, text: &str) -> bool {
+    let from_agent = |row: &Value| {
+        matches!(row["origin"]["kind"].as_str(), Some("task-notification" | "coordinator" | "peer"))
+    };
+    let attachment = &v["attachment"];
+    v["isMeta"] == true
+        || v["subtype"] == "scheduled_task_fire"
+        || role == Some("user")
+            && (from_agent(v) || text.trim_start().starts_with("<task-notification>"))
+        || attachment["type"] == "queued_command"
+            && (attachment["commandMode"] == "task-notification" || from_agent(attachment))
+}
+
 /// Timing evidence survives publication so every reader path replays the same clock.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) enum Activity {
@@ -102,6 +116,7 @@ pub(super) enum Activity {
     Work,
     ClosingReply,
     SyntheticClose,
+    Wake,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -316,6 +331,13 @@ impl RecordFacts {
                 || checkpoint.as_ref().is_some_and(|s| s.total.is_some() || s.last.is_some())
             {
                 Activity::Work
+            } else if claude
+                && !facts.compaction
+                && v["isCompactSummary"] != true
+                && !queued_message
+                && (facts.interrupted || claude_wake(v, role, text))
+            {
+                Activity::Wake
             } else if role == Some("user") && !tool_result
                 || claude
                     && (v["attachment"]["type"] == "queued_command"
