@@ -401,7 +401,7 @@ older or multi-profile snapshots), preserves the original snapshot creation time
 source hashes and manifest provenance. A directory supplied without a ledger entry is
 not a valid restore source.
 
-The old `ArchiveOpGate` / `ArchiveWriteLock` remain for legacy fixture helpers, retention and wipe. Native whole-file maintenance uses Store admission and the owner lock.
+Native whole-file maintenance uses Store admission and the owner lock. `ArchiveOpGate` keeps top-level maintenance in the owner process one at a time. `ArchiveWriteLock` is taken only by the wipe and the old-format recovery; it keeps out a PathKeep of v0.3.0 or earlier, which had no owner lock (`archive/write_lock.rs`).
 Their native SQLite tests use independent fixtures, never translated copies of Turso
 writer results.
 

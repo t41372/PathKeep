@@ -1,37 +1,41 @@
-//! Cross-process EXCLUSIVE advisory lock that serializes destructive archive ops.
+//! The archive's cross-process advisory lock, and the in-process gate for top-level maintenance.
 //!
 //! ## Responsibilities
-//! - Provide one CROSS-PROCESS mutual-exclusion primitive ([`ArchiveWriteLock`])
-//!   for the canonical archive: while a guard is held by this process, no OTHER OS
-//!   process may hold it. This is the single chokepoint that keeps the separate
-//!   scheduled-backup process from racing a GUI rekey / mode-toggle.
-//! - Be PROCESS-REENTRANT: nested or concurrent acquisitions WITHIN one process
-//!   all share a single underlying `flock`. A backup that takes the lock and then
-//!   calls reconcile (which also takes it) must NOT deadlock against itself.
-//! - Provide the COMPLEMENTARY in-process primitive ([`ArchiveOpGate`]): a
-//!   process-global, NON-reentrant, keyed-by-archive gate the TOP-LEVEL destructive
-//!   ops take so two of them dispatched in the SAME process serialize (the reentrant
-//!   flock cannot — see "The in-process top-level gate" below).
-//! - Expose RAII guards whose lifetime IS the hold: the LAST live [`ArchiveWriteLock`]
-//!   in this process releases the OS lock when it drops; an [`ArchiveOpGate`] frees
-//!   the in-process gate when it drops.
-//! - Offer a blocking acquire (callers that MUST run), a non-blocking try-acquire
-//!   (the scheduled backup uses this to DEFER instead of racing), and an
-//!   interruptible/timeout acquire (UI-facing waits that show "waiting for an
-//!   in-flight backup" and can be cancelled).
+//! - [`ArchiveWriteLock`]: an exclusive OS lock on one sentinel file in the archive folder.
+//!   While this process holds it, no other process can. It is PROCESS-REENTRANT: nested or
+//!   concurrent acquisitions within one process share a single OS lock, so legacy recovery,
+//!   which takes it and then runs per-operation recoveries that take it again, never deadlocks
+//!   against itself.
+//! - [`ArchiveOpGate`]: a process-global, NON-reentrant gate keyed by archive. Top-level
+//!   maintenance (snapshot and restore, install, move import, rollback, conversation repair,
+//!   retention, model generations, the wipe) takes it so two such operations dispatched in the
+//!   same process run one after the other.
+//! - RAII guards whose lifetime is the hold: the last live [`ArchiveWriteLock`] in this process
+//!   releases the OS lock when it drops; an [`ArchiveOpGate`] frees the gate when it drops.
+//! - A blocking acquire. The non-blocking and the interruptible acquire it is built on are
+//!   public too; only tests call them directly today.
+//!
+//! ## What the write lock excludes today
+//! One process owns a data folder: the desktop app holds `vault_store::OwnerLock` for its whole
+//! life, the scheduled backup runs inside that app, and a whole-file operation pauses and closes
+//! the `Store` before it renames anything.
+//!
+//! This lock is taken only by the wipe (`wipe.rs`) and by the recovery and conversion of
+//! old-format SQLCipher archives (`vault-convert-sqlcipher`'s `legacy_recovery`), as it has been
+//! since v0.4.0, the release that added the owner lock. What it still excludes is
+//! a PathKeep from v0.3.0 or earlier started on the same folder: those releases had no owner
+//! lock, ran the scheduler in a separate process, and took this lock for their backup, rekey,
+//! restore, import and migration. They locked the same file with `flock(2)`, which conflicts
+//! with this one on macOS and Linux: while a wipe or a legacy recovery holds it, such an app
+//! waits instead of writing into files being removed or converted, and the other way round.
+//! (v0.3.0's Windows build had no working lock and refused those operations.)
 //!
 //! ## Not responsible for
-//! - Deciding WHICH operations take the lock. This module delivers the two
-//!   serialization PRIMITIVES (the cross-process [`ArchiveWriteLock`] and the
-//!   in-process [`ArchiveOpGate`]); the rekey/backup/import/retention-prune/
-//!   reconcile/snapshot-restore call sites choose to acquire them.
-//! - Serializing NON-destructive in-process work (background search/AI projection
-//!   rebuilds, read queries). [`ArchiveOpGate`] excludes only TOP-LEVEL DESTRUCTIVE
-//!   ops from each other in-process; unrelated workers that never `fs::rename` a
-//!   canonical DB are deliberately out of scope.
-//! - SQLite-internal locking (per-connection `BEGIN IMMEDIATE` / WAL). Those do
-//!   not cross the `fs::rename` swap and do not coordinate a separate process, so
-//!   they cannot prevent the corruption this lock exists to stop.
+//! - Deciding which operations take either primitive; the call sites above do.
+//! - Serializing non-destructive in-process work (background search and AI projection
+//!   rebuilds, read queries) or the backup, which has its own per-archive lock
+//!   (`Vault::begin_backup`; the wipe waits on it through `vault::live::backup`).
+//! - SQLite-internal locking (per-connection `BEGIN IMMEDIATE` / WAL).
 //! - Crash durability of the bytes a held operation writes (see `durable_io`).
 //! - What the platform's lock does beyond excluding another holder. The lock is the
 //!   standard library's `File::try_lock`: `flock(2)` on Unix, an advisory lock, and
@@ -39,46 +43,16 @@
 //!   read or write the sentinel's bytes. Nothing does: the bytes are irrelevant, and
 //!   snapshots, moves and "Delete all data" leave the file out (`vault-layout`).
 //!
-//! ## Why this exists (the write-serialization contract)
-//! The 2026-06-30 data-integrity work found two critical data-corruption
-//! bugs that share one root cause — there is no lock anywhere that a backup
-//! and a rekey both respect:
-//!   * "Scheduled-backup races GUI rekey with no lock", and
-//!   * "No lock between rekey and an in-flight backup -> committed rows land in
-//!     the renamed-away inode".
-//!
-//! A backup holds one long write transaction (minutes on a 14.4M-row archive)
-//! while, in another process, a rekey `fs::rename`s `history-vault.sqlite` out
-//! from under it; on macOS the rename succeeds on the open file, the backup
-//! commits into the now-unlinked inode, reports success, and the rows vanish —
-//! and the orphaned plaintext WAL left beside the swapped-in encrypted DB bricks
-//! the next open with NOTADB. SQLite's own locks cannot prevent this because the
-//! rename is a filesystem op and the scheduler runs out-of-process.
-//!
-//! Every operation that renames/replaces or transactionally rewrites a canonical
-//! archive database file MUST hold this lock for its whole duration:
-//! **rekey, backup, import, retention-prune, reconcile, and snapshot-restore.**
-//!
-//! ## The in-process top-level gate ([`ArchiveOpGate`]) — the same-process variant
-//! [`ArchiveWriteLock`] is process-REENTRANT BY DESIGN (so `backup -> reconcile`
-//! nesting never self-deadlocks), which means it serializes only ACROSS processes.
-//! Two destructive ops dispatched in the SAME GUI process — e.g. a manual backup
-//! running its canonical write transaction while the user toggles encryption (rekey)
-//! or triggers an import from Settings — each get a reentrant guard sharing ONE fd,
-//! so they are NOT mutually excluded. One op's `fs::rename` can then pull the
-//! canonical DB out from under the other's open write transaction; on macOS the
-//! committed rows land in the renamed-away inode = silent loss (same-process
-//! trigger). The cross-process flock cannot close this — it IS the same process.
-//!
-//! [`ArchiveOpGate`] layers a second, NON-reentrant mutual exclusion ABOVE the
-//! reentrant flock. A TOP-LEVEL destructive op acquires the gate FIRST, then the
-//! [`ArchiveWriteLock`]; so two same-process top-level ops exclude on the gate while
-//! all processes still exclude on the flock. A NESTED helper (reconcile / migrate /
-//! `recover_interrupted_import` called WITHIN a top-level op) takes ONLY the reentrant
-//! flock, NEVER the gate — re-taking a non-reentrant gate it already holds would
-//! self-deadlock. The split is enforced TYPE-WISE: public `*` entries take the gate
-//! and delegate to a `*_locked`/`*_inner` variant that assumes the caller holds it,
-//! NOT by a fragile thread-local "am I nested?" flag.
+//! ## Why the gate is separate from the write lock
+//! The write lock is reentrant within a process, so it cannot keep two operations of the same
+//! process apart. Without the gate, a restore and an import started together from the window
+//! could each rename a canonical database out from under the other; on macOS rows committed
+//! into a renamed-away file are silently lost. [`ArchiveOpGate`] is the non-reentrant exclusion
+//! for that. An operation that takes both takes the gate first, then the write lock. A nested
+//! helper called within a top-level operation takes only the reentrant write lock, never the
+//! gate: re-taking a non-reentrant gate it already holds would deadlock. The split is by type:
+//! public entries take the gate and delegate to a `*_locked` / `*_inner` variant that assumes
+//! the caller holds it, not by a thread-local "am I nested?" flag.
 //!
 //! ## How process-reentrancy is achieved
 //! `flock` is associated with the OPEN FILE DESCRIPTION, not the path and not the
@@ -104,8 +78,8 @@
 //! mutex out of any multi-minute kernel wait (a parked `LOCK_EX` under the mutex
 //! would stall every other in-process acquirer, including UI status polls and
 //! cancellable waits) and makes timeout/cancellation fall out for free. Polling
-//! a lock held by a minutes-long backup wakes a few times per second — negligible
-//! cost for a hard "never freeze the UI" requirement.
+//! a lock held by a minutes-long wipe or conversion wakes a few times per second —
+//! negligible cost for a hard "never freeze the UI" requirement.
 //!
 //! ## LIMITATION — network filesystems (MEDIUM severity)
 //! The archive location is user-choosable. On SMB/CIFS (macOS `smbfs`), some NFS
@@ -146,7 +120,7 @@ pub(crate) const ARCHIVE_WRITE_LOCK_FILE: &str =
 
 /// How long the blocking / interruptible acquire sleeps between non-blocking
 /// attempts. Short enough that cancellation and "lock just freed" feel instant,
-/// long enough that polling a minutes-long backup costs effectively nothing.
+/// long enough that polling a minutes-long wipe or conversion costs effectively nothing.
 const ACQUIRE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 // --- process-reentrant lock manager --------------------------------------------------------------
@@ -267,9 +241,8 @@ impl ArchiveWriteLock {
 
     /// Tries to take the exclusive archive write lock without blocking. Returns
     /// `Ok(None)` ONLY when another OS PROCESS already holds it, so the caller can
-    /// DEFER instead of racing — this is what the scheduled backup uses to step
-    /// aside while a GUI rekey is mid-flight. If THIS process already holds the
-    /// lock, returns `Ok(Some(..))` (a reentrant guard), never a spurious defer.
+    /// defer instead of racing. If THIS process already holds the lock, returns
+    /// `Ok(Some(..))` (a reentrant guard), never a spurious defer.
     pub fn try_acquire(paths: &ProjectPaths) -> Result<Option<ArchiveWriteLock>> {
         let lock_path = lock_file_path(paths);
         let mut locks = manager().lock().expect("archive write-lock manager mutex poisoned");
@@ -299,8 +272,8 @@ impl ArchiveWriteLock {
     /// Acquires the lock, polling until it is held, the optional `timeout`
     /// elapses, or `cancelled` is set. Returns `Ok(Some(..))` once held, or
     /// `Ok(None)` if it gave up (timed out or cancelled) — the same "step aside"
-    /// signal as [`try_acquire`], so a UI-facing caller can show "waiting for an
-    /// in-flight backup" and let the user back out.
+    /// signal as [`try_acquire`], so a caller a person is waiting on can let them
+    /// back out.
     ///
     /// A real `flock`/open failure still surfaces as `Err`.
     pub fn acquire_interruptible(
@@ -586,10 +559,9 @@ fn archive_volume_fstype(_path: &Path) -> Option<String> {
 ///
 /// While the returned `File` stays alive, a [`ArchiveWriteLock::try_acquire`] from THIS
 /// process opens a DISTINCT open file description that the kernel refuses (`Ok(None)`) —
-/// exactly the cross-process contention the scheduled backup must defer on (an in-process
+/// the contention an app of v0.3.0 or earlier holding the lock would cause (an in-process
 /// `ArchiveWriteLock` guard would instead hand back a reentrant guard and could not
-/// reproduce the defer). Dropping the `File` releases the lock. Used by the
-/// backup-defer crash-window regression test in the sibling `backup`/`tests` modules.
+/// reproduce it). Dropping the `File` releases the lock. Used by the wipe's tests.
 #[cfg(test)]
 pub(crate) fn hold_write_lock_as_foreign_process_for_test(paths: &ProjectPaths) -> File {
     let lock_path = lock_file_path(paths);
