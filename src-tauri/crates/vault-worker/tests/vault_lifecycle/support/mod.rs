@@ -11,3 +11,4 @@ mod zip;
 pub use fixture::*;
 pub use observation::*;
 pub use zip::*;
+mod person_entered;
