@@ -15,8 +15,8 @@ use super::snapshot::{restore_snapshot, restore_snapshot_to, snapshot};
 use crate::{ArchiveMode, ProjectPaths, Vault};
 use vault_store::Db;
 
-/// The browsing stores, which a restore brings back.
-const BROWSING: [&str; 4] = [
+/// Stores present in both the released and current layouts whose encryption we check.
+const BROWSING_AND_ASK: [&str; 4] = [
     "archive/history-vault.db",
     "archive/source-evidence.db",
     "derived/intelligence.db",
@@ -109,6 +109,25 @@ fn a_restore_brings_browsing_back_and_leaves_the_conversations_where_they_are() 
     }
 }
 
+#[test]
+fn a_restore_takes_the_copys_ask_chats_when_the_local_store_is_missing() {
+    let (_root, paths) = released_archive();
+    let copies = tempfile::tempdir().unwrap();
+    let copy = copies.path().join("copy");
+    {
+        let vault =
+            Vault::open_staged(paths.clone(), crate::load_config(&paths).unwrap(), None).unwrap();
+        write_marker(vault.store(), Db::Agent, "chat-in-the-copy");
+        snapshot(&vault, &copy).unwrap();
+        vault.close().unwrap();
+    }
+    std::fs::remove_file(paths.artifact_path(vault_layout::ArtifactId::Assistant)).unwrap();
+
+    let installed =
+        restore_snapshot_to(&paths, None, None, &copy, None, None, Default::default()).unwrap();
+    assert_eq!(marker(&installed.vault, Db::Agent).as_deref(), Some("chat-in-the-copy"));
+}
+
 // A password change rewraps the same key: the copy installs as it is, under the password the
 // archive has now, not the one it had when the copy was made.
 #[test]
@@ -159,7 +178,7 @@ fn a_copy_from_before_encryption_is_restored_under_the_current_key_and_password(
     assert_eq!(conversations(&installed.vault), saved("saved-encrypted", "read-encrypted"));
     assert_eq!(ADDED.map(|added| file_number(&paths, added)), before, "the conversations stay put");
     installed.vault.close().unwrap();
-    for file in BROWSING.into_iter().chain(ADDED) {
+    for file in BROWSING_AND_ASK.into_iter().chain(ADDED) {
         assert!(!plaintext_on_disk(&paths, file), "{file} is unencrypted");
     }
     opens_with(&paths, "new password");
@@ -188,7 +207,7 @@ fn an_encrypted_copy_restored_into_an_unencrypted_archive_stays_unencrypted() {
         !paths.app_root.join("archive/keys.envelope").exists(),
         "the copy's key file came back"
     );
-    for file in BROWSING.into_iter().chain(ADDED) {
+    for file in BROWSING_AND_ASK.into_iter().chain(ADDED) {
         assert!(plaintext_on_disk(&paths, file), "{file} is encrypted");
     }
 }

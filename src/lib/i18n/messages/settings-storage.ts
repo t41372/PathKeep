@@ -164,7 +164,7 @@ export const settingsStorage = defineMessages({
       action: 'Choose…',
       title: 'Restore from a safety copy',
       intro:
-        'Browsing history goes back to how it was when the copy was made. Saved Agent conversations aren’t touched. The archive’s password and encryption stay as they are now.',
+        'Browsing history goes back to how it was when the copy was made. Saved Agent conversations and Ask chats aren’t touched. The archive’s password and encryption stay as they are now.',
       loadFailed: 'Could not list the safety copies. {message}',
       empty: 'There are no safety copies yet.',
       op: {
@@ -414,7 +414,7 @@ export const settingsStorage = defineMessages({
       action: '选择…',
       title: '从安全副本恢复',
       intro:
-        '浏览记录会回到副本保存时的状态。已存的 Agent 对话不受影响。存档的密码和加密方式保持现在的样子。',
+        '浏览记录会回到副本保存时的状态。已存的 Agent 对话和 Ask 对话不受影响。存档的密码和加密方式保持现在的样子。',
       loadFailed: '无法列出安全副本。{message}',
       empty: '还没有任何安全副本。',
       op: {
@@ -655,7 +655,7 @@ export const settingsStorage = defineMessages({
       action: '選擇…',
       title: '從安全副本還原',
       intro:
-        '瀏覽紀錄會回到副本保存時的狀態。已存的 Agent 對話不受影響。存檔的密碼和加密方式維持現在的樣子。',
+        '瀏覽紀錄會回到副本保存時的狀態。已存的 Agent 對話和 Ask 對話不受影響。存檔的密碼和加密方式維持現在的樣子。',
       loadFailed: '無法列出安全副本。{message}',
       empty: '還沒有任何安全副本。',
       op: {

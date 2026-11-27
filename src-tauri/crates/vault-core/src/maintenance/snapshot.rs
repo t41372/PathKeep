@@ -13,6 +13,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+use vault_layout::DataScope;
 use vault_store::{ArchiveFileRole, CancelToken, Db};
 
 /// The file that seals a snapshot: what it holds and each file's digest.
@@ -250,22 +251,14 @@ fn unsealed_replaced_archive(paths: &ProjectPaths, source: &Path) -> bool {
             .is_some_and(|parent| copies.iter().any(|dir| here(dir).as_ref() == Some(&parent)))
 }
 
-pub(crate) fn verify(root: &Path) -> Result<()> {
+fn verify(root: &Path, kept: &[DataScope]) -> Result<()> {
     let seal = root.join(SEAL);
     let proof: Vec<FileProof> = serde_json::from_slice(&fs::read(&seal).map_err(|e| {
         vault_store::Error::preserve(vault_store::ArchiveFileRole::Browsing, &seal, e)
     })?)?;
-    // What this snapshot must hold depends on the archive it was taken of, not on this build. Not
-    // the agent conversations: a restore keeps the archive's own and never takes a copy's, so a
-    // copy without them, like the one of what a restore replaced, restores all the same.
+    // A displaced copy can omit the stores that stayed in place.
     let layout = crate::admission::root_layout(root)?;
-    for required in vault_layout::required_snapshot_files(
-        layout,
-        false,
-        &[vault_layout::DataScope::AgentHistory],
-    )
-    .map(PathBuf::from)
-    {
+    for required in vault_layout::required_snapshot_files(layout, false, kept).map(PathBuf::from) {
         anyhow::ensure!(
             proof.iter().any(|file| file.path == required),
             "snapshot is missing {}",
@@ -282,11 +275,7 @@ pub(crate) fn verify(root: &Path) -> Result<()> {
             "snapshot is missing keys.envelope"
         );
     }
-    let browsing_files = vault_layout::installation_files_except(
-        layout,
-        false,
-        &[vault_layout::DataScope::AgentHistory],
-    );
+    let browsing_files = vault_layout::installation_files_except(layout, false, kept);
     for file in proof.into_iter().filter(|p| browsing_files.contains(&p.path)) {
         if hash_file(&root.join(&file.path), vault_store::ArchiveFileRole::for_member(&file.path))?
             != file.sha256
@@ -335,6 +324,7 @@ pub fn restore_snapshot(
 ///   everything, conversations included, unencrypted; nor put back a password changed since.
 /// - The agent conversations stay where they are: they are only ever added to, and the tools
 ///   delete their own transcripts, so a rollback could only lose them.
+/// - A readable local Ask store stays in place so chats started since the copy survive.
 ///
 /// `password` opens the copy when it is encrypted. `live_key` is this archive's key, wanted when
 /// no archive is open and its files are encrypted; an open archive's own key is used otherwise. A
@@ -394,7 +384,27 @@ pub fn restore_with_protection(
     if unsealed_replaced_archive(paths, source) {
         seal_replaced(source).context("this safety copy could not be checked")?;
     }
-    verify(source)?;
+    let from_copy = matches!(protection, RestoreProtection::FromCopy);
+    let local = match protection {
+        RestoreProtection::Current(key) => {
+            Encryption::of_archive(paths, current.and_then(Vault::data_key).or(key))?
+        }
+        RestoreProtection::FromCopy => {
+            anyhow::ensure!(
+                current.is_none()
+                    && paths.artifact_path(vault_layout::ArtifactId::Envelope).is_file(),
+                "archive-copy-protection-unavailable: the live encrypted archive must be closed"
+            );
+            None
+        }
+    };
+    let mut kept = vec![DataScope::AgentHistory];
+    if let Some(encryption) = &local
+        && (current.is_some() || encryption.can_read_ask(paths)?)
+    {
+        kept.push(DataScope::Assistant);
+    }
+    verify(source, &kept)?;
     // The snapshot's own control, read where it lies, before anything is staged in the target.
     if let Some(control) = crate::admission::read_control(source)? {
         crate::config::decode_config(source, &control)?;
@@ -411,24 +421,7 @@ pub fn restore_with_protection(
     } else {
         None
     };
-    // What the restored archive is under, decided before anything is staged: one that needs this
-    // archive's key and has none stops here, with nothing changed.
-    let copy_protection = || Encryption::of_copy(source, copy_key.as_ref().map(owned));
-    let from_copy = matches!(protection, RestoreProtection::FromCopy);
-    let target = match protection {
-        RestoreProtection::Current(key) => {
-            Encryption::of_archive(paths, current.and_then(Vault::data_key).or(key))?
-                .unwrap_or_else(copy_protection)
-        }
-        RestoreProtection::FromCopy => {
-            anyhow::ensure!(
-                current.is_none()
-                    && paths.artifact_path(vault_layout::ArtifactId::Envelope).is_file(),
-                "archive-copy-protection-unavailable: the live encrypted archive must be closed"
-            );
-            copy_protection()
-        }
-    };
+    let target = local.unwrap_or_else(|| Encryption::of_copy(source, copy_key.as_ref().map(owned)));
     let conversations_here =
         crate::admission::guard(&paths.app_root).ok().flatten().is_some_and(|control| {
             crate::admission::layout_of(Some(&control))
@@ -438,7 +431,7 @@ pub fn restore_with_protection(
             .any(|db| vault_layout::path(&paths.app_root, vault_layout::db_artifact(db)).exists());
     cancel.check()?;
     let stage = staging_root(paths)?;
-    copy_snapshot(source, stage.path())?;
+    copy_snapshot(source, stage.path(), &kept)?;
     let staged_paths = crate::project_paths_with_root(stage.path());
     let mut config = crate::load_config(&staged_paths)?;
     // The restored archive keeps the stamp of the one it replaces, or a newer compatible one the
@@ -448,7 +441,14 @@ pub fn restore_with_protection(
     let stamp = crate::config::replacement_compatibility(paths, stage.path())?;
     if !target.opens(copy_key.as_ref()) {
         crate::config::write_staged_control(&staged_paths, &config, Some(&stamp))?;
-        convert_stage(stage.path(), &config, copy_key.as_ref(), target.key.as_ref(), &cancel)?;
+        convert_stage(
+            stage.path(),
+            &config,
+            copy_key.as_ref(),
+            target.key.as_ref(),
+            &kept,
+            &cancel,
+        )?;
     }
     config.archive_mode = target.mode();
     crate::config::write_staged_control(&staged_paths, &config, Some(&stamp))?;
@@ -471,17 +471,11 @@ pub fn restore_with_protection(
         (_, Some(owner)) => owner,
         _ => std::sync::Arc::new(vault_store::OwnerLock::acquire(&paths.app_root)?),
     };
-    let mut files = if conversations_here && !from_copy {
-        // Left where they are, out of the installation and its journal.
-        vault_layout::installation_files_except(
-            layout,
-            true,
-            &[vault_layout::DataScope::AgentHistory],
-        )
-    } else {
-        // This folder has none: the stage's empty stores, under the restored archive's key.
-        database_files(layout, true)
-    };
+    // Install the stage's empty Agent History stores when the destination needs them.
+    if !conversations_here || from_copy {
+        kept.retain(|scope| *scope != DataScope::AgentHistory);
+    }
+    let mut files = vault_layout::installation_files_except(layout, true, &kept);
     // The copy's settings come back, but not what belongs to this computer (App Lock, whether
     // the keychain remembers the key), as with an import: a restore must not turn App Lock off or
     // put the key in a keychain the user stopped using. Read as they are now, before the archive
@@ -589,6 +583,18 @@ impl Encryption {
         }))
     }
 
+    /// Recovery from the refusal screen has no open vault to vouch for the local Ask store.
+    fn can_read_ask(&self, paths: &ProjectPaths) -> Result<bool> {
+        let storage = crate::vault::storage_config(
+            paths,
+            vault_layout::ArchiveLayout::BrowsingV1,
+            self.key.as_ref(),
+            None,
+        )?;
+        Ok(vault_store::Store::inspect_existing(&storage, Db::Agent, |s| s.schema_version())
+            .is_ok())
+    }
+
     /// The copy's own encryption, envelope included, for a folder with no archive to keep.
     fn of_copy(copy: &Path, key: Option<vault_crypto::DataKey>) -> Encryption {
         let envelope =
@@ -631,26 +637,27 @@ fn agent_history_databases() -> Vec<vault_store::Db> {
 
 /// Rewrites the staged copy's databases from its key (`from`) to the restored archive's (`to`),
 /// as a mode change does: copied table by table and verified, then put in place of the originals.
-/// The stores the stage creates for itself (the empty agent-history ones, the scratch store) are
+/// The stores the stage creates for itself (empty conversation stores and scratch) are
 /// removed, to be created again under `to`.
 fn convert_stage(
     stage: &Path,
     config: &crate::AppConfig,
     from: Option<&vault_crypto::DataKey>,
     to: Option<&vault_crypto::DataKey>,
+    kept: &[DataScope],
     cancel: &CancelToken,
 ) -> Result<()> {
     let converted = stage.join("converted");
     let staged = Vault::open_staged(crate::project_paths_with_root(stage), config.clone(), from)?;
     let layout = staged.layout();
     let databases: Vec<_> = vault_layout::mode_change_databases(layout)
-        .filter(|db| !agent_history_databases().contains(db))
+        .filter(|&db| !kept.contains(&vault_layout::spec(vault_layout::db_artifact(db)).scope))
         .collect();
     let pause = staged.pause_store()?;
     super::copy_databases(&pause, &converted, to, cancel, |_| {}, &databases)?;
     pause.close()?;
-    let recreated = agent_history_databases().into_iter().chain([vault_layout::scratch_database()]);
-    for db in databases.iter().copied().chain(recreated) {
+    for db in vault_layout::mode_change_databases(layout).chain([vault_layout::scratch_database()])
+    {
         let relative = vault_layout::database_path(db);
         remove_with_companions(&stage.join(relative))?;
         if databases.contains(&db) {
@@ -680,16 +687,12 @@ fn remove_with_companions(main: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stages the copy's files, all but its agent conversations, which a restore does not bring back,
-/// and its envelope: the restored archive keeps its own password.
-fn copy_snapshot(source: &Path, target: &Path) -> Result<()> {
+/// Stage only the stores the restore needs from the copy. The target supplies the envelope.
+fn copy_snapshot(source: &Path, target: &Path, kept: &[DataScope]) -> Result<()> {
     let envelope =
         PathBuf::from(vault_layout::spec(vault_layout::password_envelope()).path.relative());
-    for relative in vault_layout::installation_files_except(
-        crate::admission::root_layout(source)?,
-        false,
-        &[vault_layout::DataScope::AgentHistory],
-    ) {
+    let layout = crate::admission::root_layout(source)?;
+    for relative in vault_layout::installation_files_except(layout, false, kept) {
         if relative != envelope && source.join(&relative).is_file() {
             copy_browsing_file(&source.join(&relative), &target.join(relative))?;
         }

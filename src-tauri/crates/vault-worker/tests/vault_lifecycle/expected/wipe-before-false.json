@@ -38,8 +38,6 @@
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/config.json",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/scratch.db",
@@ -60,7 +58,6 @@
     "discardedgeneration": [],
     "pkagentdenim": [
       "derived/agent.db",
-      "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
       "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/derived/agent.db"
     ],
     "pkagenthistoryivory": [
@@ -74,7 +71,6 @@
     ],
     "pkaskhazel": [
       "derived/agent.db",
-      "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
       "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/derived/agent.db"
     ],
     "pkcheckpointgold": [
@@ -136,7 +132,6 @@
     "derived/scratch.db": "empty",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/history-vault.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db": "sqlite",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/scratch.db": "empty",
     "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/archive/agent-history.db": "sqlite",

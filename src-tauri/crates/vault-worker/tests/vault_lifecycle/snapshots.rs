@@ -50,7 +50,7 @@ fn safety_snapshot_copies_six_durable_databases_but_no_search_or_loose_artifacts
 }
 
 #[test]
-fn restore_recovers_evidence_intelligence_and_ask_and_keeps_the_replaced_generation() {
+fn restore_recovers_evidence_and_intelligence_and_keeps_local_chats_and_the_replaced_generation() {
     for encrypted in [false, true] {
         let fixture = Fixture::new(!encrypted);
         fixture.seed();
@@ -104,7 +104,7 @@ fn restore_recovers_evidence_intelligence_and_ask_and_keeps_the_replaced_generat
             store_marker(&restored, Db::Intelligence).as_deref(),
             Some("pkintelligencecoral")
         );
-        assert_eq!(store_marker(&restored, Db::Agent).as_deref(), Some("pkagentdenim"));
+        assert_eq!(store_marker(&restored, Db::Agent).as_deref(), Some("discardedgeneration"));
         // A restore does not roll agent conversations back: they are as they were before it.
         assert_eq!(
             store_marker(&restored, Db::AgentHistoryEvidence).as_deref(),
@@ -115,14 +115,7 @@ fn restore_recovers_evidence_intelligence_and_ask_and_keeps_the_replaced_generat
             Some("discardedgeneration")
         );
         assert_eq!(search_titles(&restored), ["pksearchelm"]);
-        assert_eq!(
-            vault_worker::load_ai_conversation(&restored, "lifecycle-chat")
-                .unwrap()
-                .unwrap()
-                .messages[0]
-                .content,
-            "pkaskhazel"
-        );
+        assert!(vault_worker::load_ai_conversation(&restored, "lifecycle-chat").unwrap().is_none());
         assert!(
             std::path::Path::new(&report.quarantine_dir).join("archive/history-vault.db").is_file()
         );

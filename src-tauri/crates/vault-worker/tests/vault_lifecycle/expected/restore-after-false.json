@@ -37,8 +37,6 @@
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/config.json",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db-wal",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/scratch.db",
@@ -59,13 +57,12 @@
     "discardedgeneration": [
       "archive/agent-history.db",
       "derived/agent-history-read-model.db",
+      "derived/agent.db",
       "quarantine/v06/previous-generations/<before-restore-1>/archive/history-vault.db",
       "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db",
-      "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
       "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db"
     ],
     "pkagentdenim": [
-      "derived/agent.db",
       "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/derived/agent.db"
     ],
     "pkagenthistoryivory": [
@@ -78,7 +75,6 @@
     ],
     "pkaskhazel": [
       "derived/agent.db",
-      "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db",
       "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/derived/agent.db"
     ],
     "pkcheckpointgold": [
@@ -119,11 +115,11 @@
     "archive/history-vault.db": "pkarchiveamber",
     "archive/source-evidence.db": "pkevidencebirch",
     "derived/intelligence.db": "pkintelligencecoral",
-    "derived/agent.db": "pkagentdenim",
+    "derived/agent.db": "discardedgeneration",
     "archive/agent-history.db": "discardedgeneration",
     "derived/agent-history-read-model.db": "discardedgeneration",
     "searchTitles": ["pksearchelm"],
-    "askMessages": ["pkaskhazel"],
+    "askMessages": null,
     "savedTextLocators": [
       "89/ad/89add169a6847800eba8346ee2fe0a64abcd0f6aff31fd91d347c8136c5d873f.txt"
     ]
@@ -138,7 +134,6 @@
     "derived/scratch.db": "empty",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/history-vault.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/archive/source-evidence.db": "sqlite",
-    "quarantine/v06/previous-generations/<before-restore-1>/derived/agent.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/intelligence.db": "sqlite",
     "quarantine/v06/previous-generations/<before-restore-1>/derived/scratch.db": "empty",
     "raw-snapshots/maintenance/v06/<rekey-maintenance-1>/archive/agent-history.db": "sqlite",
