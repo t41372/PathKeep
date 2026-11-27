@@ -27,7 +27,7 @@ mod import_policy;
 mod intelligence_originals;
 pub mod native;
 mod portable_artifacts;
-mod safety_copies;
+pub(crate) mod safety_copies;
 mod undo_copy;
 pub use portable_artifacts::resolve_imported_artifact;
 #[cfg(test)]

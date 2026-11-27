@@ -6,6 +6,7 @@
 mod audit;
 pub mod control_recovery;
 pub mod notices;
+mod restore_trees;
 mod retention;
 pub mod rollback;
 pub(crate) use retention::retained_bytes;

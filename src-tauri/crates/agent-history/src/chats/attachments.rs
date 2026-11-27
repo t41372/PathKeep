@@ -56,6 +56,18 @@ impl Image<'_> {
                 .min(self.data.len() / 4 * 3)
     }
 }
+fn image_data(block: &Value) -> Option<(&str, Option<&str>)> {
+    if let Some(data) = block["data"].as_str().or_else(|| block.pointer("/source/data")?.as_str()) {
+        let mime =
+            block["mimeType"].as_str().or_else(|| block.pointer("/source/media_type")?.as_str());
+        return Some((data, mime));
+    }
+    let url = block["image_url"].as_str()?.strip_prefix("data:")?;
+    let (header, data) = url.split_once(',')?;
+    let media_type = header.strip_suffix(";base64")?.split(';').next().filter(|s| !s.is_empty());
+    Some((data, media_type))
+}
+
 pub(crate) fn inline(v: &Value) -> Vec<Image<'_>> {
     let mut images = vec![];
     for pointer in [
@@ -70,18 +82,8 @@ pub(crate) fn inline(v: &Value) -> Vec<Image<'_>> {
                 if !matches!(b["type"].as_str(), Some("image" | "input_image")) {
                     continue;
                 }
-                let Some(data) =
-                    b["data"].as_str().or(b.pointer("/source/data").and_then(Value::as_str))
-                else {
-                    continue;
-                };
-                images.push(Image {
-                    key: format!("inline-{}", images.len()),
-                    data,
-                    mime: b["mimeType"]
-                        .as_str()
-                        .or(b.pointer("/source/media_type").and_then(Value::as_str)),
-                });
+                let Some((data, mime)) = image_data(b) else { continue };
+                images.push(Image { key: format!("inline-{}", images.len()), data, mime });
             }
         }
     }

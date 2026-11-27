@@ -560,11 +560,31 @@ pub fn preview_ai_integrations(
     paths: &ProjectPaths,
     config: &AppConfig,
 ) -> Result<AiIntegrationPreview> {
-    let executable = std::env::current_exe()
-        .ok()
+    preview_integrations_for_executable(
+        paths,
+        config,
+        std::env::current_exe().ok().as_deref(),
+        &vault_build::AppImageEnv::current(),
+    )
+}
+
+fn preview_integrations_for_executable(
+    paths: &ProjectPaths,
+    config: &AppConfig,
+    executable: Option<&std::path::Path>,
+    environment: &vault_build::AppImageEnv,
+) -> Result<AiIntegrationPreview> {
+    let package = executable.and_then(|path| environment.package_for(path));
+    let executable = package
+        .or(executable)
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "<path-to-pathkeep>".to_string());
-    let mcp_command = format!("{executable} --worker mcp-server");
+    let mcp_command = if package.is_some() {
+        // The copyable shell command needs one word even when the AppImage name contains spaces.
+        format!("'{}' --worker mcp-server", executable.replace('\'', "'\\''"))
+    } else {
+        format!("{executable} --worker mcp-server")
+    };
     let codex_skill = "# PathKeep Search\n\nUse this skill when the user wants evidence from PathKeep.\n\n1. Make sure the local MCP server is configured in your Codex MCP settings.\n2. Use the `search_history` tool to find visits relevant to the question.\n3. Quote the visit date, URL, and profile when answering.\n\nIf the archive is encrypted, remind the user that the database key must be available in the system keyring before MCP queries can work.\n".to_string();
     let mcp_config = json!({
         "mcpServers": {
@@ -649,4 +669,42 @@ pub fn preview_ai_integrations(
             vec!["MCP and skill integration are both disabled in Settings right now.".to_string()]
         },
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod appimage_tests {
+    use super::*;
+
+    #[test]
+    fn appimage_mcp_client_can_launch_after_the_mount_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::project_paths_with_root(dir.path());
+        let desktop = dir.path().join(".mount_PathKeep/usr/bin/pathkeep-desktop");
+        let image = dir.path().join("PathKeep Desktop.AppImage");
+        std::fs::write(&image, []).unwrap();
+        for (appdir, expected) in [(None, &desktop), (desktop.parent(), &image)] {
+            let environment = vault_build::AppImageEnv {
+                appdir: appdir.map(Into::into),
+                appimage: Some(image.clone()),
+            };
+            let preview = preview_integrations_for_executable(
+                &paths,
+                &AppConfig::default(),
+                Some(&desktop),
+                &environment,
+            )
+            .unwrap();
+            let config: serde_json::Value =
+                serde_json::from_str(&preview.generated_files[0].contents).unwrap();
+            let server = &config["mcpServers"]["pathkeep"];
+            assert_eq!(server["command"], expected.to_str().unwrap());
+            assert_eq!(server["args"], json!(["--worker", "mcp-server"]));
+            let word = if appdir.is_some() {
+                format!("'{}'", expected.display())
+            } else {
+                expected.display().to_string()
+            };
+            assert_eq!(preview.mcp_command, format!("{word} --worker mcp-server"));
+        }
+    }
 }

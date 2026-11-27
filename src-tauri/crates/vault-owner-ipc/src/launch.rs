@@ -7,9 +7,11 @@ mod tests {
     use super::*;
     #[test]
     fn launch_services_keeps_the_client_data_root_and_sandbox() {
-        let spec =
-            launch_spec(Path::new("/Applications/PathKeep.app/Contents/MacOS/pathkeep-worker"))
-                .unwrap();
+        let spec = launch_spec(
+            Path::new("/Applications/PathKeep.app/Contents/MacOS/pathkeep-worker"),
+            &Default::default(),
+        )
+        .unwrap();
         let command = launch_command(
             &spec,
             Path::new("/tmp/archive with spaces"),
@@ -35,7 +37,13 @@ struct LaunchSpec {
     program: PathBuf,
     args: Vec<OsString>,
 }
-fn launch_spec(executable: &Path) -> Result<LaunchSpec, RpcError> {
+fn launch_spec(
+    executable: &Path,
+    environment: &vault_build::AppImageEnv,
+) -> Result<LaunchSpec, RpcError> {
+    if let Some(package) = environment.package_for(executable) {
+        return Ok(LaunchSpec { program: package.to_owned(), args: vec!["--background".into()] });
+    }
     #[cfg(target_os = "macos")]
     if let Some(bundle) = executable.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))
     {
@@ -130,7 +138,7 @@ fn launch_overrides(mut get: impl FnMut(&str) -> Option<OsString>) -> Vec<(OsStr
 
 /// Spawns the app with detached standard streams; readiness is checked by Client.
 pub fn launch_background(root: &Path) -> Result<(), RpcError> {
-    let spec = launch_spec(&std::env::current_exe()?)?;
+    let spec = launch_spec(&std::env::current_exe()?, &vault_build::AppImageEnv::current())?;
     // Launch Services does not inherit the client's environment. Carry only the
     // established fixture/platform overrides, as well as the explicit data root.
     let overrides = launch_overrides(|name| std::env::var_os(name));
@@ -165,6 +173,29 @@ pub fn launch_background(root: &Path) -> Result<(), RpcError> {
 #[cfg(test)]
 mod root_handoff_tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_owner_outlives_the_worker_mount() {
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join(".mount_PathKeep");
+        std::fs::create_dir(&mount).unwrap();
+        let worker = mount.join("pathkeep-worker");
+        let desktop = mount.join("pathkeep-desktop");
+        let image = dir.path().join("PathKeep Desktop.AppImage");
+        for path in [&worker, &desktop, &image] {
+            std::fs::write(path, []).unwrap();
+        }
+        for (appdir, expected) in [(None, &desktop), (Some(mount.as_path()), &image)] {
+            let environment = vault_build::AppImageEnv {
+                appdir: appdir.map(Into::into),
+                appimage: Some(image.clone()),
+            };
+            let spec = launch_spec(&worker, &environment).unwrap();
+            assert_eq!(&spec.program, expected);
+            assert_eq!(spec.args, [OsString::from("--background")]);
+        }
+    }
+
     #[test]
     fn launch_services_carries_fixture_namespaces_as_well_as_the_root() {
         let overrides = launch_overrides(|_| Some("synthetic".into()));

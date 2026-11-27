@@ -278,7 +278,7 @@ pub const fn spec(id: ArtifactId) -> ArtifactSpec {
         ),
         ArtifactId::RawSnapshots => row!(id, PathRule::Exact("raw-snapshots"), ContentClass::Original, DataScope::Browsing, None, None;
             open: OpenPolicy::EnsureContainer(7), snapshot: SnapshotPolicy::Omit,
-            restore: RestorePolicy::Preserve, portable: PortablePolicy::ArtifactTree(1),
+            restore: RestorePolicy::CheckpointsIfPresent, portable: PortablePolicy::ArtifactTree(1),
             mode_change: ModeChangePolicy::Preserve, at_rest: AtRestPolicy::PlainKnownGap,
             wipe: WipePolicy::Remove(2), usage: UsagePolicy { bucket: Some(UsageBucket::Snapshots), measure: Measure::Tree },
             retention: Some(RetentionBucket::Snapshots), health: HealthPolicy::NotChecked,
@@ -326,7 +326,7 @@ pub const fn spec(id: ArtifactId) -> ArtifactSpec {
         ),
         ArtifactId::Sidecars => row!(id, PathRule::Exact("sidecars"), ContentClass::Original, DataScope::Browsing, None, None;
             open: OpenPolicy::EnsureContainer(11), snapshot: SnapshotPolicy::Omit,
-            restore: RestorePolicy::Preserve, portable: PortablePolicy::ArtifactTree(2),
+            restore: RestorePolicy::ContainerIfPresent, portable: PortablePolicy::ArtifactTree(2),
             mode_change: ModeChangePolicy::Preserve, at_rest: AtRestPolicy::PlainKnownGap,
             wipe: WipePolicy::Remove(1), usage: UsagePolicy { bucket: None, measure: Measure::None },
             retention: None, health: HealthPolicy::NotChecked,

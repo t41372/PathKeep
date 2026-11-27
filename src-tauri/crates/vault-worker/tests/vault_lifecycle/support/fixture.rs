@@ -177,17 +177,8 @@ impl Fixture {
             },
         )
         .unwrap();
-        // The offline public API cannot inject a fetched body. Seed the persisted artifact
-        // and its actual metadata schema; lifecycle operations below still use real owners.
-        let hash = vault_core::utils::sha256_hex(b"pktextfuchsia");
-        let relative = format!("{}/{}/{}.txt", &hash[..2], &hash[2..4], hash);
-        let blob = self.root.join("sidecars/intelligence-blobs").join(&relative);
-        fs::create_dir_all(blob.parent().unwrap()).unwrap();
-        fs::write(blob, "pktextfuchsia").unwrap();
+        seed_page_text(&vault, "pktextfuchsia");
         vault.store().write(vault_store::Db::Intelligence, vault_store::Priority::Interactive, move |s| {
-            s.execute("INSERT INTO page_content_enrichments(canonical_url,content_source,fetch_status,fetched_at,readable_text_blob_path,readable_text_bytes,text_hash,snippet_json,extraction_json,pipeline_version)
-                VALUES('https://lifecycle.example.test/page','generic-readable','success','2026-11-14T00:00:00Z',?1,13,?2,'[]','{}','insights-v2')",
-                vault_store::params![relative, hash])?;
             s.execute("INSERT INTO site_dictionary_overrides(target_kind,target_value,display_name,created_at,updated_at)
                 VALUES('domain','lifecycle.example.test','pkintelligencecoral','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z')", ())?;
             s.execute("INSERT INTO search_engine_rules(rule_id,engine_id,display_name,host_pattern,query_param_key,created_at,updated_at)
@@ -265,4 +256,21 @@ impl Drop for Fixture {
             }
         }
     }
+}
+
+pub fn seed_page_text(vault: &Vault, text: &str) {
+    // The offline public API cannot inject a fetched body. Seed the persisted artifact
+    // and its actual metadata schema; lifecycle operations below still use real owners.
+    let hash = vault_core::utils::sha256_hex(text.as_bytes());
+    let relative = format!("{}/{}/{}.txt", &hash[..2], &hash[2..4], hash);
+    let blob = vault.paths().intelligence_blobs_dir.join(&relative);
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::write(blob, text).unwrap();
+    let size = text.len() as i64;
+    vault.store().write(vault_store::Db::Intelligence, vault_store::Priority::Interactive, move |s| {
+            s.execute("INSERT OR REPLACE INTO page_content_enrichments(canonical_url,content_source,fetch_status,fetched_at,readable_text_blob_path,readable_text_bytes,text_hash,snippet_json,extraction_json,pipeline_version)
+                VALUES('https://lifecycle.example.test/page','generic-readable','success','2026-11-14T00:00:00Z',?1,?3,?2,'[]','{}','insights-v2')",
+                vault_store::params![relative, hash, size])?;
+            Ok(())
+        }).unwrap();
 }

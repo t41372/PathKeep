@@ -28,13 +28,27 @@ pub(super) fn linux_schedule_plan(
     executable_path: &Path,
     worker_args: &[String],
     params: &ScheduleParameters,
+    appimage: bool,
 ) -> Result<SchedulePlan> {
     let check_interval_minutes = interval_minutes_from_hours(params.check_interval_hours);
     let (on_calendar, wake_interval_minutes) = linux_on_calendar(check_interval_minutes);
     let wake_interval_label = format_interval_label(wake_interval_minutes);
+    let program = executable_path.display().to_string();
+    // An AppImage can live in a user-named folder. Quote its ExecStart word and
+    // escape systemd's specifier and variable expansion independently of quoting.
+    let program = if appimage {
+        let literal = program
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%")
+            .replace('$', "$$");
+        format!("\"{literal}\"")
+    } else {
+        program
+    };
     let service = format!(
         "[Unit]\nDescription=PathKeep backup worker\n\n[Service]\nType=oneshot\nExecStart={} {}\n",
-        executable_path.display(),
+        program,
         worker_args[1..].join(" ")
     );
     let timer = format!(

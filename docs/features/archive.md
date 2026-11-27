@@ -127,14 +127,14 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 
 - 使用 OS 原生排程機制，不依賴 app 常駐運行：
   - macOS：LaunchAgent（`RunAtLoad=true` + 固定週期檢查）
-  - Windows：Task Scheduler
-  - Linux：systemd user timer（支援 persistent timer）
+  - Windows：Task Scheduler 的 `DisallowStartIfOnBatteries` 與 `StopIfGoingOnBatteries` 都設為 `false`，使用電池時可以啟動備份，拔掉電源也會繼續。舊排程省略任一欄位時，Windows 預設為 `true`，Backup 會顯示既有的排程不符問題，可重新安裝修復。
+  - Linux：systemd user timer（支援 persistent timer）。AppImage 版執行 AppImage 檔案，參數為 `--worker backup --due-only`。
 - 預設邏輯：原生排程器按備份間隔與健康檢查間隔的較小者喚醒。`--due-only` 從上次計入排程的備份開始時計算，經過「備份間隔減去平台實際喚醒間隔的一半」就執行，讓備份落在最接近到期時間的喚醒，也容得下啟動時間的差異；備份本身花多久不會拉長下次的間隔。`success` 與至少一個 profile 讀完的 `partial` 都計入，手動備份也一樣。
 - 顯示的「下次備份」由 Rust 以同一個 due 時鐘估算，沿 ledger 最新喚醒的實際間隔格線找下一個到期喚醒；沒有 ledger 時以安裝時間作起點，再沒有才用計入的備份開始時間加間隔，完全沒有紀錄時用現在加一個喚醒間隔；前端只按整個喚醒間隔推進過期快取。登入會重設格線，睡眠也會移動它，因此顯示的是預估時間。
 - 每一次原生排程喚醒都是 first-class **schedule attempt**。attempt 必須在讀取 config、keyring 或 archive 之前先落到 archive-independent、crash-safe、bounded 的本機 ledger，並以 typed outcome 區分 `running`、`success`、`partial`、`skipped-not-due`、`deferred-lock`、`failed` 與中斷後復原出的 `interrupted`。不能把 skip / defer / pre-archive failure 只寫進 stdout/stderr。
 - Schedule health 只能以 scheduled attempt / scheduled success 判斷；手動 backup success 不得冒充排程成功或清除排程 failure/overdue warning。Native artifact 已安裝只代表「排程存在」，不代表 worker 已健康完成。
 - 未完成、失敗與中斷的警告取最新一次備份結果（`success` / `partial` / `failed` / `interrupted`），略過尚無備份結果的喚醒（`running` / `skipped-not-due` / `deferred-lock`）；真正的排程成功才清除警告，更早的部分完成不會再出現。「排程已經停了」仍看每次喚醒，因為「還沒到時間」也證明排程器有啟動 worker。
-- Native scheduler 直接執行隨 app bundle 發佈的 `pathkeep-worker` sidecar，避免 GUI lifecycle / Dock activation，並讓 native host 取得真正的 worker exit code。Durable attempt outcome 仍是產品內健康狀態的 source of truth；任何 launcher / host 的 `0` 都不能單獨充當 backup success。
+- 除 AppImage 版外，native scheduler 直接執行隨 app bundle 發佈的 `pathkeep-worker` sidecar，避免 GUI lifecycle / Dock activation，並讓 native host 取得真正的 worker exit code。Durable attempt outcome 仍是產品內健康狀態的 source of truth；任何 launcher / host 的 `0` 都不能單獨充當 backup success。
 - Settings、Onboarding 與 Schedule 都必須把 browser discovery 的 permission / discovery failure 視為 blocked 或 degraded state；不得把它渲染成空白 profile 清單。Full Disk Access case 必須說明影響、提供直達 System Settings、重新偵測，以及任何 launcher failure 的可見 diagnostic。
 - Reinstall / update schedule 是以**執行當下**的 current build + current config 重新產生 plan 的 reconciliation，不得重播 route cache 的舊 plan。若無法卸載仍 loaded 的既有 LaunchAgent，apply 必須失敗並回傳 `launchctl` evidence，不得宣稱已修復。
 - **預設每小時備份**（onboarding 預先選好，新安裝的 config 也是）。快捷是每小時 / 每 6 小時 / 每天；自訂以分鐘、小時或天輸入整數，1 分鐘到 30 天。（2026-10-10 用戶決定照 v0.4，取代原本的「預設 12 小時、6 / 12 / 24 / 72 小時快捷、沒有上限」，見 [backup-interval-tradeoff.md](../design/backup-interval-tradeoff.md)。）

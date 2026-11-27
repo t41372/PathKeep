@@ -202,3 +202,34 @@ pub(super) fn import_labels(session: &VaultSession, sample: Option<Sample>) -> V
         "SELECT json_array(p.browser_product,p.profile_name,p.profile_key,b.status) FROM source_profiles p JOIN import_batches b ON b.profile_id=p.profile_key WHERE p.profile_key LIKE 'invariant-profile-%' ORDER BY p.profile_key",
     )
 }
+
+pub(super) fn browsing_files(session: &VaultSession, sample: Option<Sample>) -> Value {
+    let vault = session.vault().unwrap();
+    if let Some(sample) = sample {
+        crate::support::seed_page_text(&vault, &sample.mark("saved page text"));
+    }
+    let paths = vault
+        .store()
+        .read(Db::Archive, |tx| {
+            tx.query("SELECT file_path FROM snapshots ORDER BY id", (), |r| Ok(r.get::<String>(0)?))
+        })
+        .unwrap();
+    let checkpoints: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            let path = std::path::Path::new(path);
+            assert!(path.exists(), "missing checkpoint {}", path.display());
+            path.strip_prefix(&vault.paths().app_root).unwrap()
+        })
+        .collect();
+    let blobs = vault.store().read(Db::Intelligence, |tx| {
+        tx.query("SELECT readable_text_blob_path FROM page_content_enrichments WHERE readable_text_blob_path IS NOT NULL ORDER BY canonical_url", (), |r| Ok(r.get::<String>(0)?))
+    }).unwrap();
+    let bodies: Vec<_> = blobs
+        .iter()
+        .map(|path| {
+            std::fs::read_to_string(vault.paths().intelligence_blobs_dir.join(path)).unwrap()
+        })
+        .collect();
+    json!({"checkpoints": checkpoints, "savedText": bodies})
+}

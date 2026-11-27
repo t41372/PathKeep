@@ -88,6 +88,7 @@ const REGISTRY: &[Entry] = &[
     row("encryption",          settings::encryption,     [Source, ChangedPassword, InitialPassword, Plaintext, Local,         MovePassword, MovePassword,  Source, Historical, Empty]),
     row("onboarding",          settings::draft,          [Empty,  Empty,           Empty,           Empty,     Empty,         Empty,        Empty,         Empty,  Empty,      Empty]),
     row("import-labels",       browsing::import_labels,  [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),
+    row("browsing-files",      browsing::browsing_files, [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),
     row("stars",               browsing::stars,          [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),
     row("notes",               browsing::notes,          [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),
     row("tags",                browsing::tags,           [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),

@@ -80,6 +80,8 @@ pub(super) fn windows_schedule_plan(
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <Enabled>true</Enabled>
   </Settings>
@@ -603,6 +605,8 @@ struct WindowsTaskSemantics {
     logon_type: Option<String>,
     run_level: Option<String>,
     start_when_available: Option<bool>,
+    disallow_start_if_on_batteries: bool,
+    stop_if_going_on_batteries: bool,
 }
 
 impl WindowsTaskSemantics {
@@ -614,7 +618,13 @@ impl WindowsTaskSemantics {
         let settings = xml_element(task, "Settings").unwrap_or_default();
         let interval = xml_text(&time_trigger, "Interval")?;
 
+        let battery_setting = |tag| {
+            xml_text(&settings, tag).map_or(Some(true), |value| parse_windows_xml_bool(&value))
+        };
+
         Some(Self {
+            disallow_start_if_on_batteries: battery_setting("DisallowStartIfOnBatteries")?,
+            stop_if_going_on_batteries: battery_setting("StopIfGoingOnBatteries")?,
             command: normalize_windows_command(&xml_text(&exec, "Command")?),
             arguments: normalize_windows_arguments(&xml_text(&exec, "Arguments")?),
             repetition_minutes: parse_windows_iso_minutes(&interval)?,
@@ -627,7 +637,9 @@ impl WindowsTaskSemantics {
     }
 
     fn matches_expected(&self, expected: &Self) -> bool {
-        self.command == expected.command
+        self.disallow_start_if_on_batteries == expected.disallow_start_if_on_batteries
+            && self.stop_if_going_on_batteries == expected.stop_if_going_on_batteries
+            && self.command == expected.command
             && self.arguments == expected.arguments
             && self.repetition_minutes == expected.repetition_minutes
             && self.has_logon_trigger == expected.has_logon_trigger
@@ -802,6 +814,8 @@ mod tests {
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <Enabled>true</Enabled>
   </Settings>
@@ -854,6 +868,20 @@ mod tests {
     </Exec>
   </Actions>
 </Task>"#;
+
+    #[test]
+    fn windows_task_with_default_battery_restrictions_needs_reinstall() {
+        let on_battery = CANONICAL_TASK_XML.replace("Batteries>true", "Batteries>false");
+        assert!(windows_task_matches_plan(&on_battery, EXPECTED_TASK_XML));
+        for setting in ["DisallowStartIfOnBatteries", "StopIfGoingOnBatteries"] {
+            let element = format!("<{setting}>false</{setting}>");
+            assert!(
+                !windows_task_matches_plan(&on_battery.replace(&element, ""), EXPECTED_TASK_XML),
+                "{setting}"
+            );
+        }
+        assert!(!windows_task_matches_plan(CANONICAL_TASK_XML, EXPECTED_TASK_XML));
+    }
 
     #[test]
     fn windows_task_semantics_reject_behavior_drift() {

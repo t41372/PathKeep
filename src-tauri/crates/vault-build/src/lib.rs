@@ -1,6 +1,10 @@
-//! Responsibilities: one compiled build classification and its machine-resource identities.
-//! Not responsible for: archive formats, filesystem I/O, native integration calls or packaging.
-use std::{ffi::OsString, fmt, path::PathBuf};
+//! Responsibilities: build classification, machine-resource identities and packaged executable paths.
+//! Not responsible for: archive formats, native integration calls or packaging.
+use std::{
+    ffi::OsString,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 /// Only release packaging sets this at compile time; runtime environment cannot change CURRENT.
 pub const DESIGNATION_ENV: &str = "PATHKEEP_DISTRIBUTION";
@@ -160,4 +164,31 @@ pub fn print_if_requested(binary: BinaryKind) -> bool {
     }
     println!("{}", identity_report(binary));
     true
+}
+
+/// The Linux runtime identifies both the mounted contents and the persistent package.
+#[derive(Default)]
+pub struct AppImageEnv {
+    pub appdir: Option<PathBuf>,
+    pub appimage: Option<PathBuf>,
+}
+
+impl AppImageEnv {
+    pub fn current() -> Self {
+        if cfg!(target_os = "linux") {
+            Self {
+                appdir: std::env::var_os("APPDIR").map(PathBuf::from),
+                appimage: std::env::var_os("APPIMAGE").map(PathBuf::from),
+            }
+        } else {
+            Self::default()
+        }
+    }
+
+    /// An unrelated executable can inherit these variables from its launcher.
+    pub fn package_for(&self, executable: &Path) -> Option<&Path> {
+        let mount = self.appdir.as_deref()?;
+        let image = self.appimage.as_deref()?;
+        (mount.is_absolute() && executable.starts_with(mount) && image.is_file()).then_some(image)
+    }
 }

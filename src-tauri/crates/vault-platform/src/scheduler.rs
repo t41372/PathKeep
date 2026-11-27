@@ -121,13 +121,33 @@ pub fn preview_schedule(
     paths: &ProjectPaths,
     params: &ScheduleParameters,
 ) -> Result<SchedulePlan> {
+    preview_schedule_with_env(
+        platform,
+        executable_path,
+        paths,
+        params,
+        &vault_build::AppImageEnv::current(),
+    )
+}
+
+fn preview_schedule_with_env(
+    platform: Option<&str>,
+    executable_path: &Path,
+    paths: &ProjectPaths,
+    params: &ScheduleParameters,
+    environment: &vault_build::AppImageEnv,
+) -> Result<SchedulePlan> {
     let platform = platform.map(ToOwned::to_owned).unwrap_or_else(current_platform_name);
     let label = schedule_label();
     validate_schedule_label(&label)?;
-    let worker_executable = scheduled_worker_executable(executable_path)?;
+    let appimage = environment.package_for(executable_path).filter(|_| platform == "linux");
+    let worker_executable = match appimage {
+        Some(image) => image.to_owned(),
+        None => scheduled_worker_executable_with_policy(executable_path, !cfg!(debug_assertions))?,
+    };
     let dedicated_worker = is_dedicated_worker(&worker_executable);
     let mut worker_args = vec![worker_executable.display().to_string()];
-    if !dedicated_worker {
+    if appimage.is_some() || !dedicated_worker {
         worker_args.push("--worker".to_string());
     }
     worker_args.extend(["backup".to_string(), "--due-only".to_string()]);
@@ -141,12 +161,14 @@ pub fn preview_schedule(
         "windows" => {
             windows::windows_schedule_plan(&label, &worker_executable, &worker_args, params)
         }
-        _ => linux::linux_schedule_plan(&label, &worker_executable, &worker_args, params),
+        _ => linux::linux_schedule_plan(
+            &label,
+            &worker_executable,
+            &worker_args,
+            params,
+            appimage.is_some(),
+        ),
     }
-}
-
-fn scheduled_worker_executable(desktop_executable: &Path) -> Result<PathBuf> {
-    scheduled_worker_executable_with_policy(desktop_executable, !cfg!(debug_assertions))
 }
 
 fn scheduled_worker_executable_with_policy(
@@ -428,6 +450,42 @@ mod tests {
         assert!(!linux.generated_files[1].contents.contains("OnUnitActiveSec"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_schedule_uses_the_persistent_executable() {
+        let dir = tempdir().unwrap();
+        let mount = dir.path().join(".mount_PathKeep");
+        fs::create_dir(&mount).unwrap();
+        let desktop = mount.join("pathkeep-desktop");
+        let worker = mount.join("pathkeep-worker");
+        let image = dir.path().join("PathKeep Desktop.AppImage");
+        for path in [&desktop, &worker, &image] {
+            fs::write(path, []).unwrap();
+        }
+        let paths = sample_paths(dir.path());
+        let params = ScheduleParameters { due_after_hours: 72.0, check_interval_hours: 6.0 };
+        for (appdir, expected) in [
+            (None, format!("ExecStart={} backup --due-only", worker.display())),
+            (
+                Some(mount.as_path()),
+                format!("ExecStart=\"{}\" --worker backup --due-only", image.display()),
+            ),
+        ] {
+            let environment = vault_build::AppImageEnv {
+                appdir: appdir.map(Into::into),
+                appimage: Some(image.clone()),
+            };
+            let plan =
+                preview_schedule_with_env(Some("linux"), &desktop, &paths, &params, &environment)
+                    .unwrap();
+            assert!(
+                plan.generated_files[0].contents.lines().any(|line| line == expected),
+                "{}",
+                plan.generated_files[0].contents
+            );
+        }
+    }
+
     #[test]
     fn bundled_desktop_schedule_targets_the_dedicated_worker_sidecar() {
         let _guard = env_lock().lock().expect("env lock");
@@ -486,6 +544,9 @@ mod tests {
         ));
         assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        for setting in ["DisallowStartIfOnBatteries", "StopIfGoingOnBatteries"] {
+            assert!(xml.contains(&format!("<{setting}>false</{setting}>")), "{setting}");
+        }
         assert!(!xml.contains("<LogonTrigger />"));
         assert!(!xml.contains("encoding="));
     }

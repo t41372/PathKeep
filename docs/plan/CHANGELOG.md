@@ -3283,3 +3283,12 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-27：KDE Plasma 的 Wayland 上不再有兩套標題列（`WORK-WAYLAND-UNDECORATED`）。在 KWin（Plasma 5.27）上先重現：app 的三顆按鈕上方還有 KWin 畫的標題列。原因是視窗先帶著系統標題列建立、顯示前才關，tao 只替建立時就沒有標題列的 Wayland 視窗擋掉合成器的標題列。改成 Windows、Linux 的主視窗建立時就沒有系統標題列（`src-tauri/src/lib.rs`），拿掉顯示前才關的那一步。KWin 上修之前、修之後各拍一次，修之後最大化、還原、從角落縮放都有效；GNOME 46 的 Wayland 與 X11 重跑 11-14 那套檢查，結果與修之前相同。證據在 `artifacts/investigations/2026-11-27-kde-wayland-title-bar/`。Windows 上還沒在真的電腦上看過（第 7 組）。Claude 寫並驗證。
 
 - 2026-11-27：搬家匯入保留這台電腦的 Ask 對話，加上檔案的（Claude 定，用戶可推翻）。同一天定了還原時 Ask 對話留在這台電腦，之後發現一個漏洞：匯入原本把 Ask 對話整批換成檔案的，這台的只剩在「匯入之前」的副本裡，而還原那份副本又不動 Ask 對話，撤回匯入就拿不回來。存檔的不變量測試加了「匯入後還原匯入之前的副本」這一步（`person_entered::operations::undo_import`），先確認用舊的程式這台的 Ask 對話確實不見、其餘 24 項照還原的規則，再改成匯入合併 Ask 對話：兩邊都有同一段時用這台的整段（訊息、執行紀錄、引用），寫進暫存區時用匯入後的金鑰，欄位照這台資料庫現有的讀，日後加欄位也會跟著搬；這台那份讀不了時用檔案的。匯入對話框三種語言寫明 Ask 對話也會留著，匯錯的檔案帶來的 Ask 對話撤回時不會拿掉、要在 Ask 裡刪（`WORK-ASK-IMPORT-UNDO`，只記錄）。E2E `import-keeps-conversations.spec` 加驗：匯入前這台的 Ask 對話（0.5.0 那段）匯入後還在、檔案的也加進來，還原匯入之前的副本後照樣都在；E2E 已寫，等最後那次完整檢查。後端 Codex 寫（`migration/ask.rs`），Claude 審查並改成從資料庫讀欄位；測試、文案、E2E 與文件 Claude 寫。
+
+- 2026-11-27：v0.6.0 最後的分範圍審查（`WORK-V060-REVIEW-BLOCKS`）。照現在的程式分四塊讀：存檔的各項操作、Agent 對話、桌面與 worker 層（Codex 唯讀審）、畫面（Opus 審）。Claude 逐項對程式判斷，只修正常使用會碰到、會遺失資料或讓功能失效的五項，其餘一項一行記在 BACKLOG：
+  - 貼進 Codex 的截圖（對話檔裡的 `data:` 網址）現在閱讀器和 HTML 匯出都看得到。這台電腦 86 個 Codex 對話檔裡有 12 個帶這種圖（只數類型）。
+  - 撤回匯入（還原「匯入之前」副本）會把這台電腦的瀏覽器歷史檔複本和抓下來的網頁正文放回來，換下的放進「還原之前」副本。副本裡那個資料夾有檔案才放回來，所以一般的還原不受影響（Claude 定）。
+  - Windows 的排程用電池時照樣啟動，拔掉電源也不中斷。舊版裝的排程會顯示原本就有的「排程不符」，按重新安裝就好。沒有在 Windows 上跑過，發布前那一輪確認。
+  - Linux AppImage 的排程、MCP 設定、排程叫起的背景程式，都改指 AppImage 檔本身，不再指向 app 關掉就消失的暫存掛載點。在 Linux 上打包了真的 AppImage（放在有空格的資料夾），用 systemd 實際叫起：worker 從 AppImage 跑起來、再透過 AppImage 叫起背景程式，背景程式有回應。
+  - 轉圈圖示的無障礙名稱不再寫死成英文。
+
+  Codex 寫了前四項的程式和測試，每個測試在舊程式上先紅。Claude 剪掉一段推測：Codex 用 `staging/` 在不在，來判斷副本裡的空資料夾是不是舊副本自帶的，還為此改了寫副本設定的方式。現在改成「有檔案才放回來」。轉圈圖示是 Claude 改的。

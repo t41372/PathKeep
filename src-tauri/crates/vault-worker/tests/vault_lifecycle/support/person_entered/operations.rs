@@ -16,6 +16,7 @@ pub(super) fn observe(session: &VaultSession, sample: Option<Sample>) -> Values 
 fn write(fixture: &Fixture, label: &'static str, second: bool) -> Values {
     if !fixture.browser().exists() {
         fixture.create_browser();
+        fixture.backup();
     }
     observe(&fixture.session, Some(Sample { label, second }));
     observe(&fixture.session, None)
@@ -125,6 +126,10 @@ fn restore_copy() {
     let fixture = Fixture::new(false);
     let saved = write(&fixture, "copy", false);
     let path = copy(&fixture.session);
+    // A copy has the archive's empty folders. Empty ones must not replace this computer's files.
+    for placeholder in ["staging", "raw-snapshots", "sidecars/intelligence-blobs"] {
+        std::fs::create_dir_all(Path::new(&path).join(placeholder)).unwrap();
+    }
     fixture.rekey(ArchiveMode::Encrypted, None, Some(NEW_PASSWORD));
     let here = write(&fixture, "after-copy", true);
     for entry in REGISTRY.iter().filter(|r| r.name != "onboarding") {
@@ -251,6 +256,13 @@ fn undo_import() {
     let [copy] = &w::list_recovery_snapshots().unwrap()[..] else {
         panic!("the import left more or fewer than one safety copy")
     };
+    let saved = Path::new(&copy.path);
+    assert!(saved.join("sidecars/intelligence-blobs").is_dir());
+    let checkpoints = before["browsing-files"]["checkpoints"].as_array().unwrap();
+    assert!(!checkpoints.is_empty());
+    for path in checkpoints {
+        assert!(saved.join(path.as_str().unwrap()).is_dir());
+    }
     w::run_full_archive_restore(
         &fixture.session,
         None,
@@ -262,6 +274,22 @@ fn undo_import() {
         &expected(Operation::Restore, &before, &imported, &empty),
         observe(&fixture.session, None),
     );
+    let redo = w::list_recovery_snapshots()
+        .unwrap()
+        .into_iter()
+        .find(|snapshot| snapshot.path != copy.path)
+        .unwrap();
+    w::run_full_archive_restore(
+        &fixture.session,
+        Some(EXPORT_PASSWORD),
+        &vault_core::SnapshotRestoreRequest { snapshot_path: redo.path },
+    )
+    .unwrap();
+    assert_eq!(browsing::browsing_files(&fixture.session, None), imported["browsing-files"]);
+    assert!(saved.join("sidecars/intelligence-blobs").is_dir());
+    for path in checkpoints {
+        assert!(saved.join(path.as_str().unwrap()).is_dir());
+    }
 }
 
 #[test]

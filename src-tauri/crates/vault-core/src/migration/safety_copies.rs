@@ -70,20 +70,31 @@ pub(crate) fn left_behind(id: A, dir: &Path) -> Result<BTreeSet<OsString>> {
 pub(crate) fn installation(live_root: &Path, stage_root: &Path) -> Result<Vec<PathBuf>> {
     let raw = raw_snapshots();
     let (live, staged) = (live_root.join(raw), stage_root.join(raw));
-    let homes: BTreeSet<OsString> = homes(&live)?.union(&homes(&staged)?).cloned().collect();
+    let (homes, replaced) = partition(&live, &staged)?;
+    let mut files: Vec<PathBuf> = replaced.into_iter().collect();
+    for home in &homes {
+        files.extend(added(live_root, stage_root, &raw.join(home))?);
+    }
+    Ok(files)
+}
+
+/// Partition names on both sides before replacing any entry. A safety-copy home on either
+/// side protects the entire name. Only import also installs individual incoming safety copies.
+pub(crate) fn partition(
+    live: &Path,
+    incoming: &Path,
+) -> Result<(BTreeSet<OsString>, BTreeSet<PathBuf>)> {
+    let raw = raw_snapshots();
+    let homes: BTreeSet<OsString> = homes(live)?.union(&homes(incoming)?).cloned().collect();
     let mut replaced = BTreeSet::new();
-    for side in [&live, &staged] {
+    for side in [live, incoming] {
         for name in names(side)? {
             if !homes.contains(&name) {
                 replaced.insert(raw.join(name));
             }
         }
     }
-    let mut files: Vec<PathBuf> = replaced.into_iter().collect();
-    for home in &homes {
-        files.extend(added(live_root, stage_root, &raw.join(home))?);
-    }
-    Ok(files)
+    Ok((homes, replaced))
 }
 
 /// The copies the stage brings in `home` (relative to the archive folder) that this computer does

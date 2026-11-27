@@ -168,7 +168,11 @@ pub fn installation_files_except(
             }
             RestorePolicy::Metadata => files.push(s.path.relative().into()),
             RestorePolicy::RebuildSearch if search => files.push(s.path.relative().into()),
-            RestorePolicy::RebuildSearch | RestorePolicy::Preserve => {}
+            // The filesystem-dependent members are selected from the copy by the restore.
+            RestorePolicy::ContainerIfPresent
+            | RestorePolicy::CheckpointsIfPresent
+            | RestorePolicy::RebuildSearch
+            | RestorePolicy::Preserve => {}
         }
     }
     files

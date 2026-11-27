@@ -167,3 +167,35 @@ fn media_only_prompts_require_a_person_as_the_producer() {
         }
     }
 }
+
+#[test]
+fn codex_pasted_image_reads_back_from_the_prompt_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("codex");
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    let mut prompt = native::codex_user("");
+    prompt["payload"]["content"] =
+        json!([{"type":"input_image","image_url":"data:image/png;base64,AQID"}]);
+    native::codex_rollout(
+        &root,
+        "2026-11-10T12-00-00",
+        "chat",
+        &[native::codex_meta("chat", "/p"), prompt],
+    );
+    capture(&archive, Harness::Codex, &root);
+    let id = &all(&archive)[0]["id"];
+    let header = archive.chat_header(id.as_str().unwrap()).unwrap();
+    let visible = rows(&archive, id, "visible");
+    let row = visible.iter().find(|r| r["sender"] == "person").unwrap();
+    let image = &row["attachments"][0];
+    assert_eq!(image["mimeType"], "image/png");
+    let query = serde_json::from_value(json!({
+        "id":id, "publication":header["publication"], "sourceId":image["sourceId"],
+        "ordinal":image["ordinal"], "key":image["key"], "offset":0, "limit":3
+    }))
+    .unwrap();
+    assert_eq!(
+        archive.chat_attachment(&query, &Default::default()).unwrap()["bytes"],
+        json!([1, 2, 3])
+    );
+}

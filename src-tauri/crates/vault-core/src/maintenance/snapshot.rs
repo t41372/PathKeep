@@ -475,7 +475,10 @@ pub fn restore_with_protection(
     if !conversations_here || from_copy {
         kept.retain(|scope| *scope != DataScope::AgentHistory);
     }
+    let trees = super::restore_trees::members(layout, &paths.app_root, source)?;
+    super::restore_trees::copy_members(source, stage.path(), &trees, &cancel)?;
     let mut files = vault_layout::installation_files_except(layout, true, &kept);
+    files.extend_from_slice(&trees);
     // The copy's settings come back, but not what belongs to this computer (App Lock, whether
     // the keychain remembers the key), as with an import: a restore must not turn App Lock off or
     // put the key in a keychain the user stopped using. Read as they are now, before the archive
@@ -505,6 +508,7 @@ pub fn restore_with_protection(
             let displaced = stage.path().join(&relative);
             let mut frozen =
                 pause.snapshot_with(&displaced, || install::originals(&paths.app_root, &files))?;
+            super::restore_trees::copy_members(&paths.app_root, &displaced, &trees, &cancel)?;
             finish_snapshot(vault, &displaced)?;
             frozen.insert(PathBuf::from("config.json"), original_control);
             for db in vault_layout::snapshot_databases(layout) {

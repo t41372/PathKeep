@@ -52,6 +52,10 @@ The name shown inside the app is `PathKeep` in both classes.
 
 The test seams keep working in every development build, optimized or not: `PATHKEEP_PLATFORM_TEST_SANDBOX_DIR` (schedule and login item as files), `PATHKEEP_PLATFORM_TEST_KEYRING_DIR` (keychain as files) and the label and service overrides. A distribution build ignores all of them. A development build whose data folder is overridden but has no sandbox refuses to reach the OS scheduler or login items.
 
+## Launching a Linux AppImage after the app closes
+
+The AppImage runtime mounts the package for the lifetime of the process. When the running executable is under `APPDIR` and `APPIMAGE` names an existing file, the systemd service runs that file with `--worker backup --due-only`. The MCP client configuration uses the same file with `--worker mcp-server`. A worker starting a background owner launches it with `--background` so the owner gets its own mount. The Linux autostart plugin already registers the package with `--launched-at-login`.
+
 ## A release that is not a distribution build must not ship
 
 If packaging ever built without the designation, every user would open an empty development folder after updating and believe their archive was gone. Three things stand in the way:

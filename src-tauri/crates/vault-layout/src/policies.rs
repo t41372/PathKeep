@@ -42,6 +42,10 @@ pub enum RestorePolicy {
     RecreateDatabase,
     Metadata,
     RebuildSearch,
+    /// Restore the whole tree when present in the selected safety copy.
+    ContainerIfPresent,
+    /// Restore browser checkpoints entry by entry alongside this computer's safety copies.
+    CheckpointsIfPresent,
     Preserve,
 }
 /// Which artifacts an archive holds, in the order PathKeep introduced them. An archive of one
