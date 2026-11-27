@@ -59,7 +59,7 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 
 1. 讀 `docs/plan/STATUS.md`，找第一個 `[ ]` work block。
 2. 只讀該 block「讀先」清單裡的文檔。清單不足先補讀再修文檔。
-3. 執行整個 block。改了代碼就跑 `bun run check`，過了才提交。
+3. 執行整個 block。做的時候只跑跟改動有關的測試（那個 crate 的 Rust 測試、改到或新寫的 spec），commit 隨時可以做，不必先跑完整檢查：分支合併時提交歷史會 squash 或重整，逐個 commit 的檢查結果反正作廢。完整的 `bun run check` 在分支上該做的全部做完、要交出去之前跑一次；沒做完就跑，結果一定被之後的改動作廢（用戶 2026-11-27）。
 
 ### 收工
 
@@ -97,7 +97,7 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 ## 命令速查
 
 ```sh
-bun run check                             # 權威 per-commit gate
+bun run check                             # 權威 gate（分支做完、交出去之前跑一次）
 bun run check:base                        # 快速 triage（無 build / E2E）
 bun run check:slow                        # supply-chain audit + platform tests
 bun run desktop:dev                       # Tauri 桌面 app（開發版，用自己的資料夾，不開已安裝 app 的存檔）
