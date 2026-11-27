@@ -32,6 +32,12 @@ use std::{
 };
 use vault_layout::{ArtifactId, CensusPolicy, PathRule};
 
+/// Recovery details identify the record a person can set aside, even when the
+/// reason also names an archive file that must stay in place.
+pub(crate) fn invalid_record(record: &str, reason: impl fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!("{}: {reason}. The record to move: {record}", Reason::ControlInvalid.code())
+}
+
 /// The root revision this build was written for: revision 1 adds the agent-history stores, and this
 /// build creates them (`maintenance::creation`). A build may claim a revision only once it creates
 /// everything that revision requires; one that claimed it earlier would admit a root it cannot

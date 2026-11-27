@@ -174,6 +174,7 @@ fn a_journal_this_build_did_not_write_is_not_replayed() {
         assert!(pending(&paths), "{journal}");
         let error = recover(&paths).expect_err("refused");
         assert!(format!("{error:#}").contains("archive-control-invalid"), "{journal}");
+        assert!(format!("{error:#}").contains("record to move: archive/.pk-install-v2.json"), "{error:#}");
         assert_eq!(std::fs::read(root.path().join("config.json")).unwrap(), b"old");
         assert!(root.path().join("archive/.pk-install-v2.json").exists());
     }
@@ -293,6 +294,10 @@ fn a_journal_carried_into_another_folder_changes_nothing() {
     .unwrap();
     let error = recover(&project_paths_with_root(&second)).expect_err("refused");
     assert!(format!("{error:#}").contains("archive-control-invalid"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("record to move: archive/.pk-install-v2.json"),
+        "{error:#}"
+    );
     for name in ["archive/history-vault.db", "archive/keys.envelope", "config.json"] {
         assert_eq!(std::fs::read(second.join(name)).unwrap(), b"the other archive", "{name}");
     }
@@ -357,6 +362,10 @@ fn a_journal_naming_a_copy_anywhere_else_moves_nothing() {
 
         let error = recover(&paths).expect_err("refused");
         assert!(format!("{error:#}").contains("archive-control-invalid"), "{elsewhere}: {error:#}");
+        assert!(
+            format!("{error:#}").contains("record to move: archive/.pk-install-v2.json"),
+            "{error:#}"
+        );
         assert!(
             root.path().join(&backup).join("archive/history-vault.db").is_file(),
             "{elsewhere}"
@@ -559,6 +568,10 @@ fn a_journal_of_0_5_without_its_backup_folder_changes_nothing() {
     let before = super::creation::tests::files(root.path());
     let error = recover(&paths).expect_err("refused");
     assert!(format!("{error:#}").contains("archive-control-invalid"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("record to move: archive/.pk-import-journal.json"),
+        "{error:#}"
+    );
     assert_eq!(super::creation::tests::files(root.path()), before);
 }
 
@@ -1245,6 +1258,10 @@ fn a_published_install_that_finds_another_file_in_place_keeps_its_records() {
 
     let error = recover(&paths).expect_err("refused");
     assert!(format!("{error:#}").contains("history-vault.db"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("record to move: archive/.pk-install-v2.json"),
+        "{error:#}"
+    );
     assert!(pending(&paths));
     assert_eq!(files_under(root.path()), before);
 }

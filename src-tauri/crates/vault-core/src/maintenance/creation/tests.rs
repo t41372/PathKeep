@@ -393,6 +393,10 @@ fn a_record_naming_anything_but_a_store_is_refused_and_deletes_nothing() {
         let before = files(&paths.app_root);
         let Err(error) = open(&paths) else { panic!("opened") };
         assert!(format!("{error:#}").contains("archive-control-invalid"), "{named}: {error:#}");
+        assert!(
+            format!("{error:#}").contains("record to move: archive/.pk-install-v2.json"),
+            "{error:#}"
+        );
         assert_eq!(files(&paths.app_root), before, "{named}: nothing was deleted");
     }
 }

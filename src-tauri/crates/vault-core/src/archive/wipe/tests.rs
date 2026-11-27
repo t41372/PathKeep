@@ -639,6 +639,7 @@ fn an_intent_this_build_did_not_write_moves_and_deletes_nothing() {
         let error = finish_interrupted_data_wipe(paths, no_quiesce, no_secrets, no_schedule)
             .expect_err("refused");
         assert!(format!("{error:#}").contains("archive-control-invalid"), "{intent}: {error:#}");
+        assert!(format!("{error:#}").contains("record to move: .pk-wipe-v2.json"), "{error:#}");
         assert_same_files(&file_contents_under(&paths.app_root), &before, &intent);
     }
 }
@@ -1338,4 +1339,18 @@ fn an_intent_carried_into_a_folder_without_a_control_writes_and_moves_nothing() 
         assert!(!paths.config_path.exists(), "{cut}: no control was written");
         assert_same_files(&file_contents_under(&paths.app_root), &before, cut);
     }
+}
+
+#[test]
+fn an_unreadable_legacy_wipe_marker_names_the_record_to_move() {
+    let fixture = backed_up_archive();
+    let paths = &fixture.paths;
+    fs::write(legacy_marker_path(paths), "{").unwrap();
+    let error = finish_interrupted_data_wipe(paths, no_quiesce, no_secrets, no_schedule)
+        .expect_err("refused");
+    assert!(format!("{error:#}").contains("archive-control-invalid"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("record to move: .pk-wipe-in-progress.json"),
+        "{error:#}"
+    );
 }

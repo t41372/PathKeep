@@ -54,7 +54,7 @@ export const archiveAccess = defineMessages({
       controlInvalid:
         'PathKeep can’t make sense of the archive’s settings file (config.json), so it didn’t open the archive or change anything. Your history’s files are still there. Rebuild the settings file, or restore from a safety copy.',
       installRecord:
-        'PathKeep found a record of an import, restore or update that doesn’t fit the files in the data folder. It may have come from another folder, or files changed after that change stopped. Your data is still there and nothing was changed. Restore from a safety copy, or move the record named in the details out of the folder and check again.',
+        'PathKeep found a record of an import, restore or update that doesn’t fit the files in the data folder. It may have come from another folder, or files changed after that change stopped. Your data is still there and nothing was changed. Restore from a safety copy, or move the record named in the details out of the folder and restart PathKeep.',
       handoff:
         'Browsing history is as PathKeep 0.5.0 left it, including anything it backed up. Your Agent conversations are in a separate folder next to the data folder. Choose what happens to them before the archive opens.',
       prepared:
@@ -311,7 +311,7 @@ export const archiveAccess = defineMessages({
       controlInvalid:
         'PathKeep 看不懂存档的设置文件（config.json），所以没有打开存档，也没有改动任何东西。你的历史文件都还在。可以重新建立设置文件，或从安全副本恢复。',
       installRecord:
-        'PathKeep 发现一份导入、恢复或更新的记录，和数据文件夹里的文件对不上。它可能来自别的文件夹，或者那次操作停下后文件又被改过。你的数据都还在，什么都没有改动。可以从安全副本恢复，或把详细信息里写的那个记录文件移出文件夹，再重新检查。',
+        'PathKeep 发现一份导入、恢复或更新的记录，和数据文件夹里的文件对不上。它可能来自别的文件夹，或者那次操作停下后文件又被改过。你的数据都还在，什么都没有改动。可以从安全副本恢复，或把详细信息里写的那个记录文件移出文件夹，再重新启动 PathKeep。',
       handoff:
         '浏览记录维持 PathKeep 0.5.0 留下的样子，包括它备份进来的。你的 Agent 对话在数据文件夹旁边的另一个文件夹里。打开存档之前，请先决定怎么处理它们。',
       prepared:
@@ -552,7 +552,7 @@ export const archiveAccess = defineMessages({
       controlInvalid:
         'PathKeep 看不懂存檔的設定檔（config.json），所以沒有打開存檔，也沒有更動任何東西。你的歷史檔案都還在。可以重新建立設定檔，或從安全副本還原。',
       installRecord:
-        'PathKeep 發現一份匯入、還原或更新的紀錄，和資料夾裡的檔案對不上。它可能來自別的資料夾，或是那次操作停下後檔案又被改過。你的資料都還在，什麼都沒有更動。可以從安全副本還原，或把詳細資訊裡寫的那個紀錄檔移出資料夾，再重新檢查。',
+        'PathKeep 發現一份匯入、還原或更新的紀錄，和資料夾裡的檔案對不上。它可能來自別的資料夾，或是那次操作停下後檔案又被改過。你的資料都還在，什麼都沒有更動。可以從安全副本還原，或把詳細資訊裡寫的那個紀錄檔移出資料夾，再重新啟動 PathKeep。',
       handoff:
         '瀏覽紀錄維持 PathKeep 0.5.0 留下的樣子，包括它備份進來的。你的 Agent 對話在資料夾旁邊的另一個資料夾裡。打開存檔之前，請先決定怎麼處理它們。',
       prepared:

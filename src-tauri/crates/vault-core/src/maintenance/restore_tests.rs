@@ -279,3 +279,55 @@ fn a_restore_keeps_this_computers_app_lock_and_keychain_choice() {
         assert!(config.remember_database_key_in_keyring);
     }
 }
+
+#[test]
+fn restore_over_damaged_settings_keeps_the_passcode() {
+    restore_with_passcode(Some(b"{\"initialized\":"));
+}
+
+#[test]
+fn restore_over_missing_settings_keeps_the_passcode() {
+    restore_with_passcode(None);
+}
+
+fn restore_with_passcode(damaged: Option<&[u8]>) {
+    let (_root, paths) = released_archive();
+    let copies = tempfile::tempdir().unwrap();
+    let copy = copies.path().join("copy");
+    let vault = open(&paths).unwrap();
+    snapshot(&vault, &copy).unwrap();
+    vault.close().unwrap();
+    drop(vault);
+
+    let mut settings = crate::load_config(&paths).unwrap();
+    settings.app_lock.enabled = true;
+    settings.app_lock.idle_timeout_minutes = 7;
+    settings.remember_database_key_in_keyring = true;
+    crate::set_app_lock_passcode(
+        &crate::ControlGate::acquire(&paths),
+        &mut settings,
+        &crate::SetAppLockPasscodeRequest {
+            passcode: "4826".into(),
+            recovery_hint: Some("test hint".into()),
+        },
+    )
+    .unwrap();
+
+    let lose_settings = || match damaged {
+        Some(bytes) => std::fs::write(&paths.config_path, bytes).unwrap(),
+        None => std::fs::remove_file(&paths.config_path).unwrap(),
+    };
+    lose_settings();
+    super::control_recovery::rebuild_settings(&paths, None, None).unwrap();
+    let mut expected = crate::load_config(&paths).unwrap();
+    assert!(expected.app_lock.enabled);
+    // The released copy has Git disabled. Portable settings come back with the copy.
+    expected.git_enabled = false;
+    lose_settings();
+    let installed =
+        restore_snapshot_to(&paths, None, None, &copy, None, None, Default::default()).unwrap();
+    installed.vault.close().unwrap();
+    let restored = crate::load_config(&paths).unwrap();
+    assert!(restored.app_lock.enabled);
+    assert_eq!(serde_json::json!(restored), serde_json::json!(expected));
+}

@@ -152,10 +152,10 @@ pub(crate) fn read(paths: &ProjectPaths) -> Result<Option<CreationRecord>> {
             crate::admission::parse_control(&paths.app_root, record.control.as_bytes())
                 .is_ok_and(|control| control.compatibility.is_some())
         })
-        .with_context(|| {
-            format!(
-                "{}: the store creation record is not one this build can act on",
-                crate::admission::Reason::ControlInvalid.code()
+        .ok_or_else(|| {
+            crate::admission::invalid_record(
+                vault_layout::spec(ArtifactId::InstallJournalV2).path.relative(),
+                "the store creation record is not one this build can act on",
             )
         })?;
     Ok(Some(record))

@@ -407,14 +407,14 @@ pub fn import(
 
 /// The settings of this machine an import or a restore keeps (`keep_machine_settings`). Both
 /// replace the archive, also one whose control is damaged or lost (a newer one is refused before
-/// this). Then there are no settings of this machine to keep. A control that is there and could
-/// not be read is a different matter and stops the operation.
+/// this). Then they keep what rebuilding the settings keeps: defaults, and App Lock from its own
+/// passcode file. A control that is there and could not be read stops the operation.
 pub(crate) fn settings_here(paths: &ProjectPaths) -> Result<AppConfig> {
     match crate::load_config(paths) {
         Ok(here) => Ok(here),
         Err(error) => match error.downcast_ref::<crate::admission::Refusal>() {
             Some(refusal) if refusal.reason != crate::admission::Reason::ControlUnreadable => {
-                Ok(AppConfig::default())
+                crate::maintenance::control_recovery::recovered_settings(paths)
             }
             _ => Err(error),
         },

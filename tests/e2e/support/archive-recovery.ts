@@ -45,6 +45,7 @@ export const controlPath = () => path.join(dataRoot(), 'config.json')
 
 export interface Control {
   initialized?: boolean
+  appLock?: { enabled: boolean }
   /** `"Encrypted"` as PathKeep 0.5 writes it, or this version's stamped form. */
   archiveMode:
     | string

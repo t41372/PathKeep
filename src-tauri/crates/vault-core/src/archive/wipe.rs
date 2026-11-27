@@ -536,13 +536,17 @@ impl WipeIntent {
     /// naming anything else would move into it or delete it.
     fn trash(&self, paths: &ProjectPaths) -> Result<PathBuf> {
         let name = self.trash.to_str().unwrap_or_default();
-        anyhow::ensure!(
-            self.trash.components().count() == 1
-                && vault_layout::family_pattern(vault_layout::ArtifactId::WipeTrash).matches(name),
-            "{}: the delete-all-data record names {} as its trash; nothing was moved or deleted",
-            crate::admission::Reason::ControlInvalid.code(),
-            self.trash.display()
-        );
+        if self.trash.components().count() != 1
+            || !vault_layout::family_pattern(vault_layout::ArtifactId::WipeTrash).matches(name)
+        {
+            return Err(crate::admission::invalid_record(
+                WIPE_INTENT_FILE,
+                format_args!(
+                    "the delete-all-data record names {} as its trash; nothing was moved or deleted",
+                    self.trash.display()
+                ),
+            ));
+        }
         Ok(paths.app_root.join(&self.trash))
     }
 }
@@ -581,11 +585,10 @@ pub(crate) fn intent_belongs_here(paths: &ProjectPaths) -> bool {
 
 /// What the interrupted wipe's record says, and which record it is.
 fn pending(paths: &ProjectPaths) -> Result<Pending> {
-    let unreadable = |path: &Path| {
-        anyhow::anyhow!(
-            "{}: the delete-all-data record {} is not one this build wrote; nothing was deleted",
-            crate::admission::Reason::ControlInvalid.code(),
-            path.display()
+    let unreadable = |record| {
+        crate::admission::invalid_record(
+            record,
+            "the delete-all-data record is not one this build wrote; nothing was deleted",
         )
     };
     let intent = intent_path(paths);
@@ -594,7 +597,7 @@ fn pending(paths: &ProjectPaths) -> Result<Pending> {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<WipeIntent>(&bytes).ok())
             .filter(|record| record.identity == IDENTITY && record.version == VERSION)
-            .ok_or_else(|| unreadable(&intent))?;
+            .ok_or_else(|| unreadable(WIPE_INTENT_FILE))?;
         record.trash(paths)?;
         return Ok(Pending::Intent(record));
     }
@@ -602,7 +605,7 @@ fn pending(paths: &ProjectPaths) -> Result<Pending> {
     let outside = fs::read(&legacy)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<WipeOutsideState>(&bytes).ok())
-        .ok_or_else(|| unreadable(&legacy))?;
+        .ok_or_else(|| unreadable(LEGACY_MARKER_FILE))?;
     Ok(Pending::Legacy(outside))
 }
 

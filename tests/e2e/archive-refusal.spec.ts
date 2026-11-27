@@ -30,9 +30,9 @@
  *   encryption; asking, and a wrong password, change nothing; with the
  *   right one the copy's browsing history comes back (every visit, without
  *   the stars and the note added after the copy was made), the archive
- *   keeps its password and every conversation, and what the restore
- *   replaced, the damaged settings file with it, is kept as a copy that
- *   isn't offered for restoring;
+ *   keeps its password, App Lock and every conversation, and what the
+ *   restore replaced, the damaged settings file with it, is kept as a copy
+ *   that isn't offered for restoring;
  * - a PathKeep 0.5 archive (made by that release) whose Ask chats file is
  *   gone says which file, offers to start Ask chats empty, does it with the
  *   archive's password, and after a restart the archive is brought up to
@@ -383,7 +383,7 @@ test('a record of an unfinished import this version can’t replay says so, offe
     const title = 'A record of an unfinished change doesn’t fit this archive'
     await expect(screen.getByRole('heading', { name: title })).toBeVisible()
     await expect(screen).toContainText(
-      'PathKeep found a record of an import, restore or update that doesn’t fit the files in the data folder. It may have come from another folder, or files changed after that change stopped. Your data is still there and nothing was changed. Restore from a safety copy, or move the record named in the details out of the folder and check again.',
+      'PathKeep found a record of an import, restore or update that doesn’t fit the files in the data folder. It may have come from another folder, or files changed after that change stopped. Your data is still there and nothing was changed. Restore from a safety copy, or move the record named in the details out of the folder and restart PathKeep.',
     )
     await expect(
       screen.locator('[data-path]').filter({ hasText: dataRoot() }),
@@ -457,7 +457,8 @@ test('a record of an unfinished import this version can’t replay says so, offe
     expect(archiveFiles(), 'another start changed nothing').toEqual(before)
     expect(readFileSync(record, 'utf8')).toBe(written)
 
-    // As the screen says: the record goes out of the folder.
+    // As the screen says: the record goes out of the folder, and PathKeep
+    // starts again.
     renameSync(record, movedOut)
   } finally {
     if (existsSync(record)) renameSync(record, movedOut)
@@ -500,6 +501,7 @@ test('a damaged settings file: a safety copy is restored with the archive’s cu
   expect((await noteOn(noted.url))?.notes).toBe(noted.notes)
   const conversations = count((await agentKindState())?.archiveCount)
   expect(conversations).toBeGreaterThan(0)
+  expect(readControl().appLock?.enabled).toBe(true)
 
   // Cut off halfway, as a sync tool or a power cut during a write leaves it.
   const whole = readFileSync(controlPath())
@@ -586,11 +588,17 @@ test('a damaged settings file: a safety copy is restored with the archive’s cu
     contentType: 'image/png',
   })
   expect(readControl().archiveMode).toMatchObject({ mode: 'Encrypted' })
+  // App Lock is this computer's, and stays on though the settings file it
+  // was recorded in couldn't be read.
+  expect(readControl().appLock?.enabled).toBe(true)
 
   // The restart button restarts the desktop itself, which the E2E launcher
   // can't follow; the launcher restarts it instead.
   await killAndRestartApp()
   await loadFresh(page, '/#/settings/storage')
+  await expect(
+    page.getByRole('heading', { name: 'PathKeep is locked' }),
+  ).toBeVisible({ timeout: 300_000 })
   await enterApp(
     page,
     MOVE_FILE_PASSWORD,

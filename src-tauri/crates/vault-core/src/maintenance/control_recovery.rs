@@ -60,18 +60,25 @@ pub fn rebuild_settings(
             Ok(())
         })?;
     }
-    let mut settings = AppConfig {
+    let settings = AppConfig {
         initialized: true,
         archive_mode: if encrypted { ArchiveMode::Encrypted } else { ArchiveMode::Plaintext },
-        ..Default::default()
+        ..recovered_settings(paths)?
     };
-    crate::hydrate_app_lock_config(paths, &mut settings)?;
-    settings.app_lock.enabled = settings.app_lock.passcode_configured;
     let has_conversations = paths.artifact_path(ArtifactId::AgentHistoryEvidence).try_exists()?
         || paths.artifact_path(ArtifactId::AgentHistoryReadModel).try_exists()?;
     let stamp = has_conversations.then(admission::written_compatibility);
     let bytes = config::encode_config(&settings, stamp.as_ref())?;
     crate::durable_io::atomic_durable_write(&paths.config_path, bytes.as_bytes())
+}
+
+/// Device settings recoverable without a control. The passcode and its hint live in
+/// the separate App Lock secret, so rebuilding or restoring settings can keep the lock.
+pub(crate) fn recovered_settings(paths: &ProjectPaths) -> Result<AppConfig> {
+    let mut settings = AppConfig::default();
+    crate::hydrate_app_lock_config(paths, &mut settings)?;
+    settings.app_lock.enabled = settings.app_lock.passcode_configured;
+    Ok(settings)
 }
 
 /// A missing v0.5 secondary can be replaced independently before ordinary promotion.

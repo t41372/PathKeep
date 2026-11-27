@@ -242,12 +242,15 @@ impl LegacyJournal {
     /// recovered. A journal whose paths do not have that form is not one 0.5 wrote.
     fn into_journal(self) -> Result<Journal> {
         if !self.backup.is_absolute() || !self.stage.is_absolute() {
-            return Err(foreign("form"));
+            return Err(foreign(LEGACY_JOURNAL, "form"));
         }
-        let old_root = self.backup.parent().ok_or_else(|| foreign("backup"))?;
-        let name = self.backup.file_name().ok_or_else(|| foreign("backup"))?;
-        let stage = self.stage.strip_prefix(old_root).map_err(|_| foreign("stage"))?;
-        let recorded = |path: &Path, what: &str| RecordedPath::new(path).map_err(|_| foreign(what));
+        let old_root = self.backup.parent().ok_or_else(|| foreign(LEGACY_JOURNAL, "backup"))?;
+        let name = self.backup.file_name().ok_or_else(|| foreign(LEGACY_JOURNAL, "backup"))?;
+        let stage =
+            self.stage.strip_prefix(old_root).map_err(|_| foreign(LEGACY_JOURNAL, "stage"))?;
+        let recorded = |path: &Path, what: &str| {
+            RecordedPath::new(path).map_err(|_| foreign(LEGACY_JOURNAL, what))
+        };
         let entries = self
             .entries
             .into_iter()
@@ -274,10 +277,12 @@ impl LegacyJournal {
     }
 }
 
-fn foreign(what: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{}: the install record's {what} is not one of this folder's; nothing was changed",
-        crate::admission::Reason::ControlInvalid.code()
+fn foreign(record: &str, what: &str) -> anyhow::Error {
+    crate::admission::invalid_record(
+        record,
+        format_args!(
+            "the install record's {what} is not one of this folder's; nothing was changed"
+        ),
     )
 }
 
@@ -300,18 +305,19 @@ struct Located {
 /// under `staging/`, entries outside the stage, and a copy named after the backup among the other
 /// copies. Each is already a relative path of plain names, so it stays inside the folder.
 fn locate(paths: &ProjectPaths, journal: &Journal) -> Result<Located> {
+    let record = if journal.current() { JOURNAL } else { LEGACY_JOURNAL };
     let (backup, stage) = (&journal.backup, &journal.stage);
     let backup_family = vault_layout::family_pattern(vault_layout::ArtifactId::PreviousArchives);
     let staging = vault_layout::spec(vault_layout::ArtifactId::Staging).path.relative();
     if backup.components().count() != 1 || !backup_family.matches(&backup.to_string_lossy()) {
-        return Err(foreign("backup"));
+        return Err(foreign(record, "backup"));
     }
     if stage.components().count() < 2 || !stage.starts_with(staging) {
-        return Err(foreign("stage"));
+        return Err(foreign(record, "stage"));
     }
     // The stage is where a rollback renames what it takes out of place; no entry lives there.
     if journal.entries.iter().any(|entry| entry.relative.starts_with(&**stage)) {
-        return Err(foreign("list of files"));
+        return Err(foreign(record, "list of files"));
     }
     let kept_as = match &journal.kept_as {
         None => None,
@@ -326,7 +332,7 @@ fn locate(paths: &ProjectPaths, journal: &Journal) -> Result<Located> {
         {
             Some(paths.app_root.join(copy))
         }
-        Some(_) => return Err(foreign("safety copy")),
+        Some(_) => return Err(foreign(record, "safety copy")),
     };
     Ok(Located { stage: paths.app_root.join(stage), backup: paths.app_root.join(backup), kept_as })
 }
@@ -619,10 +625,12 @@ pub fn recover(paths: &ProjectPaths) -> Result<bool> {
         .ok()
         .filter(|journal| journal.current() && journal.version == VERSION)
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "{}: the install record {} is not one this build can replay",
-                crate::admission::Reason::ControlInvalid.code(),
-                path.display()
+            crate::admission::invalid_record(
+                JOURNAL,
+                format_args!(
+                    "the install record {} is not one this build can replay",
+                    path.display()
+                ),
             )
         })?;
     replay(&control, &journal, &path)?;
@@ -758,11 +766,12 @@ fn complete_published(paths: &ProjectPaths, journal: &Journal) -> Result<()> {
 }
 
 fn not_published(entry: &Entry) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{}: {} is not what the install published, nor one step from it; the install record is \
-         kept and nothing was changed",
-        crate::admission::Reason::ControlInvalid.code(),
-        entry.relative.display()
+    crate::admission::invalid_record(
+        JOURNAL,
+        format_args!(
+            "{} is not what the install published, nor one step from it; nothing was changed",
+            entry.relative.display()
+        ),
     )
 }
 
@@ -908,11 +917,10 @@ fn undo_plan(paths: &ProjectPaths, journal: &Journal, located: &Located) -> Resu
     // random. Without it here, this is another folder's journal: it would delete files of this one
     // that it takes for its own new ones.
     if !journal.current() && !located.backup.is_dir() {
-        anyhow::bail!(
-            "{}: the install record names a backup folder that is not in this folder; nothing was \
-             changed",
-            crate::admission::Reason::ControlInvalid.code()
-        );
+        return Err(crate::admission::invalid_record(
+            LEGACY_JOURNAL,
+            "the install record names a backup folder that is not in this folder; nothing was changed",
+        ));
     }
     let mut undos: Vec<(bool, Result<Undo>)> = journal
         .entries
@@ -1053,11 +1061,12 @@ fn undo_legacy(entry: &Entry, target: &Path, backup: &Path) -> Result<Undo> {
 }
 
 fn not_moved(entry: &Entry) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{}: {} is not a file this install moved; the install record is kept and nothing was \
-         changed",
-        crate::admission::Reason::ControlInvalid.code(),
-        entry.relative.display()
+    crate::admission::invalid_record(
+        JOURNAL,
+        format_args!(
+            "{} is not a file this install moved; nothing was changed",
+            entry.relative.display()
+        ),
     )
 }
 
