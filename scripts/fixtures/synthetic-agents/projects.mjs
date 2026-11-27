@@ -1,7 +1,8 @@
 /**
  * Responsibilities: the fake home's layout: where each tool keeps its history
- * under the home, the project folders the conversations name, and the git
- * repository with a linked worktree.
+ * under the home, the project folders the conversations name or a Cowork
+ * session picked, the git repository with a linked worktree, and a second
+ * repository.
  * Not responsible for: conversation files or their facts.
  */
 
@@ -30,7 +31,8 @@ export const ROOT_KEYS = Object.keys(ROOTS)
 /**
  * Project folders, under `<home>/code` unless they name another `base`.
  * `pathkeep` is a git repository and `pathkeep-search` a linked worktree of
- * it; `old-prototype` is named by a conversation but never created.
+ * it; `quilt-shop` is a repository of its own (`repository`) with a `docs`
+ * folder; `old-prototype` is named by a conversation but never created.
  */
 export const PROJECTS = {
   pathkeep: { folder: 'pathkeep', stacks: ['rust', 'web'] },
@@ -40,7 +42,7 @@ export const PROJECTS = {
   ledger: { folder: '記帳本', stacks: ['python'] },
   'infra-scripts': { folder: 'infra-scripts', stacks: ['ops'] },
   'old-prototype': { folder: 'old-prototype', stacks: ['web'], gone: true },
-  // The folder a Cowork task in the Claude desktop app worked in.
+  // The folder the person picked for a Cowork task in the Claude desktop app.
   'trip-notes': { folder: 'trip-notes', base: 'Documents', stacks: [] },
   // Only the Codex Desktop conversation of scenes/codex.mjs works here, so
   // Insights filtered to it count that conversation alone.
@@ -52,6 +54,37 @@ export const PROJECTS = {
   'kiln-log': { folder: 'kiln-log', stacks: ['python'] },
   'recipe-box': { folder: 'recipe-box', stacks: ['web'] },
   'bike-routes': { folder: 'bike-routes', stacks: ['web'] },
+  // Each holds one scene of scenes/turns-and-presence.mjs alone: a message
+  // sent while Codex worked, one Claude Code queued, the time spent reading
+  // a reply, runs a program started.
+  'ferry-times': { folder: 'ferry-times', stacks: ['python'] },
+  'seed-library': { folder: 'seed-library', stacks: ['python'] },
+  'puzzle-hunt': { folder: 'puzzle-hunt', stacks: ['python'] },
+  'nightly-reports': { folder: 'nightly-reports', stacks: ['ops'] },
+  // The folders the Cowork sessions of scenes/cowork.mjs picked: a git
+  // repository another tool works in, and a folder that is no repository.
+  'quilt-shop': {
+    folder: 'quilt-shop',
+    stacks: ['web'],
+    repository: {
+      branch: 'main',
+      remotes: [
+        { name: 'origin', url: 'https://git.example.com/lin/quilt-shop.git' },
+      ],
+      subfolders: ['docs'],
+    },
+  },
+  'fabric-swatches': {
+    folder: 'fabric-swatches',
+    base: 'Documents',
+    stacks: [],
+  },
+  // Each holds one scene of scenes/subagent-time.mjs alone: subagents sent
+  // at once, one that stopped without settling, a Codex subagent that
+  // outlives its parent's task.
+  'bee-hives': { folder: 'bee-hives', stacks: ['python'] },
+  'star-charts': { folder: 'star-charts', stacks: ['python'] },
+  'choir-scores': { folder: 'choir-scores', stacks: ['python'] },
 }
 
 /** The projects each tool's background conversations are spread over. */
@@ -65,6 +98,24 @@ export const TOOL_PROJECTS = {
 export const projectFolder = (home, project) =>
   path.join(home, PROJECTS[project].base ?? 'code', PROJECTS[project].folder)
 
+/** `.git` of a repository: `HEAD` on `branch`, and `config` with its remotes. */
+function writeRepository(write, gitDir, branch, remotes) {
+  mkdirSync(path.join(gitDir, 'refs', 'heads'), { recursive: true })
+  mkdirSync(path.join(gitDir, 'objects'), { recursive: true })
+  write(path.join(gitDir, 'HEAD'), `ref: refs/heads/${branch}\n`)
+  write(
+    path.join(gitDir, 'config'),
+    '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n' +
+      remotes
+        .map(
+          ({ name, url }) =>
+            `[remote "${name}"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/${name}/*\n`,
+        )
+        .join('') +
+      `[branch "${branch}"]\n\tremote = origin\n\tmerge = refs/heads/${branch}\n`,
+  )
+}
+
 export function writeProjects(ctx) {
   for (const [key, project] of Object.entries(PROJECTS))
     if (!project.gone)
@@ -77,8 +128,6 @@ export function writeProjects(ctx) {
     { name: 'origin', url: 'https://git.example.com/lin/pathkeep.git' },
     { name: 'mirror', url: 'git@git.example.com:lin/pathkeep-mirror.git' },
   ]
-  mkdirSync(path.join(gitDir, 'refs', 'heads'), { recursive: true })
-  mkdirSync(path.join(gitDir, 'objects'), { recursive: true })
   // Dated with the oldest conversations, like everything else the fixture writes.
   const cloned = dayAt(ctx.today, DAYS, 9, 0)
   const write = (file, text) => {
@@ -86,22 +135,28 @@ export function writeProjects(ctx) {
     writeFileSync(file, text)
     utimesSync(file, cloned / 1000, cloned / 1000)
   }
-  write(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n')
-  write(
-    path.join(gitDir, 'config'),
-    '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n' +
-      remotes
-        .map(
-          ({ name, url }) =>
-            `[remote "${name}"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/${name}/*\n`,
-        )
-        .join('') +
-      '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
-  )
+  writeRepository(write, gitDir, 'main', remotes)
   write(path.join(admin, 'HEAD'), 'ref: refs/heads/search-ranking\n')
   write(path.join(admin, 'commondir'), '../..\n')
   write(path.join(admin, 'gitdir'), `${path.join(worktree, '.git')}\n`)
   write(path.join(worktree, '.git'), `gitdir: ${admin}\n`)
+  const others = {}
+  for (const [key, project] of Object.entries(PROJECTS)) {
+    if (!project.repository) continue
+    const folder = projectFolder(ctx.home, key)
+    const own = path.join(folder, '.git')
+    const { branch, remotes: theirs, subfolders = [] } = project.repository
+    writeRepository(write, own, branch, theirs)
+    for (const sub of subfolders)
+      mkdirSync(path.join(folder, sub), { recursive: true })
+    others[key] = {
+      kind: 'repository',
+      branch,
+      gitDir: own,
+      commonDir: own,
+      remotes: theirs,
+    }
+  }
   return Object.entries(PROJECTS).map(([key, project]) => ({
     key,
     folder: projectFolder(ctx.home, key),
@@ -123,6 +178,6 @@ export function writeProjects(ctx) {
               commonDir: gitDir,
               remotes,
             }
-          : null,
+          : (others[key] ?? null),
   }))
 }

@@ -29,6 +29,12 @@ export interface WireChat {
   onlyInPathKeep: boolean
   tokensTotal: number | null
   childCount: number
+  /** By the clock, its subagents' included. */
+  agentMs: number | null
+  /** Agent-hours: its own time and each subagent's, added up. */
+  summedAgentMs: number | null
+  /** Its own turns' time, without its subagents. */
+  ownAgentMs: number | null
   day?: string | null
 }
 
@@ -127,6 +133,73 @@ export function wireWindow<Row>(request: Record<string, unknown>) {
   )
 }
 
+/** A row of the conversation as the reader gets it, the parts a spec reads. */
+export interface WireRow {
+  sourceId: string
+  ordinal: number
+  role: string | null
+  at: number | null
+  parts: { kind: string; text: string }[]
+  /** The ordinal of the record that opened the row's turn. */
+  turnOrdinal: number | null
+  footer: {
+    startedAt: number | null
+    endedAt: number | null
+    endReason: string
+    durationSource: string
+    facts: WireChatFacts
+  } | null
+}
+
+/**
+ * Every row the reader shows of a conversation, oldest first, read window
+ * by window from the backend.
+ */
+export async function wireTranscript(id: string) {
+  const { publication } = await wireHeader(id)
+  const rows: WireRow[] = []
+  let anchor: Record<string, unknown> = { kind: 'start' }
+  for (;;) {
+    const window = await backend<{ rows: WireRow[]; next: number | null }>(
+      'read_agent_conversation_window',
+      { request: { id, publication, view: 'visible', anchor, limit: 200 } },
+    )
+    rows.push(...window.rows)
+    if (window.next === null) return rows
+    anchor = { kind: 'rank', rank: window.next }
+  }
+}
+
+/**
+ * The person's messages in the reader's rows, by the rule the reader
+ * labels them "You": their words, not a tool's result handed back.
+ */
+export const personRows = (rows: readonly WireRow[]) =>
+  rows.filter(
+    (row) =>
+      row.role === 'user' &&
+      row.parts.some((part) => part.kind === 'text' && part.text.trim()) &&
+      !row.parts.some((part) => part.kind === 'callResult'),
+  )
+
+/** A row's text, its parts joined. */
+export const rowText = (row: WireRow) =>
+  row.parts
+    .filter((part) => part.kind === 'text')
+    .map((part) => part.text)
+    .join('')
+    .trim()
+
+/**
+ * The reader's rows holding the messages the person sent, in order. The
+ * reader also draws text Codex adds as a user message
+ * (`<environment_context>` and the like) as the person's (BACKLOG
+ * `WORK-AH-READER-TOOL-TEXT`), so those are left out here by matching what
+ * the fixture says the person sent.
+ */
+export const sentRows = (rows: readonly WireRow[], sent: readonly string[]) =>
+  personRows(rows).filter((row) => sent.includes(rowText(row)))
+
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /** The fixture's conversation with this key, as the mutators left it. */
@@ -171,7 +244,10 @@ export interface WireChatFacts {
   } | null
   recordedUsd?: number | null
   estimatedUsd?: number | null
+  /** By the clock; in `total`, its subagents' included. */
   agentMs: number | null
+  /** Agent-hours: in `total`, its own time and each subagent's added up. */
+  summedAgentMs?: number | null
   recordedTurns: number
   derivedTurns: number
   unknownDurationTurns: number
@@ -185,6 +261,30 @@ export function wireInfo(id: string) {
     subagentTokens: number | null
     timeSource: string
   }>('get_agent_conversation_info', { request: { id } })
+}
+
+/** A subagent's card under its parent: its summary, and who it is. */
+export interface WireChild extends WireChat {
+  agentType: string | null
+  model: string | null
+}
+
+/**
+ * `list_agent_conversation_branches`: the subagents a conversation sent,
+ * every page, as the reader lists them.
+ */
+export async function wireChildren(id: string) {
+  const children: WireChild[] = []
+  let after: string | null = null
+  do {
+    const page: { children: WireChild[]; childrenAfter: string | null } =
+      await backend('list_agent_conversation_branches', {
+        request: { id, ...(after ? { childrenAfter: after } : {}) },
+      })
+    children.push(...page.children)
+    after = page.childrenAfter
+  } while (after)
+  return children
 }
 
 /**
@@ -290,6 +390,28 @@ export const infoRow = (panel: Locator, label: string) =>
     .locator('dt')
     .filter({ hasText: new RegExp(`^${label}$`) })
     .locator('xpath=following-sibling::dd[1]')
+
+/**
+ * The reader's row that says `text`, drawn: the transcript is scrolled
+ * from the top half a screen at a time until it is, since rows out of view
+ * are not drawn.
+ */
+export async function readerRow(page: Page, text: string) {
+  const row = transcript(page)
+    .locator('[data-index]')
+    .filter({ hasText: text })
+    .first()
+  await transcript(page).evaluate((element) => element.scrollTo(0, 0))
+  await expect(async () => {
+    if ((await row.count()) === 0)
+      await transcript(page).evaluate((element) =>
+        element.scrollBy(0, element.clientHeight / 2),
+      )
+    await expect(row).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 30_000 })
+  await row.scrollIntoViewIfNeeded()
+  return row
+}
 
 /** The reader's turn footers, each "This turn … · … · model". */
 export const turnFooters = (page: Page) =>

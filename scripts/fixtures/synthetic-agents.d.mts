@@ -305,9 +305,11 @@ export interface AgentScenes {
    * The Claude desktop app's folder: a Desktop Code session card for a
    * session it adopted from the command line (`desktopCode.conversation`,
    * whose transcript stays in `.claude`), and a local Cowork task: its card,
-   * its folder with the transcript under `.claude/projects` (entrypoint
-   * `local-agent`), an audit log and an output file. The cards and the audit
-   * log carry only keys the research names; the cards have no title.
+   * which names the folder the person picked (the `project` key), its
+   * folder with the transcript under `.claude/projects` (entrypoint
+   * `local-agent`, run in the task's `outputs` folder), an audit log and an
+   * output file. The cards and the audit log carry only keys the docs name;
+   * the cards have no title.
    */
   claudeDesktop: {
     desktopCode: { card: string; conversation: string }
@@ -318,6 +320,7 @@ export interface AgentScenes {
       transcript: string
       audit: string
       output: string
+      project: string
     }
   }
   /**
@@ -357,45 +360,42 @@ export interface AgentScenes {
   copies: CopiesScene
   /** Responses that each need their own price. */
   pricing: PricingScene
+  /**
+   * Messages sent while the agent worked, the time spent reading a reply,
+   * and conversations a program started, each in a project of its own.
+   */
+  turnsAndPresence: TurnsAndPresenceScene
+  /** Cowork sessions and the folders the person picked for them. */
+  cowork: CoworkScene
+  /** Conversations whose subagents' time counts with theirs. */
+  subagentTime: SubagentTimeScene
   /** Written by `addGiantCodexConversation`, once a spec has called it. */
   giantFrame?: GiantFrameScene
 }
 
 /**
  * One turn of `CodexDesktopTasksScene` and its time, by the rule of
- * `agent-history.md` §1.4: it starts at the person's message; the task's
- * end record (`task_complete`, `turn_aborted`) ends it at Codex's
- * `completed_at`, and records after that do not move it; a turn without
- * one ends at the next message, which the person sent while the task
- * still ran, however long after the work before it.
+ * `agent-history.md` §1.4: a task is one turn, messages the person sent
+ * while it ran included. It starts at the first message; the task's end
+ * record (`task_complete`, `turn_aborted`) ends it, records after that do
+ * not move it, and its time is Codex's `duration_ms`.
  */
 export interface CodexDesktopTurn {
-  /** Milliseconds: the person's message. */
+  /** Milliseconds: the person's first message in the task. */
   startedAt: number
-  /** Milliseconds: `completed_at`, or the next message. */
+  /** Milliseconds: `completed_at`. */
   endedAt: number
   /**
-   * Codex's `duration_ms` when the turn opened the task and holds its end
-   * record (`recorded`); otherwise `endedAt - startedAt` (`derived`). Each
-   * recorded turn's message is at its task's `started_at`, so both
-   * readings give one span.
+   * Codex's `duration_ms`. The first message is at most a second after
+   * `started_at`, so the turn's day is the same either way.
    */
   durationMs: number
-  source: 'recorded' | 'derived'
+  source: 'recorded'
+  /** The person's messages in it. */
+  messages: number
+  /** What the person sent in it, in order. */
+  prompts: string[]
 }
-
-/**
- * A Codex Desktop thread of three tasks, days apart, as Codex Desktop 0.165
- * and later writes it: each task between `task_started` and `task_complete`
- * (the third `turn_aborted`, stopped by the person), each end record with
- * Codex's own window (`started_at`, `completed_at`, `duration_ms`). The
- * second and third tasks start with the two `function_call_output` records
- * Codex writes about the app's open page, with no `call_id`, before the
- * person's message. The second task has a second message, sent while it
- * ran, a minute after the work before it had stopped. Nobody worked in
- * the days between the tasks. Every number here is
- * worked out from what was written, not from PathKeep.
- */
 export interface CodexDesktopTasksScene {
   conversation: string
   /** The project key (`AgentProject.key`); no other conversation is in it. */
@@ -410,13 +410,13 @@ export interface CodexDesktopTasksScene {
     /** Starts with the two records about the app's open page. */
     appsPage: boolean
   }[]
-  /** Oldest first, one per message from the person. */
+  /** Oldest first, one per task. */
   turns: CodexDesktopTurn[]
   /** From one task's `completedAt` to the next task's `startedAt`. */
   idle: { from: number; to: number }[]
   /** Agent work time: the turns' spans joined, overlaps counted once. */
   agentWorkMs: number
-  /** The split sum: every turn's `durationMs` added up. */
+  /** Agent-hours: every turn's `durationMs` added up. */
   summedMs: number
   /** How many of `turns` the tool recorded. */
   recordedTurns: number
@@ -443,7 +443,10 @@ export interface WorkPiece {
  */
 export interface ExpectedConversation {
   conversation: string
-  /** One per message the prompt rule counts as the person's. */
+  /**
+   * One per message that opens a turn, the person's or a program's; a
+   * message sent while the agent worked stays in its turn.
+   */
   turns: number
   /** Tool calls, where the scene counts them (Claude Code); else null. */
   calls: number | null
@@ -464,15 +467,33 @@ export interface ExpectedConversation {
   recordedUsd: number
 }
 
+/**
+ * What a conversation with subagents should show for itself, its
+ * subagents' work in it.
+ */
+export interface ExpectedFamily {
+  /** Its pieces and its subagents', joined, oldest first. */
+  pieces: WorkPiece[]
+  /** By the clock: the pieces' time. */
+  agentMs: number
+  /** Agent-hours: its own time and each subagent's, added up. */
+  summedAgentMs: number
+  /** Its own turns' time, without its subagents. */
+  ownAgentMs: number
+}
+
 /** What Insights filtered to a scene's project should count. */
 export interface ExpectedProject {
   /** The project key (`AgentProject.key`); no other conversation is in it. */
   project: string
   conversations: number
   subagents: number
-  /** Agent work time: every conversation's pieces joined, overlaps once. */
+  /**
+   * Agent work time: the pieces of every conversation and every subagent
+   * joined, overlaps once.
+   */
   agentWorkMs: number
-  /** The split sum: each conversation's own time, added up. */
+  /** Agent-hours: each conversation's and each subagent's time, added up. */
   summedMs: number
   /** Conversations every turn of which the tool timed. */
   recordedConversations: number
@@ -542,16 +563,24 @@ export interface CopiesScene extends ExpectedProject {
       /** The origin's first message, which the fork's copy holds too. */
       copiedPrompt: string
     }
-    /** A subagent: its time is no conversation's Agent work time. */
+    /**
+     * The subagent the origin started: its own task, inside the origin's
+     * second; the history it was handed counts nowhere.
+     */
     subagent: {
       thread: string
       file: string
       /** The line (0-based) of its first record of its own. */
       firstOwnRecord: number
+      /** Its own task's time, as Codex recorded it. */
+      pieces: WorkPiece[]
+      agentMs: number
       tokens: AgentTokens
       estimatedUsd: number
       recordedUsd: number
     }
+    /** The origin with its subagent. */
+    family: ExpectedFamily
   }
   claude: ExpectedConversation & {
     file: string
@@ -593,6 +622,196 @@ export interface PricingScene extends ExpectedProject {
     /** The priority tier, then a prompt past 272,000 tokens. */
     responses: [PricedResponse, PricedResponse]
   }
+}
+
+/**
+ * What Insights filtered to a scene's project should count of the time the
+ * person was there (`agent-history.md` §1.6), worked out from what it
+ * wrote: the person's messages, mid-turn ones included and a program's
+ * left out, as stretches, and the time they spent reading a reply.
+ */
+export interface ExpectedPresence {
+  /** The person's messages, all with a time. */
+  messages: number
+  presentMs: number
+}
+
+/**
+ * Codex Desktop: a thread of two tasks. Ten minutes into the first, the
+ * person sent another message while it ran; six minutes after Codex ended
+ * it, more than 15 minutes after that message, they started the second.
+ */
+export interface CodexFollowUpScene extends ExpectedProject, ExpectedPresence {
+  conversation: string
+  file: string
+  /** One per task, each a turn Codex timed. */
+  turns: {
+    /** The person's messages in it, the one sent while it ran included. */
+    messages: string[]
+    /** Codex's `duration_ms`. */
+    durationMs: number
+    /** The task's last reply. */
+    reply: string
+  }[]
+}
+
+/**
+ * Claude Code CLI: one turn in which, nine minutes in and after a tool
+ * result, the person typed a message Claude Code queued
+ * (`attachment` `queued_command`); the agent replied 21 minutes after the
+ * first message.
+ */
+export interface ClaudeQueuedScene extends ExpectedProject, ExpectedPresence {
+  conversation: string
+  file: string
+  prompt: string
+  queued: string
+  /** Milliseconds: the queued record's time. */
+  queuedAt: number
+}
+
+/** A reply and the person's answer to it, and the time the person was there. */
+export interface ReadingConversation {
+  conversation: string
+  /** Milliseconds: the agent's reply after more than 15 minutes of work. */
+  settledAt: number
+  /** Milliseconds: the person's answer. */
+  repliedAt: number
+  /** Of this conversation alone. */
+  presentMs: number
+}
+
+/**
+ * Claude Code CLI: two conversations on different days. The person
+ * answered one reply six minutes after it (`answered`: the six minutes
+ * count, spent reading) and the other forty minutes after (`late`: the gap
+ * counts nothing).
+ */
+export interface ReadingScene extends ExpectedProject, ExpectedPresence {
+  answered: ReadingConversation
+  late: ReadingConversation
+}
+
+/**
+ * Five conversations a program started, on different days: `codex exec`,
+ * Codex run by Claude Code, `claude -p`, a scheduled Cowork task (`card`)
+ * in a folder the person picked, and a `claude -p` session the person went
+ * on with in the CLI, followed by a program's message five minutes after
+ * the agent's reply. Only the CLI message is the person's.
+ */
+export interface ProgramRunsScene extends ExpectedProject, ExpectedPresence {
+  runs: {
+    conversation: string
+    file: string
+    /** The scheduled Cowork task's card. */
+    card?: string
+    /** The person's messages in it. */
+    messages: number
+    turns: number
+    agentMs: number
+  }[]
+}
+
+export interface TurnsAndPresenceScene {
+  codexFollowUp: CodexFollowUpScene
+  claudeQueued: ClaudeQueuedScene
+  reading: ReadingScene
+  programs: ProgramRunsScene
+}
+
+/**
+ * Local Cowork sessions in the Claude desktop app, each run in its own
+ * `outputs` folder, and the folders the person picked for them (the card's
+ * `userSelectedFolders`). `repository` (a git repository, with a `docs`
+ * folder) has a Codex conversation (`inRepository`), and `plain` (no
+ * repository) a Claude Code CLI one (`inPlain`).
+ */
+export interface CoworkScene {
+  /** Project keys. */
+  repository: string
+  plain: string
+  inRepository: { conversation: string }
+  inPlain: { conversation: string }
+  /**
+   * `docs` inside the repository; `plain` and the repository; none; and a
+   * session without a card (`picked` and `card` null). `project` is the
+   * project key the session belongs in, null for the loose folders.
+   */
+  sessions: {
+    conversation: string
+    transcript: string
+    card: string | null
+    picked: string[] | null
+    project: string | null
+  }[]
+  /**
+   * The session that picked both folders suggests adding `from`'s folder
+   * to `into`'s project (project keys); `sessions` picked both.
+   */
+  suggestion: { from: string; into: string; sessions: number }
+}
+
+/**
+ * A subagent of `SubagentTimeScene`: what it should count as its own
+ * (`conversation` is its agent ID, or its thread for Codex), and its file.
+ */
+export interface ExpectedSubagent extends ExpectedConversation {
+  file: string
+}
+
+/** A conversation of `SubagentTimeScene` with its subagents, in its project alone. */
+export interface SubagentFamilyScene extends ExpectedProject {
+  conversation: string
+  file: string
+  /** Its own turn. */
+  parent: ExpectedConversation
+  family: ExpectedFamily
+}
+
+/**
+ * A Claude Code CLI turn from 10:00 to 11:00 that sends three subagents
+ * in one response at 10:10, each working until 10:50: by the clock the
+ * hour once, in Agent-hours the hour and each subagent's 40 minutes.
+ */
+export interface ParallelSubagentsScene extends SubagentFamilyScene {
+  /** Each with its title, the description of the `Task` call that sent it. */
+  children: (ExpectedSubagent & { title: string })[]
+}
+
+/**
+ * A Claude Code CLI conversation whose subagent, sent to work in the
+ * background, writes that it is waiting (a reply with no `stop_reason`)
+ * and then nothing for 30 hours, until a task notification wakes it for
+ * two more minutes of work; then its parent is told and answers. The
+ * subagent's time is its two stretches.
+ */
+export interface UnsettledSubagentScene extends SubagentFamilyScene {
+  subagent: ExpectedSubagent & {
+    title: string
+    /** Its last record before the 30 hours, and the notification after. */
+    stoppedAt: number
+    wokenAt: number
+  }
+}
+
+/**
+ * A Codex Desktop thread whose one task (ten minutes) starts a subagent a
+ * minute in (`source.subagent.thread_spawn`); the subagent's task (24
+ * minutes) ends long after the thread's.
+ */
+export interface CodexOutlivingSubagentScene extends SubagentFamilyScene {
+  subagent: ExpectedSubagent
+}
+
+/**
+ * Conversations whose subagents' work counts with theirs, each alone in
+ * its project: by the clock once where they overlap, in Agent-hours each
+ * on its own.
+ */
+export interface SubagentTimeScene {
+  parallel: ParallelSubagentsScene
+  unsettled: UnsettledSubagentScene
+  codex: CodexOutlivingSubagentScene
 }
 
 /**

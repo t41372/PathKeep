@@ -5,6 +5,7 @@
  */
 
 import { mkdirSync, realpathSync } from 'node:fs'
+import path from 'node:path'
 import { TEMPLATES, turnsFrom } from './bank.mjs'
 import { DAYS, between, dayAt, pick, seeded } from './basics.mjs'
 import { begin, createContext, toolFacts, word } from './context.mjs'
@@ -41,15 +42,18 @@ import {
   newerVersionScene,
 } from './scenes/deepseek.mjs'
 import { copiesScene } from './scenes/copies.mjs'
+import { coworkScene } from './scenes/cowork.mjs'
 import { branchScene, piUsageScene } from './scenes/pi.mjs'
 import { pricingScene } from './scenes/pricing.mjs'
 import { formatChangeScene, searchScopeScene } from './scenes/search-scope.mjs'
+import { subagentTimeScene } from './scenes/subagent-time.mjs'
+import { turnsAndPresenceScene } from './scenes/turns-and-presence.mjs'
 import {
   claudeCliLoopsScene,
   claudeDesktopWakesScene,
 } from './scenes/work-stretches.mjs'
 
-/** Background conversations per tool; with the scenes, 67 in all. */
+/** Background conversations per tool; with the scenes, 85 in all. */
 const BACKGROUND = { 'claude-code': 11, codex: 9, pi: 9, deepseek: 7 }
 
 export const WRITERS = {
@@ -128,6 +132,12 @@ export function writeSyntheticAgents(
   scenes.claudeCliLoops = claudeCliLoopsScene(ctx)
   scenes.copies = copiesScene(ctx)
   scenes.pricing = pricingScene(ctx)
+  // The Cowork sessions go into the account's folder the Claude desktop
+  // app's scene made.
+  const workspace = path.dirname(scenes.claudeDesktop.cowork.body)
+  scenes.turnsAndPresence = turnsAndPresenceScene(ctx, workspace)
+  scenes.cowork = coworkScene(ctx, workspace)
+  scenes.subagentTime = subagentTimeScene(ctx)
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )

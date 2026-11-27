@@ -18,12 +18,15 @@
  * the list prices of `standard-2026-11-26`, see `CopiesScene` and
  * `PricingScene`) and the backend's report for the same choices:
  * - Insights for all time, filtered to each project, count a copy once,
- *   where it was first written: Agent work time and the split sum, tokens,
+ *   where it was first written: Agent work time and Agent-hours, tokens,
  *   and the cost the tools recorded and the cost estimated, the subagent's
- *   tokens and cost included;
+ *   own task included and the history it was handed not; the project list
+ *   gives the same Agent-hours;
  * - the Codex fork's reader shows the copied task with the time the thread
  *   recorded for it; its info panel gives its own time, tokens and estimate,
- *   not the copied task's; the thread's counts its subagent's tokens apart;
+ *   not the copied task's; the thread's gives its time with its
+ *   subagent's, by the clock and in Agent-hours, and its subagent's tokens
+ *   apart;
  *   the pi fork's gives the cost pi recorded for its own replies;
  * - the resumed Claude Code transcript shows each message once and each
  *   turn's own time, and its raw records mark each copy as one;
@@ -68,7 +71,10 @@ test('a copy counts once, where it was first written', async ({
   const before = await wirePreferences()
   try {
     await setPreferences({ range: 'all', showCost: true, estimateCost: true })
-    await expectProjectInsights(page, testInfo, scene)
+    const { project } = await expectProjectInsights(page, testInfo, scene)
+    expect(project.summedAgentMs, 'the project list’s Agent-hours').toBe(
+      scene.summedMs,
+    )
 
     // The Codex fork: its own task only. The copy of the thread's first
     // task, written again after its header, is the thread's.
@@ -108,11 +114,21 @@ test('a copy counts once, where it was first written', async ({
       9,
     )
 
-    // The thread: its own work, and its subagent's tokens beside it, from
-    // the subagent's first record of its own.
+    // The thread: its time with its subagent's (by the clock its own, the
+    // subagent working inside its task; the Agent-hours both), and its
+    // subagent's tokens beside its own, from the subagent's first record of
+    // its own.
     const origin = await savedChat(agentChat(codex.origin.conversation))
     await openChat(page, origin.id)
     panel = await openInfo(page)
+    const originWork = infoRow(panel, 'Agent work')
+    // The time by the clock first, then the line about its subagents.
+    await expect(originWork).toHaveText(
+      new RegExp(`^${durationText(codex.family.agentMs)}\\s*With its`),
+    )
+    await expect(originWork).toContainText(
+      `With its subagents. Agent-hours ${durationText(codex.family.summedAgentMs)}; without subagents ${durationText(codex.origin.agentMs)}`,
+    )
     const subagentTokens = tokenSum(codex.subagent.tokens)
     await expect(panel).toContainText(
       `Subagents used ${compact(subagentTokens)} of them`,
@@ -122,6 +138,8 @@ test('a copy counts once, where it was first written', async ({
     )
     const originInfo = await wireInfo(origin.id)
     expect(originInfo.own.agentMs).toBe(codex.origin.agentMs)
+    expect(originInfo.total.agentMs).toBe(codex.family.agentMs)
+    expect(originInfo.total.summedAgentMs).toBe(codex.family.summedAgentMs)
     expect(originInfo.own.tokens).toEqual(codex.origin.tokens)
     expect(originInfo.subagentTokens).toBe(subagentTokens)
     expect(tokenSum(originInfo.total.tokens!)).toBe(

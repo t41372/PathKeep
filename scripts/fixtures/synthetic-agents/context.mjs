@@ -34,7 +34,11 @@ export function put(ctx, root, kind, file, bytes, at) {
     ctx.files[root].push({ path: file, kind })
 }
 
-/** A conversation being written: its own random stream, clock and counts. */
+/**
+ * A conversation being written: its own random stream, clock and counts.
+ * It runs in `project`'s folder, or, with `project` null, in a folder the
+ * scene sets as `cwd` itself (a Cowork session's `outputs` folder).
+ */
 export function begin(
   ctx,
   key,
@@ -49,7 +53,7 @@ export function begin(
     tool,
     // The root its files go under; a Cowork task changes it to `claude-desktop`.
     root: tool,
-    cwd: projectFolder(ctx.home, project),
+    cwd: project === null ? null : projectFolder(ctx.home, project),
     random,
     start,
     state: { at: start, random, parent: null },

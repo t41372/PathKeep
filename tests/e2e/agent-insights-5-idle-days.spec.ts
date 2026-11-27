@@ -16,30 +16,37 @@
  * see `CodexDesktopTasksScene`) and the backend's report for the same
  * choices:
  * - Insights for all time, filtered to the project, give the Agent work
- *   time and the split sum of the turns alone. The records at a task's
+ *   time and Agent-hours of the turns alone. The records at a task's
  *   start don't move the end of the turn before it, which Codex had ended,
- *   and a turn starts at the person's message, not at `task_started`; a
- *   message sent while a task still ran ends the turn before it there,
- *   not at that turn's last record;
+ *   and the message sent while a task still ran stays in that task's turn,
+ *   which keeps Codex's time;
  * - the year has no work on the days between the tasks, and each task's
  *   day has that task's work;
- * - ⓘ says how many conversations' turn times the tool recorded: none of
- *   one, since only some of this conversation's turns are recorded;
- * - the reader's info panel says how many turns' times the tool recorded:
- *   two of four, one for each task with a single message. The two turns of
- *   the task with the follow-up message are worked out from the timestamps.
+ * - ⓘ says how many conversations' turn times the tool recorded: one of
+ *   one, since Codex timed every task;
+ * - the reader gives one turn per task, each with one footer and Codex's
+ *   time, and the message sent mid-task as the person's, in that task's
+ *   turn.
  * Changes nothing in the archive; the saved range is put back.
  */
 import { expect, test } from '@playwright/test'
 import {
   agentChat,
+  durationText,
+  infoRow,
   openChat,
-  reader,
+  openInfo,
+  rowText,
+  sentRows,
+  readerMenu,
   savedChat,
+  turnFooters,
   wireInfo,
+  wireTranscript,
 } from './support/agent-chats'
 import {
   expectCalendar,
+  expectWorkHow,
   hoursText,
   kpi,
   openInsights,
@@ -60,11 +67,10 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
     (project) => project.key === scene.project,
   )!.folder
   const turns = scene.turns.length
-  const recorded = scene.recordedTurns
-  expect(
-    recorded > 0 && recorded < turns,
-    'some turns recorded by the tool and some worked out',
-  ).toBe(true)
+  expect(turns, 'one turn per task').toBe(scene.tasks.length)
+  expect(scene.recordedTurns, 'Codex timed every task').toBe(turns)
+  const messages = scene.turns.reduce((sum, turn) => sum + turn.messages, 0)
+  expect(messages, 'a message sent while a task ran').toBeGreaterThan(turns)
   const before = await wirePreferences()
   try {
     await setPreferences({ range: 'all' })
@@ -80,7 +86,7 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
     const report = await wireInsights({ range: 'all', projectId })
     expect(report.overview.conversationCount).toBe(1)
 
-    // Agent work time and the split sum add up the turns: minutes, not the
+    // Agent work time and Agent-hours add up the turns: minutes, not the
     // days between the tasks.
     await openInsights(page, `?project=${encodeURIComponent(projectId)}`)
     await expect(page.getByText('Only this project:')).toContainText(
@@ -93,27 +99,14 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
       contentType: 'image/png',
     })
     await expect(work).toContainText(hoursText(scene.agentWorkMs))
-    const atOnce = Math.round((scene.summedMs / scene.agentWorkMs) * 10) / 10
-    await expect(work).toContainText(
-      `Summed ${hoursText(scene.summedMs)} · ${atOnce.toLocaleString('en-US')} at once on average`,
-    )
+    await expect(work).toContainText(`Agent-hours ${hoursText(scene.summedMs)}`)
     expect(report.overview.agentBusyMs).toBe(scene.agentWorkMs)
     expect(report.overview.agentSummedMs).toBe(scene.summedMs)
 
-    // ⓘ counts conversations, and this one is recorded only in part.
-    await work.getByRole('button', { name: 'How this is counted' }).hover()
-    await expect(
-      page.getByRole('tooltip').filter({ hasText: 'By the clock' }),
-    ).toContainText(
-      '0 of 1 conversation’s turn times were recorded by the tool',
-    )
-    await testInfo.attach('how Agent work time is counted', {
-      body: await page.screenshot(),
-      contentType: 'image/png',
-    })
-    await page.mouse.move(0, 0)
-    expect(report.overview.recordedDurationConversations).toBe(0)
-    expect(report.overview.mixedDurationConversations).toBe(1)
+    // ⓘ counts conversations, and Codex timed every turn of this one.
+    expect(report.overview.recordedDurationConversations).toBe(1)
+    expect(report.overview.mixedDurationConversations).toBe(0)
+    await expectWorkHow(page, report.overview)
 
     // The year: every day from the first task to the last, in the zone
     // Insights count days in. The days between the tasks have none.
@@ -131,18 +124,16 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
       'whole idle days between the tasks',
     ).toBeGreaterThanOrEqual(4)
 
-    // The reader counts turns: the tool recorded the two tasks with a
-    // single message; the task with a follow-up is worked out.
+    // The reader: one turn per task, each timed by Codex, and the message
+    // sent mid-task in its task's turn.
     const chat = await savedChat(agentChat(scene.conversation))
     await openChat(page, chat.id)
-    await reader(page)
-      .getByRole('button', { name: 'Info', exact: true })
-      .click()
-    const panel = page.getByRole('complementary', {
-      name: 'About this conversation',
-    })
-    await expect(panel).toContainText(
-      `${recorded} of ${turns} turns’ times were recorded by the tool; the rest is worked out from the message times.`,
+    const panel = await openInfo(page)
+    await expect(infoRow(panel, 'Agent work')).toContainText(
+      'The turn times Codex recorded, added up',
+    )
+    await expect(infoRow(panel, 'Back and forth')).toContainText(
+      `${turns} turns ·`,
     )
     await testInfo.attach('the reader’s info panel', {
       body: await page.screenshot(),
@@ -150,10 +141,35 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
     })
     const info = await wireInfo(chat.id)
     expect(info.own.turns).toBe(turns)
-    expect(info.own.recordedTurns).toBe(recorded)
-    expect(info.own.derivedTurns).toBe(turns - recorded)
+    expect(info.own.messages).toBe(messages)
+    expect(info.own.recordedTurns).toBe(turns)
+    expect(info.own.derivedTurns).toBe(0)
     expect(info.own.unknownDurationTurns).toBe(0)
     expect(info.own.agentMs).toBe(scene.summedMs)
+    expect(info.timeSource).toBe('recorded')
+
+    const rows = await wireTranscript(chat.id)
+    const footers = rows.flatMap((row) => (row.footer ? [row.footer] : []))
+    expect(
+      footers.map((footer) => [footer.durationSource, footer.facts.agentMs]),
+      'one footer per task, with Codex’s time',
+    ).toEqual(scene.turns.map((turn) => ['recorded', turn.durationMs]))
+    const sent = scene.turns.flatMap((turn) => turn.prompts)
+    const said = sentRows(rows, sent)
+    expect(said.map(rowText), 'every message the person’s').toEqual(sent)
+    const perTurn = new Map<number | null, number>()
+    for (const row of said)
+      perTurn.set(row.turnOrdinal, (perTurn.get(row.turnOrdinal) ?? 0) + 1)
+    expect(
+      [...perTurn.values()],
+      'each task’s messages in its one turn',
+    ).toEqual(scene.turns.map((turn) => turn.messages))
+
+    // On screen, the last task's footer has Codex's time.
+    await readerMenu(page, 'Jump to the end')
+    await expect(turnFooters(page).last()).toContainText(
+      `This turn ${durationText(scene.turns.at(-1)!.durationMs)} ·`,
+    )
   } finally {
     await setPreferences(before)
   }

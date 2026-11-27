@@ -12,7 +12,13 @@
 import { PI_MODELS } from '../bank.mjs'
 import { dayAt, iso, jsonl, newWord, seeded, uuid4, uuid7 } from '../basics.mjs'
 import { begin, count, finish, put, word } from '../context.mjs'
-import { conversationTotals, projectTotals, span } from '../expected.mjs'
+import {
+  conversationTotals,
+  familyTotals,
+  lengthMs,
+  projectTotals,
+  span,
+} from '../expected.mjs'
 import { claudeMainFile, claudeTimeline } from '../formats/claude-code.mjs'
 import {
   codexDesktopTask,
@@ -61,7 +67,9 @@ function restamped(row, at, thread) {
  * The subagent's header names its parent thread and where its own records
  * start (`subagent_history_start_ordinal`): before that ordinal is the
  * history it was handed, a summary and the origin's first exchange, at the
- * subagent's start time.
+ * subagent's start time. Its own task runs inside the second task, so the
+ * thread's time by the clock is its own, and its Agent-hours add the
+ * subagent's.
  *
  * Nothing made-up is in the records that get copied, so each word is in
  * one conversation only.
@@ -274,16 +282,16 @@ function codexCopies(ctx) {
 
   const priced = (out) => codexResponse(CODEX_MODEL, lastUsage(out))
   const child = priced(childOut)
+  const origin = conversationTotals(c.key, {
+    turns: 2,
+    pieces: [recordedTask(first), recordedTask(second)],
+    source: 'recorded',
+    responses: [priced(firstOut), priced(secondOut)],
+  })
+  // Its own task only: the history it was handed is the origin's.
+  const childPieces = [recordedTask(childTask)]
   return {
-    origin: {
-      ...conversationTotals(c.key, {
-        turns: 2,
-        pieces: [recordedTask(first), recordedTask(second)],
-        source: 'recorded',
-        responses: [priced(firstOut), priced(secondOut)],
-      }),
-      file: originFile,
-    },
+    origin: { ...origin, file: originFile },
     fork: {
       ...conversationTotals(f.key, {
         turns: 1,
@@ -299,10 +307,13 @@ function codexCopies(ctx) {
       thread: childThread,
       file: childFile,
       firstOwnRecord: 1 + handed.length,
+      pieces: childPieces,
+      agentMs: lengthMs(childPieces),
       tokens: child.tokens,
       estimatedUsd: child.usd,
       recordedUsd: 0,
     },
+    family: familyTotals(origin, [{ pieces: childPieces }]),
   }
 }
 
@@ -544,8 +555,8 @@ function piCopies(ctx) {
 /**
  * The copies scene: every conversation above, in a project of its own.
  * The project's numbers count each copied record once, where it was first
- * written; the subagent's tokens and cost count with its parent's, and its
- * time is not Agent work time of its own.
+ * written; the subagent's own task counts with its parent's, its time,
+ * tokens and cost, and the history it was handed does not.
  */
 export function copiesScene(ctx) {
   const codex = codexCopies(ctx)

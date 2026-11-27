@@ -375,8 +375,10 @@ export interface WireKindRow {
 /**
  * Each kind's state as the backend has it, and the token to change one. A
  * read that crosses a change (the window's own, say, while a spec polls) is
- * refused with `policy-changed`; the answer is to read again, as the window
- * does when the change's event arrives.
+ * refused; the answer is to read again, as the window does when the
+ * change's event arrives. The refusal is `policy-changed`, or, from the
+ * check at the transport boundary, `kind-off` when the change turned
+ * Agent conversations off and `archive-replaced` otherwise.
  */
 export async function dataKinds() {
   for (let attempt = 1; ; attempt++) {
@@ -386,7 +388,10 @@ export async function dataKinds() {
         { request: {} },
       )
     } catch (error) {
-      if (attempt >= 5 || !String(error).includes('policy-changed')) throw error
+      const crossed = ['policy-changed', 'kind-off', 'archive-replaced'].some(
+        (code) => String(error).includes(code),
+      )
+      if (attempt >= 5 || !crossed) throw error
     }
   }
 }

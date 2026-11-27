@@ -7,6 +7,7 @@
  */
 import { expect, type Page, type TestInfo } from '@playwright/test'
 import type {
+  ExpectedPresence,
   ExpectedProject,
   WorkPiece,
 } from '../../../scripts/fixtures/synthetic-agents.mjs'
@@ -25,7 +26,12 @@ export interface WireTokens {
 export interface WireOverview {
   agentBusyMs: number | null
   agentSummedMs: number | null
+  /** Agent-hours over Agent work time; `null` when neither is known. */
+  concurrency: number | null
   presentMs: number | null
+  /** The person's messages with a time, and those without one. */
+  timedHumanMessages: number
+  undatedHumanMessages: number
   /**
    * Conversations by where their turn times come from: every turn's from
    * the tool, every turn's from the timestamps, some of each, or none known.
@@ -65,11 +71,35 @@ export interface WireCalendar {
   busiestDay: string | null
 }
 
+export interface WireBucket {
+  /** Half open: `[bucketStart, bucketEnd)`. */
+  bucketStart: number
+  bucketEnd: number
+  busyMs: number | null
+  summedMs: number | null
+}
+
+export interface WireSeries {
+  unit: 'hour' | 'day' | 'week' | 'month'
+  buckets: WireBucket[]
+}
+
 export interface WireBreakdowns {
   longest: {
     conversationId: string
     title: string | null
+    /** By the clock, its subagents' included. */
     agentMsInRange: number
+    /** Agent-hours: its own time and each subagent's, added up. */
+    summedAgentMsInRange: number | null
+    /** Its own turns, without its subagents. */
+    ownAgentMsInRange: number | null
+  }[]
+  /** Projects by Agent-hours, each subagent's time included. */
+  topProjects: {
+    project: { id: string } | null
+    summedMs: number | null
+    conversations: number
   }[]
   /** Tokens per model; a subagent's and an advisor's for their own model. */
   models: {
@@ -82,6 +112,7 @@ export interface WireBreakdowns {
 export interface WireReport {
   started: { range: string; today: string; timeZone: string }
   overview: WireOverview
+  series: WireSeries
   breakdowns: WireBreakdowns
   calendar: WireCalendar
 }
@@ -131,6 +162,7 @@ export async function wireInsights(
   return {
     started: last('started') as WireReport['started'],
     overview: last('overview') as WireOverview,
+    series: last('series') as WireSeries,
     breakdowns: last('breakdowns') as WireBreakdowns,
     calendar: last('calendar') as WireCalendar,
   }
@@ -323,7 +355,7 @@ export async function sceneProject(scene: ExpectedProject) {
 /**
  * Insights for all time, filtered to a scene's project, from the backend
  * and on screen, against what the scene says they count: Agent work time
- * and its split sum, how many conversations' turn times the tools
+ * and Agent-hours, how many conversations' turn times the tools
  * recorded, the tokens, and the cost, split into what the tools recorded
  * and what the price table estimates. Needs the range on all time and
  * both cost switches on.
@@ -363,10 +395,7 @@ export async function expectProjectInsights(
   )
   const work = kpi(page, 'Agent work time')
   await expect(work).toContainText(hoursText(scene.agentWorkMs))
-  const atOnce = Math.round((scene.summedMs / scene.agentWorkMs) * 10) / 10
-  await expect(work).toContainText(
-    `Summed ${hoursText(scene.summedMs)} · ${atOnce.toLocaleString('en-US')} at once on average`,
-  )
+  await expect(work).toContainText(`Agent-hours ${hoursText(scene.summedMs)}`)
   await expect(kpi(page, 'Tokens')).toContainText(
     compact(tokenSum(scene.tokens)),
   )
@@ -384,16 +413,73 @@ export async function expectProjectInsights(
     contentType: 'image/png',
   })
 
-  // ⓘ counts conversations by where their turn times come from.
+  // ⓘ: how many agents worked at once on average, and how many
+  // conversations' turn times the tools recorded.
+  await expectWorkHow(page, overview)
+  return { project, report }
+}
+
+/**
+ * The Agent work time tile's ⓘ on the open Insights page against the
+ * report it shows: the average number of agents working at once
+ * (Agent-hours over Agent work time), only when the report has one, and
+ * how many of the conversations' turn times the tools recorded.
+ */
+export async function expectWorkHow(page: Page, overview: WireOverview) {
+  const work = kpi(page, 'Agent work time')
   await work.getByRole('button', { name: 'How this is counted' }).hover()
-  const n = scene.conversations
-  await expect(
-    page.getByRole('tooltip').filter({ hasText: 'By the clock' }),
-  ).toContainText(
-    `${scene.recordedConversations} of ${n} ${n === 1 ? 'conversation’s' : 'conversations’'} turn times were recorded by the tool`,
+  const how = page.getByRole('tooltip').filter({ hasText: 'by the clock' })
+  await expect(how).toContainText(
+    'Agent-hours: each agent’s time, added up; each subagent counts as an agent of its own.',
+  )
+  // Under 1.05 the agents mostly took turns, and the tile leaves the average out.
+  if (overview.concurrency === null || overview.concurrency < 1.05) {
+    await expect(how).not.toContainText('averaged')
+  } else {
+    expect(overview.concurrency).toBeCloseTo(
+      overview.agentSummedMs! / overview.agentBusyMs!,
+      9,
+    )
+    const atOnce = Math.round(overview.concurrency * 10) / 10
+    await expect(how).toContainText(
+      `During that time, agents working at once averaged ${atOnce.toLocaleString('en-US')}.`,
+    )
+  }
+  const n = overview.conversationCount
+  await expect(how).toContainText(
+    `${overview.recordedDurationConversations} of ${n} ${n === 1 ? 'conversation’s' : 'conversations’'} turn times were recorded by the tool`,
   )
   await page.mouse.move(0, 0)
-  return { project, report }
+}
+
+/** What the Time you were there tile's ⓘ says (`agent-history.md` §1.6). */
+export const PRESENCE_HOW =
+  'Estimate: your messages are put in a row, and those 15 minutes or less apart count as one stretch; the last one runs until the agent has answered, at most 15 minutes. When you reply within 15 minutes of the agent finishing, the time you spent reading counts too. Messages a program sent (such as codex exec) don’t count.'
+
+/**
+ * The Time you were there tile on the open Insights page against what a
+ * scene says: the person's messages, all with a time, and the time they
+ * were there, from the backend and on screen, and its ⓘ.
+ */
+export async function expectPresence(
+  page: Page,
+  overview: WireOverview,
+  scene: ExpectedPresence,
+) {
+  expect(overview.timedHumanMessages, 'the person’s messages').toBe(
+    scene.messages,
+  )
+  expect(overview.undatedHumanMessages).toBe(0)
+  expect(overview.presentMs, 'the time the person was there').toBe(
+    scene.presentMs,
+  )
+  const present = kpi(page, 'Time you were there')
+  await expect(present).toContainText(hoursText(scene.presentMs))
+  await present.getByRole('button', { name: 'How this is counted' }).hover()
+  await expect(
+    page.getByRole('tooltip').filter({ hasText: 'your messages are put' }),
+  ).toContainText(PRESENCE_HOW)
+  await page.mouse.move(0, 0)
 }
 
 /**

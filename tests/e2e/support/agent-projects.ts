@@ -18,6 +18,9 @@ export interface WireProject {
   parentFolder: string | null
   harnesses: string[]
   conversationCount: number
+  subagentCount: number
+  /** Agent-hours: each conversation's and each subagent's time, added up. */
+  summedAgentMs: number | null
   lastActivity: number | null
   hasAddedFolders: boolean
 }

@@ -312,8 +312,10 @@ export default defineConfig({
     // backs up one more Codex conversation (without usage); the zone spec
     // ends in the zone it found; the alerts spec leaves the keychain
     // available and the last automatic run a success; the idle-days,
-    // work-stretches and copies-and-prices specs only read, and put back
-    // the choices they made.
+    // work-stretches, copies-and-prices, turns-and-presence and
+    // subagent-time specs only read, and put back the choices they made;
+    // the Cowork projects spec backs up once more reading `.git`, then puts
+    // the setting back.
     project(
       'agent-insights',
       [
@@ -324,6 +326,9 @@ export default defineConfig({
         'agent-insights-5-idle-days.spec.ts',
         'agent-insights-6-work-stretches.spec.ts',
         'agent-insights-7-copies-and-prices.spec.ts',
+        'agent-insights-8-turns-and-presence.spec.ts',
+        'agent-insights-9-cowork-projects.spec.ts',
+        'agent-insights-10-subagent-time.spec.ts',
       ],
       'agent-chats',
     ),

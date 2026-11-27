@@ -19,7 +19,7 @@
  * `ClaudeDesktopWakesScene` and `ClaudeCliLoopsScene`) and the backend's
  * report for the same choices:
  * - Insights for all time, filtered to the project, give the turn's
- *   stretches as Agent work time and as the split sum: not the days
+ *   stretches as Agent work time and as Agent-hours: not the days
  *   between them, the wait for the approval or the question, or a CLI
  *   clock longer than its loop; with the tokens and the estimated cost of
  *   the turn's responses, and ⓘ says whether the tool recorded the time;

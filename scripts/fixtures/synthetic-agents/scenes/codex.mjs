@@ -174,33 +174,22 @@ export function malformedScene(ctx) {
 }
 
 /**
- * A task's turns by the rule in `agent-history.md` §1.4. Each message from
- * the person starts a turn. The last one holds the task's end record and
- * ends at Codex's `completed_at`: when its message opened the task, its
- * time is Codex's `duration_ms` and the tool recorded it; otherwise it runs
- * from its message and is worked out. An earlier turn ends at the next
- * message, since the task was still running when the person sent it, and
- * is worked out.
+ * A task's turn by the rule in `agent-history.md` §1.4. A task is one turn
+ * however many messages the person sent while it ran: it starts at the
+ * first message and its time is Codex's `duration_ms`, which the tool
+ * recorded. The other messages stay in it as the person's.
  */
-function taskTurns(task) {
-  const at = (seconds) => task.startedAt + seconds * 1000
+function taskTurn(task) {
   const prompts = task.events.filter((event) => event.prompt !== undefined)
-  return prompts.map((prompt, index) => {
-    const next = prompts[index + 1]
-    const recorded = index === 0 && !next
-    // A recorded turn's message is at the task's start, so its span is
-    // Codex's window however a reader places it.
-    if (recorded && prompt.at !== 0)
-      throw new Error('a recorded turn of this scene starts with its task')
-    const startedAt = at(prompt.at)
-    const endedAt = at(next ? next.at : task.end.at)
-    return {
-      startedAt,
-      endedAt,
-      durationMs: recorded ? task.end.at * 1000 : endedAt - startedAt,
-      source: recorded ? 'recorded' : 'derived',
-    }
-  })
+  const startedAt = task.startedAt + prompts[0].at * 1000
+  return {
+    startedAt,
+    endedAt: task.startedAt + task.end.at * 1000,
+    durationMs: task.end.at * 1000,
+    source: 'recorded',
+    messages: prompts.length,
+    prompts: prompts.map((event) => event.prompt),
+  }
 }
 
 /** Clock time covered by the turns, where they overlap counted once. */
@@ -222,12 +211,12 @@ function unionMs(turns) {
  * A Codex Desktop thread of three tasks, days apart, in a project only it
  * works in. Nobody worked in the days between them. The second and third
  * tasks start with the two records about the app's open page that Codex
- * Desktop writes before the person's message, and that message comes a
- * second after Codex's `started_at`. The second task also has a message the
- * person sent while it ran, a minute after the work before it had stopped,
- * and the person stopped the third (`turn_aborted`). The facts give each
- * turn and the Agent work time, worked out from what is written here
- * (`taskTurns`), not from PathKeep.
+ * Desktop writes before the person's message, and in the second that
+ * message comes a second after Codex's `started_at`. The second task also
+ * has a message the person sent while it ran, a minute after the work
+ * before it had stopped, and the person stopped the third (`turn_aborted`).
+ * The facts give each turn and the Agent work time, worked out from what is
+ * written here (`taskTurn`), not from PathKeep.
  */
 export function codexDesktopTasksScene(ctx) {
   const c = begin(
@@ -306,8 +295,7 @@ export function codexDesktopTasksScene(ctx) {
       context: true,
       appsPage: true,
       events: [
-        // A second after Codex's `started_at`, as in real rollouts: the
-        // turn starts at the message, not at `task_started`.
+        // A second after Codex's `started_at`, as in real rollouts.
         {
           at: 1,
           prompt: 'Taken plots should show who holds them, first names only.',
@@ -349,7 +337,7 @@ export function codexDesktopTasksScene(ctx) {
           took: 30,
         },
         // Sent while the task still ran, a minute after the tests had
-        // finished: the turn before ends here, not at the tests.
+        // finished: it stays in the task's turn.
         { at: 395, prompt: 'Leave the names off the printed list.' },
         {
           at: 417,
@@ -436,7 +424,7 @@ export function codexDesktopTasksScene(ctx) {
     end: task.end.aborted ? 'turn_aborted' : 'task_complete',
     appsPage: Boolean(task.appsPage),
   }))
-  const turns = tasks.flatMap(taskTurns)
+  const turns = tasks.map(taskTurn)
   return {
     conversation: c.key,
     project: 'garden-plots',

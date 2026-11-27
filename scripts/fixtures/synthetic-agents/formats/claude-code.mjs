@@ -63,7 +63,10 @@ export function claudeUsage(random) {
 
 function claudeToolCall(base, step) {
   if (step.tool === 'run') return { name: 'Bash', input: { command: step.arg } }
-  const file_path = path.join(base.cwd, step.arg)
+  // A Cowork task reads the folders the person picked, outside its cwd.
+  const file_path = path.isAbsolute(step.arg)
+    ? step.arg
+    : path.join(base.cwd, step.arg)
   return step.tool === 'write'
     ? { name: 'Write', input: { file_path, content: step.content } }
     : { name: 'Read', input: { file_path } }
@@ -182,19 +185,59 @@ function claudeSystem(base, state, fields) {
 }
 
 /**
+ * A message typed while the agent was working, as Claude Code keeps it: an
+ * `attachment` record of type `queued_command` in prompt mode, chained like
+ * the others, with `origin` when the scene gives its kind.
+ */
+function claudeQueued(base, state, prompt, origin) {
+  const uuid = uuid4(state.random)
+  const record = {
+    parentUuid: state.parent,
+    isSidechain: false,
+    cwd: base.cwd,
+    sessionId: base.sessionId,
+    version: base.version ?? CLAUDE_VERSION,
+    entrypoint: base.entrypoint ?? 'cli',
+    type: 'attachment',
+    attachment: {
+      type: 'queued_command',
+      prompt,
+      commandMode: 'prompt',
+      ...(origin && { origin: { kind: origin } }),
+    },
+    uuid,
+    timestamp: iso(state.at),
+  }
+  state.parent = uuid
+  return record
+}
+
+/**
  * A Claude Code transcript with every record at a time the scene chose and
  * every response's usage as the scene wrote it. `events` are in order, each
- * `at` seconds after `start`:
+ * `at` seconds after `start`, and each may name the `entrypoint` its
+ * records carry (a session `claude -p` started and the person went on with
+ * in the CLI holds both); else the base's:
  * - `{ prompt, source }`: a message the person typed; `source`, when
  *   given, is written as `promptSource`;
+ * - `{ queued, origin }`: a message typed while the agent was working
+ *   (`attachment` `queued_command`); `origin`, when given, is its
+ *   `origin.kind`;
  * - `{ notify }`: a task notification, `notify` being the text inside
  *   `<task-notification>`;
  * - `{ meta }`: a user record the tool marks `isMeta`;
  * - `{ fire }`: a scheduled task firing (`system` `scheduled_task_fire`);
  * - `{ call, input, result, took }`: a response that only calls the tool
  *   `call` (`stop_reason` `tool_use`), and its result `took` seconds later;
+ * - `{ calls }`: a response that calls several tools at once, each
+ *   `{ id, call, input }` (`id` from `claudeCallId`) in a record of its
+ *   own that shares the response's `message.id` and usage; each result
+ *   comes later as its own event;
+ * - `{ result, to }`: the result of the call whose id is `to`;
  * - `{ say }`: a response with text that ends the agent's work
  *   (`stop_reason` `end_turn`);
+ * - `{ progress }`: a response with text after which the agent goes on
+ *   (`stop_reason` null);
  * - `{ duration }`: the CLI's `turn_duration` record, in milliseconds.
  * A response's `usage` is written as given (Claude's own fields, with
  * `speed`, `inference_geo`, `cache_creation` or `iterations` where the
@@ -205,30 +248,46 @@ export function claudeTimeline(base, start, events, state) {
   const out = rendered([base.model])
   const responses = []
   const time = (seconds) => start + seconds * 1000
-  const response = (event, content, stop) => {
+  const response = (own, event, content, stop) =>
+    blocks(own, event, [content], stop)[0]
+  // One response, each content block its own record.
+  const blocks = (own, event, contents, stop) => {
     const usage = event.usage ?? claudeUsage(state.random)
-    const model = event.model ?? base.model
+    const model = event.model ?? own.model
     responses.push({ model, usage })
     if (!out.models.includes(model)) out.models.push(model)
     out.usage.input += usage.input_tokens
     out.usage.output += usage.output_tokens
     out.usage.cacheRead += usage.cache_read_input_tokens ?? 0
     out.usage.cacheWrite += usage.cache_creation_input_tokens ?? 0
-    return claudeRecord(base, state, 'assistant', {
-      id: `msg_01${chars(state.random, ALNUM, 22)}`,
-      type: 'message',
-      role: 'assistant',
-      model,
-      content,
-      stop_reason: stop,
-      stop_sequence: null,
-      usage,
-    })
+    const id = `msg_01${chars(state.random, ALNUM, 22)}`
+    return contents.map((content) =>
+      claudeRecord(own, state, 'assistant', {
+        id,
+        type: 'message',
+        role: 'assistant',
+        model,
+        content,
+        stop_reason: stop,
+        stop_sequence: null,
+        usage,
+      }),
+    )
   }
+  const result = (own, id, content) =>
+    claudeRecord(own, state, 'user', {
+      role: 'user',
+      content: [
+        { tool_use_id: id, type: 'tool_result', content, is_error: false },
+      ],
+    })
   for (const event of events) {
     state.at = time(event.at)
+    const own = event.entrypoint
+      ? { ...base, entrypoint: event.entrypoint }
+      : base
     if (event.prompt !== undefined) {
-      const row = claudeRecord(base, state, 'user', {
+      const row = claudeRecord(own, state, 'user', {
         role: 'user',
         content: event.prompt,
       })
@@ -236,15 +295,18 @@ export function claudeTimeline(base, start, events, state) {
       out.rows.push(row)
       out.firstUserMessage ??= event.prompt
       out.user += 1
+    } else if (event.queued !== undefined) {
+      out.rows.push(claudeQueued(own, state, event.queued, event.origin))
+      out.user += 1
     } else if (event.notify !== undefined) {
       out.rows.push(
-        claudeRecord(base, state, 'user', {
+        claudeRecord(own, state, 'user', {
           role: 'user',
           content: `<task-notification>\n${event.notify}\n</task-notification>`,
         }),
       )
     } else if (event.meta !== undefined) {
-      const row = claudeRecord(base, state, 'user', {
+      const row = claudeRecord(own, state, 'user', {
         role: 'user',
         content: event.meta,
       })
@@ -252,50 +314,54 @@ export function claudeTimeline(base, start, events, state) {
       out.rows.push(row)
     } else if (event.fire !== undefined) {
       out.rows.push(
-        claudeSystem(base, state, {
+        claudeSystem(own, state, {
           subtype: 'scheduled_task_fire',
           content: event.fire,
         }),
       )
     } else if (event.duration !== undefined) {
       out.rows.push(
-        claudeSystem(base, state, {
+        claudeSystem(own, state, {
           subtype: 'turn_duration',
           durationMs: event.duration,
         }),
       )
     } else if (event.say !== undefined) {
       out.rows.push(
-        response(event, [{ type: 'text', text: event.say }], 'end_turn'),
+        response(own, event, [{ type: 'text', text: event.say }], 'end_turn'),
       )
       out.assistant += 1
+    } else if (event.progress !== undefined) {
+      out.rows.push(
+        response(own, event, [{ type: 'text', text: event.progress }], null),
+      )
+      out.assistant += 1
+    } else if (event.calls !== undefined) {
+      const contents = event.calls.map(({ id, call, input }) => [
+        { type: 'tool_use', id, name: call, input },
+      ])
+      out.rows.push(...blocks(own, event, contents, 'tool_use'))
+    } else if (event.to !== undefined) {
+      out.rows.push(result(own, event.to, event.result))
     } else {
-      const id = `toolu_01${chars(state.random, ALNUM, 22)}`
+      const id = claudeCallId(state.random)
       out.rows.push(
         response(
+          own,
           event,
           [{ type: 'tool_use', id, name: event.call, input: event.input }],
           'tool_use',
         ),
       )
       state.at = time(event.at + event.took)
-      out.rows.push(
-        claudeRecord(base, state, 'user', {
-          role: 'user',
-          content: [
-            {
-              tool_use_id: id,
-              type: 'tool_result',
-              content: event.result,
-              is_error: false,
-            },
-          ],
-        }),
-      )
+      out.rows.push(result(own, id, event.result))
     }
   }
   return { ...out, responses }
 }
+
+/** A tool call's id, as Claude Code writes one. */
+export const claudeCallId = (random) => `toolu_01${chars(random, ALNUM, 22)}`
 
 export function claudeMainFile(ctx, cwd, sessionId) {
   return path.join(

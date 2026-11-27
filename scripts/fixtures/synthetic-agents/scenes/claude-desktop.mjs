@@ -3,26 +3,32 @@
  * the home under CHB_AGENT_TOOLS_HOME; Application Support/Claude on macOS):
  * a Desktop Code session card for a Claude Code session the app adopted from
  * the command line, and a local Cowork task with its card, the transcript
- * nested in its own `.claude`, its audit log and a file it produced.
- * Not responsible for: the transcript format (formats/claude-code.mjs). The
- * cards and the audit log carry only keys the research names
+ * nested in its own `.claude` and run in the task's `outputs` folder, its
+ * audit log and a file it produced there.
+ * Not responsible for: the transcript format (formats/claude-code.mjs), or
+ * the Cowork folder layout and card keys (formats/cowork.mjs). The cards
+ * and the audit log carry only keys the docs name
  * (docs/architecture/research/agent-history/claude-code.md, "Desktop Code and
- * Cowork are different collections"): a Desktop Code card `cliSessionId`,
- * `cwd`, `originCwd` and `adoptedFromOtherSurface` (it names a title too, but
- * not its key, so there is none); a Cowork card only `cliSessionId`; the
- * audit log `session_id`, `_audit_timestamp`, `_audit_hmac` and the types
- * `system` and `result`. No `.audit-key` is written. The library keeps cards
- * and the audit log as raw metadata.
+ * Cowork are different collections", and agent-history-core.md): a Desktop
+ * Code card `cliSessionId`, `cwd`, `originCwd` and `adoptedFromOtherSurface`
+ * (it names a title too, but not its key, so there is none); a Cowork card
+ * `cliSessionId` and the folder the person picked (`userSelectedFolders`);
+ * the audit log `session_id`, `_audit_timestamp`, `_audit_hmac` and the
+ * types `system` and `result`. No `.audit-key` is written. The library
+ * keeps cards and the audit log as raw metadata.
  */
 
 import path from 'node:path'
 import { MODELS } from '../bank.mjs'
 import { dayAt, hex, jsonl, seeded, uuid4 } from '../basics.mjs'
 import { begin, count, finish, put, word } from '../context.mjs'
-import { claudeFolder, claudeTurns } from '../formats/claude-code.mjs'
-
-/** Claude Code version range the research saw in Cowork transcripts: 2.1.138–2.1.260. */
-const COWORK_VERSION = '2.1.260'
+import { claudeTurns } from '../formats/claude-code.mjs'
+import {
+  COWORK_VERSION,
+  coworkSession,
+  coworkTranscript,
+} from '../formats/cowork.mjs'
+import { projectFolder } from '../projects.mjs'
 
 /**
  * Written after every other conversation, from seeds of its own, so the rest
@@ -57,24 +63,24 @@ export function claudeDesktopScene(ctx) {
     adopted.updatedAt + 60_000,
   )
 
-  // A local Cowork task: its transcript has entrypoint `local-agent`.
+  // A local Cowork task: its transcript has entrypoint `local-agent` and
+  // runs in the task's own `outputs` folder; the person picked trip-notes.
   const c = begin(
     ctx,
     'claude-cowork',
     'claude-code',
-    'trip-notes',
+    null,
     dayAt(ctx.today, 10, 19, 30),
   )
   c.root = 'claude-desktop'
   const w = word(c)
-  const task = `local_${uuid4(c.random)}`
-  const body = path.join(
-    root,
-    'local-agent-mode-sessions',
-    account,
-    organization,
-    task,
+  const picked = projectFolder(ctx.home, 'trip-notes')
+  const session = coworkSession(
+    path.join(root, 'local-agent-mode-sessions', account, organization),
+    c.random,
   )
+  const { body } = session
+  c.cwd = session.outputs
   const sessionId = uuid4(c.random)
   const base = {
     sessionId,
@@ -93,7 +99,7 @@ export function claudeDesktopScene(ctx) {
           { text: 'I will read your notes first.' },
           {
             tool: 'read',
-            arg: 'notes.md',
+            arg: path.join(picked, 'notes.md'),
             out: '- train, not the bus\n- Taroko if the trails are open\n- one slow day by the sea',
           },
           {
@@ -106,13 +112,7 @@ export function claudeDesktopScene(ctx) {
   )
   count(c, out)
   c.start = Date.parse(out.rows[0].timestamp)
-  const transcript = path.join(
-    body,
-    '.claude',
-    'projects',
-    claudeFolder(c.cwd),
-    `${sessionId}.jsonl`,
-  )
+  const transcript = coworkTranscript(session, c.cwd, sessionId)
   put(
     ctx,
     'claude-desktop',
@@ -137,15 +137,15 @@ export function claudeDesktopScene(ctx) {
     jsonl([entry('system', c.start), entry('result', c.state.at)]),
     c.state.at,
   )
-  const output = path.join(body, 'outputs', 'hualien-plan.md')
+  const output = path.join(session.outputs, 'hualien-plan.md')
   put(ctx, 'claude-desktop', 'output', output, `${plan}\n`, c.state.at)
-  const taskCard = `${body}.json`
+  const taskCard = session.card
   put(
     ctx,
     'claude-desktop',
     'session-card',
     taskCard,
-    `${JSON.stringify({ cliSessionId: sessionId })}\n`,
+    `${JSON.stringify({ cliSessionId: sessionId, userSelectedFolders: [picked] })}\n`,
     c.state.at,
   )
   finish(c, sessionId)
@@ -158,6 +158,7 @@ export function claudeDesktopScene(ctx) {
       transcript,
       audit,
       output,
+      project: 'trip-notes',
     },
   }
 }
