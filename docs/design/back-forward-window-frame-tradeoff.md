@@ -66,9 +66,10 @@ Linux 的這部分現在每次 CI 都跑：`first-run-native-window.spec.ts` 用
 
 還沒看過的：
 
-- KDE。
 - Windows。
 - macOS：這次只在瀏覽器代身上看過。新手引導面板外圍現在可以拖，是這次 macOS 上唯一的行為變化。
+
+**2026-11-27（`WORK-WAYLAND-UNDECORATED`）。** KDE Plasma 5.27 的 Wayland 上，KWin 在 app 的按鈕上方又畫了一條自己的標題列。視窗原本先帶著系統標題列建立，第一次顯示前才關；tao 只替建立時就沒有標題列的 Wayland 視窗擋掉合成器的標題列。改成建立時就沒有之後，KWin 上只剩 app 的按鈕，最大化、還原、從角落縮放都有效；GNOME 46 的 Wayland 與 X11 重跑 11-14 那套檢查，結果與修之前相同（`artifacts/investigations/2026-11-27-kde-wayland-title-bar/`）。
 
 **2026-11-15（`WORK-DRAG-ON-MOVE`）。** Xfce 的 xfwm4 上，在拖動區按下立刻放開（觸控板輕點），視窗會跟著指標走，直到再點一下。Tauri 的 `drag.js` 在按下時就請視窗管理員開始拖，請求到的時候鍵已經放開；GNOME 不會這樣。Windows、Linux 的拖動標記改成 PathKeep 自己的（`data-window-drag`，`window-chrome/drag.ts`）：按下只記住位置，按著移動超過 4 px 才請視窗管理員開始拖，雙擊照舊在第二次按下時最大化／還原。輕點不會移動，就不會開始拖。代價是視窗比指標少走那幾個像素，因為 `startDragging` 不能指定從哪裡開始算。macOS 照用 Tauri 的標記：輕點的問題只在 Xfce 上見過，這台 Mac 也看不了真視窗（`WORK-NATIVE-WINDOW-CHECK`）。真視窗的 E2E 先在 mutter 下檢查一次，再換成 xfwm4，檢查同樣的事，並在三個地方各輕點兩次。
 

@@ -18,8 +18,8 @@
 //! - On Windows and Linux the window has no system title bar: the app draws
 //!   its window buttons on every screen (`src/app/window-chrome/`), so the
 //!   window is the same two layers as on macOS
-//!   (`back-forward-window-frame-tradeoff.md` D). It is turned off before the
-//!   window first shows.
+//!   (`back-forward-window-frame-tradeoff.md` D). The window is created
+//!   without it (`lib.rs`).
 //!
 //! ## Responsibilities
 //! - Startup visibility, the close-button policy, and bringing the window back.
@@ -72,7 +72,6 @@ pub(crate) fn apply_startup_window<R: Runtime>(app: &AppHandle<R>, startup: Star
         StartupWindow::Show => focus(&window),
         StartupWindow::StayHidden => {}
         StartupWindow::Minimized => {
-            frame(&window);
             let _ = window.minimize();
             let _ = window.show();
             let _ = window.minimize();
@@ -96,24 +95,12 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn focus<R: Runtime>(window: &tauri::WebviewWindow<R>) {
-    frame(window);
     if hide_e2e_window() {
         return;
     }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
-}
-
-/// Off macOS, the window without the system's title bar (see the module header). macOS keeps its
-/// overlay title bar and traffic lights (`titleBarStyle: "Overlay"`).
-fn frame<R: Runtime>(window: &tauri::WebviewWindow<R>) {
-    #[cfg(not(target_os = "macos"))]
-    if let Err(error) = window.set_decorations(false) {
-        log::warn!("could not turn off the system title bar: {error}");
-    }
-    #[cfg(target_os = "macos")]
-    let _ = window;
 }
 
 /// Check the open owner on foreground entry. Closing hides a tray window or starts normal quit.

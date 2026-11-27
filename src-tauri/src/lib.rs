@@ -99,6 +99,12 @@ fn run_app() -> Result<()> {
         if background {
             window.create = false;
         }
+        // Off macOS the app draws its own window buttons (`desktop_integration/window.rs`), so the
+        // window is created without the system's title bar. Turned off after creation instead,
+        // KWin on Wayland kept drawing its own title bar above the app's buttons.
+        if cfg!(not(target_os = "macos")) && window.label == desktop_integration::MAIN_WINDOW {
+            window.decorations = false;
+        }
         #[cfg(debug_assertions)]
         if window.label == desktop_integration::MAIN_WINDOW
             && std::env::var("PATHKEEP_TEST_NO_MAIN_WINDOW").as_deref() == Ok("1")

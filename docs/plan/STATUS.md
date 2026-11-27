@@ -95,14 +95,14 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
 
 2026-11-22 逐項分了類（95 項；分類表與每項的證據在交接資料夾 `merge-1118/group6-triage.md`）：正常使用會碰到、要修的 3 項，已經修好的 16 項，只記錄的 75 項，要用戶決定的 1 項。
 
-- 要修：毛玻璃幾乎看不出來（905a1009 修了，桌面視窗上的樣子在發布前 macOS 那一輪看）；排程備份跑完，開著的視窗不知道，「上次備份」停在舊的時間、過了兩倍間隔圓點變色（`track/schedule-refresh`，先寫會紅的 E2E 再修）；KDE Plasma 的 Wayland 上可能有兩條標題列（`WORK-WAYLAND-UNDECORATED`，只從 tao 的程式推出來，先在 KWin 上重現再修）。
+- 要修：毛玻璃幾乎看不出來（2026-11-22 修了，桌面視窗上的樣子在發布前 macOS 那一輪看）；排程備份跑完，開著的視窗不知道，「上次備份」停在舊的時間、過了兩倍間隔圓點變色（2026-11-22 修了並合併，E2E 先紅後綠）；KDE Plasma 的 Wayland 上有兩條標題列（`WORK-WAYLAND-UNDECORATED`，2026-11-27 在 KWin 上重現並修好，見 BACKLOG）。
 - 要用戶決定：`WORK-SEMANTIC-INDEX-CLEAR-ENTRY`，關掉語意搜尋後索引留在磁碟上（14.4M 造訪時 4–59 GB），app 裡沒有刪它的地方；要不要加回來、放在哪裡。 用戶 2026-11-22 要回來，畫面已做（見 CHANGELOG 同日）；E2E 通過：設定 › AI 的「釋放…」、「釋放空間」裡勾選索引、切換模型時寫出索引大小，釋放的大小等於畫面上寫的，確認框講明造訪與全文搜尋會留著（`semantic-free.spec` 3/3；o18 Linux，2026-11-23）。釋放後造訪與全文搜尋照常，只有 Rust 測試驗過，E2E 沒有。
 - 其餘只記錄，留在 BACKLOG，v0.6.0 不做。
 
 合併進來的分支自己記下的：
 
 - [ ] `WORK-SEMANTIC-FOLLOWUP-AUDIT`（semantic 分支）：八條可疑項逐條用正常操作重現、定根因、定方案再修：同一造訪換內容後映射不換 key（即 `WORK-SEMANTIC-REMAP-CHANGED-CONTENT`）、外部備份後畫面用舊 snapshot、延遲的 snapshot 蓋掉新設定（即 `WORK-SNAPSHOT-WRITE-ORDER`）、還原後來源與資料庫年代不一致、還原後 generation 撞名、手動更新全量核對（即 `WORK-INDEX-UPDATE-WALKS-ARCHIVE`）、大型查找快取寫入時程序中止。
-- [ ] window-controls 分支：`WORK-SCHEMA-UPDATE-SCREEN-EARLY`、`WORK-ONBOARDING-QUIT-MIDWAY`、`WORK-WAYLAND-UNDECORATED`（KDE）、`WORK-STATUS-SCREEN-OVERFLOW`、`WORK-E2E-WINDOW-FRAME-DEFAULT`、`WORK-NATIVE-WINDOW-CHECK`、`WORK-WINDOW-INACTIVE-LOOK`、`WORK-UI-SMALL-FINDINGS-2026-11-14`、`WORK-E2E-SEARCH-TOPIC-BY-NOW`（那個 spec 在這條分支已改成不靠時間；剩下掃其他 spec 有沒有同樣寫法）。
+- [ ] window-controls 分支：`WORK-SCHEMA-UPDATE-SCREEN-EARLY`、`WORK-ONBOARDING-QUIT-MIDWAY`、`WORK-WAYLAND-UNDECORATED`（KDE）、`WORK-STATUS-SCREEN-OVERFLOW`、`WORK-E2E-WINDOW-FRAME-DEFAULT`、`WORK-NATIVE-WINDOW-CHECK`、`WORK-WINDOW-INACTIVE-LOOK`、`WORK-UI-SMALL-FINDINGS-2026-11-14`、`WORK-E2E-SEARCH-TOPIC-BY-NOW`（那個 spec 在這條分支已改成不靠時間；剩下掃其他 spec 有沒有同樣寫法）。 `WORK-WAYLAND-UNDECORATED` 2026-11-27 做完；其餘照 2026-11-22 的分類只記錄。
 
 BACKLOG 原有的，依領域：
 

@@ -362,7 +362,8 @@
   - 2026-11-18 審查指出：視窗的拖動只聽滑鼠事件（Tauri 自己的 `drag.js` 也是），觸控螢幕用手指、或用手寫筆按著標題那一條拖，可能拖不動。沒有機器可以確認，不盲寫。實機上要看：手指與筆按著拖動時有沒有 `pointerdown`／`pointermove`、視窗動不動；不動就改用 pointer events 並在同一台機器上驗。
   - 同一次審查：按下後移動超過門檻就立刻放開，`startDragging` 送到視窗管理員時鍵可能已經放開，Xfce 上視窗可能又黏著指標（輕點已修，這是「短拖」）。下次在 Linux 上跑真視窗的檢查時用 `xdotool mousedown 1 mousemove_relative -- 6 0 mouseup 1` 試；重現的話記成限制（要改的是 tao 在開始拖動前不檢查按鍵）。
 
-- [ ] **WORK-WAYLAND-UNDECORATED** — KDE 的 Wayland 上，系統標題列可能關不掉，按鈕變兩套（2026-11-14 `WORK-WINDOW-FRAME-EVERY-SCREEN` 讀 tao 原始碼看到；GNOME 上已確認沒有這個問題）
+- [x] **WORK-WAYLAND-UNDECORATED** — KDE 的 Wayland 上，系統標題列可能關不掉，按鈕變兩套（2026-11-14 `WORK-WINDOW-FRAME-EVERY-SCREEN` 讀 tao 原始碼看到；GNOME 上已確認沒有這個問題）
+  - 2026-11-27 做完：在 KWin（Plasma 5.27）的 Wayland 上重現了兩套；改成建立視窗時就沒有系統標題列（`src-tauri/src/lib.rs`），KWin 上只剩 app 的按鈕，GNOME 46 的 Wayland 與 X11 重跑沒有變化（`artifacts/investigations/2026-11-27-kde-wayland-title-bar/`）。以下是當時的記錄。
   - PathKeep 先建立有標題列的視窗，顯示前才關掉（`desktop_integration/window.rs` 的 `frame`）。tao 0.37.2 只在建立時就無標題列的 Wayland 視窗裝一個空的 GTK titlebar，擋住 compositor 自己畫的標題列（`platform_impl/linux/window.rs:192-197`）；之後才關的那條路只呼叫 `set_decorated`（`linux/event_loop.rs:385`）。
   - GNOME 46 的 Wayland（mutter 不替視窗畫標題列）上看過：視窗是 Wayland client，沒有任何標題列，只有我們的三顆按鈕（`artifacts/investigations/2026-11-14-window-frame/linux-desktop/`）。
   - 要做：在 KDE 的 Wayland session 開一次（KWin 會替要求的視窗畫標題列）。真有兩套，就改成建立視窗時就沒有標題列（Rust 在 setup 裡建立主視窗，或用平台設定檔），不在顯示前才改。
