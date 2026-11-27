@@ -15,6 +15,9 @@
  * - while conversations can't be read, a safety copy can still be made; the
  *   dialog says beforehand what such a copy can and can't be sure to do,
  *   and the copy is listed with that mark;
+ * - a restore still goes ahead: browsing history comes back, the damaged
+ *   conversations are left as they are, and what it replaced is kept as a
+ *   copy;
  * - moving the archive to another computer is refused with nothing written,
  *   names the damaged file on a line of its own, and leads to the repair;
  * - checking the damaged files offers to start over and says plainly that
@@ -129,6 +132,43 @@ test('conversations whose file is damaged come back from a safety copy under an 
 
   // A safety copy still works, and says beforehand what it can't do.
   const marked = await makeSafetyCopy(page, true)
+
+  // So does a restore. It brings back browsing history only: from the copy
+  // just made, history is what it was, the conversations are left as they
+  // are, still waiting for their repair, and what it replaced is kept.
+  const listed = new Set((await recoveryCopies()).map((copy) => copy.path))
+  await page
+    .getByText('Restore from a safety copy', { exact: true })
+    .locator('xpath=../..')
+    .getByRole('button', { name: 'Choose…' })
+    .click()
+  const restoring = page.getByRole('dialog', {
+    name: 'Restore from a safety copy',
+  })
+  await restoring
+    .getByRole('radio', {
+      name: /^Made by you.*Conversations couldn’t be read/,
+    })
+    .click()
+  await restoring.getByLabel('Password of this copy').fill(LATER_PASSWORD)
+  await restoring.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect(page.getByText('Browsing history restored.')).toBeVisible({
+    timeout: 300_000,
+  })
+  await testInfo.attach('restored while conversations can’t be read', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await openStorage(page)
+  await expect.poll(openArchiveVisitTotal, { timeout: 60_000 }).toBe(visits)
+  const still = await agentKind()
+  expect(still.availability, 'the restore left them alone').toBe('unavailable')
+  expect(still.failure?.role).toBe('evidence')
+  expect(await opensArchive(LATER_PASSWORD)).toBe(true)
+  const replaced = (await recoveryCopies()).filter(
+    (copy) => !listed.has(copy.path),
+  )
+  expect(replaced.map((copy) => copy.sourceOp)).toEqual(['restore'])
 
   // A move is refused before anything is written, and leads to the repair.
   const file = join(dir, 'refused.pathkeep')

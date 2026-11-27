@@ -20,14 +20,19 @@
  *   folder is gone; the screen offers to restart;
  * - after the restart the archive opens with every visit and every
  *   conversation as before, and the copies that went into the package are
- *   still listed for restoring, by their place in it.
+ *   still listed for restoring, by their place in it;
+ * - prepared again, starting without them instead opens the archive with
+ *   every visit and no conversation, and leaves the set-aside folder exactly
+ *   as it was, then and after the restart.
  *
  * Runs after wipe-notice.spec: encrypted with move.spec's file password,
  * Pi's conversations visible and an import's in the trash, App Lock 4826.
+ * The second test puts the data folder back as the first left it, for
+ * archive-refusal.spec.
  */
-import { existsSync } from 'node:fs'
+import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { wireCounts, wireList } from './support/agent-chats'
 import { killAndRestartApp } from './support/app'
 import {
@@ -35,6 +40,7 @@ import {
   archiveAccess,
   dataRoot,
   enterApp,
+  folderFingerprint,
   loadFresh,
   MOVE_FILE_PASSWORD,
   openAccessScreen,
@@ -43,7 +49,8 @@ import {
   storageRow,
   v05Expected,
 } from './support/archive-recovery'
-import { backend, openArchiveVisitTotal } from './support/fixture'
+import { withArchiveStopped } from './support/conversation-damage'
+import { backend, injectFault, openArchiveVisitTotal } from './support/fixture'
 
 interface RollbackPreview {
   targetVersion: string
@@ -255,4 +262,119 @@ test('prepared for PathKeep 0.5.0, then taken back on the next start', async ({
     await expect(restoring).toContainText(`Kept in ${restorable.path}`)
     await page.keyboard.press('Escape')
   }
+})
+
+/**
+ * Puts `aside` back as the data folder and removes `pkg`, whatever state the
+ * app is in (the choice on start included), with nothing of the archive open.
+ */
+async function putBack(page: Page, aside: string, pkg: string | null) {
+  await page.goto('about:blank')
+  const lift = injectFault('browsing-group-open')
+  try {
+    await killAndRestartApp()
+    // Settles the start's own open: it fails, or the start waits for the
+    // choice and opens nothing.
+    await backend('unlock_archive_from_keychain').catch(() => undefined)
+    rmSync(dataRoot(), { recursive: true, force: true })
+    renameSync(aside, dataRoot())
+    if (pkg) rmSync(pkg, { recursive: true, force: true })
+  } finally {
+    lift()
+  }
+  await killAndRestartApp()
+}
+
+test('starting without the set-aside conversations opens the archive and leaves them alone', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(900_000)
+  await page.goto('/#/settings/storage')
+  await enterApp(
+    page,
+    MOVE_FILE_PASSWORD,
+    page.getByRole('heading', { name: 'Storage' }),
+  )
+  const visits = await openArchiveVisitTotal()
+  const counts = await wireCounts()
+  expect(counts.savedRoots).toBeGreaterThan(0)
+
+  // The data folder as it is now, put back at the end for archive-refusal
+  // (setting up, not what is tested).
+  const aside = `${dataRoot()}-before-starting-without`
+  await withArchiveStopped(page, () =>
+    cpSync(dataRoot(), aside, { recursive: true, verbatimSymlinks: true }),
+  )
+  let pkg: string | null = null
+  try {
+    await loadFresh(page, '/#/settings/storage')
+    await enterApp(
+      page,
+      MOVE_FILE_PASSWORD,
+      page.getByRole('heading', { name: 'Storage' }),
+    )
+    await storageRow(page, 'Go back to PathKeep 0.5.0')
+      .getByRole('button', { name: 'Prepare…' })
+      .click()
+    await page
+      .getByRole('dialog', { name: 'Prepare for PathKeep 0.5.0' })
+      .getByRole('button', { name: 'Prepare for PathKeep 0.5.0' })
+      .click()
+    await expect(
+      page.getByRole('heading', { name: 'Ready for PathKeep 0.5.0' }),
+    ).toBeVisible({ timeout: 300_000 })
+    pkg = (await backend<RollbackPreview>('preview_archive_rollback', {}))
+      .packageFolder
+    const setAside = path.join(pkg, 'agent-history')
+    const held = folderFingerprint(setAside)
+    expect(held.length, 'the conversations are in the package').toBeGreaterThan(
+      0,
+    )
+
+    await killAndRestartApp()
+    const screen = await openAccessScreen(page)
+    await screen.getByRole('radio', { name: /^Start without them/ }).click()
+    await screen.getByLabel('Archive password').fill(MOVE_FILE_PASSWORD)
+    await screen
+      .getByRole('button', { name: 'Start without them', exact: true })
+      .click()
+    await expect(
+      screen.getByText(
+        'The archive is ready with no Agent conversations. The set-aside folder is still where it was. Restart PathKeep to open the archive.',
+      ),
+    ).toBeVisible({ timeout: 300_000 })
+    expect(readControl().archiveMode).toMatchObject({
+      mode: 'Encrypted',
+      compatibility: { revision: 1 },
+    })
+    expect(folderFingerprint(setAside), 'the folder untouched').toEqual(held)
+
+    await killAndRestartApp()
+    await loadFresh(page, '/#/settings/storage')
+    await enterApp(
+      page,
+      MOVE_FILE_PASSWORD,
+      page.getByRole('heading', { name: 'Storage' }),
+    )
+    await expect(accessScreen(page)).toHaveCount(0)
+    expect(await openArchiveVisitTotal()).toBe(visits)
+    expect((await wireCounts()).savedRoots, 'no conversation').toBe(0)
+    expect(
+      folderFingerprint(setAside),
+      'PathKeep doesn’t open it again',
+    ).toEqual(held)
+    await testInfo.attach('opened without the conversations', {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: 'image/png',
+    })
+  } finally {
+    await putBack(page, aside, pkg)
+  }
+  await loadFresh(page, '/#/settings/storage')
+  await enterApp(
+    page,
+    MOVE_FILE_PASSWORD,
+    page.getByRole('heading', { name: 'Storage' }),
+  )
+  expect((await wireCounts()).savedRoots).toBe(counts.savedRoots)
 })

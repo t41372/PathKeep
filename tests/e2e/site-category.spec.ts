@@ -17,28 +17,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import { archivedVisits, backend } from './support/fixture'
 import { siteOf } from './support/public-suffix'
-import { kindOf } from './support/site-kinds'
+import { kindOf, unlistedSite } from './support/site-kinds'
 
 const card = (page: Page, title: string) =>
   page
     .getByRole('heading', { name: title, exact: true })
     .locator('xpath=ancestor::section[1]')
-
-/** The fixture site on no list with the most visits, all of them unclassified. */
-function unlistedSite() {
-  const visits = new Map<string, number>()
-  const mixed = new Set<string>()
-  for (const visit of archivedVisits()) {
-    const site = siteOf(visit.url)
-    if (kindOf(visit) === 'Not classified')
-      visits.set(site, (visits.get(site) ?? 0) + 1)
-    else mixed.add(site)
-  }
-  const [site, count] = [...visits]
-    .filter(([site]) => !mixed.has(site))
-    .sort((a, b) => b[1] - a[1])[0]
-  return { site, count }
-}
 
 interface Site {
   data: { categoryPending: boolean }

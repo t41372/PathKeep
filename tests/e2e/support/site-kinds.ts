@@ -2,7 +2,8 @@
  * What kind of site each fixture visit went to, decided by hand, so specs
  * count "Kinds of sites" without asking PathKeep's own lists.
  */
-import type { FixtureVisit } from './fixture'
+import { archivedVisits, type FixtureVisit } from './fixture'
+import { siteOf } from './public-suffix'
 
 /**
  * The kind of site a fixture visit went to, decided by hand from what each
@@ -40,3 +41,19 @@ export function kindOf(visit: FixtureVisit) {
 }
 
 const DOCS_PATHS = ['/docs', '/doc', '/reference', '/api', '/guide', '/guides']
+
+/** The fixture site on no list with the most visits, all of them unclassified. */
+export function unlistedSite() {
+  const visits = new Map<string, number>()
+  const mixed = new Set<string>()
+  for (const visit of archivedVisits()) {
+    const site = siteOf(visit.url)
+    if (kindOf(visit) === 'Not classified')
+      visits.set(site, (visits.get(site) ?? 0) + 1)
+    else mixed.add(site)
+  }
+  const [site, count] = [...visits]
+    .filter(([site]) => !mixed.has(site))
+    .sort((a, b) => b[1] - a[1])[0]
+  return { site, count }
+}

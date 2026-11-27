@@ -335,9 +335,10 @@ export default defineConfig({
     // The shell around both spaces, with both on: the background tasks
     // page (a backup of both kinds, cancelled and tried again; a paused
     // last step), ⌘K's conversations and projects, switching spaces, the
-    // Agent page's automatic-backup row, and the ledger's rows (the event,
-    // Dismiss, whole-archive work). In name order; each puts back what it
-    // changed.
+    // Agent page's automatic-backup row, the ledger's rows (the event,
+    // Dismiss, whole-archive work), and a scheduled wake that backs up a
+    // conversation the tool wrote (kept for the specs after). In name
+    // order; each puts back what it changed.
     project(
       'shell',
       [
@@ -346,6 +347,7 @@ export default defineConfig({
         'shell-3-switch.spec.ts',
         'shell-4-schedule.spec.ts',
         'shell-5-ledger-tasks.spec.ts',
+        'shell-6-scheduled-agent-backup.spec.ts',
       ],
       'agent-insights',
     ),

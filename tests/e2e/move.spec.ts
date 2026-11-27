@@ -8,7 +8,9 @@
  * password (a wrong one is refused in plain words and the archive here is
  * untouched); opening it replaces the archive with the
  * same visits, and from then on that password is the archive's password and
- * the one this computer's keychain remembers. When the archive it replaced,
+ * the one this computer's keychain remembers. A kind of site the person chose
+ * comes with the file: it is set before the export and put back here before
+ * the import, so after it the site's page can only have it from the file. When the archive it replaced,
  * kept as a safety copy, can't be checked, the import still finishes and says
  * why, and the copy is listed as not checked yet (restore.spec restores it).
  *
@@ -43,6 +45,7 @@ import {
   injectFault,
   openArchiveVisitTotal,
 } from './support/fixture'
+import { unlistedSite } from './support/site-kinds'
 import { zipBytes, zipEntries } from './support/zip-file'
 
 const FILE_PASSWORD = 'moving day, 2026'
@@ -108,6 +111,19 @@ async function opensArchive(password: string) {
   }
 }
 
+/** Chooses the kind of `site` on its page and waits until Insights are built with it. */
+async function chooseKind(page: Page, site: string, option: string) {
+  await page.goto(`/#/browsing/insights/site/${site}`)
+  await unlockIfAsked(page, FILE_PASSWORD)
+  const picker = page.getByRole('combobox', { name: 'Kind of site' })
+  await picker.click({ timeout: 60_000 })
+  await page.getByRole('option', { name: option, exact: true }).click()
+  await expect(picker).toHaveText(option)
+  await expect(page.getByText('Updating Insights…')).toBeHidden({
+    timeout: 120_000,
+  })
+}
+
 /** The app lock, then the archive password if this session doesn't have it. */
 async function unlockIfAsked(page: Page, password: string) {
   const appLock = page.getByRole('heading', { name: 'PathKeep is locked' })
@@ -141,6 +157,12 @@ test('a moved archive opens only with the password chosen at export', async ({
   await unlockIfAsked(page, FILE_PASSWORD)
   const before = await openArchiveVisitTotal()
   expect(before).toBeGreaterThan(0)
+  // A kind of site chosen here, before the file is made.
+  const { site } = unlistedSite()
+  const unlisted = "PathKeep's list: Not classified"
+  await chooseKind(page, site, 'News')
+  await page.goto('/#/settings/storage')
+  await unlockIfAsked(page, FILE_PASSWORD)
   // Scoped to its row, so no other "Export…" can be taken for it.
   await page
     .getByText('Move to another computer', { exact: true })
@@ -174,6 +196,8 @@ test('a moved archive opens only with the password chosen at export', async ({
   expect(linkBeforeMove).toMatch(/^browsing:[0-9a-f]+\/\d+$/)
   expect((await agentKindState())?.state).toBe('on')
   await addAgentFolder(page, 'pi', join(fixture().agents.home, 'pi-elsewhere'))
+  // And the kind put back here: only the file has it now.
+  await chooseKind(page, site, unlisted)
   await page.goto('/#/settings/storage')
   await unlockIfAsked(page, FILE_PASSWORD)
 
@@ -253,6 +277,19 @@ test('a moved archive opens only with the password chosen at export', async ({
   await expect(
     page.getByRole('heading', { name: 'Your archive is encrypted' }),
   ).toBeHidden()
+
+  // The kind came with the file. Put back, so the specs after this one count
+  // the kinds of sites as the fixture has them.
+  await page.goto(`/#/browsing/insights/site/${site}`)
+  await unlockIfAsked(page, FILE_PASSWORD)
+  await expect(page.getByRole('combobox', { name: 'Kind of site' })).toHaveText(
+    'News',
+    { timeout: 60_000 },
+  )
+  await page.screenshot({
+    path: test.info().outputPath('kind-after-move.png'),
+  })
+  await chooseKind(page, site, unlisted)
 })
 
 test('after the move, this computer chooses its folders again, and older links say so', async ({
