@@ -81,7 +81,7 @@ pub(crate) fn stage_summary(
                     r.get::<Option<i64>>(4)?,
                 ))
             })?;
-            let members = tx.query("SELECT descriptor FROM ah_reader_member WHERE publication=?1 ORDER BY source", [p], |r| {
+            let members = tx.query("SELECT descriptor FROM ah_reader_member WHERE publication=?1 ORDER BY source", [p.as_str()], |r| {
                 serde_json::from_str::<SourceMember>(&r.get::<String>(0)?).map_err(operation)
             })?;
             Ok((summary, members))
@@ -94,6 +94,7 @@ pub(crate) fn stage_summary(
     let mut first_prompt: Option<(i64, String)> = None;
     let mut detail = json!({});
     let mut assignment = None;
+    let mut reading = crate::insights::ReadingTimes::default();
     for m in &members {
         // A superseded DeepSeek generation and a byte-identical copy contribute no new work.
         let mut contributes =
@@ -137,7 +138,9 @@ pub(crate) fn stage_summary(
         let mut owned_parser =
             ownership.has_copies().then(|| Interpreter::new(harness.clone(), child, initial));
         let mut parser = Interpreter::new(harness.clone(), child, initial);
-        if owned_parser.is_some() {
+        parser.scheduled_cowork = m.cowork.as_ref().is_some_and(|s| s.scheduled);
+        if let Some(owned) = &mut owned_parser {
+            owned.scheduled_cowork = parser.scheduled_cowork;
             parser = parser.showing_copies();
         }
         let mut insight = crate::insights::Writer::new(publication, source);
@@ -202,7 +205,7 @@ pub(crate) fn stage_summary(
             {
                 let (prior, _) = original.reduce(n, kind, role, time, prompt, facts, sample);
                 if let Some(t) = prior {
-                    insight.turn(&mut tx, &t)?;
+                    insight.turn(&mut tx, &t,&mut reading)?;
                     own.merge(&t.facts);
                 }
             }
@@ -226,7 +229,7 @@ pub(crate) fn stage_summary(
             }
             if let Some(t) = finished {
                 if contributes && owned_parser.is_none() {
-                    insight.turn(&mut tx, &t)?;
+                    insight.turn(&mut tx, &t,&mut reading)?;
                 }
                 turn(&mut tx, publication, source, t, &mut displayed, &mut display_title)?;
             }
@@ -289,7 +292,7 @@ pub(crate) fn stage_summary(
         if let Some(t) = parser.turn.take() {
             let t = t.finish();
             if contributes && owned_parser.is_none() {
-                insight.turn(&mut tx, &t)?;
+                insight.turn(&mut tx, &t, &mut reading)?;
             }
             turn(&mut tx, publication, source, t, &mut displayed, &mut display_title)?;
         }
@@ -298,7 +301,7 @@ pub(crate) fn stage_summary(
             if let Some(mut original) = owned_parser {
                 if let Some(t) = original.turn.take() {
                     let t = t.finish();
-                    insight.turn(&mut tx, &t)?;
+                    insight.turn(&mut tx, &t, &mut reading)?;
                     own.merge(&t.facts);
                 }
                 own.merge(&original.structure);
@@ -330,11 +333,15 @@ pub(crate) fn stage_summary(
             assignment = parser.assignment;
         }
     }
+    reading.publish(publication, &mut tx)?;
     for (hour, (lo, hi)) in activity {
         tx.execute(
             "INSERT INTO ah_chat_activity VALUES(?1,?2,?3,?4)",
             params![publication, hour, lo, hi],
         )?;
+    }
+    if let Some(session) = &elected.cowork {
+        detail["cowork"] = json!({"session":session.key,"folders":session.folders,"cwd":folder});
     }
     if let Some(call) = &elected.launch_call {
         detail["launchCallId"] = json!(call);
@@ -406,6 +413,10 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         (),
     )?;
     tx.execute("UPDATE ah_chat_clock SET publication=publication+1 WHERE id=1 AND EXISTS(SELECT 1 FROM ah_reader_build)",())?;
+    tx.execute("INSERT INTO ah_meta(key,value) SELECT 'cowork_epoch','1' WHERE EXISTS(
+        SELECT 1 FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation
+        WHERE (s.live=1 OR s.publication=b.publication) AND json_extract(s.detail,'$.cowork') IS NOT NULL)
+        ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1",())?;
     tx.execute("INSERT OR IGNORE INTO ah_project_dirty SELECT s.folder FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation
         WHERE s.folder IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",())?;
     let parents=tx.query("SELECT DISTINCT s.parent FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation WHERE s.parent IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",(),|r|Ok(r.get::<String>(0)?))?;

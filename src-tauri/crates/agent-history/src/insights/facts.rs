@@ -1,6 +1,7 @@
 //! Time-local summaries keep the common report path small. The underlying timestamped
 //! contributions remain available when a range or local hour cuts through a page.
-use super::clock::{Cluster, Span, merge_clusters, union};
+use super::clock::{Cluster, PRESENCE_GAP_MS, Span, merge_clusters, union};
+use super::reading::ReadingTimes;
 use crate::{chats::facts::Turn, query::operation, read_model::usage::Tokens};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -64,7 +65,7 @@ impl Fact {
         let end = match self {
             Self::Work { end, .. } => *end,
             Self::Prompt { end, .. } => {
-                at.map(|t| end.unwrap_or(t).clamp(t, t.saturating_add(900000)))
+                at.map(|t| end.unwrap_or(t).clamp(t, t.saturating_add(PRESENCE_GAP_MS)))
             }
             _ => at,
         };
@@ -195,7 +196,9 @@ impl<'a> Writer<'a> {
         &mut self,
         s: &mut crate::chats::inserts::Inserts<'_>,
         t: &Turn,
+        reading: &mut ReadingTimes,
     ) -> vault_store::Result<()> {
+        reading.observe(t);
         for (i, piece) in t.work.pieces.iter().enumerate() {
             self.push(
                 s,
@@ -224,8 +227,8 @@ impl<'a> Writer<'a> {
                 },
             )?;
         }
-        if t.prompt.is_some() {
-            self.push(s, Fact::Prompt { at: t.prompt_at, end: t.work.first_end })?;
+        for message in &t.work.messages {
+            self.push(s, Fact::Prompt { at: message.at, end: message.end })?;
         }
         for r in t.responses.values() {
             let model = r.model.as_deref().unwrap_or_default();

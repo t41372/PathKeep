@@ -6,13 +6,14 @@ use vault_store::{CancelToken, Db, Row, Value as Sql, params};
 const DB: Db = Db::AgentHistoryReadModel;
 pub(super) struct Page {
     pub id: i64,
+    pub source: String,
     pub publication: String,
     pub lo: Option<i64>,
     pub hi: Option<i64>,
     pub undated: bool,
     pub brief: Vec<u8>,
 }
-const FIELDS: &str = "rowid,publication,lo,hi,undated,brief";
+const FIELDS: &str = "rowid,publication,lo,hi,undated,brief,source";
 fn row(r: &Row) -> vault_store::Result<Page> {
     Ok(Page {
         id: r.get(0)?,
@@ -21,6 +22,7 @@ fn row(r: &Row) -> vault_store::Result<Page> {
         hi: r.get(3)?,
         undated: r.get::<i64>(4)? != 0,
         brief: r.get(5)?,
+        source: r.get(6)?,
     })
 }
 impl Archive {
@@ -58,12 +60,12 @@ impl Archive {
                             Sql::Integer(hi),
                             Sql::Integer(i64::from(all)),
                         ]);
-                        let batch=self.store.read(DB,move|s|s.query(&format!("SELECT {FIELDS},source,page FROM ah_insight_page WHERE publication IN ({slots})
-                            AND (publication,source,page)>(?,?,?) AND ((hi>=? AND lo<?) OR (? AND undated=1)) ORDER BY publication,source,page LIMIT 512"),args,|r|Ok((row(r)?,r.get::<String>(6)?,r.get::<i64>(7)?))))?;
-                        let Some((p, src, n)) = batch.last() else { break };
-                        after = (p.publication.clone(), src.clone(), *n);
+                        let batch=self.store.read(DB,move|s|s.query(&format!("SELECT {FIELDS},page FROM ah_insight_page WHERE publication IN ({slots})
+                            AND (publication,source,page)>(?,?,?) AND ((hi>=? AND lo<?) OR (? AND undated=1)) ORDER BY publication,source,page LIMIT 512"),args,|r|Ok((row(r)?,r.get::<i64>(7)?))))?;
+                        let Some((p, n)) = batch.last() else { break };
+                        after = (p.publication.clone(), p.source.clone(), *n);
                         let done = batch.len() < 512;
-                        visit(batch.into_iter().map(|(p, _, _)| p).collect())?;
+                        visit(batch.into_iter().map(|(p, _)| p).collect())?;
                         if done {
                             break;
                         }

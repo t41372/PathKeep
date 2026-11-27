@@ -358,6 +358,41 @@ impl Archive {
         Ok((count, max_frame, format_version))
     }
 
+    /// Rebuild retained source pages before serving summaries derived by an older renderer.
+    pub(crate) fn upgrade_reader_versions(&self, cancel: &CancelToken) -> Result<()> {
+        // Every open runs this. When no page is older, only the version table is read: the
+        // open does not walk every conversation, and damage in the conversation tables is
+        // reported by the read that needs them.
+        let older = self.store.read(DB, |s| {
+            s.query_one(
+                "SELECT EXISTS(SELECT 1 FROM ah_reader_version WHERE state='published' AND renderer<?1)",
+                [RENDERER],
+                |r| Ok(r.get::<i64>(0)? != 0),
+            )
+        })?;
+        if !older {
+            return Ok(());
+        }
+        let attempts = self.store.read(DB, |s| s.query(
+            "SELECT s.id,s.projection_id,s.revision_id,s.parser_version FROM ah_sessions s JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.state='published' WHERE v.renderer<?1",
+            [RENDERER], |r| Ok(ProjectionAttempt { source_id:r.get(0)?,id:r.get(1)?,revision_id:r.get(2)?,parser_version:r.get(3)? })))?;
+        let job = JobControl { cancel: cancel.clone(), ..Default::default() };
+        for attempt in attempts {
+            cancel.check().map_err(|_| Error::Cancelled)?;
+            match self.repair_reader_version(&attempt, &job) {
+                Ok(()) => {}
+                Err(Error::Cancelled | Error::Store(vault_store::Error::Cancelled { .. })) => {
+                    return Err(Error::Cancelled);
+                }
+                Err(error) => {
+                    cancel.check().map_err(|_| Error::Cancelled)?;
+                    eprintln!("Deferred reader upgrade for source {}: {error}", attempt.source_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Regenerates pages for the existing interpretation, including an older retained
     /// generation. No live root, backup run, mark queue or search writer is involved.
     pub fn rebuild_reader_catalog(&self, job: &JobControl) -> Result<u64> {
@@ -445,14 +480,7 @@ impl Archive {
             }
             for attempt in batch {
                 after.clone_from(&attempt.source_id);
-                if let Err(error) = self.repair_reader_version(&attempt, job) {
-                    // Only the active scan can own a repairing version of this parser attempt.
-                    self.store.write(DB,Priority::Batch,move|tx|tx.execute(
-                            "UPDATE ah_reader_version SET state='retired' WHERE attempt=?1 AND state='repairing'",
-                            [attempt.id]))?;
-                    self.jobs.request_collection();
-                    return Err(error);
-                }
+                self.repair_reader_version(&attempt, job)?;
                 count += 1;
             }
         }
@@ -460,6 +488,18 @@ impl Archive {
     }
 
     fn repair_reader_version(&self, attempt: &ProjectionAttempt, job: &JobControl) -> Result<()> {
+        let result = self.replace_reader_version(attempt, job);
+        if result.is_err() {
+            // Only the active repair can own a private version of this parser attempt.
+            let id = attempt.id;
+            self.store.write(DB, Priority::Batch, move |tx| tx.execute(
+                "UPDATE ah_reader_version SET state='retired' WHERE attempt=?1 AND state='repairing'", [id]))?;
+            self.jobs.request_collection();
+        }
+        result
+    }
+
+    fn replace_reader_version(&self, attempt: &ProjectionAttempt, job: &JobControl) -> Result<()> {
         let info = self.revision(attempt.revision_id)?;
         if info.source_id != attempt.source_id || !info.bytes_retained {
             return Err(Error::StaleCursor);

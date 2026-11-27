@@ -107,6 +107,8 @@ pub(super) enum Activity {
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecordFacts {
     pub prompt_like: bool,
+    pub queued_message: bool,
+    pub(crate) program_message: bool,
     pub footer: bool,
     pub interrupted: bool,
     pub completed: bool,
@@ -171,8 +173,14 @@ impl RecordFacts {
                 }
                 _ => true,
             };
+        let queued_message =
+            harness == "claude-code" && crate::adapters::interpretation::queued_prompt(v).is_some();
         let mut facts = Self {
             prompt_like,
+            queued_message,
+            program_message: harness == "claude-code"
+                && (prompt_like || queued_message)
+                && v["entrypoint"] == "sdk-cli",
             footer: role.is_some() && (!text.is_empty() || content.is_array()),
             interrupted: v.pointer("/data/reason/kind").and_then(Value::as_str)
                 == Some("interrupted")

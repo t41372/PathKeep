@@ -155,8 +155,6 @@ pub(crate) struct Turn {
     pub(crate) named_calls: Vec<(Option<i64>, String)>,
     #[serde(skip)]
     pub(crate) answering_models: BTreeMap<String, (Option<i64>, String)>,
-    #[serde(skip)]
-    pub(crate) prompt_at: Option<i64>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,9 +207,14 @@ impl Turn {
             self.facts.unknown_edit_counts += i64::from(edit["addedLines"].is_null());
         }
         self.facts.turns = i64::from(self.prompt.is_some() || self.native_turn);
-        self.facts.messages = i64::from(self.prompt.is_some());
+
         self.work.finish_stretch();
         if !self.uses_stretches {
+            if matches!(self.end_reason, "completed" | "interrupted")
+                && let Some(end) = self.ended_at
+            {
+                self.work.settles.push(end);
+            }
             let elapsed = self.recorded_ms.or_else(|| {
                 self.ended_at.zip(self.started_at).and_then(|(e, s)| {
                     (e >= s
@@ -227,9 +230,13 @@ impl Turn {
                     end: start + ms,
                     recorded: self.recorded_ms.is_some(),
                 });
-                self.work.first_end = Some(start + ms);
+                for message in &mut self.work.messages {
+                    message.end = Some(start + ms);
+                }
             } else {
-                self.work.first_end = self.ended_at;
+                for message in &mut self.work.messages {
+                    message.end = self.ended_at;
+                }
             }
         }
         let pieces = &self.work.pieces;
@@ -259,6 +266,7 @@ pub(crate) struct Interpreter {
     pub assignment: Option<String>,
     pub structure: Totals,
     child: bool,
+    pub scheduled_cowork: bool,
     deep_version: Option<u64>,
     pending_start: Option<i64>,
     tracker: WorkTracker,
@@ -267,6 +275,7 @@ impl Interpreter {
     pub fn new(harness: String, child: bool, counter: Counter) -> Self {
         Self {
             deep_version: None,
+            scheduled_cowork: false,
             harness,
             child,
             pending_start: None,
@@ -317,7 +326,10 @@ impl Interpreter {
             self.assignment =
                 prompt_text.filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(160).collect());
         }
-        let prompt = prompt_text.is_some() && !self.child;
+        let message = !self.child && (prompt_text.is_some() || f.queued_message);
+        let mid_turn =
+            f.queued_message || self.harness == "codex" && self.tracker.running_prompted_task();
+        let prompt = message && !mid_turn;
         let mut finished = None;
         let uses_stretches = matches!(self.harness.as_str(), "claude-code" | "codex" | "pi");
         if kind == "event_msg.task_started" {
@@ -331,9 +343,6 @@ impl Interpreter {
         }
         if prompt || self.child && kind == "turn/start" {
             if let Some(mut old) = self.turn.take() {
-                if uses_stretches {
-                    self.tracker.next_prompt(&mut old, time);
-                }
                 if old.end_reason == "open" {
                     old.end_reason = "nextPrompt";
                     if !uses_stretches {
@@ -347,7 +356,6 @@ impl Interpreter {
                 ordinal: n,
                 last_ordinal: n,
                 footer_ordinal: n,
-                prompt_at: if prompt { time } else { None },
                 prompt: prompt.then(|| {
                     prompt_text
                         .unwrap_or_default()
@@ -438,6 +446,13 @@ impl Interpreter {
             } else if ended || f.duration.is_some() || assistant && f.completed {
                 t.end_reason = "completed";
             }
+        }
+        if message {
+            if !self.scheduled_cowork && !f.program_message {
+                t.work.message(time);
+                t.facts.messages += 1;
+            }
+            t.last_ordinal = n;
         }
         let model = f.model.clone().or_else(|| self.model.clone());
         let response_key = || f.response.clone().unwrap_or_else(|| n.to_string());

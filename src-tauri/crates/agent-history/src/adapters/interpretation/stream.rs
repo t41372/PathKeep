@@ -164,6 +164,7 @@ impl Classifier {
             outcome,
             parts: vec![],
             media_only_prompt: false,
+            delivers_queued_prompt: false,
             native_id: None,
             parent_id: None,
             response_id: None,

@@ -1,6 +1,7 @@
 //! Interprets one bounded native record for publication. Only eligible text is
 //! materialized here. Display, raw export and search own their separate lifetimes.
 mod claude;
+pub(crate) use claude::queued_prompt;
 mod codex;
 pub(crate) use codex::injected as codex_injected;
 mod deepseek;
@@ -119,6 +120,7 @@ pub struct RecordInterpretation {
     pub parts: Vec<AuthoredPart>,
     /// A human message made entirely of native media has no authored text span.
     pub(crate) media_only_prompt: bool,
+    pub(crate) delivers_queued_prompt: bool,
     pub native_id: Option<String>,
     pub parent_id: Option<String>,
     /// Native response identity when multiple envelopes carry the same usage sample.

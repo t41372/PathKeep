@@ -7,12 +7,14 @@ mod facts;
 mod pages;
 mod prefs;
 mod query;
+mod reading;
 mod report;
 pub(crate) mod work;
 use crate::Harness;
 pub(crate) use facts::Writer;
 pub use prefs::{PreferencePatch, Preferences};
 pub(crate) use query::Cache;
+pub(crate) use reading::ReadingTimes;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MODEL: &[&str] = &[

@@ -304,3 +304,157 @@ fn streamed_closing_reply_and_synthetic_refusal() {
     assert_eq!(own["agentMs"], 40_000);
     assert_eq!(own["derivedTurns"], 1);
 }
+
+fn overview(a: &Archive) -> Value {
+    report(a, json!({"range":"today"}), "UTC", "2026-11-10T23:00:00Z", Default::default())["overview"].clone()
+}
+
+fn user_rows(a: &Archive, id: &str) -> Vec<(Value, Value)> {
+    let q = serde_json::from_value(json!({"id":id,"limit":100})).unwrap();
+    a.chat_window(&q, &Default::default()).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["role"] == "user" && row["parts"][0]["kind"] == "text")
+        .map(|row| (row["turnOrdinal"].clone(), row["parts"][0]["text"].clone()))
+        .collect()
+}
+
+#[test]
+fn presence_running_codex_task() {
+    let mut header = codex_meta(SHARED_ID, "/work");
+    header["payload"]["originator"] = json!("Codex Desktop");
+    header["payload"]["source"] = json!("vscode");
+    let rows = [
+        header,
+        start(0),
+        codex_user("Question"),
+        reply("a", 30),
+        at(codex_user("Another detail"), 600),
+        reply("b", 1199),
+        end(1203, 1200, 1198),
+    ];
+    let (_temp, a, id) = capture(Harness::Codex, &rows);
+    let turns = footers(&a, &id);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["facts"]["agentMs"], 1_198_000);
+    assert_eq!(turns[0]["durationSource"], "recorded");
+    assert_eq!(
+        user_rows(&a, &id),
+        [(json!(2), json!("Question")), (json!(2), json!("Another detail"))]
+    );
+    assert_eq!(overview(&a)["presentMs"], 1_200_000);
+}
+
+fn queued() -> Value {
+    at(
+        json!({"type":"attachment","uuid":"queue","sessionId":"c","attachment":{
+        "type":"queued_command","commandMode":"prompt","prompt":"Another detail"}}),
+        600,
+    )
+}
+fn check_queued(delivered: bool) {
+    let mut rows = vec![prompt(), wait_call("Read", 20), result(40), queued()];
+    if delivered {
+        rows.push(input("delivery", "Another detail", 605));
+    }
+    rows.push(at(claude_reply("c", "progress", "queue", "/work", "Still working"), 900));
+    rows.push(answer("a", 1200));
+    let (_temp, a, id) = capture(Harness::ClaudeCode, &rows);
+    let own = &a.chat_info(&id).unwrap()["own"];
+    assert_eq!(footers(&a, &id).len(), 1);
+    assert_eq!(own["messages"], 2);
+    assert_eq!(own["turns"], 1);
+    let q = serde_json::from_value(json!({"id":id,"limit":100})).unwrap();
+    let window = a.chat_window(&q, &Default::default()).unwrap();
+    assert!(window["rows"].as_array().unwrap().iter().any(|r| r["ordinal"] == 3
+        && r["role"] == "user"
+        && r["parts"][0]["text"] == "Another detail"
+        && r["turnOrdinal"] == 0));
+    assert_eq!(overview(&a)["presentMs"], 1_200_000);
+}
+#[test]
+fn presence_queued_prompt() {
+    check_queued(false);
+}
+#[test]
+fn presence_queued_then_delivered() {
+    check_queued(true);
+}
+
+#[test]
+fn presence_reading_the_reply() {
+    for (gap, expected) in [(360, 1270), (900, 1810), (2400, 910)] {
+        let rows = [
+            at(prompt(), -3 * 3600),
+            answer("a", -2 * 3600),
+            input("next", "Next", -2 * 3600 + gap),
+            answer("b", 10 - 2 * 3600 + gap),
+        ];
+        let (_temp, a, _) = capture(Harness::ClaudeCode, &rows);
+        assert_eq!(overview(&a)["presentMs"], expected * 1000);
+    }
+
+    // The same six-minute reading interval spans two local days.
+    let rows = [
+        at(prompt(), 10 * 3600),
+        answer("a", 12 * 3600 - 120),
+        input("next", "Next", 12 * 3600 + 240),
+        answer("b", 12 * 3600 + 250),
+    ];
+    let (_temp, a, _) = capture(Harness::ClaudeCode, &rows);
+    assert_eq!(overview(&a)["presentMs"], 17 * 60_000);
+    let next_day =
+        report(&a, json!({"range":"today"}), "UTC", "2026-11-11T12:00:00Z", Default::default());
+    assert_eq!(next_day["overview"]["presentMs"], 250_000);
+}
+
+fn check_program(harness: Harness, rows: &[Value]) {
+    let (_temp, a, id) = capture(harness, rows);
+    let own = &a.chat_info(&id).unwrap()["own"];
+    assert_eq!(own["messages"], 0);
+    assert_eq!(own["turns"], 1);
+    let k = overview(&a);
+    assert_eq!(k["presentMs"], 0);
+    assert_eq!(k["timedHumanMessages"], 0);
+    assert_eq!(k["conversationCount"], 1);
+    assert_eq!(k["agentSummedMs"], 60_000);
+    assert!(k["tokens"]["output"].as_i64().unwrap() > 0);
+}
+fn program_codex(origin: &str) {
+    let mut header = codex_meta(SHARED_ID, "/work");
+    header["payload"]["originator"] = json!(origin);
+    header["payload"]["source"] = json!("exec");
+    check_program(
+        Harness::Codex,
+        &[
+            header,
+            start(0),
+            codex_user("Run"),
+            at(
+                json!({"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":7,"output_tokens":3,"cached_input_tokens":0}}}}),
+                30,
+            ),
+            end(61, 60, 60),
+        ],
+    );
+}
+#[test]
+fn presence_exec() {
+    program_codex("codex_exec");
+}
+#[test]
+fn presence_claude_started_codex() {
+    program_codex("Claude Code");
+}
+#[test]
+fn presence_sdk_cli() {
+    let rows = [prompt(), answer("a", 60)].map(|mut r| {
+        r["entrypoint"] = json!("sdk-cli");
+        r
+    });
+    check_program(Harness::ClaudeCode, &rows);
+}
+
+#[path = "message_origin.rs"]
+mod message_origin;

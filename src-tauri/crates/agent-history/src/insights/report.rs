@@ -57,6 +57,7 @@ pub(super) struct Report {
     buckets: Vec<Bucket>,
     spans: Vec<Span>,
     presence: Vec<Cluster>,
+    pub(super) reading: Vec<Span>,
     located: bool,
     rhythm: [[u64; 7]; 24],
     tools: BTreeMap<(String, String), u64>,
@@ -94,6 +95,7 @@ impl Report {
             children: Default::default(),
             spans: vec![],
             presence: vec![],
+            reading: vec![],
             located: false,
             rhythm: [[0; 7]; 24],
             tools: Default::default(),
@@ -257,8 +259,10 @@ impl Report {
             }
         }
         let mut present = 0;
-        for c in clock::merge_clusters(self.presence) {
-            self.axis.pieces(c.first, c.end, |i, n| {
+        self.reading
+            .extend(clock::merge_clusters(self.presence).into_iter().map(|c| (c.first, c.end)));
+        for (start, end) in clock::union(self.reading) {
+            self.axis.pieces(start, end, |i, n| {
                 self.buckets[i].present += n;
                 present += n;
             });

@@ -344,3 +344,6 @@ fn renaming_a_repository_folder_preserves_both_locations_for_review() {
     assert_eq!(review["items"][0]["fromProjectId"], id);
     assert_eq!(review["items"][0]["evidence"]["remote"], "https://example.invalid/team/project");
 }
+
+#[path = "project_screens/cowork.rs"]
+mod cowork;

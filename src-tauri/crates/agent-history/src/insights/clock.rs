@@ -6,6 +6,7 @@ use chrono::{Datelike, Days, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
+pub(super) const PRESENCE_GAP_MS: i64 = 15 * 60 * 1000;
 pub(super) type Span = (i64, i64);
 pub(super) fn union(mut spans: Vec<Span>) -> Vec<Span> {
     spans.sort_unstable();
@@ -29,7 +30,11 @@ pub(super) struct Cluster {
 }
 impl Cluster {
     pub fn new(at: i64, end: Option<i64>) -> Self {
-        Self { first: at, last: at, end: end.unwrap_or(at).clamp(at, at.saturating_add(900000)) }
+        Self {
+            first: at,
+            last: at,
+            end: end.unwrap_or(at).clamp(at, at.saturating_add(PRESENCE_GAP_MS)),
+        }
     }
 }
 pub(super) fn merge_clusters(mut input: Vec<Cluster>) -> Vec<Cluster> {
@@ -37,7 +42,7 @@ pub(super) fn merge_clusters(mut input: Vec<Cluster>) -> Vec<Cluster> {
     let mut out = Vec::<Cluster>::new();
     for p in input {
         if let Some(t) = out.last_mut()
-            && p.first <= t.last.saturating_add(900000)
+            && p.first <= t.last.saturating_add(PRESENCE_GAP_MS)
         {
             if p.last > t.last {
                 t.last = p.last;

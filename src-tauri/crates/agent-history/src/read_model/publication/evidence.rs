@@ -20,6 +20,7 @@ pub(super) struct Facts {
     pub(super) retained: bool,
     pub observation: SourceObservation,
     pub launch_call: Option<String>,
+    pub cowork: Option<Cowork>,
 }
 impl Facts {
     pub(super) fn verify_identity(&self, source: &str, digest: &str) -> Result<()> {
@@ -57,7 +58,7 @@ impl Archive {
                         Ok((
                             r.get::<i64>(0)?,
                             Facts {
-                                source: r.get(1)?, launch_call: None,
+                                source: r.get(1)?, launch_call: None, cowork: None,
                                 digest:r.get(2)?, bytes:r.get::<i64>(9)? as u64,
                                 retained: r.get::<i64>(3)? != 0,
                                 observation: SourceObservation { captured_at: r.get(4)?, capture_format: r.get(5)?, kind: r.get(6)?, last_seen_at: r.get(7)?, missing_since: r.get(8)? },
@@ -93,17 +94,44 @@ impl Archive {
             .map_err(|e| self.recovery_error(Db::AgentHistoryEvidence, e))?;
         for (revision, harness, root, path) in members {
             if harness == "claude-code"
+                && let Some(path) = cowork_metadata_path(&root, &path)
+                && let Some(member) = facts.get_mut(&revision)
+            {
+                let key = format!("cowork/{root}/{path}");
+                let selected = match self.saved_claude_metadata::<Selection>(root.clone(), path) {
+                    Ok(Some(selection)) => selection,
+                    Ok(None) | Err(Error::Json(_) | Error::NotFound(_)) => Selection::default(),
+                    Err(error) => return Err(error),
+                };
+                member.cowork = Some(Cowork {
+                    key,
+                    folders: selected.user_selected_folders.unwrap_or_default(),
+                    scheduled: selected.session_type.as_deref() == Some("scheduled"),
+                });
+            }
+            if harness == "claude-code"
                 && path.contains("/subagents/")
                 && let Some(stem) = path.strip_suffix(".jsonl")
                 && let Some(member) = facts.get_mut(&revision)
             {
-                member.launch_call = self.saved_launch_call(root, format!("{stem}.meta.json"))?;
+                #[derive(Deserialize)]
+                struct Launch {
+                    #[serde(rename = "toolUseId")]
+                    call: String,
+                }
+                member.launch_call = self
+                    .saved_claude_metadata::<Launch>(root, format!("{stem}.meta.json"))?
+                    .map(|m| m.call);
             }
         }
         Ok(facts)
     }
 
-    fn saved_launch_call(&self, root: String, path: String) -> Result<Option<String>> {
+    fn saved_claude_metadata<T: serde::de::DeserializeOwned>(
+        &self,
+        root: String,
+        path: String,
+    ) -> Result<Option<T>> {
         use vault_store::OptionalRow;
         let revision = self.store.read(Db::AgentHistoryEvidence, move |tx| {
             tx.query_one(
@@ -116,16 +144,40 @@ impl Archive {
             .optional()
         })?;
         let Some(revision) = revision else { return Ok(None) };
-        #[derive(Deserialize)]
-        struct Metadata {
-            #[serde(rename = "toolUseId")]
-            call: String,
-        }
         let reader = BufReader::new(self.raw_reader(revision)?);
-        match serde_json::from_reader::<_, Metadata>(reader) {
-            Ok(meta) => Ok(Some(meta.call)),
+        match serde_json::from_reader::<_, T>(reader) {
+            Ok(meta) => Ok(Some(meta)),
             Err(error) if error.is_io() => Err(error.into()),
             Err(_) => Ok(None),
         }
     }
+}
+
+/// Session selection belongs to the sibling metadata file even when several transcripts share it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Cowork {
+    pub key: String,
+    pub folders: Vec<String>,
+    pub scheduled: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Selection {
+    user_selected_folders: Option<Vec<String>>,
+    session_type: Option<String>,
+}
+
+fn cowork_metadata_path(root: &str, path: &str) -> Option<String> {
+    let (prefix, relative) = if let Some(s) = path.strip_prefix("local-agent-mode-sessions/") {
+        ("local-agent-mode-sessions/", s)
+    } else if root.rsplit(['/', '\\']).next() == Some("local-agent-mode-sessions") {
+        ("", path)
+    } else {
+        return None;
+    };
+    let mut parts = relative.splitn(4, '/');
+    let (account, workspace, session) = (parts.next()?, parts.next()?, parts.next()?);
+    parts.next()?;
+    session.starts_with("local_").then(|| format!("{prefix}{account}/{workspace}/{session}.json"))
 }

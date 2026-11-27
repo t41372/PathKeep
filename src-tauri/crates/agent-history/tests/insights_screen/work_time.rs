@@ -80,8 +80,8 @@ fn desktop_rollout(root: &Path, thread: &str) {
 fn assert_clocks(a: &Archive) {
     let data =
         report(a, json!({"range":"today"}), "UTC", "2026-11-10T23:00:00Z", Default::default());
-    assert_eq!(data["overview"]["agentBusyMs"], 320_000);
-    assert_eq!(data["overview"]["agentSummedMs"], 320_000);
+    assert_eq!(data["overview"]["agentBusyMs"], 324_000);
+    assert_eq!(data["overview"]["agentSummedMs"], 324_000);
     // Project reports compute the union directly from the published facts.
     let project = &a.project_list().unwrap()["items"][0]["id"];
     let scoped = report(
@@ -91,8 +91,8 @@ fn assert_clocks(a: &Archive) {
         "2026-11-10T23:00:00Z",
         Default::default(),
     );
-    assert_eq!(scoped["overview"]["agentBusyMs"], 320_000);
-    assert_eq!(scoped["overview"]["agentSummedMs"], 320_000);
+    assert_eq!(scoped["overview"]["agentBusyMs"], 324_000);
+    assert_eq!(scoped["overview"]["agentSummedMs"], 324_000);
 
     let buckets = data["work"]["buckets"].as_array().unwrap();
     assert_eq!(buckets.len(), 24);
@@ -104,7 +104,7 @@ fn assert_clocks(a: &Archive) {
         }
         let ms = match hour {
             12 => 110_000,
-            16 => 210_000,
+            16 => 214_000,
             _ => 0,
         };
         assert_eq!(bucket["busyMs"], ms, "UTC hour {hour}");
@@ -132,11 +132,10 @@ fn desktop_markers_bound_work_time() {
         .iter()
         .filter_map(|row| row["footer"].as_object())
         .collect();
-    assert_eq!(turns.len(), 4);
+    assert_eq!(turns.len(), 3);
     let expected = [
         ("recorded", 110_000, "12:02:00", 3),
-        ("derived", 65_000, "16:01:10", 17),
-        ("derived", 120_000, "16:03:10", 20),
+        ("recorded", 189_000, "16:03:10", 20),
         ("recorded", 25_000, "16:04:30", 23),
     ];
     for (turn, (source, ms, end, ordinal)) in turns.iter().zip(expected) {
@@ -148,8 +147,8 @@ fn desktop_markers_bound_work_time() {
     }
     let second_prompt = chrono::DateTime::parse_from_rfc3339("2026-11-10T16:00:05Z").unwrap();
     assert_eq!(turns[1]["startedAt"], second_prompt.timestamp_millis());
-    assert_eq!(turns[3]["endReason"], "interrupted");
-    assert_eq!(turns[3]["facts"]["tokens"]["output"], 3);
+    assert_eq!(turns[2]["endReason"], "interrupted");
+    assert_eq!(turns[2]["facts"]["tokens"]["output"], 3);
     assert_clocks(&a);
 }
 

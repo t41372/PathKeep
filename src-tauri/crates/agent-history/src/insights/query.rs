@@ -221,13 +221,13 @@ impl Archive {
         let lo = yr
             .map(|v| v.0)
             .into_iter()
-            .chain(window.map(|v| v.0.saturating_sub(900000)))
+            .chain(window.map(|v| v.0.saturating_sub(clock::PRESENCE_GAP_MS)))
             .min()
             .unwrap();
         let hi = yr
             .map(|v| v.1)
             .into_iter()
-            .chain(window.map(|v| v.1.saturating_add(900000)))
+            .chain(window.map(|v| v.1.saturating_add(clock::PRESENCE_GAP_MS)))
             .max()
             .unwrap();
         let all = report.as_ref().is_some_and(|r| r.axis.all);
@@ -237,6 +237,7 @@ impl Archive {
             let mut needed = HashMap::new();
             for super::pages::Page {
                 id: row,
+                source,
                 publication: pub_id,
                 lo: start,
                 hi: end,
@@ -251,6 +252,14 @@ impl Archive {
                 let src = &cat.sources[idx];
                 let b: Brief =
                     postcard::from_bytes(&data).map_err(|_| Error::ReaderRebuildRequired)?;
+                if source == super::reading::PAGE_SOURCE {
+                    if idx == src.root
+                        && let Some(r) = report
+                    {
+                        r.reading.extend(b.presence.iter().map(|c| (c.first, c.end)));
+                    }
+                    continue;
+                }
                 let mut slow_report = false;
                 let mut slow_year = false;
                 if let Some(r) = report {
@@ -258,7 +267,8 @@ impl Archive {
                     if r.fast(start, end, undated)? {
                         r.bulk(idx, src, &b, start)?;
                     } else if start.zip(end).is_some_and(|(s, e)| {
-                        e >= l.saturating_sub(900000) && s < h.saturating_add(900000)
+                        e >= l.saturating_sub(clock::PRESENCE_GAP_MS)
+                            && s < h.saturating_add(clock::PRESENCE_GAP_MS)
                     }) || r.axis.all && undated
                     {
                         slow_report = true;

@@ -201,6 +201,7 @@ pub(crate) fn native_event(payload: Value, ordinal: u64) -> NativeEvent {
     let kind = string(&payload, "type").unwrap_or("unknown");
     let message = payload.get("message");
     let timestamp = event_timestamp(&payload);
+    let queued = super::interpretation::queued_prompt(&payload);
     NativeEvent {
         references: Vec::new(),
         ordinal,
@@ -210,6 +211,7 @@ pub(crate) fn native_event(payload: Value, ordinal: u64) -> NativeEvent {
         role: message
             .and_then(|message| string(message, "role"))
             .or(match kind {
+                "attachment" if queued.is_some() => Some("user"),
                 "user" => Some("user"),
                 "assistant" => Some("assistant"),
                 _ => None,
@@ -364,6 +366,9 @@ impl SessionFacts {
 }
 
 pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
+    if let Some(text) = super::interpretation::queued_prompt(&event.payload) {
+        return vec![RecordPart::new(PartKind::Text, text.to_owned())];
+    }
     if event.role.is_none() && event.kind != "system" {
         return Vec::new();
     }

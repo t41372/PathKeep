@@ -16,7 +16,7 @@ pub(super) struct QueuedPrompts {
 impl QueuedPrompts {
     pub fn record(
         &mut self,
-        row: RecordInterpretation,
+        mut row: RecordInterpretation,
         queued: bool,
         emit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
     ) -> Result<()> {
@@ -53,6 +53,7 @@ impl QueuedPrompts {
                     let needle =
                         self.pending[i].parts[0].text.as_deref().expect("queued human prompt");
                     if claim(&mut available, needle, &mut budget) {
+                        row.delivers_queued_prompt = true;
                         let mut matched = self.remove(i);
                         matched.parts[0].text = None;
                         matched.parts[0].class = AuthoredClass::Cold;

@@ -147,6 +147,7 @@ impl Archive {
                 )
             })?;
         // A parked conversation has its own repair path; the other heads can serve immediately.
+        archive.upgrade_reader_versions(cancel).map_err(model)?;
         archive.recover_reader_heads(cancel).map_err(model)?;
         if let Err(error) = archive.collect_reader_garbage(cancel) {
             cancel.check().map_err(|_| Error::Cancelled)?;

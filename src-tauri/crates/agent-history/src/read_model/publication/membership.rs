@@ -132,7 +132,7 @@ pub(super) fn prepare(
                 return Err(operation(Error::ReaderRebuildRequired))
             }
             Ok((
-                SourceMember { awaiting_rebuild, launch_call: facts.launch_call.clone(),
+                SourceMember { cowork: facts.cowork.clone(), awaiting_rebuild, launch_call: facts.launch_call.clone(),
                     parent_status:if r.get::<Option<String>>(17)?.is_some(){ParentStatus::Resolved}
                         else if r.get::<Option<String>>(24)?.is_some(){ParentStatus::Unresolved}else{ParentStatus::None},
                     transport: Transport::from_path(&r.get::<String>(7)?),
@@ -176,6 +176,9 @@ pub(super) fn prepare(
             continue;
         }
         after.clone_from(&member.source_id);
+        if let Some(session) = &member.cowork {
+            batch.dependencies.insert(session.key.clone());
+        }
         for native in [&member.relation.parent_native_id, &member.relation.forked_from_native_id]
             .into_iter()
             .flatten()

@@ -72,24 +72,32 @@ pub(crate) fn refresh(
             keys.push(rollout_key(&member.harness, &rollout))
         }
     }
-    // Either index can route an invalidation if one dependency row has been lost.
-    let mut tickets = 0;
     for key in keys {
-        tickets += tx.execute(
-            "INSERT OR REPLACE INTO ah_reader_dirty
-            SELECT h.conversation,lower(hex(randomblob(16))) FROM (
-                SELECT publication FROM ah_reader_dependency WHERE target=?1
-                UNION SELECT publication FROM ah_reader_route WHERE target=?1
-            ) d JOIN ah_reader_head h ON h.publication=d.publication",
-            [key],
-        )?;
+        dirty_dependency(tx, &key)?;
     }
+    let mut tickets = 0;
     for id in affected {
         tickets += tx.execute(
             "INSERT OR REPLACE INTO ah_reader_dirty VALUES(?1,lower(hex(randomblob(16))))",
             [id],
         )?;
     }
+    if tickets != 0 {
+        tx.report_reader_repair(|| Ok(true));
+    }
+    Ok(())
+}
+
+/// Either index can route an invalidation if one dependency row has been lost.
+pub(crate) fn dirty_dependency(tx: &Session<'_>, key: &str) -> vault_store::Result<()> {
+    let tickets = tx.execute(
+        "INSERT OR REPLACE INTO ah_reader_dirty
+            SELECT h.conversation,lower(hex(randomblob(16))) FROM (
+                SELECT publication FROM ah_reader_dependency WHERE target=?1
+                UNION SELECT publication FROM ah_reader_route WHERE target=?1
+            ) d JOIN ah_reader_head h ON h.publication=d.publication",
+        [key],
+    )?;
     if tickets != 0 {
         tx.report_reader_repair(|| Ok(true));
     }

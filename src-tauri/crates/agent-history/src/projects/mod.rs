@@ -1,5 +1,6 @@
 //! Project screens share folder identity with Records. Evidence owns IDs and edits; membership
 //! and project statistics are rebuilt from observations and published root summaries.
+mod cowork;
 mod edit;
 mod grouping;
 mod list;
@@ -24,7 +25,7 @@ const E: Db = Db::AgentHistoryEvidence;
 #[derive(Default)]
 pub(crate) struct Cache {
     policy: Grouping,
-    stamp: Option<(i64, i64, i64)>,
+    stamp: Option<(i64, i64, i64, i64)>,
     directory: Directory,
     choices: Choices,
     rows: Option<((i64, i64), Arc<Snapshot>)>,
@@ -53,23 +54,25 @@ impl Archive {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
         })?;
-        let paths =
+        let (paths,cowork_epoch) =
             self.store.read(D, |s| {
-                s.query_one("SELECT coalesce(max(rowid),0) FROM ah_project_paths", (), |r| {
-                    Ok(r.get(0)?)
+                s.query_one("SELECT coalesce(max(rowid),0),coalesce((SELECT CAST(value AS INTEGER) FROM ah_meta WHERE key='cowork_epoch'),0) FROM ah_project_paths", (), |r| {
+                    Ok((r.get(0)?,r.get(1)?))
                 })
             })?;
-        if c.stamp != Some((obs, version, paths)) {
+        if c.stamp != Some((obs, version, paths, cowork_epoch)) {
             let choices: Choices = self.store.read(E, |s| {
                 s.query_one("SELECT choices FROM ah_project_choices WHERE singleton=1", (), |r| {
                     serde_json::from_str(&r.get::<String>(0)?).map_err(operation)
                 })
             })?;
-            let dir = self.resolve_folders(&c.policy, &choices)?;
+            let sessions = if cowork_epoch > 0 { cowork::conversations(self)? } else { vec![] };
+            let mut dir = self.resolve_folders(&c.policy, &choices, &sessions)?;
             self.publish_folders(&dir)?;
+            cowork::assign(self, &mut dir, sessions, &choices)?;
             c.directory = dir;
             c.choices = choices;
-            c.stamp = Some((obs, version, paths));
+            c.stamp = Some((obs, version, paths, cowork_epoch));
             c.rows = None;
         }
         Ok(version)

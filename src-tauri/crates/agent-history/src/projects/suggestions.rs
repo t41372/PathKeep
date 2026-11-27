@@ -11,6 +11,7 @@ pub(super) fn build(
     cards: &[Card],
     folders: &BTreeMap<String, Vec<Location>>,
     choices: &Choices,
+    cowork: &BTreeMap<(String, String), usize>,
 ) -> Vec<Value> {
     let mut ordered: Vec<_> = cards.iter().filter(|p| p.kind != "scratch").collect();
     ordered.sort_by_key(|p| (p.gone, p.first_activity, &p.main_folder));
@@ -18,6 +19,7 @@ pub(super) fn build(
     for p in ordered.iter().filter(|p| p.kind == "repo") {
         repos.entry(&p.default_name).and_modify(|v| *v = None).or_insert(Some(p));
     }
+    let by_id: BTreeMap<_, _> = cards.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut by_remote = BTreeMap::<&str, &Card>::new();
     let mut by_name = BTreeMap::<&str, &Card>::new();
     let mut proposals = BTreeMap::new();
@@ -55,19 +57,28 @@ pub(super) fn build(
             if !targets.insert(&into.id) {
                 continue;
             }
-            let mut pair = [card.id.as_str(), into.id.as_str()];
-            pair.sort_unstable();
-            let id = pair.join("/");
-            proposals.insert(
-                id.clone(),
-                json!({"id":id,"kind":kind,"fromFolder":path,"fromProjectId":card.id,"intoProjectId":into.id,
-                "intoDisplayName":into.display_name,"fromConversationCount":card.conversation_count,"fromFolderGone":card.gone,"evidence":evidence,"decision":"pending"}),
+            propose(&mut proposals, card, into, kind, evidence);
+        }
+    }
+    for ((from, into), count) in cowork {
+        if let (Some(from), Some(into)) = (by_id.get(from.as_str()), by_id.get(into.as_str())) {
+            propose(
+                &mut proposals,
+                from,
+                into,
+                "coworkSelectedFolders",
+                json!({"sessionCount":count}),
             );
         }
     }
-    let by_id: BTreeMap<_, _> = cards.iter().map(|p| (p.id.as_str(), p)).collect();
     for (id, answer) in &choices.answers {
         let mut row = answer.proposal.clone();
+        if row["kind"] == "coworkSelectedFolders"
+            && let Some(current) = proposals.get(id)
+            && current["kind"] == row["kind"]
+        {
+            row["evidence"] = current["evidence"].clone();
+        }
         row["decision"] = answer.decision.clone().into();
         if let Some(p) = row["intoProjectId"].as_str().and_then(|id| by_id.get(id)) {
             row["intoDisplayName"] = p.display_name.clone().into();
@@ -85,4 +96,25 @@ pub(super) fn build(
         _ => 2,
     });
     items
+}
+
+fn propose(
+    rows: &mut BTreeMap<String, Value>,
+    from: &Card,
+    into: &Card,
+    kind: &str,
+    evidence: Value,
+) {
+    let mut pair = [from.id.as_str(), into.id.as_str()];
+    pair.sort_unstable();
+    let id = pair.join("/");
+    rows.insert(
+        id.clone(),
+        json!({
+            "id":id,"kind":kind,"fromFolder":from.main_folder,"fromProjectId":from.id,
+            "intoProjectId":into.id,"intoDisplayName":into.display_name,
+            "fromConversationCount":from.conversation_count,"fromFolderGone":from.gone,
+            "evidence":evidence,"decision":"pending"
+        }),
+    );
 }

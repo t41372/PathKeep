@@ -50,6 +50,18 @@ fn user_span(row: &mut RecordInterpretation, n: usize, mut text: &str) {
     }
 }
 
+/// The native queue records when the person sent the message, before delivery to the agent.
+pub(crate) fn queued_prompt(v: &Value) -> Option<&str> {
+    let a = &v["attachment"];
+    (v["type"] == "attachment"
+        && a["type"] == "queued_command"
+        && a["commandMode"] == "prompt"
+        && matches!(origin(a), None | Some(Attribution::Human)))
+    .then(|| a["prompt"].as_str())
+    .flatten()
+    .filter(|s| !s.is_empty())
+}
+
 /// A queued attachment is the only Claude row whose user attribution must wait
 /// for a later record. Ordinary messages go straight to the delivery matcher.
 pub(super) fn classify_delivery(row: &mut RecordInterpretation, v: &Value, path: &str) -> bool {

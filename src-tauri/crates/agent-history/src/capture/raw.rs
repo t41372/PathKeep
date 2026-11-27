@@ -43,6 +43,21 @@ pub(super) fn capture_raw(
                         move |tx| crate::read_model::publication::refresh(tx, &id, None),
                     )?;
                 }
+                if source.harness == crate::Harness::ClaudeCode
+                    && artifact
+                        .relative_path
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|s| s.starts_with("local_") && s.ends_with(".json"))
+                {
+                    let key =
+                        format!("cowork/{}/{}", source.root.display(), artifact.relative_path);
+                    archive.store.write(
+                        vault_store::Db::AgentHistoryReadModel,
+                        vault_store::Priority::Batch,
+                        move |tx| crate::read_model::publication::dirty_dependency(tx, &key),
+                    )?;
+                }
                 progress(options, source.harness, "raw_committed", source_id, &captured);
             }
             for diagnostic in &captured.diagnostics {

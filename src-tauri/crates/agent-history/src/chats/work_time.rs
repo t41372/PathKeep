@@ -18,8 +18,17 @@ pub(crate) struct Piece {
 #[derive(Default)]
 pub(crate) struct WorkTime {
     pub pieces: Vec<Piece>,
-    pub first_end: Option<i64>,
+    pub messages: Vec<Message>,
+    pub settles: Vec<i64>,
+    // Each stretch settles the tail of just the messages received during it.
+    first_pending: usize,
+    stretch_messages: usize,
     current: Option<Stretch>,
+}
+
+pub(crate) struct Message {
+    pub at: Option<i64>,
+    pub end: Option<i64>,
 }
 
 struct Stretch {
@@ -40,8 +49,21 @@ enum State {
 }
 
 impl WorkTime {
+    pub fn message(&mut self, at: Option<i64>) {
+        self.messages.push(Message { at, end: None });
+        if self.is_open() {
+            self.stretch_messages = self.messages.len();
+        }
+    }
+
     fn open(&mut self, at: Option<i64>, whole_task: bool) {
         self.finish_stretch();
+        // A queued input after a settle belongs to the stretch that answers it.
+        self.first_pending += self.messages[self.first_pending..]
+            .iter()
+            .take_while(|message| message.at < at)
+            .count();
+        self.stretch_messages = self.messages.len();
         self.current = Some(Stretch {
             opener: at,
             resumed: at,
@@ -139,6 +161,7 @@ impl WorkTime {
         } else if let Some((end, _)) = valid {
             s.resumed = s.resumed.map(|start| start.min(end));
         }
+        s.state = State::Settled(None);
         let end = s.end;
         self.finish_stretch();
         end
@@ -146,7 +169,15 @@ impl WorkTime {
 
     pub fn finish_stretch(&mut self) {
         let Some(s) = self.current.take() else { return };
-        self.first_end = self.first_end.or(s.end).or(s.opener);
+        if let State::Settled(_) = s.state
+            && let Some(end) = s.end
+        {
+            self.settles.push(end);
+        }
+        for message in &mut self.messages[self.first_pending..self.stretch_messages] {
+            message.end = s.end.or(s.opener);
+        }
+        self.first_pending = self.stretch_messages;
         let recorded = s.limit.is_some();
         let mut remaining = s.limit.unwrap_or(i64::MAX);
         for (start, stop) in s.before_waits.into_iter().chain(s.resumed.zip(s.end)) {
@@ -195,11 +226,8 @@ impl WorkTracker {
         self.input = None;
     }
 
-    pub fn next_prompt(&self, turn: &mut Turn, at: Option<i64>) {
-        if matches!(self.task, Task::Claimed { explicit_start: true }) && turn.work.is_open() {
-            turn.work.advance(at);
-            turn.ended_at = at;
-        }
+    pub fn running_prompted_task(&self) -> bool {
+        matches!(self.task, Task::Claimed { explicit_start: true })
     }
 
     fn claim_task(&mut self) {

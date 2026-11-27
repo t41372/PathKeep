@@ -145,6 +145,10 @@ impl Archive {
             if f.own != f.project {
                 absorbed.insert(f.own.clone(), f.project.clone());
             }
+            if f.path.is_empty() {
+                folders.entry(f.project.clone()).or_default();
+                continue;
+            }
             let git = f.observation.git.as_ref();
             let rule = choices.rules.get(&super::grouping::key(&f.path));
             let added_from_project = rule.and_then(|r| r.added_from.as_ref()).map(|id| Origin {
@@ -167,6 +171,10 @@ impl Archive {
                 added_from_project,
             });
         }
+        // A selected secondary folder can be offered for joining before it has a conversation of its own.
+        for (from, _) in dir.cowork_pairs.keys() {
+            stats.entry(from.clone()).or_default();
+        }
         let mut names = BTreeMap::new();
         for id in stats.keys() {
             *names.entry(&dir.labels[id]).or_insert(0) += 1;
@@ -185,7 +193,7 @@ impl Archive {
                 folder_paths: paths.iter().map(|f| f.path.clone()).collect(),
                 main_exists: paths.iter().find(|f| f.path == *main).and_then(|f| f.exists),
                 folder_count: paths.len(),
-                gone: paths.iter().all(|f| f.exists == Some(false)),
+                gone: !paths.is_empty() && paths.iter().all(|f| f.exists == Some(false)),
                 name_is_shared: names[&dir.labels[&id]] > 1,
                 remotes: paths.iter().flat_map(|f| f.remotes.iter().cloned()).collect(),
                 harnesses: row.harnesses,
@@ -203,7 +211,7 @@ impl Archive {
         }
         cards.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
         let indices = cards.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect();
-        let suggestions = super::suggestions::build(&cards, &folders, choices);
+        let suggestions = super::suggestions::build(&cards, &folders, choices, &dir.cowork_pairs);
         let arrangement = super::edit::arrangement(&choices.nodes, &cards);
         Ok(Snapshot {
             home,

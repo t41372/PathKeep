@@ -211,27 +211,47 @@ impl Builder {
                 Ok(())
             })?;
             for row in emitted {
-                self.settle(row.locator.ordinal.0, row.parts, row.media_only_prompt)?;
+                self.settle(
+                    row.locator.ordinal.0,
+                    row.parts,
+                    row.media_only_prompt,
+                    row.delivers_queued_prompt,
+                )?;
             }
         } else {
-            self.settle(n, vec![], false)?;
+            self.settle(n, vec![], false, false)?;
         }
         self.write_ready(archive, owner)
     }
 
-    fn settle(&mut self, n: u64, parts: Vec<AuthoredPart>, media_only: bool) -> Result<()> {
+    fn settle(
+        &mut self,
+        n: u64,
+        parts: Vec<AuthoredPart>,
+        media_only: bool,
+        delivery: bool,
+    ) -> Result<()> {
         let pending = self.pending.remove(&n).ok_or(Error::ReaderRebuildRequired)?;
         let locations = display_locations(&pending.parts, pending.user, &parts);
         let facts = pending.facts;
         let display = pending.row.map(|mut row| {
             row.parts = pending.parts;
-            classify_display(row, &parts)
+            if facts.facts.queued_message {
+                let text = row.parts.first().map(|p| p.text.clone());
+                classify_display(
+                    row,
+                    &[AuthoredPart { number: 0, class: AuthoredClass::User, text }],
+                )
+            } else {
+                classify_display(row, &parts)
+            }
         });
         let has_user = parts.iter().any(|p| {
             p.class == AuthoredClass::User
                 && p.text.as_deref().is_some_and(|s| !s.trim().is_empty())
         });
-        let prompt = facts.facts.prompt_like && (!self.supported || has_user || media_only);
+        let prompt =
+            !delivery && facts.facts.prompt_like && (!self.supported || has_user || media_only);
         if display.is_some()
             || facts != super::fact_pages::Observations::default()
             || parts.iter().any(|p| p.text.as_ref().is_some_and(|s| !s.is_empty()))
@@ -310,7 +330,12 @@ impl Builder {
             Ok(())
         })?;
         for row in emitted {
-            self.settle(row.locator.ordinal.0, row.parts, row.media_only_prompt)?;
+            self.settle(
+                row.locator.ordinal.0,
+                row.parts,
+                row.media_only_prompt,
+                row.delivers_queued_prompt,
+            )?;
         }
         self.write_ready(archive, owner)?;
         if self.settled != count || giant && self.display.len() != count {

@@ -60,6 +60,7 @@ pub(super) struct Writer {
     codex_fork: super::codex_forks::Writer,
     child: bool,
     named: bool,
+    codex_program_rollout: Option<bool>,
 }
 
 impl Writer {
@@ -72,6 +73,7 @@ impl Writer {
             codex_fork: Default::default(),
             child,
             named: false,
+            codex_program_rollout: None,
         }
     }
     pub fn extract(
@@ -110,10 +112,16 @@ impl Writer {
                     p["subagent_history_start_ordinal"].as_u64().map(CopyBoundary::CodexOrdinal);
             }
             if event.kind == "session_meta" {
+                // A fork can replay its parent's header after its own.
+                self.codex_program_rollout.get_or_insert_with(|| {
+                    matches!(p["originator"].as_str(), Some("codex_exec" | "Claude Code"))
+                });
                 self.child |= p["parent_thread_id"].is_string()
                     || p.pointer("/source/subagent/thread_spawn/parent_thread_id")
                         .is_some_and(serde_json::Value::is_string);
             }
+            obs.facts.program_message =
+                obs.facts.prompt_like && self.codex_program_rollout == Some(true);
             if let Some((n, text, id, user)) = self.previous.take() {
                 let matching_kind = if user {
                     matches!(

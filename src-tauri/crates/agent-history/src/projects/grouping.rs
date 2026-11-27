@@ -74,6 +74,7 @@ pub(super) struct Folder {
 pub(super) struct Directory {
     pub folders: BTreeMap<String, Folder>,
     pub mains: BTreeMap<String, String>,
+    pub cowork_pairs: BTreeMap<(String, String), usize>,
     pub labels: BTreeMap<String, String>,
     pub kinds: BTreeMap<String, &'static str>,
 }
@@ -82,6 +83,7 @@ impl Archive {
         &self,
         policy: &Grouping,
         choices: &Choices,
+        sessions: &[super::cowork::Conversation],
     ) -> Result<Directory> {
         let paths = self.store.read(D, |s| {
             s.query("SELECT path FROM ah_project_paths ORDER BY path", (), |r| {
@@ -103,6 +105,14 @@ impl Archive {
         })?;
         for p in paths {
             observations.entry(p).or_default();
+        }
+        for row in sessions {
+            if row.selection.folders.is_empty() {
+                observations.entry(String::new()).or_default();
+            }
+            for path in &row.selection.folders {
+                observations.entry(path.clone()).or_default();
+            }
         }
         let mut repositories = BTreeMap::new();
         if policy.read_git {
@@ -157,7 +167,9 @@ impl Archive {
         let mut directory = Directory::default();
         for (path, observation) in observations {
             let k = key(&path);
-            let scratch = home.as_ref() == Some(&k) || ancestors(&k).any(|p| temps.contains(p));
+            let scratch = k.is_empty()
+                || home.as_ref() == Some(&k)
+                || ancestors(&k).any(|p| temps.contains(p));
             let repo = ancestors(&k)
                 .find_map(|anchor| repositories.get(anchor).map(|main| (anchor, main)));
             let (main, role, reason) = if scratch {

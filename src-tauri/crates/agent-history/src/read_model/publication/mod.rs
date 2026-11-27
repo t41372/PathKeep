@@ -34,13 +34,13 @@ pub use evidence::SourceObservation;
 pub(crate) use window::Window;
 pub(crate) mod schema;
 use super::*;
-pub(crate) use catalog::{expire_versions, install, refresh};
+pub(crate) use catalog::{dirty_dependency, expire_versions, install, refresh};
 use serde::{Deserialize, Serialize};
 use vault_store::Db;
 
 const DB: Db = Db::AgentHistoryReadModel;
 pub(crate) const CODEC: i64 = 4;
-pub(crate) const RENDERER: i64 = 8;
+pub(crate) const RENDERER: i64 = 10;
 const REPLAY_LIMIT: u64 = 32 * 1024 * 1024;
 const OUTLINE: i64 = 1;
 const LOOKUP: i64 = 2;
@@ -92,6 +92,8 @@ pub struct ResolvedBase {
 /// Identifies the retained revision and explains its role in the selected conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceMember {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cowork: Option<evidence::Cowork>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_call: Option<String>,
     #[serde(default)]
