@@ -77,7 +77,7 @@ pub fn merge(
         cancel.check()?;
         s.execute(stmt, ())?;
     }
-    Ok(())
+    crate::projects::merge_choices(s)
 }
 
 impl super::Archive {

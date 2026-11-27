@@ -98,9 +98,6 @@ SELECT r.new,t.tool,t.dismissed FROM incoming.ah_unversioned_format_notices t JO
 INSERT INTO main.ah_folder_observations(path,exists_on_disk,observed_at,git_json)
 SELECT t.path,t.exists_on_disk,t.observed_at,t.git_json FROM incoming.ah_folder_observations t
 WHERE NOT EXISTS(SELECT 1 FROM main.ah_folder_observations h WHERE h.path=t.path AND h.observed_at=t.observed_at);
-INSERT OR IGNORE INTO main.ah_project_identity(path, id)
-SELECT path, id
-FROM incoming.ah_project_identity;
 
 DROP TABLE move_note;
 DROP TABLE move_run;

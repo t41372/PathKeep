@@ -4,6 +4,8 @@ mod cowork;
 mod edit;
 mod grouping;
 mod list;
+mod merge;
+pub(crate) use merge::merge_choices;
 mod tree;
 pub use list::{ProjectQuery, Status};
 pub(crate) mod rollups;

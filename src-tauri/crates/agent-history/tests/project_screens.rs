@@ -347,3 +347,6 @@ fn renaming_a_repository_folder_preserves_both_locations_for_review() {
 
 #[path = "project_screens/cowork.rs"]
 mod cowork;
+
+#[path = "project_screens/move_import.rs"]
+mod move_import_tests;

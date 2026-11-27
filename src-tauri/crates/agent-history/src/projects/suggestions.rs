@@ -105,9 +105,7 @@ fn propose(
     kind: &str,
     evidence: Value,
 ) {
-    let mut pair = [from.id.as_str(), into.id.as_str()];
-    pair.sort_unstable();
-    let id = pair.join("/");
+    let id = pair_id(&from.id, &into.id);
     rows.insert(
         id.clone(),
         json!({
@@ -117,4 +115,11 @@ fn propose(
             "evidence":evidence,"decision":"pending"
         }),
     );
+}
+
+/// A decision belongs to a pair of projects even if their suggested direction changes.
+pub(super) fn pair_id(from: &str, into: &str) -> String {
+    let mut pair = [from, into];
+    pair.sort_unstable();
+    pair.join("/")
 }

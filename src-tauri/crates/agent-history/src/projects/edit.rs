@@ -27,11 +27,11 @@ pub(super) struct Rule {
 pub(super) struct Answer {
     pub decision: String,
     pub proposal: Value,
-    prior: BTreeMap<String, Option<Rule>>,
+    pub(super) prior: BTreeMap<String, Option<Rule>>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Node {
-    id: String,
+    pub(super) id: String,
     parent: Option<String>,
     name: Option<String>,
     collapsed: bool,
