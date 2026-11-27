@@ -137,11 +137,11 @@ export const settingsStorage = defineMessages({
         agent: 'Agent conversations',
         versionRange: 'PathKeep 0.5 or earlier',
         keepsLocal:
-          'The Agent conversations on this computer stay. The file’s are added beside them, and a conversation both have is kept once. Only browsing history is replaced.',
+          'The Agent conversations and Ask chats on this computer stay. The file’s are added beside them, and one both have is kept once. Only browsing history is replaced.',
         keepsLocalNone:
-          'The Agent conversations on this computer stay. Only browsing history is replaced.',
+          'The Agent conversations and Ask chats on this computer stay. Any Ask chats in the file are added beside them. Only browsing history is replaced.',
         undoNote:
-          'If it turns out to be the wrong file, Conversations added by imports in Storage moves what it added to the trash. Restoring the copy made before the import brings browsing history back and leaves those conversations, unless you tick the box for them.',
+          'If it turns out to be the wrong file, Conversations added by imports in Storage moves what it added to the trash. Restoring the copy made before the import brings browsing history back and leaves those conversations, unless you tick the box for them. Ask chats the file added stay either way; you can delete them in Ask.',
         agentState: {
           paused: 'Readable, not backed up',
           on: 'On',
@@ -389,10 +389,11 @@ export const settingsStorage = defineMessages({
         agent: 'Agent 对话',
         versionRange: 'PathKeep 0.5 或更早',
         keepsLocal:
-          '这台电脑上的 Agent 对话会留着。文件里的对话会加进来，两边都有的同一段对话只留一份。只有浏览记录会被替换。',
-        keepsLocalNone: '这台电脑上的 Agent 对话会留着。只有浏览记录会被替换。',
+          '这台电脑上的 Agent 对话和 Ask 对话会留着。文件里的会加进来，两边都有的同一段只留一份。只有浏览记录会被替换。',
+        keepsLocalNone:
+          '这台电脑上的 Agent 对话和 Ask 对话会留着。文件里如果有 Ask 对话，会加进来。只有浏览记录会被替换。',
         undoNote:
-          '如果导入错了文件，“存储”里的“导入时加进来的对话”可以把它加进来的对话移到垃圾桶。从导入之前的那份副本恢复，会带回浏览记录、留着这些对话，除非你勾选那一项。',
+          '如果导入错了文件，“存储”里的“导入时加进来的对话”可以把它加进来的对话移到垃圾桶。从导入之前的那份副本恢复，会带回浏览记录、留着这些对话，除非你勾选那一项。文件加进来的 Ask 对话两种做法都会留着，可以在 Ask 里删掉。',
         agentState: {
           paused: '可以看，不备份',
           on: '开着',
@@ -630,10 +631,11 @@ export const settingsStorage = defineMessages({
         agent: 'Agent 對話',
         versionRange: 'PathKeep 0.5 或更早',
         keepsLocal:
-          '這台電腦上的 Agent 對話會留著。檔案裡的對話會加進來，兩邊都有的同一段對話只留一份。只有瀏覽紀錄會被取代。',
-        keepsLocalNone: '這台電腦上的 Agent 對話會留著。只有瀏覽紀錄會被取代。',
+          '這台電腦上的 Agent 對話和 Ask 對話會留著。檔案裡的會加進來，兩邊都有的同一段只留一份。只有瀏覽紀錄會被取代。',
+        keepsLocalNone:
+          '這台電腦上的 Agent 對話和 Ask 對話會留著。檔案裡如果有 Ask 對話，會加進來。只有瀏覽紀錄會被取代。',
         undoNote:
-          '如果匯入錯了檔案，「儲存」裡的「匯入時加進來的對話」可以把它加進來的對話移到垃圾桶。從匯入之前的那份副本還原，會帶回瀏覽紀錄、留著這些對話，除非你勾選那一項。',
+          '如果匯入錯了檔案，「儲存」裡的「匯入時加進來的對話」可以把它加進來的對話移到垃圾桶。從匯入之前的那份副本還原，會帶回瀏覽紀錄、留著這些對話，除非你勾選那一項。檔案加進來的 Ask 對話兩種做法都會留著，可以在 Ask 裡刪掉。',
         agentState: {
           paused: '可以看，不備份',
           on: '開著',

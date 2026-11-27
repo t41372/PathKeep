@@ -172,7 +172,9 @@ fn rejoin() {
     preserved(&fixture.session, Operation::Rejoin, &saved, "take the conversations back");
 }
 
-fn move_file(populated: bool) {
+/// Returns the destination with the file imported, and what it held when new, before the import
+/// and after it.
+fn move_file(populated: bool) -> (Fixture, [Values; 3]) {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("move.pathkeep");
     let source = {
@@ -227,7 +229,9 @@ fn move_file(populated: bool) {
         &local,
         &empty,
     );
-    compare("move import", &expected, observe(&fixture.session, None));
+    let imported = observe(&fixture.session, None);
+    compare("move import", &expected, imported.clone());
+    (fixture, [empty, local, imported])
 }
 #[test]
 fn import_empty() {
@@ -236,6 +240,28 @@ fn import_empty() {
 #[test]
 fn import_populated() {
     move_file(true);
+}
+
+/// The undo the import offers: restoring the copy it made of the archive it replaced. That copy
+/// holds this computer's values from before the import; what a restore keeps stays as the
+/// import left it.
+#[test]
+fn undo_import() {
+    let (fixture, [empty, before, imported]) = move_file(true);
+    let [copy] = &w::list_recovery_snapshots().unwrap()[..] else {
+        panic!("the import left more or fewer than one safety copy")
+    };
+    w::run_full_archive_restore(
+        &fixture.session,
+        None,
+        &vault_core::SnapshotRestoreRequest { snapshot_path: copy.path.clone() },
+    )
+    .unwrap();
+    compare(
+        "restore the copy made before the import",
+        &expected(Operation::Restore, &before, &imported, &empty),
+        observe(&fixture.session, None),
+    );
 }
 
 #[test]

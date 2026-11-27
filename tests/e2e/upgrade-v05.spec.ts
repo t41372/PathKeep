@@ -394,7 +394,7 @@ test('a file exported by PathKeep 0.5.0 opens and replaces the archive', async (
   )
   await expect(importing).not.toContainText('0.1.0')
   await expect(importing).toContainText(
-    'The Agent conversations on this computer stay. Only browsing history is replaced.',
+    'The Agent conversations and Ask chats on this computer stay. Any Ask chats in the file are added beside them. Only browsing history is replaced.',
   )
   await expect(importing).toContainText(
     'The safety copies already on this computer stay as they are.',

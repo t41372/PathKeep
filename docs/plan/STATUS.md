@@ -87,7 +87,7 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
 - [ ] 把存檔轉回 v0.5.0 能開的樣子（`WORK-UPGRADE-ROLLBACK`）。 o16 Linux，2026-11-23：準備、下次啟動先問、密碼錯拒絕、收回後造訪與對話都在、帶走的副本照樣列出，E2E 通過（`rollback-v05.spec`）；E2E 裡沒有 0.5.0 的執行檔，0.5.0 真的打開準備好的存檔只有 Rust 測試；再開時選「不帶回對話」只驗了選項在畫面上。 2026-11-27 補齊：再開時選「不帶回對話」，存檔帶著所有造訪打開、沒有對話，放在旁邊的資料夾當下與重啟後都原封不動（`rollback-v05.spec`）。E2E 已寫，還沒跑過；全部做完後跑的那次完整檢查通過再勾。0.5.0 執行檔真的打開準備好的存檔，照舊由 Rust 測試與 2026-11-16 用發布的 `.deb` 跑的那次證明。
 - [ ] `raw-snapshots/` 連到別的磁碟（`WORK-LINKED-SNAPSHOTS-FOLDER`）。 o16 Linux，2026-11-23：匯入在檢查時就拒絕、什麼都沒動，E2E 通過（`import-keeps-conversations.spec`）；缺：還原與切換加密遇到同樣的連結的 E2E。 2026-11-25 補齊：從安全副本還原與關掉加密遇到同樣的連結，都在檢查時停下、什麼都沒動（`import-keeps-conversations.spec`）。E2E 已寫，還沒跑過；全部做完後跑的那次完整檢查通過再勾。
 - [x] Windows 上模型換檔（`WORK-WINDOWS-MODEL-REPLACE`）。 2026-11-27 核對：v0.6.0 的內建模型與 v0.5.0 相同（同一個 repo，三個檔案的 SHA-256 一樣），升上來的 Windows 使用者不會換檔，v0.6.0 碰不到；改成只記錄，哪一版換了模型的釘選，那一版發布前先修（見 BACKLOG）。
-- [ ] 搬家丟掉使用者改過的網站分類與搜尋引擎規則、已存網頁文字搬過去找不到，以及 `WORK-VAULT-FOLLOWUPS-2026-11` 其餘各項。 2026-11-27：後端第 5 組做了（搬家檔格式 3 帶網站分類、搜尋引擎規則與網頁正文的對應，儲存空間算進其餘資料夾，「刪除所有資料」認得根目錄的舊搬家檔），E2E 驗網站分類跟著檔案過去（`move.spec`）。E2E 已寫，還沒跑過；全部做完後跑的那次完整檢查通過再勾。還原時設定跟著副本回來（`archive-compatibility.md` 已定）；Ask 對話改成留這台電腦現在的（2026-11-27 定並做了，Rust 測試在 Linux 上跑過）。
+- [ ] 搬家丟掉使用者改過的網站分類與搜尋引擎規則、已存網頁文字搬過去找不到，以及 `WORK-VAULT-FOLLOWUPS-2026-11` 其餘各項。 2026-11-27：後端第 5 組做了（搬家檔格式 3 帶網站分類、搜尋引擎規則與網頁正文的對應，儲存空間算進其餘資料夾，「刪除所有資料」認得根目錄的舊搬家檔），E2E 驗網站分類跟著檔案過去（`move.spec`）。E2E 已寫，還沒跑過；全部做完後跑的那次完整檢查通過再勾。還原時設定跟著副本回來（`archive-compatibility.md` 已定）；Ask 對話：還原時留這台電腦現在的，搬家匯入時留這台的、加上檔案的（Claude 2026-11-27 定並做了；不然用匯入前的副本撤回匯入時，這台原本的 Ask 對話拿不回來。Rust 測試在 Linux 上跑過，匯入的 E2E 已寫，等最後那次完整檢查）。
 - [x] 存檔的不變量測試（`WORK-ARCHIVE-INVARIANTS`）。 2026-11-27：照 BACKLOG 先做的那幾條都有了。存檔資料夾裡沒有不認得的檔案（`WORK-VAULT-STORE-ROLES` 做的）；使用者輸入的東西經過每種操作都還在，含刪除後什麼都不剩、打開 0.5.0 的存檔（`vault_lifecycle::support::person_entered`，Codex 寫，Claude 剪過；新加的表或設定欄位沒分類就失敗）。它抓到搬家檔匯入已有對話的存檔會丟掉專案的命名、分區與釘選，已修（Codex 寫）。加密模式下沒有明文那一條要等 `WORK-ENCRYPT-AT-REST-ALL`（用戶 2026-11-18：不在 v0.6.0）；其餘幾條留在 BACKLOG。Rust 測試 2026-11-27 在 Linux 上跑過（只跑相關的）；E2E 等全部做完後的完整檢查。
 - [x] `WORK-WIPE-UNDONE-NOTICE`、`WORK-FAT-DATA-FOLDER-NOTICE`、`WORK-FAT-TWO-NAMES-EXPORT-SWEEP`、`WORK-MOVE-FILE-APP-VERSION`、`WORK-WRITE-LOCK-WINDOWS`、`WORK-WIPE-WAITS-FOR-BACKUP`。 o16 Linux，2026-11-23：`WORK-WIPE-UNDONE-NOTICE`（`wipe-notice.spec`）與 `WORK-MOVE-FILE-APP-VERSION`（`import-keeps-conversations.spec`、`upgrade-v05.spec`）E2E 通過；`WORK-FAT-DATA-FOLDER-NOTICE` 只驗了不在 FAT 上時不出現；其餘三項沒有 E2E。 2026-11-27 核對：其餘也都做了，沒有自己畫面的用 Rust 測試證明。`WORK-WIPE-WAITS-FOR-BACKUP`：刪除等正在跑的備份做完（`vault_lifecycle::group5::a_wipe_waits_for_an_admitted_browser_backup`）；`WORK-FAT-TWO-NAMES-EXPORT-SWEEP`：匯出資料夾清暫存檔時，內容和旁邊某個檔案一樣的留著（`group5::export_cleanup_keeps_equal_sibling_bytes_even_under_another_filename`）；`WORK-FAT-DATA-FOLDER-NOTICE` 照建議只提醒不擋，偵測在真的 FAT32 與 exFAT 映像上驗過（`storage_volume`，要掛載磁碟，手動選跑）；`WORK-WRITE-LOCK-WINDOWS`：說明改成現況（`write_lock.rs`、`data-model.md`）。
 
@@ -97,23 +97,23 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
 
 - 要修：毛玻璃幾乎看不出來（2026-11-22 修了，桌面視窗上的樣子在發布前 macOS 那一輪看）；排程備份跑完，開著的視窗不知道，「上次備份」停在舊的時間、過了兩倍間隔圓點變色（2026-11-22 修了並合併，E2E 先紅後綠）；KDE Plasma 的 Wayland 上有兩條標題列（`WORK-WAYLAND-UNDECORATED`，2026-11-27 在 KWin 上重現並修好，見 BACKLOG）。
 - 要用戶決定：`WORK-SEMANTIC-INDEX-CLEAR-ENTRY`，關掉語意搜尋後索引留在磁碟上（14.4M 造訪時 4–59 GB），app 裡沒有刪它的地方；要不要加回來、放在哪裡。 用戶 2026-11-22 要回來，畫面已做（見 CHANGELOG 同日）；E2E 通過：設定 › AI 的「釋放…」、「釋放空間」裡勾選索引、切換模型時寫出索引大小，釋放的大小等於畫面上寫的，確認框講明造訪與全文搜尋會留著（`semantic-free.spec` 3/3；o18 Linux，2026-11-23）。釋放後造訪與全文搜尋照常，只有 Rust 測試驗過，E2E 沒有。
-- 其餘只記錄，留在 BACKLOG，v0.6.0 不做。
+- 其餘只記錄，留在 BACKLOG，v0.6.0 不做。下面兩段是分類前的清單，留著方便對照，不是待做的工作（2026-11-27：要修的 3 項與要用戶決定的 1 項都做完了）。
 
 合併進來的分支自己記下的：
 
-- [ ] `WORK-SEMANTIC-FOLLOWUP-AUDIT`（semantic 分支）：八條可疑項逐條用正常操作重現、定根因、定方案再修：同一造訪換內容後映射不換 key（即 `WORK-SEMANTIC-REMAP-CHANGED-CONTENT`）、外部備份後畫面用舊 snapshot、延遲的 snapshot 蓋掉新設定（即 `WORK-SNAPSHOT-WRITE-ORDER`）、還原後來源與資料庫年代不一致、還原後 generation 撞名、手動更新全量核對（即 `WORK-INDEX-UPDATE-WALKS-ARCHIVE`）、大型查找快取寫入時程序中止。
-- [ ] window-controls 分支：`WORK-SCHEMA-UPDATE-SCREEN-EARLY`、`WORK-ONBOARDING-QUIT-MIDWAY`、`WORK-WAYLAND-UNDECORATED`（KDE）、`WORK-STATUS-SCREEN-OVERFLOW`、`WORK-E2E-WINDOW-FRAME-DEFAULT`、`WORK-NATIVE-WINDOW-CHECK`、`WORK-WINDOW-INACTIVE-LOOK`、`WORK-UI-SMALL-FINDINGS-2026-11-14`、`WORK-E2E-SEARCH-TOPIC-BY-NOW`（那個 spec 在這條分支已改成不靠時間；剩下掃其他 spec 有沒有同樣寫法）。 `WORK-WAYLAND-UNDECORATED` 2026-11-27 做完；其餘照 2026-11-22 的分類只記錄。
+- `WORK-SEMANTIC-FOLLOWUP-AUDIT`（semantic 分支）：八條可疑項逐條用正常操作重現、定根因、定方案再修：同一造訪換內容後映射不換 key（即 `WORK-SEMANTIC-REMAP-CHANGED-CONTENT`）、外部備份後畫面用舊 snapshot、延遲的 snapshot 蓋掉新設定（即 `WORK-SNAPSHOT-WRITE-ORDER`）、還原後來源與資料庫年代不一致、還原後 generation 撞名、手動更新全量核對（即 `WORK-INDEX-UPDATE-WALKS-ARCHIVE`）、大型查找快取寫入時程序中止。
+- window-controls 分支：`WORK-SCHEMA-UPDATE-SCREEN-EARLY`、`WORK-ONBOARDING-QUIT-MIDWAY`、`WORK-WAYLAND-UNDECORATED`（KDE）、`WORK-STATUS-SCREEN-OVERFLOW`、`WORK-E2E-WINDOW-FRAME-DEFAULT`、`WORK-NATIVE-WINDOW-CHECK`、`WORK-WINDOW-INACTIVE-LOOK`、`WORK-UI-SMALL-FINDINGS-2026-11-14`、`WORK-E2E-SEARCH-TOPIC-BY-NOW`（那個 spec 在這條分支已改成不靠時間；剩下掃其他 spec 有沒有同樣寫法）。 `WORK-WAYLAND-UNDECORATED` 2026-11-27 做完；其餘照 2026-11-22 的分類只記錄。
 
 BACKLOG 原有的，依領域：
 
-- [ ] 讀取與回應：`WORK-INSIGHTS-COLD-READS`、`WORK-UNBOUNDED-READS`、`WORK-SLOW-READ-ALARM`、`WORK-STALE-WHEN-BACKEND-SILENT`、`WORK-EMPTY-WRITE-CHECKPOINT`、`WORK-TURSO-MINMAX-WRAPPER-AUDIT`、`WORK-TURSO-COMPOSITE-KEY-PLANS`、`WORK-RECLASSIFY-STALL`、`WORK-SCALE-BENCH-RERUN`。
-- [ ] 備份與匯入：`WORK-STAGING-BUSY-WAIT`、`WORK-URL-TITLE-REFRESH`、`WORK-WINDOWS-RAW-COPY-CHECK`、`WORK-SAME-VISIT-UNDONE-STAND-IN`、`WORK-INSIGHTS-LATE-OPENERS`。
-- [ ] 語意索引：`WORK-SEMANTIC-INDEX-CLEAR-ENTRY`、`WORK-SEMANTIC-VISIT-SIDECAR`、`WORK-INDEX-SEARCH-WHILE-BUILDING`、`WORK-INDEX-ROW-CLEANUP-OFF-JOB`、`WORK-INDEX-RESOLVE-RETRY-LIMIT`、`WORK-INTELLIGENCE-MIGRATION-OPEN`。 `WORK-SEMANTIC-INDEX-CLEAR-ENTRY` 已做、E2E 通過（見上面「要用戶決定」那一條）；剛建完索引約一秒內「釋放」會說有工作在跑，記在 `WORK-SEMANTIC-FREE-BUSY-AFTER-BUILD`。
-- [ ] 搜尋：`WORK-SEARCH-OR-OPERATORS`、`WORK-SEARCH-ACCENT-GRAMS`、`WORK-SEARCH-TYPO-WALK`、`WORK-SEARCH-QUOTED-LITERALS`、`WORK-SEARCH-NEAR-DUPLICATES`、`WORK-SEARCH-FAMILY-ACROSS-PROFILES`、`WORK-HISTORY-SEARCH-NOTES-E2E`、`WORK-INSIGHTS-TITLE-QUERY`。
-- [ ] 介面與行為：`WORK-QUIT-FOLLOWUPS`、`WORK-TAG-SAVE-FAILURE-STALE`、`WORK-PERF-OG-QUEUE-A`。
-- [ ] AI：`WORK-AI-MAPREDUCE-A`、`WORK-AI-CTX-BUDGET-A`、`WORK-TEST-REAL-IO-A`。
-- [ ] 2026-11-18 各份回報順帶發現的：`WORK-SEMANTIC-FINGERPRINT-WEIGHTS`、`WORK-MODEL-DOWNLOAD-CANCEL-FLAG`、`WORK-AH-LIBRARY-FINDINGS-2026-11-18`。
-- [ ] 依賴與測試：`WORK-DEPS-LATEST`、`WORK-SCRAPER-LATEST`、`WORK-SQLCIPHER-SQLITE-354`、`WORK-FLAKY-BLOCK-CACHE-RSS`（與 `WORK-FLAKY-CACHE-RSS-TEST` 是同一個測試）、`WORK-COMMAND-CONTRACT-PARITY`、`WORK-DOCS-DRIFT-2026-11`、`WORK-REVIEW-0612-FOLLOWUPS-A`、`WORK-V05-SIDE-FINDINGS-2026-11`。
+- 讀取與回應：`WORK-INSIGHTS-COLD-READS`、`WORK-UNBOUNDED-READS`、`WORK-SLOW-READ-ALARM`、`WORK-STALE-WHEN-BACKEND-SILENT`、`WORK-EMPTY-WRITE-CHECKPOINT`、`WORK-TURSO-MINMAX-WRAPPER-AUDIT`、`WORK-TURSO-COMPOSITE-KEY-PLANS`、`WORK-RECLASSIFY-STALL`、`WORK-SCALE-BENCH-RERUN`。
+- 備份與匯入：`WORK-STAGING-BUSY-WAIT`、`WORK-URL-TITLE-REFRESH`、`WORK-WINDOWS-RAW-COPY-CHECK`、`WORK-SAME-VISIT-UNDONE-STAND-IN`、`WORK-INSIGHTS-LATE-OPENERS`。
+- 語意索引：`WORK-SEMANTIC-INDEX-CLEAR-ENTRY`、`WORK-SEMANTIC-VISIT-SIDECAR`、`WORK-INDEX-SEARCH-WHILE-BUILDING`、`WORK-INDEX-ROW-CLEANUP-OFF-JOB`、`WORK-INDEX-RESOLVE-RETRY-LIMIT`、`WORK-INTELLIGENCE-MIGRATION-OPEN`。 `WORK-SEMANTIC-INDEX-CLEAR-ENTRY` 已做、E2E 通過（見上面「要用戶決定」那一條）；剛建完索引約一秒內「釋放」會說有工作在跑，記在 `WORK-SEMANTIC-FREE-BUSY-AFTER-BUILD`。
+- 搜尋：`WORK-SEARCH-OR-OPERATORS`、`WORK-SEARCH-ACCENT-GRAMS`、`WORK-SEARCH-TYPO-WALK`、`WORK-SEARCH-QUOTED-LITERALS`、`WORK-SEARCH-NEAR-DUPLICATES`、`WORK-SEARCH-FAMILY-ACROSS-PROFILES`、`WORK-HISTORY-SEARCH-NOTES-E2E`、`WORK-INSIGHTS-TITLE-QUERY`。
+- 介面與行為：`WORK-QUIT-FOLLOWUPS`、`WORK-TAG-SAVE-FAILURE-STALE`、`WORK-PERF-OG-QUEUE-A`。
+- AI：`WORK-AI-MAPREDUCE-A`、`WORK-AI-CTX-BUDGET-A`、`WORK-TEST-REAL-IO-A`。
+- 2026-11-18 各份回報順帶發現的：`WORK-SEMANTIC-FINGERPRINT-WEIGHTS`、`WORK-MODEL-DOWNLOAD-CANCEL-FLAG`、`WORK-AH-LIBRARY-FINDINGS-2026-11-18`。
+- 依賴與測試：`WORK-DEPS-LATEST`、`WORK-SCRAPER-LATEST`、`WORK-SQLCIPHER-SQLITE-354`、`WORK-FLAKY-BLOCK-CACHE-RSS`（與 `WORK-FLAKY-CACHE-RSS-TEST` 是同一個測試）、`WORK-COMMAND-CONTRACT-PARITY`、`WORK-DOCS-DRIFT-2026-11`、`WORK-REVIEW-0612-FOLLOWUPS-A`、`WORK-V05-SIDE-FINDINGS-2026-11`。
 
 不在 v0.6.0 的（用戶 2026-11-18 逐項確認）：`WORK-AH-PERMANENT-DELETE`（永久刪除單段對話）、`WORK-AH-MORE-TOOLS`（Continue、Cline、Roo Code）、`WORK-AH-BULK-ACTIONS`（一次封存或刪除多段對話）無限期擱置；`WORK-ENCRYPT-AT-REST-ALL`（加密模式下網頁文字與瀏覽器檔案副本也加密）繼續擱置。除了這四項，沒有別的延後。
 

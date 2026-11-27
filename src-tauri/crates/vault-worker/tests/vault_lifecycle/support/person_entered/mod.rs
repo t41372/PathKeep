@@ -93,7 +93,7 @@ const REGISTRY: &[Entry] = &[
     row("tags",                browsing::tags,           [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),
     row("categories",          browsing::categories,     [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Empty,      Empty]),
     row("rules",               browsing::rules,          [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Empty,      Empty]),
-    row("ask",                 browsing::ask,            [Source, Source,          Source,          Source,    Local,         Source,       Source,        Source, Historical, Empty]),
+    row("ask",                 browsing::ask,            [Source, Source,          Source,          Source,    Local,         Source,       Merge,         Source, Historical, Empty]),
     row("run-dismissal",       browsing::run_dismissal,  [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Empty,      Empty]),
     row("queue-dismissal",     browsing::queue_dismissal, [Source, Source,          Source,          Source,    Source,        Empty,        Empty,         Source, Empty,      Empty]),
     row("settings",            settings::portable,       [Source, Source,          Source,          Source,    Source,        Source,       Source,        Source, Historical, Empty]),

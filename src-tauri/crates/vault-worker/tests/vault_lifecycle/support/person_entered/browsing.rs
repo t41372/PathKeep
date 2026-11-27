@@ -81,35 +81,51 @@ pub(super) fn rules(session: &VaultSession, sample: Option<Sample>) -> Value {
     )
 }
 
+/// Each sample's own chat, and one with the same id on both sides, so a merge shows which side
+/// keeps a chat both have.
 pub(super) fn ask(session: &VaultSession, sample: Option<Sample>) -> Value {
     let vault = session.vault().unwrap();
     if let Some(sample) = sample {
-        w::save_ai_conversation(
-            &vault,
-            &vault_core::SaveAgentConversationRequest {
-                id: "ask".into(),
-                provider_id: Some(sample.mark("asked-provider")),
-                messages: vec![vault_core::AgentMessage {
-                    id: sample.mark("msg"),
-                    role: "user".into(),
-                    content: sample.mark("question"),
+        for id in [sample.mark("ask"), "ask-shared".into()] {
+            w::save_ai_conversation(
+                &vault,
+                &vault_core::SaveAgentConversationRequest {
+                    id: id.clone(),
+                    provider_id: Some(sample.mark("asked-provider")),
+                    messages: vec![vault_core::AgentMessage {
+                        id: sample.mark(&format!("{id}-msg")),
+                        role: "user".into(),
+                        content: sample.mark("question"),
+                        ..Default::default()
+                    }],
                     ..Default::default()
-                }],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        w::rename_ai_conversation(
-            &vault,
-            &request(json!({"id":"ask","title":sample.mark("renamed")})),
-        )
-        .unwrap();
+                },
+            )
+            .unwrap();
+            w::rename_ai_conversation(
+                &vault,
+                &request(json!({"id":id,"title":sample.mark("renamed")})),
+            )
+            .unwrap();
+        }
     }
-    json!(w::load_ai_conversation(&vault, "ask").unwrap().map(|c| (
-        c.summary.title,
-        c.summary.provider_id,
-        c.messages
-    )))
+    let mut out = json!({});
+    let mut cursor = None;
+    loop {
+        let page = w::list_ai_conversations(
+            &vault,
+            &vault_core::ListAgentConversationsRequest { limit: Some(200), cursor },
+        )
+        .unwrap();
+        for summary in page.conversations {
+            let chat = w::load_ai_conversation(&vault, &summary.id).unwrap().unwrap();
+            out[summary.id] = json!([chat.summary.title, chat.summary.provider_id, chat.messages]);
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break out;
+        }
+    }
 }
 
 fn dismiss(session: &VaultSession, task: String) {

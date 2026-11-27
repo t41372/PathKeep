@@ -417,3 +417,75 @@ fn a_move_refuses_a_future_reader_on_empty_and_populated_destinations() {
         }
     }
 }
+
+/// Native moves always install encryption. The v0.3 converter can also supply a plaintext
+/// stage. The shared install must carry the saved run journal across either key boundary.
+#[test]
+fn ask_import_copies_only_chat_journals_across_encryption_modes() {
+    use crate::store_schema::tests::{maintenance_rows, seed_maintenance};
+    for local_key in [None, Some([27; 32])] {
+        for file_key in [None, Some([83; 32])] {
+            let local = crate::Vault::open_temp_with_key(local_key).unwrap();
+            seed_maintenance(&local);
+            let expected = maintenance_rows(&local, &[Db::Agent]);
+            crate::begin_agent_run(
+                &local,
+                &crate::BeginAgentRun { id: "unsaved".into(), ..Default::default() },
+            )
+            .unwrap();
+
+            let staged = crate::Vault::open_temp_with_key(file_key).unwrap();
+            crate::begin_agent_run(
+                &staged,
+                &crate::BeginAgentRun {
+                    id: "superseded".into(),
+                    conversation_id: Some("sample".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+            // One populated plaintext archive is opened from the refusal screen.
+            let current = if local_key.is_none() && file_key.is_none() {
+                local.close().unwrap();
+                None
+            } else {
+                Some(&local)
+            };
+            ask::keep_local(local.paths(), current, &staged, &Default::default()).unwrap();
+            assert_eq!(maintenance_rows(&staged, &[Db::Agent]), expected);
+        }
+    }
+}
+
+#[test]
+fn import_from_recovery_keeps_the_files_chats_if_local_ask_is_unreadable() {
+    let donor = crate::Vault::open_temp().unwrap();
+    crate::begin_agent_run(
+        &donor,
+        &crate::BeginAgentRun {
+            id: "donor-run".into(),
+            conversation_id: Some("donor-chat".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("move.pathkeep");
+    native::export(&donor, &bundle, "move password", Default::default(), |_| {}).unwrap();
+
+    let local = crate::Vault::open_temp().unwrap();
+    let paths = local.paths();
+    local.close().unwrap();
+    let ask = vault_layout::database_path(Db::Agent);
+    let damaged = b"unreadable Ask store";
+    std::fs::write(paths.app_root.join(ask), damaged).unwrap();
+    let options = ApplyImportOptions {
+        confirm_overwrite: true,
+        source_archive_key: Some("move password".into()),
+    };
+    let (_, installed) =
+        native::import(paths, None, None, &bundle, &options, Default::default()).unwrap();
+    assert!(crate::load_agent_run(&installed.vault, "donor-run").unwrap().is_some());
+    assert_eq!(std::fs::read(installed.previous_files.join(ask)).unwrap(), damaged);
+}

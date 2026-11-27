@@ -33,6 +33,8 @@ export interface V05Expected {
   totalVisits: number
   /** The safety copy 0.5.0 made when its password was changed. */
   safetyCopy: { name: string; sourceOp: string }
+  /** The Ask chat 0.5.0 saved. */
+  chat: { id: string }
 }
 
 export const v05Expected = () =>

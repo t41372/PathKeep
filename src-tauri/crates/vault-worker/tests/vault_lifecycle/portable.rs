@@ -148,7 +148,7 @@ fn empty_root_import_preserves_originals_and_their_saved_text() {
             .content,
             "pkaskhazel"
         );
-        assert!(vault_worker::load_ai_conversation(&vault, "replaced-chat").unwrap().is_none());
+        assert!(vault_worker::load_ai_conversation(&vault, "destination-chat").unwrap().is_none());
         assert_eq!(search_titles(&vault), ["pksearchelm"]);
         assert_eq!(
             vault_core::load_config(&paths).unwrap().archive_mode,
@@ -211,8 +211,8 @@ fn populated_root_import_replaces_derived_and_keeps_the_previous_archive() {
             vault_worker::save_ai_conversation(
                 &vault,
                 &vault_core::SaveAgentConversationRequest {
-                    id: "replaced-chat".into(),
-                    title: Some("replaced".into()),
+                    id: "destination-chat".into(),
+                    title: Some("Destination chat".into()),
                     provider_id: None,
                     messages: vec![],
                 },
@@ -308,7 +308,9 @@ fn populated_root_import_replaces_derived_and_keeps_the_previous_archive() {
             .content,
             "pkaskhazel"
         );
-        assert!(vault_worker::load_ai_conversation(&vault, "replaced-chat").unwrap().is_none());
+        let local =
+            vault_worker::load_ai_conversation(&vault, "destination-chat").unwrap().unwrap();
+        assert_eq!(local.summary.title, "Destination chat");
         assert_eq!(search_titles(&vault), ["pksearchelm"]);
         assert_eq!(
             vault_core::load_config(&paths).unwrap().archive_mode,

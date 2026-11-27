@@ -26,6 +26,7 @@ pub(super) fn combine(
     let staged_paths = crate::project_paths_with_root(stage);
     let open = || Vault::open_staged(staged_paths.clone(), config.clone(), key);
     let incoming = open()?;
+    super::ask::keep_local(paths, current, &incoming, cancel)?;
     let id = incoming.store().read(E, |s| {
         s.query_one("SELECT lower(hex(randomblob(16)))", (), |r| Ok(r.get::<String>(0)?))
     })?;

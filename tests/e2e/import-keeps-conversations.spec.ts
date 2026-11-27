@@ -13,6 +13,9 @@
  * - after the import, browsing history is the file's, every Pi
  *   conversation backed up here is still there, and the import recorded
  *   what it added: the archive holds exactly the ones it had plus those;
+ * - the Ask chats here (PathKeep 0.5.0's) are still there after the import,
+ *   beside the file's, and still there after the copy before the import is
+ *   restored;
  * - Storage lists the import with how many it added;
  * - the restore dialog offers to take them back only for the copy made
  *   before that import, not for the copy an import that added nothing made;
@@ -122,6 +125,23 @@ const SNAPSHOTS_ON_ANOTHER_DISK =
 
 const copyPaths = async () =>
   (await safetyCopies()).map((copy) => copy.path).sort()
+
+/** Every Ask chat's id, sorted. */
+async function askChatIds() {
+  const ids: string[] = []
+  let cursor: string | null = null
+  do {
+    const page: {
+      conversations: { id: string }[]
+      nextCursor: string | null
+    } = await backend('list_ai_conversations', {
+      request: { limit: 200, cursor },
+    })
+    ids.push(...page.conversations.map((chat) => chat.id))
+    cursor = page.nextCursor
+  } while (cursor)
+  return ids.sort()
+}
 
 test('a raw-snapshots folder on another disk is refused at the check, and nothing changes', async ({
   page,
@@ -303,6 +323,8 @@ test('an import keeps the conversations here, and the copy before it takes back 
   await expect.poll(async () => (await wireCounts()).savedRoots).toBe(local)
   const localIds = (await wireList()).map((row) => row.id).sort()
   expect(localIds).toHaveLength(local)
+  const askHere = await askChatIds()
+  expect(askHere).toContain(expected.chat.id)
 
   // The check says what happens to them before anything changes.
   await page.goto('/#/settings/storage')
@@ -320,7 +342,7 @@ test('an import keeps the conversations here, and the copy before it takes back 
   })
   await expect(importing).not.toContainText('PathKeep 0.5 or earlier')
   await expect(importing).toContainText(
-    'The Agent conversations on this computer stay. The file’s are added beside them, and a conversation both have is kept once. Only browsing history is replaced.',
+    'The Agent conversations and Ask chats on this computer stay. The file’s are added beside them, and one both have is kept once. Only browsing history is replaced.',
   )
   await expect(importing).toContainText(
     'If it turns out to be the wrong file, Conversations added by imports in Storage moves what it added to the trash.',
@@ -362,6 +384,11 @@ test('an import keeps the conversations here, and the copy before it takes back 
   )
   const visible = new Set((await wireList()).map((row) => row.id))
   for (const id of localIds) expect(visible.has(id), id).toBe(true)
+  // So did the Ask chats here, and the file's (move.spec's archive had some)
+  // were added.
+  const askAfterImport = await askChatIds()
+  for (const id of askHere) expect(askAfterImport, id).toContain(id)
+  expect(askAfterImport.length).toBeGreaterThan(askHere.length)
 
   // Storage lists the import.
   await page.reload()
@@ -447,6 +474,9 @@ test('an import keeps the conversations here, and the copy before it takes back 
   expect(counts.spaceRoots).toBe(local)
   const stillVisible = (await wireList()).map((row) => row.id).sort()
   expect(stillVisible).toEqual(localIds)
+  // A restore leaves the Ask chats as they are, the ones from before the
+  // import among them.
+  expect(await askChatIds()).toEqual(askAfterImport)
   const trashed = await wireList({ flags: ['trash'] })
   expect(trashed.length).toBeGreaterThanOrEqual(added.eligible)
   for (const row of trashed) expect(localIds).not.toContain(row.id)

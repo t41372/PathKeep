@@ -21,6 +21,7 @@ use std::{
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+mod ask;
 pub mod conversations;
 mod import_policy;
 mod intelligence_originals;
