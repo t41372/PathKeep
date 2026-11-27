@@ -175,7 +175,12 @@ export interface InsightsLongest {
   harness: AgentToolId
   project: InsightsProjectChip | null
   turnsInRange: number
+  /** By the clock, its subagents' included. */
   agentMsInRange: number
+  /** Agent-hours: each agent's time added up, each subagent on its own. */
+  summedAgentMsInRange: number | null
+  /** Its own turns, without its subagents. */
+  ownAgentMsInRange: number | null
 }
 
 export interface InsightsBreakdowns {

@@ -161,6 +161,10 @@ function Body({
   const tokens = total.tokens
   const turnsKnown =
     own.recordedTurns + own.derivedTurns + own.unknownDurationTurns
+  // By the clock with its subagents; their own work shows only when they did any.
+  const agentMs = total.agentMs ?? own.agentMs
+  const withSubagents =
+    (total.summedAgentMs ?? 0) > (own.summedAgentMs ?? own.agentMs ?? 0)
   const timeSource =
     own.agentMs === null
       ? null
@@ -187,9 +191,17 @@ function Body({
     <div className="flex flex-col">
       <Section title={t('agentInfo.time.title')} open>
         <Row label={t('agentInfo.time.agent')}>
-          {own.agentMs === null
+          {agentMs === null
             ? t('agentInfo.time.none')
-            : durationText(t, own.agentMs)}
+            : durationText(t, agentMs)}
+          {withSubagents && (
+            <span className="block text-[12px] text-muted-foreground">
+              {t('agentInfo.time.subagents', {
+                summed: durationText(t, total.summedAgentMs ?? 0),
+                own: durationText(t, own.agentMs ?? 0),
+              })}
+            </span>
+          )}
           {timeSource && (
             <span className="block text-[12px] text-muted-foreground">
               {timeSource}

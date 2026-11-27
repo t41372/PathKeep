@@ -51,8 +51,15 @@ export interface ChatSummary {
   turns: number
   /** Subagents and their subagents. */
   childCount: number
-  /** Sum of its turns' known durations; `null` when no turn has one. */
+  /**
+   * Agent work time by the clock, its subagents' included; `null` when no
+   * turn has a known duration.
+   */
   agentMs: number | null
+  /** Agent-hours: each agent's time added up, each subagent on its own. */
+  summedAgentMs: number | null
+  /** Its own turns' time, without its subagents. */
+  ownAgentMs: number | null
   /** The four kinds of tokens, its subagents' included; `null` without usage. */
   tokensTotal: number | null
   sourceBytes: number
@@ -195,7 +202,10 @@ export interface ChatFacts {
   unpricedResponses: number
   recordedUsd?: number | null
   estimatedUsd?: number | null
+  /** Work time; by the clock in a conversation's `own` and `total`. */
   agentMs: number | null
+  /** A conversation's agent-hours, in its `own` and `total` only. */
+  summedAgentMs?: number | null
   recordedTurns: number
   derivedTurns: number
   unknownDurationTurns: number

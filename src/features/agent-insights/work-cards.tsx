@@ -154,6 +154,16 @@ export function LongestCard({ rows }: { rows: InsightsBreakdowns['longest'] }) {
                       {t('agentInsightsCards.longest.turns', {
                         count: row.turnsInRange,
                       })}
+                      {row.summedAgentMsInRange !== null &&
+                        row.summedAgentMsInRange > row.agentMsInRange && (
+                          <>
+                            {' '}
+                            ·{' '}
+                            {t('agentInsightsCards.longest.summed', {
+                              summed: hours(t, f, row.summedAgentMsInRange),
+                            })}
+                          </>
+                        )}
                     </span>
                   </span>
                 </span>

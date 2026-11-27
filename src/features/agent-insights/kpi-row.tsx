@@ -26,6 +26,21 @@ import { hours, tokenTotal, usd } from './words'
 
 const NONE = '—'
 
+/** Below this the agents mostly took turns, so an average of "1.0 at once" says nothing. */
+const SEVERAL_AT_ONCE = 1.05
+
+/** One line of a tile's ⓘ: the term the tile uses, then what it means. */
+function Defined({ term, children }: { term: string; children: ReactNode }) {
+  const { t } = useI18n()
+  return (
+    <span>
+      <span className="font-semibold">{term}</span>
+      {t('agentInsightsCards.method.colon')}
+      {children}
+    </span>
+  )
+}
+
 function Tile({
   label,
   value,
@@ -123,22 +138,27 @@ export function KpiRow({
             {time(overview.agentBusyMs)}
           </HoursWithEquivalent>
         }
-        sub={
-          overview.concurrency === null
-            ? t('agentInsights.kpi.agentSubSummed', {
-                summed: time(overview.agentSummedMs),
-              })
-            : t('agentInsights.kpi.agentSub', {
-                summed: time(overview.agentSummedMs),
-                concurrency: f.number(
-                  Math.round(overview.concurrency * 10) / 10,
-                ),
-              })
-        }
+        sub={t('agentInsights.kpi.agentSub', {
+          summed: time(overview.agentSummedMs),
+        })}
         how={
           <>
-            <span>{t('agentInsights.how.agent')}</span>
-            <span>{t('agentInsights.how.summed')}</span>
+            <Defined term={t('agentInsights.kpi.agent')}>
+              {t('agentInsights.how.agent')}
+            </Defined>
+            <Defined term={t('agentInsightsCards.work.summedShort')}>
+              {t('agentInsights.how.summed')}
+            </Defined>
+            {overview.concurrency !== null &&
+              overview.concurrency >= SEVERAL_AT_ONCE && (
+                <span>
+                  {t('agentInsights.how.concurrency', {
+                    concurrency: f.number(
+                      Math.round(overview.concurrency * 10) / 10,
+                    ),
+                  })}
+                </span>
+              )}
             <span>
               {t('agentInsights.how.durations', {
                 count: n,

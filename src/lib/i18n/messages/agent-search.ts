@@ -206,7 +206,7 @@ export const agentSearch = defineMessages({
       more_one: '这段对话里还有 {shown} 处，打开后按 Enter 逐一看',
       more_other: '这段对话里还有 {shown} 处，打开后按 Enter 逐一看',
       titleOnly: '标题符合',
-      subagent: 'subagent',
+      subagent: '子代理',
     },
     role: {
       user: '你',
@@ -335,7 +335,7 @@ export const agentSearch = defineMessages({
       more_one: '這段對話裡還有 {shown} 處，打開後按 Enter 逐一看',
       more_other: '這段對話裡還有 {shown} 處，打開後按 Enter 逐一看',
       titleOnly: '標題符合',
-      subagent: 'subagent',
+      subagent: '子代理',
     },
     role: {
       user: '你',

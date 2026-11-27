@@ -466,8 +466,8 @@ export const onboarding = defineMessages({
         listLabel: '这台电脑上找到的 Agent 工具',
         files_one: '对话文件 {count} 个',
         files_other: '对话文件 {count} 个',
-        subagents_one: '另有 {count} 个 subagent 文件 · {size}',
-        subagents_other: '另有 {count} 个 subagent 文件 · {size}',
+        subagents_one: '另有 {count} 个子代理文件 · {size}',
+        subagents_other: '另有 {count} 个子代理文件 · {size}',
         gitNote:
           '备份时也会读每个项目文件夹的 .git，只看 repo 的根目录、worktree 属于哪个 repo、当前分支、远程地址，用来把同一个项目的文件夹并在一起。不读代码。之后可以在 Agent 对话的备份页关掉。',
         claudeNote_one:
@@ -786,8 +786,8 @@ export const onboarding = defineMessages({
         listLabel: '這台電腦上找到的 Agent 工具',
         files_one: '對話檔 {count} 個',
         files_other: '對話檔 {count} 個',
-        subagents_one: '另有 {count} 個 subagent 檔 · {size}',
-        subagents_other: '另有 {count} 個 subagent 檔 · {size}',
+        subagents_one: '另有 {count} 個子代理檔 · {size}',
+        subagents_other: '另有 {count} 個子代理檔 · {size}',
         gitNote:
           '備份時也會讀每個專案資料夾的 .git，只看 repo 的根目錄、worktree 屬於哪個 repo、目前分支、遠端網址，用來把同一個專案的資料夾併在一起。不讀程式碼。之後可以在 Agent 對話的備份頁關掉。',
         claudeNote_one:

@@ -34,6 +34,7 @@ const kindKey: Record<ProjectSuggestion['kind'], MessageKey> = {
   sameRemote: 'agentProjects.suggestions.kind.sameRemote',
   moved: 'agentProjects.suggestions.kind.moved',
   toolWorktree: 'agentProjects.suggestions.kind.toolWorktree',
+  coworkSelectedFolders: 'agentProjects.suggestions.kind.coworkSelectedFolders',
 }
 
 function Detail({
@@ -53,6 +54,10 @@ function Detail({
     return t('agentProjects.suggestions.detail.moved', {
       from: tildePath(evidence.oldPath ?? suggestion.fromFolder, home),
       to: evidence.newPath ? tildePath(evidence.newPath, home) : '',
+    })
+  if (suggestion.kind === 'coworkSelectedFolders')
+    return t('agentProjects.suggestions.detail.coworkSelectedFolders', {
+      count: evidence.sessionCount ?? 0,
     })
   return t('agentProjects.suggestions.detail.toolWorktree', {
     tool: evidence.harness ? t(toolName(evidence.harness)) : '',

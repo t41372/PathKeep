@@ -24,9 +24,9 @@ export const agentProjects = defineMessages({
       project: 'Project',
       tools: 'Tools',
       conversations: 'Conversations',
-      summed: 'Summed',
+      summed: 'Agent-hours',
       summedHow:
-        'Each conversation’s agent time added up on its own; when several ran at once, this is more than the time that passed.',
+        'Each agent’s time, added up, each subagent as an agent of its own; when several work at once, this is more than the time that passed.',
       tokens: 'Tokens',
       activity: 'Last active',
     },
@@ -227,12 +227,17 @@ export const agentProjects = defineMessages({
         sameRemote: 'Same remote URL',
         moved: 'Same name, old folder gone',
         toolWorktree: 'A tool’s worktree, repo unreadable',
+        coworkSelectedFolders: 'Used together in Cowork',
       },
       detail: {
         sameRemote: 'Both folders have the remote URL {remote}',
         moved: '{from} → {to}',
         toolWorktree:
           'A worktree {tool} made, branch {branch}; its .git can’t be read',
+        coworkSelectedFolders_one:
+          '{count} Cowork conversation picked both folders',
+        coworkSelectedFolders_other:
+          '{count} Cowork conversations picked both folders',
       },
     },
     drag: {
@@ -277,9 +282,9 @@ export const agentProjects = defineMessages({
       project: '项目',
       tools: '工具',
       conversations: '对话',
-      summed: '分开加总',
+      summed: '总工时',
       summedHow:
-        '每段对话的 Agent 时间各算各的再加起来；同时开好几段时，会比实际经过的时间长。',
+        '每个 Agent 各算各的再加起来，子代理也各算一个；同时有好几个在工作时，会比实际经过的时间长。',
       tokens: 'Token',
       activity: '最近活动',
     },
@@ -474,11 +479,15 @@ export const agentProjects = defineMessages({
         sameRemote: '同一个远程地址',
         moved: '同名，旧文件夹已经不在',
         toolWorktree: '工具的 worktree，读不到 repo',
+        coworkSelectedFolders: '在 Cowork 里一起用',
       },
       detail: {
         sameRemote: '两个文件夹的远程地址都是 {remote}',
         moved: '{from} → {to}',
         toolWorktree: '{tool} 建的 worktree，分支 {branch}；读不到它的 .git',
+        coworkSelectedFolders_one: '{count} 段 Cowork 对话同时选了这两个文件夹',
+        coworkSelectedFolders_other:
+          '{count} 段 Cowork 对话同时选了这两个文件夹',
       },
     },
     drag: {
@@ -521,9 +530,9 @@ export const agentProjects = defineMessages({
       project: '專案',
       tools: '工具',
       conversations: '對話',
-      summed: '分開加總',
+      summed: '總工時',
       summedHow:
-        '每段對話的 Agent 時間各算各的再加起來；同時開好幾段時，會比實際經過的時間長。',
+        '每個 Agent 各算各的再加起來，子代理也各算一個；同時有好幾個在做事時，會比實際經過的時間長。',
       tokens: 'Token',
       activity: '最近活動',
     },
@@ -718,11 +727,15 @@ export const agentProjects = defineMessages({
         sameRemote: '同一個遠端網址',
         moved: '同名，舊資料夾已經不在',
         toolWorktree: '工具的 worktree，讀不到 repo',
+        coworkSelectedFolders: '在 Cowork 裡一起用',
       },
       detail: {
         sameRemote: '兩個資料夾的遠端網址都是 {remote}',
         moved: '{from} → {to}',
         toolWorktree: '{tool} 建的 worktree，分支 {branch}；讀不到它的 .git',
+        coworkSelectedFolders_one: '{count} 段 Cowork 對話同時選了這兩個資料夾',
+        coworkSelectedFolders_other:
+          '{count} 段 Cowork 對話同時選了這兩個資料夾',
       },
     },
     drag: {

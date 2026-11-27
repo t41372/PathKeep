@@ -152,7 +152,7 @@ export type SuggestionDecision = 'pending' | 'later' | 'declined' | 'added'
 
 export interface ProjectSuggestion {
   id: string
-  kind: 'sameRemote' | 'moved' | 'toolWorktree'
+  kind: 'sameRemote' | 'moved' | 'toolWorktree' | 'coworkSelectedFolders'
   fromFolder: string
   fromProjectId: string
   intoProjectId: string
@@ -166,6 +166,8 @@ export interface ProjectSuggestion {
     harness?: AgentToolId
     folderName?: string
     branch?: string | null
+    /** Cowork sessions that picked both folders. */
+    sessionCount?: number
   }
   decision: SuggestionDecision
 }

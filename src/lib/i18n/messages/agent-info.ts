@@ -21,6 +21,8 @@ export const agentInfo = defineMessages({
         '{recorded} of {count} turn’s time was recorded by the tool; the rest is worked out from the message times.',
       mixed_other:
         '{recorded} of {count} turns’ times were recorded by the tool; the rest is worked out from the message times.',
+      subagents:
+        'With its subagents. Agent-hours {summed}; without subagents {own}',
       none: 'No record',
       started: 'Started',
       lastActivity: 'Last activity',
@@ -144,6 +146,7 @@ export const agentInfo = defineMessages({
         '{count} 轮中有 {recorded} 轮的时长是工具自己记的，其余从消息时间推算。',
       mixed_other:
         '{count} 轮中有 {recorded} 轮的时长是工具自己记的，其余从消息时间推算。',
+      subagents: '含子代理。总工时 {summed}，不算子代理 {own}',
       none: '没有记录',
       started: '开始',
       lastActivity: '最后活动',
@@ -161,7 +164,7 @@ export const agentInfo = defineMessages({
       cacheWrite: '写入缓存',
       cacheRead: '读取缓存',
       reasoning: '输出里有 {count} 是推理用的 token。',
-      subagents: '其中 subagent 用了 {count}（{share}）。',
+      subagents: '其中子代理用了 {count}（{share}）。',
       cost: '费用',
       recorded:
         '{tool} 自己记下的数字，按 API 牌价算；订阅方案实际不是这样收费',
@@ -224,8 +227,8 @@ export const agentInfo = defineMessages({
       sizeLine: '{size} · {records}',
       records_one: '{count} 条记录',
       records_other: '{count} 条记录',
-      subagentFiles_one: ' · 另有 {count} 个 subagent 文件',
-      subagentFiles_other: ' · 另有 {count} 个 subagent 文件',
+      subagentFiles_one: ' · 另有 {count} 个子代理文件',
+      subagentFiles_other: ' · 另有 {count} 个子代理文件',
       lastBackup: '上次备份',
     },
     raw: {
@@ -262,6 +265,7 @@ export const agentInfo = defineMessages({
         '{count} 輪中有 {recorded} 輪的時長是工具自己記的，其餘從訊息時間推算。',
       mixed_other:
         '{count} 輪中有 {recorded} 輪的時長是工具自己記的，其餘從訊息時間推算。',
+      subagents: '含子代理。總工時 {summed}，不算子代理 {own}',
       none: '沒有紀錄',
       started: '開始',
       lastActivity: '最後活動',
@@ -279,7 +283,7 @@ export const agentInfo = defineMessages({
       cacheWrite: '寫入快取',
       cacheRead: '讀取快取',
       reasoning: '輸出裡有 {count} 是推理用的 token。',
-      subagents: '其中 subagent 用了 {count}（{share}）。',
+      subagents: '其中子代理用了 {count}（{share}）。',
       cost: '費用',
       recorded:
         '{tool} 自己記下的數字，按 API 牌價算；訂閱方案實際不是這樣收費',
@@ -342,8 +346,8 @@ export const agentInfo = defineMessages({
       sizeLine: '{size} · {records}',
       records_one: '{count} 筆紀錄',
       records_other: '{count} 筆紀錄',
-      subagentFiles_one: ' · 另有 {count} 個 subagent 檔',
-      subagentFiles_other: ' · 另有 {count} 個 subagent 檔',
+      subagentFiles_one: ' · 另有 {count} 個子代理檔',
+      subagentFiles_other: ' · 另有 {count} 個子代理檔',
       lastBackup: '上次備份',
     },
     raw: {

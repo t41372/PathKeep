@@ -80,8 +80,7 @@ export const agentInsights = defineMessages({
     kpi: {
       about: 'How this is counted',
       agent: 'Agent work time',
-      agentSub: 'Summed {summed} · {concurrency} at once on average',
-      agentSubSummed: 'Summed {summed}',
+      agentSub: 'Agent-hours {summed}',
       present: 'Time you were there',
       presentSub: 'Estimate: when you were going back and forth with an agent',
       tokens: 'Tokens',
@@ -102,9 +101,11 @@ export const agentInsights = defineMessages({
     },
     how: {
       agent:
-        'By the clock: agents working at the same time count once. Two agents working together for 1 hour count as 1 hour.',
+        'by the clock, so time when several agents work at once counts once. Two agents working together for 1 hour count as 1 hour.',
       summed:
-        'Summed: each conversation counts its own time, then they are added up. Two agents working together for 1 hour count as 2 hours.',
+        'each agent’s time, added up; each subagent counts as an agent of its own. Two agents working together for 1 hour count as 2 hours.',
+      concurrency:
+        'During that time, agents working at once averaged {concurrency}.',
       durations_one:
         '{recorded} of {count} conversation’s turn times were recorded by the tool; the rest are worked out from the timestamps.',
       durations_other:
@@ -114,7 +115,7 @@ export const agentInsights = defineMessages({
       noDuration_other:
         '{count} conversations have no time that was recorded or can be worked out; they are left out, not counted as 0.',
       present:
-        'Estimate: your messages are put in a row, and those 15 minutes or less apart count as one stretch; the last one runs to the end of its turn, at most 15 minutes.',
+        'Estimate: your messages are put in a row, and those 15 minutes or less apart count as one stretch; the last one runs until the agent has answered, at most 15 minutes. When you reply within 15 minutes of the agent finishing, the time you spent reading counts too. Messages a program sent (such as codex exec) don’t count.',
       tokens:
         'Input, cache write, cache read and output added up. Each turn sends the conversation so far to the model again, mostly from the cache, so cache reads are most of it.',
       cost: 'Subscriptions aren’t charged per token; this is what the usage would cost at API prices. Where a tool recorded the amount, that is used; the rest is estimated with the price table that comes with PathKeep.',
@@ -155,7 +156,7 @@ export const agentInsights = defineMessages({
     year: {
       title: 'Agent work per day',
       subtitle:
-        'Every day of a year; agents working at the same time count once. The time range above doesn’t change it.',
+        'Every day of a year; time when several agents work at once counts once. The time range above doesn’t change it.',
       previous: 'Previous year',
       next: 'Next year',
       grid: 'Agent work per day in {year}',
@@ -166,7 +167,7 @@ export const agentInsights = defineMessages({
       more: 'More',
       facts: '{year}',
       work: 'Agent work',
-      workSub: 'At the same time counts once',
+      workSub: 'Several at once count once',
       activeDays: 'Days with conversations',
       days_one: '{count} day',
       days_other: '{count} days',
@@ -257,8 +258,7 @@ export const agentInsights = defineMessages({
     kpi: {
       about: '这个数字怎么算',
       agent: 'Agent 工作时间',
-      agentSub: '分开加总 {summed} · 平均同时开 {concurrency} 个',
-      agentSubSummed: '分开加总 {summed}',
+      agentSub: '总工时 {summed}',
       present: '你在场的时间',
       presentSub: '估算：你在跟 Agent 来回的时段',
       tokens: 'Token',
@@ -269,8 +269,8 @@ export const agentInsights = defineMessages({
       costRecorded_other: '只算工具记下的（{count} 段）',
       conversations: '对话',
       conversationsSub: '另有 {subagents} · {projects}',
-      subagents_one: '{count} 个 subagent',
-      subagents_other: '{count} 个 subagent',
+      subagents_one: '{count} 个子代理',
+      subagents_other: '{count} 个子代理',
       projects_one: '{count} 个项目',
       projects_other: '{count} 个项目',
       openList_one: '{count} 段对话：在记录里打开',
@@ -278,9 +278,10 @@ export const agentInsights = defineMessages({
     },
     how: {
       agent:
-        '按时钟算：同时开几个 Agent 都只算一次。两个 Agent 一起跑 1 小时，算 1 小时。',
+        '按时钟算，同一时间不管有几个 Agent 在工作，都只算一次。两个 Agent 一起工作 1 小时，算 1 小时。',
       summed:
-        '分开加总：每段对话各算各的再加起来。两个 Agent 一起跑 1 小时，算 2 小时。',
+        '每个 Agent 各算各的再加起来，子代理也各算一个。两个 Agent 一起工作 1 小时，算 2 小时。',
+      concurrency: '这段时间里，平均同时有 {concurrency} 个 Agent 在工作。',
       durations_one:
         '{recorded} / {count} 段的时长是工具自己记的，其余从时间戳推算。',
       durations_other:
@@ -290,7 +291,7 @@ export const agentInsights = defineMessages({
       noDuration_other:
         '有 {count} 段既没有记下时长，也推算不出来；它们不算进来，不当成 0。',
       present:
-        '估算：把你送出的消息串起来，相隔不超过 15 分钟的算同一段；最后一则算到那一轮结束，最多 15 分钟。',
+        '估算：把你送出的消息串起来，相隔不超过 15 分钟的算同一段，最后一则算到 Agent 回完，最多 15 分钟。Agent 做完后你 15 分钟内回复的，中间读回复的时间也算。程序发出的消息（例如 codex exec）不算。',
       tokens:
         '输入、写入缓存、读取缓存、输出四种加起来。每一轮都会把前面的对话重新送给模型，大多从缓存读，所以读取缓存占了绝大部分。',
       cost: '订阅方案不按 token 收费，这是换成 API 牌价的等值金额。工具自己记了金额的用它记的，其余按 PathKeep 附的牌价表估算。',
@@ -331,7 +332,7 @@ export const agentInsights = defineMessages({
     },
     year: {
       title: '每天的 Agent 工作时间',
-      subtitle: '一年里的每一天，同时开的只算一次。不受上面的时间范围影响',
+      subtitle: '一年里的每一天，同一时间只算一次。不受上面的时间范围影响',
       previous: '上一年',
       next: '下一年',
       grid: '{year} 年每天的 Agent 工作时间',
@@ -342,7 +343,7 @@ export const agentInsights = defineMessages({
       more: '多',
       facts: '{year} 年',
       work: 'Agent 工作',
-      workSub: '同时开的只算一次',
+      workSub: '同一时间只算一次',
       activeDays: '有对话的日子',
       days_one: '{count} 天',
       days_other: '{count} 天',
@@ -433,8 +434,7 @@ export const agentInsights = defineMessages({
     kpi: {
       about: '這個數字怎麼算',
       agent: 'Agent 工作時間',
-      agentSub: '分開加總 {summed} · 平均同時開 {concurrency} 個',
-      agentSubSummed: '分開加總 {summed}',
+      agentSub: '總工時 {summed}',
       present: '你在場的時間',
       presentSub: '估算：你在跟 Agent 來回的時段',
       tokens: 'Token',
@@ -445,8 +445,8 @@ export const agentInsights = defineMessages({
       costRecorded_other: '只算工具記下的（{count} 段）',
       conversations: '對話',
       conversationsSub: '另有 {subagents} · {projects}',
-      subagents_one: '{count} 個 subagent',
-      subagents_other: '{count} 個 subagent',
+      subagents_one: '{count} 個子代理',
+      subagents_other: '{count} 個子代理',
       projects_one: '{count} 個專案',
       projects_other: '{count} 個專案',
       openList_one: '{count} 段對話：在紀錄裡打開',
@@ -454,9 +454,10 @@ export const agentInsights = defineMessages({
     },
     how: {
       agent:
-        '按時鐘算：同時開幾個 Agent 都只算一次。兩個 Agent 一起跑 1 小時，算 1 小時。',
+        '按時鐘算，同一時間不管有幾個 Agent 在做事，都只算一次。兩個 Agent 一起做 1 小時，算 1 小時。',
       summed:
-        '分開加總：每段對話各算各的再加起來。兩個 Agent 一起跑 1 小時，算 2 小時。',
+        '每個 Agent 各算各的再加起來，子代理也各算一個。兩個 Agent 一起做 1 小時，算 2 小時。',
+      concurrency: '這段時間裡，平均同時有 {concurrency} 個 Agent 在做事。',
       durations_one:
         '{recorded} / {count} 段的時長是工具自己記的，其餘從時間戳推算。',
       durations_other:
@@ -466,7 +467,7 @@ export const agentInsights = defineMessages({
       noDuration_other:
         '有 {count} 段既沒有記下時長，也推算不出來；它們不算進來，不當成 0。',
       present:
-        '估算：把你送出的訊息串起來，相隔不超過 15 分鐘的算同一段；最後一則算到那一輪結束，最多 15 分鐘。',
+        '估算：把你送出的訊息串起來，相隔不超過 15 分鐘的算同一段，最後一則算到 Agent 回完，最多 15 分鐘。Agent 做完後你 15 分鐘內回覆的，中間讀回應的時間也算。程式送出的訊息（例如 codex exec）不算。',
       tokens:
         '輸入、寫入快取、讀取快取、輸出四種加起來。每一輪都會把前面的對話重新送給模型，大多從快取讀，所以讀取快取占了絕大部分。',
       cost: '訂閱方案不按 token 收費，這是換成 API 牌價的等值金額。工具自己記了金額的用它記的，其餘按 PathKeep 附的牌價表估算。',
@@ -507,7 +508,7 @@ export const agentInsights = defineMessages({
     },
     year: {
       title: '每天的 Agent 工作時間',
-      subtitle: '一年裡的每一天，同時開的只算一次。不受上面的時間範圍影響',
+      subtitle: '一年裡的每一天，同一時間只算一次。不受上面的時間範圍影響',
       previous: '上一年',
       next: '下一年',
       grid: '{year} 年每天的 Agent 工作時間',
@@ -518,7 +519,7 @@ export const agentInsights = defineMessages({
       more: '多',
       facts: '{year} 年',
       work: 'Agent 工作',
-      workSub: '同時開的只算一次',
+      workSub: '同一時間只算一次',
       activeDays: '有對話的日子',
       days_one: '{count} 天',
       days_other: '{count} 天',

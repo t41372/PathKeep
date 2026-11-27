@@ -140,7 +140,7 @@ export function ToolTimeCard({ rows }: { rows: InsightsHarnessRow[] }) {
   return (
     <SectionCard
       title={t('agentInsightsCards.tools.title')}
-      subtitle={t('agentInsights.how.summed')}
+      subtitle={t('agentInsightsCards.tools.subtitle')}
     >
       <ShareList
         rows={rows.map((row) => ({

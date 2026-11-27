@@ -20,16 +20,16 @@ export const agentInsightsCards = defineMessages({
     work: {
       title: 'Agent work over time',
       subtitle: '{span}, {per}, in hours',
-      busy: 'Agent work time (at the same time counts once)',
-      summed: 'Summed (each conversation counts its own)',
+      busy: 'Agent work time (several at once count once)',
+      summed: 'Agent-hours (each agent counts)',
       busyShort: 'Agent work time',
-      summedShort: 'Summed',
-      chart: 'Agent work time and summed time, {per}',
+      summedShort: 'Agent-hours',
+      chart: 'Agent work time and agent-hours, {per}',
       week: 'Week of {day}',
     },
     projects: {
       title: 'By project',
-      subtitle: '{span}, the projects agents spent the most time on (summed)',
+      subtitle: '{span}, the projects with the most agent-hours',
       all_one: 'All {count}',
       all_other: 'All {count}',
       row: '{conversations} · {tokens} tokens',
@@ -91,7 +91,9 @@ export const agentInsightsCards = defineMessages({
       note: 'This isn’t a timesheet. An agent may run a long task while you are away, so the two numbers differ.',
     },
     tools: {
-      title: 'Work time by tool',
+      title: 'Agent-hours by tool',
+      subtitle:
+        'Each agent’s time, added up; each subagent counts as an agent of its own',
     },
     longest: {
       title: 'Longest conversations',
@@ -99,6 +101,7 @@ export const agentInsightsCards = defineMessages({
       turns_one: '{count} turn',
       turns_other: '{count} turns',
       noProject: 'No project',
+      summed: 'Agent-hours {summed}',
       empty: 'No conversation in this range has a time on record.',
     },
     changes: {
@@ -153,7 +156,7 @@ export const agentInsightsCards = defineMessages({
       conversation:
         'one conversation you started. The subagents it sends out are part of it, not conversations of their own.',
       timeTerm: 'Agent work time',
-      time: 'each turn runs from your message until the agent is done. Where the tool recorded it (Codex and newer Claude Code versions do), that is used; otherwise it is worked out from the timestamps. “Agent work time” is by the clock, so agents at the same time count once; “summed” counts each conversation on its own, so two working together for 1 hour count as 2 hours.',
+      time: 'each turn runs from your message until the agent is done. Where the tool recorded it (Codex and newer Claude Code versions do), that is used; otherwise it is worked out from the timestamps. “Agent work time” is by the clock, so time when several agents work at once counts once; “agent-hours” counts each agent on its own, each subagent too, so two working together for 1 hour count as 2 hours.',
       tokensTerm: 'Tokens',
       tokens:
         'the usage the tools wrote down. Claude Code writes the same reply several times; it counts once. Codex keeps running totals; the differences are used. What a conversation took over from another isn’t counted again.',
@@ -176,16 +179,16 @@ export const agentInsightsCards = defineMessages({
     work: {
       title: 'Agent 工作的时间',
       subtitle: '{span}{per}，单位：小时',
-      busy: 'Agent 工作时间（同时开的只算一次）',
-      summed: '分开加总（同时开的各算各的）',
+      busy: 'Agent 工作时间（同一时间只算一次）',
+      summed: '总工时（每个 Agent 各算）',
       busyShort: 'Agent 工作时间',
-      summedShort: '分开加总',
-      chart: '{per}的 Agent 工作时间与分开加总',
+      summedShort: '总工时',
+      chart: '{per}的 Agent 工作时间与总工时',
       week: '{day} 起的一周',
     },
     projects: {
       title: '依项目',
-      subtitle: '{span}，Agent 花最多时间的项目（分开加总）',
+      subtitle: '{span}，总工时最多的项目',
       all_one: '全部 {count} 个',
       all_other: '全部 {count} 个',
       row: '{conversations} · {tokens} token',
@@ -246,7 +249,8 @@ export const agentInsightsCards = defineMessages({
       note: '这不是打卡记录。Agent 自己跑长任务时你可能不在，所以两个数字不会一样。',
     },
     tools: {
-      title: '各工具的工作时间',
+      title: '各工具的总工时',
+      subtitle: '每个 Agent 各算各的再加起来，子代理也各算一个',
     },
     longest: {
       title: '最久的对话',
@@ -254,6 +258,7 @@ export const agentInsightsCards = defineMessages({
       turns_one: '{count} 轮',
       turns_other: '{count} 轮',
       noProject: '没有项目',
+      summed: '总工时 {summed}',
       empty: '这个范围里的对话都没有时长记录。',
     },
     changes: {
@@ -277,7 +282,7 @@ export const agentInsightsCards = defineMessages({
     },
     models: {
       title: '模型',
-      subtitle: '每一轮算在回答它的模型；subagent 的算在它自己用的模型',
+      subtitle: '每一轮算在回答它的模型；子代理的算在它自己用的模型',
       under: '<1%',
       main_one: '{count} 段的主要模型',
       main_other: '{count} 段的主要模型',
@@ -302,10 +307,9 @@ export const agentInsightsCards = defineMessages({
       title: '这些数字怎么算',
       colon: '：',
       conversationTerm: '一段对话',
-      conversation:
-        '你开的一次对话。它叫出来的 subagent 算在它里面，不另算一段。',
+      conversation: '你开的一次对话。它叫出来的子代理算在它里面，不另算一段。',
       timeTerm: 'Agent 工作时间',
-      time: '每一轮从你送出消息到 Agent 做完。工具自己有记的用它记的（Codex 和较新版本的 Claude Code 会记），其余从记录里的时间戳推算。“Agent 工作时间”按时钟算，同时开几个都只算一次；“分开加总”每段各算各的，两个一起跑 1 小时就算 2 小时。',
+      time: '每一轮从你送出消息到 Agent 做完。工具自己有记的用它记的（Codex 和较新版本的 Claude Code 会记），其余从记录里的时间戳推算。“Agent 工作时间”按时钟算，同一时间不管有几个 Agent 在工作都只算一次；“总工时”每个 Agent 各算各的，子代理也各算一个，两个一起工作 1 小时就算 2 小时。',
       tokensTerm: 'Token',
       tokens:
         '工具写进记录的用量。同一则回复在 Claude Code 的记录里会重复出现好几次，只算一次；Codex 记的是累计值，取差值；从别的对话分出来的部分不重算。',
@@ -327,16 +331,16 @@ export const agentInsightsCards = defineMessages({
     work: {
       title: 'Agent 工作的時間',
       subtitle: '{span}{per}，單位：小時',
-      busy: 'Agent 工作時間（同時開的只算一次）',
-      summed: '分開加總（同時開的各算各的）',
+      busy: 'Agent 工作時間（同一時間只算一次）',
+      summed: '總工時（每個 Agent 各算）',
       busyShort: 'Agent 工作時間',
-      summedShort: '分開加總',
-      chart: '{per}的 Agent 工作時間與分開加總',
+      summedShort: '總工時',
+      chart: '{per}的 Agent 工作時間與總工時',
       week: '{day} 起的一週',
     },
     projects: {
       title: '依專案',
-      subtitle: '{span}，Agent 花最多時間的專案（分開加總）',
+      subtitle: '{span}，總工時最多的專案',
       all_one: '全部 {count} 個',
       all_other: '全部 {count} 個',
       row: '{conversations} · {tokens} token',
@@ -397,7 +401,8 @@ export const agentInsightsCards = defineMessages({
       note: '這不是打卡紀錄。Agent 自己跑長任務時你可能不在，所以兩個數字不會一樣。',
     },
     tools: {
-      title: '各工具的工作時間',
+      title: '各工具的總工時',
+      subtitle: '每個 Agent 各算各的再加起來，子代理也各算一個',
     },
     longest: {
       title: '最久的對話',
@@ -405,6 +410,7 @@ export const agentInsightsCards = defineMessages({
       turns_one: '{count} 輪',
       turns_other: '{count} 輪',
       noProject: '沒有專案',
+      summed: '總工時 {summed}',
       empty: '這個範圍裡的對話都沒有時長紀錄。',
     },
     changes: {
@@ -428,7 +434,7 @@ export const agentInsightsCards = defineMessages({
     },
     models: {
       title: '模型',
-      subtitle: '每一輪算在回答它的模型；subagent 的算在它自己用的模型',
+      subtitle: '每一輪算在回答它的模型；子代理的算在它自己用的模型',
       under: '<1%',
       main_one: '{count} 段的主要模型',
       main_other: '{count} 段的主要模型',
@@ -453,10 +459,9 @@ export const agentInsightsCards = defineMessages({
       title: '這些數字怎麼算',
       colon: '：',
       conversationTerm: '一段對話',
-      conversation:
-        '你開的一次對話。它叫出來的 subagent 算在它裡面，不另算一段。',
+      conversation: '你開的一次對話。它叫出來的子代理算在它裡面，不另算一段。',
       timeTerm: 'Agent 工作時間',
-      time: '每一輪從你送出訊息到 Agent 做完。工具自己有記的用它記的（Codex 和較新版本的 Claude Code 會記），其餘從紀錄裡的時間戳推算。「Agent 工作時間」按時鐘算，同時開幾個都只算一次；「分開加總」每段各算各的，兩個一起跑 1 小時就算 2 小時。',
+      time: '每一輪從你送出訊息到 Agent 做完。工具自己有記的用它記的（Codex 和較新版本的 Claude Code 會記），其餘從紀錄裡的時間戳推算。「Agent 工作時間」按時鐘算，同一時間不管有幾個 Agent 在做事都只算一次；「總工時」每個 Agent 各算各的，子代理也各算一個，兩個一起做 1 小時就算 2 小時。',
       tokensTerm: 'Token',
       tokens:
         '工具寫進紀錄的用量。同一則回覆在 Claude Code 的紀錄裡會重複出現好幾次，只算一次；Codex 記的是累計值，取差值；從別的對話分出來的部分不重算。',
