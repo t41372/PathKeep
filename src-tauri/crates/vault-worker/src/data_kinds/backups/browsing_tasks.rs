@@ -224,9 +224,7 @@ fn read_row(
         .get::<Option<String>>(5)?
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .unwrap_or_default();
-    let done = artifact.get("processedItems").or(artifact.get("completedSteps"));
-    let total = artifact.get("totalItems").or(artifact.get("totalSteps"));
-    let progress = done.map(|done| json!({"done":done,"total":total}));
+    let progress = progress_of(&artifact);
     let attention = matches!(state.as_str(), "failed" | "partial") && r.get::<i64>(8)? == 0;
     let kind = if r.get::<i64>(7)? == 0 { "browsing" } else { "archive" };
     let mut commands = actions(native, &state, r.get::<i64>(6)? != 0);
@@ -247,6 +245,16 @@ fn read_row(
     });
     Ok(Row { table, at, id, value })
 }
+/// Done and total from a job's artifact, as the task list's `progress`: items when the job counts
+/// them, else steps, and only once it has counted. Counters not yet counted are null, and a null
+/// `done` would reach the task list as a count it cannot put into words.
+fn progress_of(artifact: &Value) -> Option<Value> {
+    let number = |key: &str| artifact.get(key).filter(|value| value.is_number());
+    let pair =
+        |done: &str, total: &str| Some(json!({"done": number(done)?, "total": number(total)}));
+    pair("processedItems", "totalItems").or_else(|| pair("completedSteps", "totalSteps"))
+}
+
 fn actions(owner: &str, state: &str, stopped: bool) -> Vec<&'static str> {
     match (owner, state) {
         ("intelligence", "failed" | "cancelled") => vec!["retry_intelligence_job"],
@@ -255,5 +263,32 @@ fn actions(owner: &str, state: &str, stopped: bool) -> Vec<&'static str> {
         ("index", "running" | "queued") => vec!["pause_ai_job", "cancel_ai_job"],
         ("index", "paused" | "stale" | "failed" | "cancelled") => vec!["replay_ai_job"],
         _ => vec![],
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::progress_of;
+    use serde_json::json;
+
+    // The task list shows "{count} done so far" from `done`, so it must be a number or absent:
+    // a job that has not counted yet writes its counters as null (2026-11-28, macOS E2E showed
+    // the raw key `tasks.row.done` in the background tasks list).
+    #[test]
+    fn progress_counts_only_numbers() {
+        assert_eq!(progress_of(&json!({})), None);
+        assert_eq!(progress_of(&json!({"processedItems": null, "totalItems": null})), None);
+        assert_eq!(
+            progress_of(&json!({"processedItems": null, "completedSteps": 3, "totalSteps": 5})),
+            Some(json!({"done": 3, "total": 5}))
+        );
+        assert_eq!(
+            progress_of(&json!({"processedItems": 40, "totalItems": null})),
+            Some(json!({"done": 40, "total": null}))
+        );
+        assert_eq!(
+            progress_of(&json!({"processedItems": 40, "totalItems": 100})),
+            Some(json!({"done": 40, "total": 100}))
+        );
     }
 }

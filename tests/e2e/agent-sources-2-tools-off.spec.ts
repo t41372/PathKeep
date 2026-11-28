@@ -151,8 +151,12 @@ test('with every tool switched off, the kind stays on, says so, and holds browsi
     })
     // The browsing backup's own notice can arrive meanwhile and stack in
     // front of this one; pointing at the notices spreads them out, as a
-    // person does to reach the one behind.
-    await page.locator('[data-sonner-toast][data-front="true"]').hover()
+    // person does to reach the one behind. The pointer goes there without
+    // waiting for the front notice to hold still: on macOS it kept moving as
+    // the other notice arrived, and the wait used up the test (2026-11-28).
+    await page
+      .locator('[data-sonner-toast][data-front="true"]')
+      .hover({ force: true })
     await notice.getByRole('button', { name: 'Choose sources' }).click()
     await expect(page).toHaveURL(/#\/agent\/backup$/)
     await waitForBrowsingRunAfter(browsingBefore?.id)

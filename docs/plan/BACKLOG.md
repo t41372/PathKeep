@@ -601,6 +601,8 @@
       - 交接預覽讀取失敗時沒有「再試一次」。
       - Agent 備份頁的提醒分組：`claude -p` 晚上跑、早上在 CLI 裡接著做的對話（`claude-mixed-origins`）被放在「接的是哪段對話還不清楚」底下，那個標題說的不是這件事（`src/features/agent-backup/words.ts`；2026-11-28 做 demo 資料時看到）。
       - `release:build` 在 Linux 上會改寫版本庫裡的 `src-tauri/gen/schemas/linux-schema.json`（+24／−138 行；2026-11-28 跨版本測試在 gate 上看到）：提交的那份跟 Tauri 現在產生的不一樣。查清楚是哪一份過期，更新它或讓它不被追蹤。
+      - React 在開發版的主控台報兩個錯（2026-11-28 macOS E2E 的記錄裡看到，畫面上看不出來）：`KindGate` 在畫面算到一半時改了 `SpaceSwitcher` 的狀態（「Cannot update a component while rendering a different component」）；Agent 備份頁標題下那行說明是 `<p>`，載入時裡面放了 `Skeleton` 的 `<div>`（「<div> cannot be a descendant of <p>」）。
+      - E2E 沒有擋住「介面要了不存在的翻譯」：開發版只在主控台警告，macOS 上 Vite 把它印進記錄才被看到，Linux 的記錄裡沒有主控台的內容。可以讓 E2E 的每一頁都把這種警告算成失敗。
       - 助理的名字在介面上不一致：簡中「設定 › Agent 對話 › AI 存取」的開關寫「助手」，導覽寫「助理」；英文導覽寫 Ask，那個開關寫 Assistant；「儲存」裡寫「Ask 對話」。挑一個，三種語言一起改（2026-11-28 寫發布說明時看到）。
       - 一個視窗存了設定，其他開著的視窗不會知道，要重新打開設定才看到。例如在另一個視窗取消內建模型的下載、關掉語意搜尋時，開始下載的那個視窗開關還亮著。按下去改的是目前存著的設定，不會寫回舊值（2026-11-28 o86 的 `builtin-model` 碰到）。
       - 資料類型關著的頁面一律說「之前存的還在存檔裡，打開後就看得到」；從 0.5.0 回來選「不拿回來」、或從沒打開過 Agent 對話時，裡面其實是空的（2026-11-27 改 `rollback-v05` 時看到）。
