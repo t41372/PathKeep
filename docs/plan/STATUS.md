@@ -132,7 +132,7 @@ BACKLOG 原有的，依領域：
 - [ ] 在 macOS 上完整跑一次 E2E（用戶 2026-11-18：至少一次，放在最後，開發過程中不在這台電腦上跑）。同一輪在桌面視窗上看毛玻璃的深淺兩種主題（2026-11-22 修了毛玻璃幾乎看不出來，E2E 的頁面不是桌面視窗，選不到毛玻璃）。Linux 的 gate 看不到只在 macOS 才有的行為（鑰匙圈、排程、檔案系統）。更正（2026-11-18）：之前寫「Platform Native 只跑 Rust 測試」是錯的，它的 macOS 工作在 GitHub 的 macOS 機器上跑整套 E2E（`bun run test:e2e`），每次觸發都跑；2026-11-18 那次就抓到一個只在慢機器上出現的 spec 等待寫法（`semantic-progress.spec.ts`，已修，等下一次 macOS 執行證實）。所以 macOS 的 E2E 平常由 Platform Native 看，用戶電腦上的這一次是發布前在真的鑰匙圈與排程上的最後確認。先做完 `WORK-E2E-WINDOW-OFF-THE-DESKTOP`。
 - [ ] 發布流程實跑一次（`WORK-RELEASE-REHEARSAL-V06`，動 GitHub 前問用戶）。 在那之前，下次用 gate 時先編一次 Linux 的 release 版：CI 和完整檢查只編 debug 版，2026-11-28 重建驗收 app 時才發現 release 版編不過（已修，macOS 的 release 版編過）。
 - [ ] 在真的 Windows 電腦上（Defender、OneDrive）跑一次還原、匯入、刪除所有資料、Agent 對話備份。同一輪拔掉電源等一次排程，確認用電池時排程照樣跑（2026-11-27 改的，只在 Linux 上驗過產生的設定）。
-- [ ] 發布說明：改了儲存格式後舊版打不開；從 v0.6.0 裝回 v0.5.0，v0.5.0 啟動時就結束、沒有說明。
+- [x] 發布說明：改了儲存格式後舊版打不開；從 v0.6.0 裝回 v0.5.0，v0.5.0 啟動時就結束、沒有說明。 2026-11-28 三種語言的草稿寫好：`docs/plan/releases/v0.6.0/notes.{en,zh-TW,zh-CN}.md`（Opus 照 CHANGELOG 與文件起草，Claude 對過來源、刪掉沒有依據的一句和舊的速度數字）。「升級之前」寫了舊版打不開、0.5.0 匯入不了這一版的搬家檔、怎麼退回 0.5.0、Windows 舊排程要重新安裝。供應鏈稽核的結果發布時填（檔案裡留了位置）。
 - [ ] 合併回 main、發布（要用戶明確同意）。
 
 ## CURRENT FOCUS

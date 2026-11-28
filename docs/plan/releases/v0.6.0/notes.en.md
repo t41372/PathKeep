@@ -1,0 +1,55 @@
+# PathKeep v0.6.0
+
+PathKeep v0.6.0 can also keep the conversations that coding agents leave on your computer (Claude Code, Codex, Pi and DeepSeek Harness) in the same archive as your browsing history. It stays off until you preview what would be saved and turn it on. Restoring, moving and repairing an archive also work differently now. AI remains optional.
+
+## Before upgrading
+
+**After this version opens your archive, PathKeep 0.5.0 and 0.4.0 can't open it.** On its first open, this version marks the archive's settings file with the new storage format and adds two empty stores for Agent conversations. From then on, PathKeep 0.5.0 or 0.4.0 quits while reading the settings file: no window appears and no message says why, and its automatic backups fail as well. It leaves your history and settings as they were. Encrypted and unencrypted archives behave the same way.
+
+PathKeep 0.5.0 and 0.4.0 also can't import a file made with Settings › Storage › Move to another computer in this version. They refuse it before asking for its password, and their own archive is left unchanged. This version still opens files made by 0.4 and 0.5.
+
+To go back to 0.5.0, use **Settings › Storage › Go back to PathKeep 0.5.0** before you install it. Installing 0.5.0 over this version without this step leaves 0.5.0 unable to start. Prepare… first shows what would move and changes nothing until you confirm. PathKeep 0.5.0 then sees all your browsing history, including what this version backed up, and can keep backing up. Your Agent conversations, and the safety copies and move files this version made, move into a folder next to the data folder, which 0.5.0's Delete all data doesn't reach. Preparing isn't possible when that folder would be on another disk.
+
+When you open this version again, it asks what to do with the conversations: Take them back, or Start without them. Start without them leaves Agent conversations off, so new ones aren't backed up until you turn them on again. If you changed the archive password in 0.5.0, taking them back also asks for the password it had when you prepared it. If you close PathKeep without choosing, nothing changes, and 0.5.0 can keep using the archive.
+
+Upgrading from 0.5.0 doesn't rewrite your browsing history and shows no update screen. Agent conversations are off after upgrading. If PathKeep finds a supported tool's folder, a card on browsing Home offers Preview what would be saved.
+
+On Windows, this version sets automatic backup to start on battery power and to keep running when the computer is unplugged. A task installed by an earlier version shows "The installed task does not match your settings" on the Backup page; choose Reinstall.
+
+## Changes
+
+- **Agent conversations.** Claude Code deletes conversations older than 30 days by default; PathKeep keeps a copy. Turning it on starts with a preview that only counts files; you then choose which tools to save. PathKeep never writes to, moves or deletes anything in the tools' own folders. The Claude desktop app's local Cowork sessions are included with Claude Code.
+- The Agent space has Insights, History, Projects and Backup. History lists and searches every saved conversation, and the reader shows each one with its subagents and tool calls. Continue copies a command to pick a conversation up in a terminal. Projects groups conversations by git repository, worktrees included. Insights shows work time, token use and costs. Conversations can be starred, archived, moved to the trash and put back, and exported as Markdown, a single HTML file, JSONL or the original files.
+- Ask, semantic search and MCP each get their own switch for Agent conversations in Settings › Agent conversations › AI access. All three are off at first, and while they are off, no AI service or MCP client reads your conversations.
+- If the file that holds saved conversations is damaged, the Agent Backup page says which file and offers a repair from that file or from a safety copy.
+- **Data types.** Browsing history and Agent conversations are two kinds of data in one archive, each with its own pages. A switcher at the top of the navigation moves between them. Settings › Manage data types turns each one on, paused or off; neither pausing nor turning one off deletes anything. Background tasks for both appear at the bottom left.
+- **Restore from a safety copy** brings back browsing history only. Agent conversations and Ask chats stay as they are now, and the archive keeps its current password and encryption. The browsing history a restore or an import replaces becomes a listed safety copy, and Free up space lists each safety copy on its own, none ticked at first. Settings › Storage can also make a safety copy on demand.
+- **Importing a move file** still replaces browsing history, but it keeps this computer's Agent conversations and Ask chats and adds the file's. If it was the wrong file, Conversations added by imports in Settings › Storage moves what that import added to the trash. Restoring the Before an import copy also puts back this computer's copies of browser history files and saved page text.
+- Move files now carry your site categories and search engine rules, and saved page text can be found again on the other computer. They no longer carry safety copies; those stay on the computer that made them.
+- **When PathKeep can't open an archive,** the window says why and what you can do: check for updates if a newer version changed it, rebuild a missing or damaged settings file, add an empty file that is missing, restore from a safety copy, or finish a Delete all data that PathKeep 0.5 left unfinished. The folder path and error details can be copied.
+- A data folder on a FAT32 or exFAT disk gets a notice that a power cut while PathKeep writes can lose a file.
+- The In-app static model downloads only while AI and semantic search are on and that model is chosen. Turning either off, or choosing another service, stops the download. Another window shows a download already in progress, the screen says "Stopping the download…" until it has stopped, and a connection that stops sending data ends with an error you can retry.
+- A saved AI service key is sent only to the server it was saved for. If you change the address to another server, the key isn't sent there; enter that server's key instead.
+- Semantic search keeps its browsing index on disk when turned off; Settings › AI and Free up space can now delete it.
+- On Windows, restoring from a safety copy, exporting or importing a move file, and turning encryption on or off failed in v0.5.0. This is fixed.
+- On Windows and Linux, every screen, including onboarding, lock, start-up and recovery, has the window buttons and can be dragged. KDE Plasma on Wayland no longer shows a second title bar.
+- Open windows show the result of a scheduled backup. With the Linux AppImage, automatic backup and the MCP command point to the AppImage file itself, not a temporary location that disappears when the app closes.
+
+## Known limitations
+
+- A single Agent conversation can't be deleted permanently, several can't be archived or deleted at once, and one data type's saved data can't be deleted on its own. The trash only hides conversations: they stay in the archive and are still backed up. Delete all data is the only way to remove them.
+- Undoing a wrong import doesn't remove the Ask chats it added. Delete them in Ask.
+- Only Claude Code, Codex, Pi and DeepSeek Harness are supported. PathKeep looks for their conversations in each tool's usual folder; conversations a tool was set to keep elsewhere (for example with CLAUDE_CONFIG_DIR) aren't found on their own.
+- On macOS and Linux, PathKeep quits right after starting if the data folder's path is longer than about 88 characters. The default location isn't affected.
+- With encryption on, some files are still stored unencrypted, among them saved page text, the copies of browser history files that backups keep, and the semantic search vectors.
+- Semantic-index updates still check every visit, even when only a few changed. At 14.4M visits, some first Insights reads take a minute or more, and changing a site's category is slow.
+
+## Download and install
+
+The package set covers Apple Silicon and Intel Macs, Windows x64, and Linux x64. Windows installers remain unsigned preview builds; Linux packages remain preview builds. Safari needs Full Disk Access on macOS. Firefox support remains history-only; Atlas and Comet support remains limited to their validated macOS history profiles.
+
+These preview packages are unsigned. Installation is manual; in-app automatic updates are unavailable. macOS may block the downloaded app, and Full Disk Access may need to be granted again after updating. Windows may show Unknown Publisher or a SmartScreen prompt.
+
+Verify downloaded files against `SHA256SUMS.txt` and `RELEASE-MANIFEST.json`. These preview packages do not include updater signatures or `latest.json`.
+
+[audit results: fill in at release]

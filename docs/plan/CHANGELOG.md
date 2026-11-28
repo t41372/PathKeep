@@ -3299,3 +3299,4 @@ Move imports preserve local Agent conversations, saved text locators, site overr
   - 對話畫面的 wire 範例補上訊息的 `sender` 欄位（之前加欄位時漏了，完整檢查的 Rust 那一段因此沒過）。
   - 完整檢查（2026-11-28）：o86 跑完格式、lint、翻譯、型別、單元、建置與全部 Rust 測試；E2E 有一個沒過，修好後 o87 重跑格式、lint、型別、建置與全部 E2E，303 過、1 略過（Linux 上不安裝排程）。途中修了兩個測試本身的時序問題，產品程式沒動：「在檔案管理器顯示」的後備測試寫好假的開啟程式時，另一個測試剛好開新程序，執行時得到「Text file busy」，改成在只跑這個測試的子程序裡寫；內建模型的測試要求開始下載的視窗立刻看到另一個視窗存的「關」，但視窗之間不會互相通知存檔（文件本來就這樣寫），改成重新打開設定後驗，這件事記在 BACKLOG。
   - 重建驗收用的 app（`app-1127`）時發現 release 版編譯不過：Windows、Linux 建視窗時不帶系統標題列的那段（同一天修的），用了只在 debug 版匯出的主視窗名稱。CI 和完整檢查都只編 debug 版，所以沒抓到；改成每一種建置都匯出，macOS 的 release 版編過、沒有警告。Linux、Windows 的 release 版還沒編過，下次用 gate 時編一次；這個缺口記在 BACKLOG。
+- 2026-11-28：v0.6.0 發布說明的草稿（`docs/plan/releases/v0.6.0/`，三種語言，Opus 起草、Claude 核對）。起草時對出幾處文件和 app 不一致，一起改了：`agent-history.md` 還寫第一部分「尚未實作」、第二部分「沒有 UI、沒有語意搜尋」；`archive.md` 退回 0.5.0 那一節的按鈕與選項名稱照介面改；`WORK-SEMANTIC-INDEX-CLEAR-ENTRY` 早在 2026-11-22 做完，勾掉。助理在介面上有三個名字，記進 BACKLOG。
