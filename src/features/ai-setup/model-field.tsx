@@ -9,7 +9,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -71,12 +71,19 @@ export function ModelField({
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const preset = presetFor(draft.kind, purpose)
-  // Read once typing stops; the key itself stays out of the query key.
-  const where = useDebouncedValue(
-    { format: preset.requestFormat, baseUrl: draft.baseUrl.trim() },
-    500,
+  // Read once typing stops. The address and the key settle together, so a
+  // key typed after the address changed never goes to the address before it.
+  // The key itself stays out of the query key.
+  const typed = useMemo(
+    () => ({
+      format: preset.requestFormat,
+      baseUrl: draft.baseUrl.trim(),
+      key: draft.apiKey.trim(),
+    }),
+    [preset.requestFormat, draft.baseUrl, draft.apiKey],
   )
-  const key = useDebouncedValue(draft.apiKey.trim(), 500)
+  const where = useDebouncedValue(typed, 500)
+  const key = where.key
   // Decided on the same values the request carries, never on newer ones.
   const keyFollows =
     saved != null && keyGoesTo(saved, where.format, where.baseUrl, purpose)
