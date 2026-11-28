@@ -79,8 +79,9 @@ pub(crate) use quit::{
 // Used by the desktop entrypoint and the single-instance owner.
 #[cfg(not(test))]
 pub(crate) use window::{hide_e2e_window, show_main_window};
-// Debug startup and the dev bridge use the configured main window label.
-#[cfg(all(debug_assertions, any(not(test), feature = "devtools-bridge")))]
+// Startup (every build: off macOS the main window is created without the system's title bar)
+// and the dev bridge use the configured main window label.
+#[cfg(any(not(test), feature = "devtools-bridge"))]
 pub(crate) use window::MAIN_WINDOW;
 
 /// How often the "12 min ago" text is redrawn (no I/O).
