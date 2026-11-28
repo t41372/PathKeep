@@ -447,7 +447,7 @@ Insights「搜尋」的第一張摘要卡，只在目前服務中的語意索引
 - secret clear 只清除 credential，不刪除 provider preset / model selection，讓使用者能先保留配置再補 key。
 - **API key 是可選的，不是前置條件**：本地 / LAN 自架 provider（LM Studio、Ollama、llama-server…）不需要 key。PathKeep 絕不因「沒存 key」就自行擋下 provider 呼叫——`resolve_provider_runtime` 在缺 key 時照常 resolve（`api_key: Option<SecretString>` 為 `None`），transport 對缺 / 空白 key 完全不送 `Authorization` header（不送空的 `Bearer `）。只有 provider 自己回傳的錯誤（真正的 401/403…）才算失敗。雲端 provider 需要 key 時，由它自己的 401 帶出，而不是我們的 precondition。
   - 新增服務的表單照這條：位址在這台電腦上（localhost / 127.0.0.1 / [::1]）時，API key 欄寫「可不填」但仍可輸入（vLLM、LiteLLM 這類本機伺服器可能要 key）；之前整欄停用，連要 key 的本機伺服器也設定不了。雲端服務仍必填。
-  - **存好的金鑰只送到它存的那台伺服器**（Claude 2026-11-27 定，用戶不在時；最後一輪審查找到：之前改了位址、還沒按儲存，模型欄就把存好的金鑰送去新位址抓模型清單）。服務種類一樣、位址的 scheme、主機與連接埠也跟存的一樣，才帶存好的金鑰；同一台伺服器換路徑照樣帶。位址換到別台伺服器或換了服務種類，金鑰欄說存好的金鑰不會送過去；要金鑰的服務要輸入新的金鑰才列模型、才能儲存，不要金鑰的本機服務照樣能存，存的時候刪掉舊金鑰。後端 `list_ai_provider_models` 自己也照這條檢查，畫面算錯也送不出去。
+  - **存好的金鑰只送到它存的那台伺服器**（Claude 2026-11-27 定，用戶不在時；最後一輪審查找到：之前改了位址、還沒按儲存，模型欄就把存好的金鑰送去新位址抓模型清單）。服務種類一樣、位址的 scheme、主機與連接埠也跟存的一樣，才帶存好的金鑰；同一台伺服器換路徑照樣帶。位址換到別台伺服器或換了服務種類，金鑰欄說存好的金鑰不會送過去；要金鑰的服務要輸入新的金鑰才列模型、才能儲存；不要金鑰的服務（LM Studio、Ollama，以及位址在這台電腦上的服務）照樣能存，存的時候刪掉舊金鑰。後端 `list_ai_provider_models` 自己也照這條檢查，畫面算錯也送不出去。
   - 已知 transport 細節：OpenAI-compatible embeddings 走我們自管的 reqwest `/v1/embeddings`，缺 key 真正省略 header；rig 0.34 的 openai/anthropic/gemini chat client 在 `.api_key()` 後一定會帶 auth header（上游限制），keyless local model 會忽略它，仍可運作。
   - FE（2026-10）：Settings → AI 與 onboarding 第 6 步共用「新增 AI 服務」表單（`src/features/ai-setup/`）。按下新增時依序：把 provider 寫進 config 並選為目前服務（同時打開 `ai.enabled` 與 `assistantEnabled`）→ 有填 key 才存進鑰匙圈 → 讀一次模型清單檢查（不跑模型）。Settings → AI 另有語意搜尋的「模型」選單：內建的靜態模型，或使用者加的 embeddings 服務（`embeddingProviders`，同一個表單，用途是 embedding）。
 

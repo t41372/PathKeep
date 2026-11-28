@@ -4,7 +4,7 @@
  * Proves: while a saved service is edited, its model list uses the saved key
  * on its own server, also on another path there. Typing another server's
  * address sends that server no request with the key: the form says the saved
- * key is not sent there, asks for this service's key, and Save waits for one.
+ * key is not sent there and asks for this service's key to list its models.
  * Cancel leaves the service as it was, and its key still connects. The worker
  * holds the same rule when it is asked over IPC directly, as any caller
  * could. Typing the other server's key and saving moves the service there
@@ -12,7 +12,10 @@
  *
  * Both services run on this computer (`support/fake-model.ts`), on two ports:
  * two servers as far as an address goes. The first takes only its key; the
- * second takes any request, so whatever reaches it is in its log.
+ * second takes any request, so whatever reaches it is in its log. An address
+ * on this computer needs no key to be saved, so Save stays available here;
+ * that a service elsewhere waits for its own key is the form's rule
+ * (`draftIsComplete`), not shown here.
  */
 import { expect, test } from '@playwright/test'
 import { addService } from './support/ai-service'
@@ -67,7 +70,6 @@ test('a saved key is never sent to an address typed while editing', async ({
         'The saved key was for another server or service, so it is not sent here. Type this one’s key if it needs one.',
       ),
     ).toBeVisible()
-    await expect(save).toBeDisabled()
     await testInfo.attach('another server, no key typed', {
       body: await page.screenshot(),
       contentType: 'image/png',
