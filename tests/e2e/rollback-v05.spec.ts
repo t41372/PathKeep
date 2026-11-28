@@ -22,8 +22,9 @@
  *   conversation as before, and the copies that went into the package are
  *   still listed for restoring, by their place in it;
  * - prepared again, starting without them instead opens the archive with
- *   every visit and no conversation, and leaves the set-aside folder exactly
- *   as it was, then and after the restart.
+ *   every visit and Agent conversations off and empty, as after an upgrade
+ *   from 0.5, and leaves the set-aside folder exactly as it was, then and
+ *   after the restart.
  *
  * Runs after wipe-notice.spec: encrypted with move.spec's file password,
  * Pi's conversations visible and an import's in the trash, App Lock 4826.
@@ -34,7 +35,7 @@ import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { wireCounts, wireList } from './support/agent-chats'
-import { killAndRestartApp } from './support/app'
+import { killAndRestartApp, unlockIfLocked } from './support/app'
 import {
   accessScreen,
   archiveAccess,
@@ -358,7 +359,20 @@ test('starting without the set-aside conversations opens the archive and leaves 
     )
     await expect(accessScreen(page)).toHaveCount(0)
     expect(await openArchiveVisitTotal()).toBe(visits)
-    expect((await wireCounts()).savedRoots, 'no conversation').toBe(0)
+    // The settings are the ones 0.5.0 left, so Agent conversations are off,
+    // as after an upgrade from 0.5, with nothing saved in them.
+    const { kinds } = await backend<{
+      kinds: { kind: string; state: string; hasSavedData: boolean | null }[]
+    }>('list_data_kinds', { request: {} })
+    expect(kinds.find((row) => row.kind === 'agent-history')).toMatchObject({
+      state: 'off',
+      hasSavedData: false,
+    })
+    await page.goto('/#/agent/backup')
+    await unlockIfLocked(page)
+    await expect(
+      page.getByRole('heading', { name: '“Agent conversations” is off' }),
+    ).toBeVisible()
     expect(
       folderFingerprint(setAside),
       'PathKeep doesn’t open it again',
