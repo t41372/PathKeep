@@ -27,6 +27,7 @@ On Windows, this version sets automatic backup to start on battery power and to 
 - **Importing a move file** still replaces browsing history, but it keeps this computer's Agent conversations and Ask chats and adds the file's. If it was the wrong file, Conversations added by imports in Settings › Storage moves what that import added to the trash. Restoring the Before an import copy also puts back this computer's copies of browser history files and saved page text.
 - Move files now carry your site categories and search engine rules, and saved page text can be found again on the other computer. They no longer carry safety copies; those stay on the computer that made them.
 - **When PathKeep can't open an archive,** the window says why and what you can do: check for updates if a newer version changed it, rebuild a missing or damaged settings file, add an empty file that is missing, restore from a safety copy, or finish a Delete all data that PathKeep 0.5 left unfinished. The folder path and error details can be copied.
+- Delete all data now waits for a backup that is running to finish, instead of deleting under it.
 - A data folder on a FAT32 or exFAT disk gets a notice that a power cut while PathKeep writes can lose a file.
 - The In-app static model downloads only while AI and semantic search are on and that model is chosen. Turning either off, or choosing another service, stops the download. Another window shows a download already in progress, the screen says "Stopping the download…" until it has stopped, and a connection that stops sending data ends with an error you can retry.
 - A saved AI service key is sent only to the server it was saved for. If you change the address to another server, the key isn't sent there; enter that server's key instead.
@@ -41,6 +42,7 @@ On Windows, this version sets automatic backup to start on battery power and to 
 - Undoing a wrong import doesn't remove the Ask chats it added. Delete them in Ask.
 - Only Claude Code, Codex, Pi and DeepSeek Harness are supported. PathKeep looks for their conversations in each tool's usual folder; conversations a tool was set to keep elsewhere (for example with CLAUDE_CONFIG_DIR) aren't found on their own.
 - On macOS and Linux, PathKeep quits right after starting if the data folder's path is longer than about 88 characters. The default location isn't affected.
+- Backing up a browser that is open may wait for a readable copy, and may add a note or warning about reading that copy.
 - With encryption on, some files are still stored unencrypted, among them saved page text, the copies of browser history files that backups keep, and the semantic search vectors.
 - Semantic-index updates still check every visit, even when only a few changed. At 14.4M visits, some first Insights reads take a minute or more, and changing a site's category is slow.
 

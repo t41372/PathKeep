@@ -1048,7 +1048,7 @@ PathKeep 只在確定時自動歸類；只是「可能」的，做成建議讓�
 - `放回` 讓對話回到移進垃圾桶之前的樣子：星號、改過的標題、封存與否都照舊。通知 `已放回`。
 - 備份頁的數字照存檔裡實際存了多少算，含垃圾桶裡的。
 
-垃圾桶裡的對話還在存檔裡，也照樣備份，只是不顯示。v0.6 不能永久刪除單獨一段對話；要把 Agent 對話從存檔裡拿掉，只能刪除整個類型存下的資料（[data-spaces.md](data-spaces.md) §2），或刪除所有資料。永久刪除單獨一段對話之後再做，這一版為什麼先不做見 [agent-history-product-design.md](../architecture/agent-history-product-design.md) §4。
+垃圾桶裡的對話還在存檔裡，也照樣備份，只是不顯示。v0.6 不能永久刪除單獨一段對話；要把 Agent 對話從存檔裡拿掉，只能刪除所有資料：只刪一種類型存下的資料，用戶決定延到 v0.6.0 之後（[data-spaces.md](data-spaces.md) 開頭的狀態）。永久刪除單獨一段對話之後再做，這一版為什麼先不做見 [agent-history-product-design.md](../architecture/agent-history-product-design.md) §4。
 
 ### 9. 還沒定的
 
