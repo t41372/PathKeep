@@ -230,7 +230,9 @@ pub(super) fn firefox_relative_paths(
     }
 }
 
-/// Resolves the current user's home directory.
+/// Resolves the current user's home directory. Windows finds browsers under its data folders
+/// instead (`windows_data_dirs`).
+#[cfg(not(target_os = "windows"))]
 pub(super) fn user_home_dir() -> Result<PathBuf> {
     Ok(directories::UserDirs::new().context("resolving home directory")?.home_dir().to_path_buf())
 }

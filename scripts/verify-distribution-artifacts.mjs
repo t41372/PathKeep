@@ -225,6 +225,19 @@ ConvertTo-Json -InputObject $rows -Compress`
   }
 }
 
+/**
+ * Detaches the check's read-only disk image. macOS can still hold it for a moment after the
+ * binaries in it ran ("Resource busy" on the macOS Intel release build, 2026-11-28), so it is
+ * tried again, then forced: nothing writes to it.
+ */
+function detach(mount) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (spawnSync('hdiutil', ['detach', mount]).status === 0) return
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000)
+  }
+  run('hdiutil', ['detach', '-force', mount])
+}
+
 /** Inspect an actual final archive/installer, never a guessed Cargo target executable. */
 export function verifyBundle(input) {
   const bundle = path.resolve(input)
@@ -278,7 +291,7 @@ export function verifyBundle(input) {
       throw new Error(`Unsupported package for identity inspection: ${bundle}`)
     return inspectPayload(work)
   } finally {
-    if (mounted) run('hdiutil', ['detach', path.join(work, 'mount')])
+    if (mounted) detach(path.join(work, 'mount'))
     rmSync(work, { recursive: true, force: true })
   }
 }
