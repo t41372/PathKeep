@@ -2,6 +2,25 @@ name: Platform Native
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Run every platform, or one
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - macos
+          - linux
+          - windows
+      rust_tests:
+        description: >-
+          Windows only: instead of the platform checks, only these Rust tests (cargo test
+          arguments, such as "-p vault-worker --lib --test app_surface -- --nocapture crash_tests
+          native_home"), to look into one failure without the whole run
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: platform-native-${{ github.ref }}
@@ -9,6 +28,7 @@ concurrency:
 
 jobs:
   platform-macos:
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -46,6 +66,7 @@ jobs:
           if-no-files-found: warn
 
   platform-linux:
+    if: inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -87,6 +108,7 @@ jobs:
         run: bun run check:platform
 
   platform-windows:
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -104,8 +126,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Run Windows platform-native checks
+        if: inputs.rust_tests == ''
         run: bun run check:platform
+      - name: Run the chosen Rust tests
+        if: inputs.rust_tests != ''
+        shell: bash
+        env:
+          RUST_TESTS: ${{ inputs.rust_tests }}
+        # Word splitting is wanted: the input is a list of cargo test arguments.
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml $RUST_TESTS
       # What ships is a release build: code behind debug_assertions drops out of it, and this
       # platform's own code is compiled here only.
       - name: Lint the release build
+        if: inputs.rust_tests == ''
         run: bun run lint:rust:release

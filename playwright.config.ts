@@ -184,8 +184,9 @@ export default defineConfig({
     // Vite is up long before the Rust backend; wait for the backend.
     url: `${bridge.devIpcUrl}/health`,
     reuseExistingServer: false,
-    // A cold debug build of the backend takes several minutes.
-    timeout: 900_000,
+    // A cold debug build of the backend takes several minutes; on GitHub's
+    // macOS runners it took more than 15 (Platform Native, 2026-11-28).
+    timeout: 1_800_000,
     stdout: 'pipe',
   },
   projects: [
