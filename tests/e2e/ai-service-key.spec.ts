@@ -8,7 +8,8 @@
  * Cancel leaves the service as it was, and its key still connects. The worker
  * holds the same rule when it is asked over IPC directly, as any caller
  * could. Typing the other server's key and saving moves the service there
- * with that key, and the first server never gets it.
+ * with that key, and the first server never gets it. Moved back to the first
+ * server with no key typed, saving drops that key instead of taking it along.
  *
  * Both services run on this computer (`support/fake-model.ts`), on two ports:
  * two servers as far as an address goes. The first takes only its key; the
@@ -26,7 +27,7 @@ const KEY = 'e2e-saved-key'
 const OTHER_KEY = 'e2e-other-key'
 
 interface Config {
-  ai: { llmProviders: { id: string; name: string }[] }
+  ai: { llmProviders: { id: string; name: string; apiKeySaved?: boolean }[] }
 }
 
 const loadConfig = async () =>
@@ -134,6 +135,40 @@ test('a saved key is never sent to an address typed while editing', async ({
     expect(sent(second.requests, KEY), 'the second server got the key').toBe(
       false,
     )
+    expect(
+      sent(first.requests, OTHER_KEY),
+      'the first server got the key',
+    ).toBe(false)
+
+    // Back to the first server with no key typed: saving drops the second
+    // server's key rather than taking it along.
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await address.fill(first.url)
+    await expect(
+      edit.getByText(
+        'The saved key was for another server or service, so it is not sent here. Type this one’s key if it needs one.',
+      ),
+    ).toBeVisible()
+    await save.click()
+    await expect(edit).toBeHidden()
+    await expect
+      .poll(
+        async () =>
+          (await loadConfig()).ai.llmProviders.find(
+            (provider) => provider.name === 'E2E keyed',
+          )?.apiKeySaved,
+        { timeout: 30_000 },
+      )
+      .toBe(false)
+    const asked = first.requests.length
+    await page.getByRole('button', { name: 'Test connection' }).click()
+    await expect
+      .poll(() => first.requests.length, { timeout: 30_000 })
+      .toBeGreaterThan(asked)
+    expect(
+      first.requests.slice(asked).map((request) => request.authorization),
+      'the test sent no key',
+    ).toEqual(first.requests.slice(asked).map(() => undefined))
     expect(
       sent(first.requests, OTHER_KEY),
       'the first server got the key',
