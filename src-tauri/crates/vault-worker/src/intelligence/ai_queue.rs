@@ -937,3 +937,5 @@ mod generation_success_tests {
 
 #[cfg(test)]
 mod config_tests;
+#[cfg(test)]
+mod model_list_key_tests;
