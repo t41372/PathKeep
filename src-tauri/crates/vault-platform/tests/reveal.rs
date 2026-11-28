@@ -74,6 +74,13 @@ fn unavailable_file_manager_service_opens_the_parent_folder() {
     use std::process::Command;
     const FILE: &str = "PATHKEEP_REVEAL_FALLBACK_TEST_FILE";
     if let Some(file) = std::env::var_os(FILE) {
+        // The stand-in opener is written here, in a process that runs only this test. Written in
+        // the parent, another test's thread could fork while the file is still open for writing,
+        // and running it then fails with "Text file busy".
+        let opener = std::path::PathBuf::from(std::env::var_os("PATH").unwrap()).join("xdg-open");
+        std::fs::write(&opener, b"#!/bin/sh\nprintf '%s' \"$1\" > \"$PATHKEEP_REVEAL_TEST_LOG\"\n")
+            .unwrap();
+        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
         let file = std::path::PathBuf::from(file);
         let target = vault_platform::reveal_file(file.to_str().unwrap().into()).unwrap();
         assert_eq!(Some(std::path::Path::new(&target)), file.parent());
@@ -83,10 +90,6 @@ fn unavailable_file_manager_service_opens_the_parent_folder() {
     let file = temp.path().join("native transcript.jsonl");
     let log = temp.path().join("opened");
     std::fs::write(&file, b"{}").unwrap();
-    let opener = temp.path().join("xdg-open");
-    std::fs::write(&opener, b"#!/bin/sh\nprintf '%s' \"$1\" > \"$PATHKEEP_REVEAL_TEST_LOG\"\n")
-        .unwrap();
-    std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "unavailable_file_manager_service_opens_the_parent_folder"])
         .env(FILE, &file)
