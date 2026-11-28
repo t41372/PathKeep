@@ -334,14 +334,19 @@ test('starting without the set-aside conversations opens the archive and leaves 
 
     await killAndRestartApp()
     const screen = await openAccessScreen(page)
-    await screen.getByRole('radio', { name: /^Start without them/ }).click()
+    const without = screen.getByRole('radio', { name: /^Start without them/ })
+    // Before choosing, it says new conversations won't be backed up.
+    await expect(without).toHaveAccessibleName(
+      /new ones aren’t backed up until you turn them on again/,
+    )
+    await without.click()
     await screen.getByLabel('Archive password').fill(MOVE_FILE_PASSWORD)
     await screen
       .getByRole('button', { name: 'Start without them', exact: true })
       .click()
     await expect(
       screen.getByText(
-        'The archive is ready with no Agent conversations. The set-aside folder is still where it was. Restart PathKeep to open the archive.',
+        'The archive is ready with no Agent conversations. The set-aside folder is still where it was. Restart PathKeep to open the archive. Agent conversations are off: turn them on again to back up new ones.',
       ),
     ).toBeVisible({ timeout: 300_000 })
     expect(readControl().archiveMode).toMatchObject({

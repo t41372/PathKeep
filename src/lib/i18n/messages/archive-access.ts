@@ -156,7 +156,7 @@ export const archiveAccess = defineMessages({
         'The conversations go back into the archive under its current password. Copies in the folder stay where they are.',
       freshTitle: 'Start without them',
       freshBody:
-        'The archive opens with no Agent conversations. The folder stays where it is, untouched, and PathKeep doesn’t open it again. Delete it yourself once you no longer need it.',
+        'The archive opens with no Agent conversations, and they are turned off: new ones aren’t backed up until you turn them on again. The folder stays where it is, untouched, and PathKeep doesn’t open it again. Delete it yourself once you no longer need it.',
       later:
         'Not now? Close PathKeep. Nothing changes until you choose, and PathKeep 0.5.0 can keep using the archive.',
       changedMind:
@@ -176,7 +176,7 @@ export const archiveAccess = defineMessages({
       doneRejoin:
         'Your Agent conversations are back. Restart PathKeep to open the archive.',
       doneFresh:
-        'The archive is ready with no Agent conversations. The set-aside folder is still where it was. Restart PathKeep to open the archive.',
+        'The archive is ready with no Agent conversations. The set-aside folder is still where it was. Restart PathKeep to open the archive. Agent conversations are off: turn them on again to back up new ones.',
       wrongPassword:
         'That password doesn’t open the archive or the set-aside conversations.',
       incomplete:
@@ -405,7 +405,7 @@ export const archiveAccess = defineMessages({
         '对话会回到存档里，使用存档现在的密码。文件夹里的副本留在原地。',
       freshTitle: '不要它们，从空的开始',
       freshBody:
-        '存档打开时没有 Agent 对话。那个文件夹原样留着，PathKeep 不会再打开它。不需要时请自己删除。',
+        '存档打开时没有 Agent 对话，而且 Agent 对话是关着的：重新打开之前，新的对话不会备份。那个文件夹原样留着，PathKeep 不会再打开它。不需要时请自己删除。',
       later:
         '现在还不决定？关掉 PathKeep 就好。在你决定之前什么都不会变，PathKeep 0.5.0 也能继续使用这份存档。',
       changedMind: '改变主意了？现在也可以把对话拿回来。',
@@ -421,7 +421,7 @@ export const archiveAccess = defineMessages({
       runningFresh: '正在建立空的 Agent 对话…',
       doneRejoin: '你的 Agent 对话回来了。重新启动 PathKeep 就能打开存档。',
       doneFresh:
-        '存档已准备好，没有 Agent 对话。移到一旁的文件夹还在原处。重新启动 PathKeep 就能打开存档。',
+        '存档已准备好，没有 Agent 对话。移到一旁的文件夹还在原处。重新启动 PathKeep 就能打开存档。Agent 对话是关着的，要备份新的对话，请重新打开它。',
       wrongPassword: '这个密码打不开存档或移到一旁的对话。',
       incomplete:
         '为 PathKeep 0.5.0 做的准备停在一半。请先做完准备，再来选择。',
@@ -646,7 +646,7 @@ export const archiveAccess = defineMessages({
         '對話會回到存檔裡，使用存檔現在的密碼。資料夾裡的副本留在原地。',
       freshTitle: '不要它們，從空的開始',
       freshBody:
-        '存檔打開時沒有 Agent 對話。那個資料夾原樣留著，PathKeep 不會再打開它。不需要時請自己刪除。',
+        '存檔打開時沒有 Agent 對話，而且 Agent 對話是關著的：重新打開之前，新的對話不會備份。那個資料夾原樣留著，PathKeep 不會再打開它。不需要時請自己刪除。',
       later:
         '現在還不決定？關掉 PathKeep 就好。在你決定之前什麼都不會變，PathKeep 0.5.0 也能繼續使用這份存檔。',
       changedMind: '改變主意了？現在也可以把對話拿回來。',
@@ -662,7 +662,7 @@ export const archiveAccess = defineMessages({
       runningFresh: '正在建立空的 Agent 對話…',
       doneRejoin: '你的 Agent 對話回來了。重新啟動 PathKeep 就能打開存檔。',
       doneFresh:
-        '存檔已準備好，沒有 Agent 對話。移到一旁的資料夾還在原處。重新啟動 PathKeep 就能打開存檔。',
+        '存檔已準備好，沒有 Agent 對話。移到一旁的資料夾還在原處。重新啟動 PathKeep 就能打開存檔。Agent 對話是關著的，要備份新的對話，請重新打開它。',
       wrongPassword: '這組密碼打不開存檔或移到一旁的對話。',
       incomplete:
         '為 PathKeep 0.5.0 做的準備停在一半。請先做完準備，再來選擇。',
