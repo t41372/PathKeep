@@ -51,6 +51,9 @@ const codexInRun = (detail: WireRunDetail) => [
 test('a folder made again at the same path is approved again, and backed up', async ({
   page,
 }, testInfo) => {
+  // Three whole Agent backups, each 30–45 s with the suite's index delay: on macOS the run
+  // took 121 s against the default 120 s (Linux 96 s), with every backup finishing.
+  test.setTimeout(240_000)
   const root = fixture().agents.roots.codex
   const aside = `${root}.before-replace`
   const attentionBefore = (await agentTasks('attention')).length
