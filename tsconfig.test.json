@@ -25,6 +25,7 @@
   "include": [
     "playwright.config.ts",
     "scripts/**/*.test.ts",
+    "scripts/cross-version/*.ts",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/test/**/*.ts",

@@ -600,6 +600,7 @@
       - 對話中尋找的符合項數到幾百萬時越來越慢。
       - 交接預覽讀取失敗時沒有「再試一次」。
       - Agent 備份頁的提醒分組：`claude -p` 晚上跑、早上在 CLI 裡接著做的對話（`claude-mixed-origins`）被放在「接的是哪段對話還不清楚」底下，那個標題說的不是這件事（`src/features/agent-backup/words.ts`；2026-11-28 做 demo 資料時看到）。
+      - `release:build` 在 Linux 上會改寫版本庫裡的 `src-tauri/gen/schemas/linux-schema.json`（+24／−138 行；2026-11-28 跨版本測試在 gate 上看到）：提交的那份跟 Tauri 現在產生的不一樣。查清楚是哪一份過期，更新它或讓它不被追蹤。
       - 助理的名字在介面上不一致：簡中「設定 › Agent 對話 › AI 存取」的開關寫「助手」，導覽寫「助理」；英文導覽寫 Ask，那個開關寫 Assistant；「儲存」裡寫「Ask 對話」。挑一個，三種語言一起改（2026-11-28 寫發布說明時看到）。
       - 一個視窗存了設定，其他開著的視窗不會知道，要重新打開設定才看到。例如在另一個視窗取消內建模型的下載、關掉語意搜尋時，開始下載的那個視窗開關還亮著。按下去改的是目前存著的設定，不會寫回舊值（2026-11-28 o86 的 `builtin-model` 碰到）。
       - 資料類型關著的頁面一律說「之前存的還在存檔裡，打開後就看得到」；從 0.5.0 回來選「不拿回來」、或從沒打開過 Agent 對話時，裡面其實是空的（2026-11-27 改 `rollback-v05` 時看到）。
@@ -625,7 +626,7 @@
 - [x] **WORK-AH-READ-MODEL-SIZE** — 對話的讀取模型比來源大很多（2026-11-20 量到，只記錄）
   - 2026-11-23 搬上 STATUS，成為 `WORK-AH-ARCHIVE-SIZE`。當時歸成「只記錄」是錯的：正常使用就會把磁碟寫滿。
 
-- [ ] **WORK-AH-CUSTOM-LOCATIONS** — 工具把對話存在預設以外的地方時，怎麼讓 PathKeep 找得到（用戶 2026-11-23 提出；要不要算進 v0.6.0 等用戶定）
+- [ ] **WORK-AH-CUSTOM-LOCATIONS** — 工具把對話存在預設以外的地方時，怎麼讓 PathKeep 找得到（用戶 2026-11-23 提出；用戶 2026-11-28 定：v0.6.0 之後做，發布說明寫成已知限制）
   - 用戶原話：「codex，claude code 這些 coding agent 實際上用戶可以改聊天記錄的儲存位置，pi agent 可以直接把當前項目的聊天記錄保存在項目目錄裡面。我們可能要考慮這些問題，並做出應對方案，比如讓用戶可以手動添加 project，添加自定義路徑的 codex / claude code 數據儲存點之類的。」
   - 工具改位置的方式：Claude Code 的 `CLAUDE_CONFIG_DIR`；Codex 的 `CODEX_HOME`；pi 的 `PI_CODING_AGENT_DIR`，以及另指 session 目錄的 `--session-dir`、`PI_CODING_AGENT_SESSION_DIR`、設定裡的 `sessionDir`（可以指到專案資料夾裡）；pi 的 `--session <路徑>` 可以開任何地方的單一檔案（`docs/architecture/research/agent-history/pi-deepseek.md`）。從 Dock 或開始選單開的 app 看不到使用者 shell 裡設的環境變數，所以不能靠讀環境變數自動找到。
   - 已經有的：備份頁來源卡的 `加入其他資料夾…`，先預覽、只數檔案，加入後下次備份才讀（`docs/features/agent-history.md` 來源卡那一段，`src/features/agent-backup/source-preview-dialog.tsx`）。要先查它做到哪：一個工具能不能加好幾個資料夾；認不認得 pi 存在專案資料夾裡的那種結構；有沒有 E2E。
@@ -756,7 +757,7 @@
   - 要看的：Windows 上 7-Zip 解得開 NSIS 與 MSI、讀得到 MSI 的檔名表；Linux runner 上有 `rpm2cpio`、`dpkg-deb`，AppImage 解得開；macOS 上 DMG 掛得起來、Intel 版在 Apple Silicon runner 上靠 Rosetta 跑得起來；上傳的檔案名稱和 v0.5.0 的一致（產品名稱現在由 `tauri.distribution.conf.json` 蓋回去）；故意拿掉標記跑一次，確認會停在上傳之前。
   - 順便做：這次產出的 Windows 與 Linux 安裝包是正式發布版身分，拿來測「裝在 v0.5.0 上面升級」。Windows 測試包（`Windows Test Binary`）現在是開發版，測不了升級。
   - Linux 已經碰到一次（2026-11-16，C10 在 boxd 上照發布流程建 unsigned preview）：deb 打包工具在 `.deb` 旁邊留下 `deb/PathKeep_…/`（套件自己的 `control.tar.gz`、`data.tar.gz`），檢查把它們當成安裝包、在裡面找不到執行檔，擋下發布。已修（只把每種套件資料夾直接底下的檔案當安裝包，測試先紅），並在真的 deb 上驗過。其他平台的真實產物還沒看過。
-  - C10（用真的 v0.4.0、v0.5.0 對 v0.6 寫過的存檔）要在最後要發布的那個建置上再跑一次。腳本現在在 repo 外（boxd 上用 `dbus-run-session`、`Xvfb`，等擁有者程序結束要用完整路徑比對，Linux 的程序名只留 15 個字元）；跑之前搬進 repo，讓它可以重跑。
+  - C10（用真的 v0.4.0、v0.5.0 對 v0.6 寫過的存檔）要在最後要發布的那個建置上再跑一次：在發布的 commit 上跑 `scripts/cross-version/run.sh --deb <這次 Release workflow 產出的 Linux .deb>`（Ubuntu 24.04；怎麼跑、怎麼讀結果在 `scripts/cross-version/README.md`）。腳本 2026-11-28 搬進 repo。
 
 - [x] **WORK-WRITE-LOCK-WINDOWS** — 跨行程寫入鎖的開頭說明還在講舊架構（Windows 上的空殼 2026-11-16 已修，改用標準庫的 `File::try_lock`，見 STATUS；2026-11-15 ChatGPT 審查 5a 時順帶指出）
   - 同一份檔案的開頭說明還在講「排程備份是另一個行程」的舊架構。現在只有一個 owner 行程能打開存檔（owner lock），排程備份在 owner 裡跑，改名前 Store 已暫停並關閉；說明要跟著改成現況，並寫清楚這把鎖現在擋的是什麼。
