@@ -14,7 +14,7 @@ When you open this version again, it asks what to do with the conversations: Tak
 
 Upgrading from 0.5.0 doesn't rewrite your browsing history and shows no update screen. Agent conversations are off after upgrading. If PathKeep finds a supported tool's folder, a card on browsing Home offers Preview what would be saved.
 
-On Windows, this version sets automatic backup to start on battery power and to keep running when the computer is unplugged. A task installed by an earlier version shows "The installed task does not match your settings" on the Backup page; choose Reinstall.
+On Windows, this version sets automatic backup to start on battery power and to keep running when the computer is unplugged. A task installed by an earlier version no longer matches: the Backup page flags it, and Fix opens Settings › Schedule and background work, which says "The installed task does not match your settings". Choose Reinstall there.
 
 ## Changes
 
@@ -40,7 +40,7 @@ On Windows, this version sets automatic backup to start on battery power and to 
 
 - A single Agent conversation can't be deleted permanently, several can't be archived or deleted at once, and one data type's saved data can't be deleted on its own. The trash only hides conversations: they stay in the archive and are still backed up. Delete all data is the only way to remove them.
 - Undoing a wrong import doesn't remove the Ask chats it added. Delete them in Ask.
-- Only Claude Code, Codex, Pi and DeepSeek Harness are supported. PathKeep looks for their conversations in each tool's usual folder; conversations a tool was set to keep elsewhere (for example with CLAUDE_CONFIG_DIR) aren't found on their own.
+- Only Claude Code, Codex, Pi and DeepSeek Harness are supported. PathKeep looks for their conversations in each tool's usual folder. A folder set with CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR or DSH_HOME is used only when PathKeep itself was started with that variable set, which opening it from the Dock, the Start menu or an app launcher doesn't do.
 - On macOS and Linux, PathKeep quits right after starting if the data folder's path is longer than about 88 characters. The default location isn't affected.
 - Backing up a browser that is open may wait for a readable copy, and may add a note or warning about reading that copy.
 - With encryption on, some files are still stored unencrypted, among them saved page text, the copies of browser history files that backups keep, and the semantic search vectors.
