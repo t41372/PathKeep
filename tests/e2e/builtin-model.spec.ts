@@ -449,10 +449,14 @@ test('Cancel in a window opened before the download began turns semantic search 
     const off = otherSaves.at(-1)
     expect(off?.baseConfig?.ai.semanticIndexEnabled).toBe(true)
     expect(off?.config.ai.semanticIndexEnabled).toBe(false)
+    // The window that saved it shows it at once. The one that started the
+    // download read the settings when the download ended, which can be just
+    // before this save, and windows don't hear each other's saves
+    // (`docs/features/intelligence.md`): it shows off once Settings opens
+    // again.
+    await expect(semanticSwitch(other)).not.toBeChecked()
     for (const window of [page, other]) {
-      await expect(semanticSwitch(window)).not.toBeChecked()
       await expectNoError(window)
-      // Still off when Settings opens again.
       await openSettings(window)
       await expect(semanticSwitch(window)).not.toBeChecked()
     }
