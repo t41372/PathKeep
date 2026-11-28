@@ -23,6 +23,7 @@ import {
   draftIsComplete,
   emptyDraft,
   isLocalUrl,
+  savedKeyApplies,
   type ProviderDraft,
 } from './providers'
 
@@ -78,7 +79,6 @@ function ProviderDialogBody({
     editing ? draftFromProvider(editing) : emptyDraft(undefined, purpose),
   )
   const [error, setError] = useState<string | null>(null)
-  const keySaved = Boolean(editing?.apiKeySaved)
 
   const submit = async () => {
     setSaving(true)
@@ -118,7 +118,10 @@ function ProviderDialogBody({
           ? 'settingsAi.provider.localNote'
           : 'settingsAi.provider.remoteNote',
       )
-  const complete = draftIsComplete(draft, { purpose, keySaved })
+  const complete = draftIsComplete(draft, {
+    purpose,
+    keySaved: savedKeyApplies(editing, draft, purpose),
+  })
   // An index belongs to one model. Saving a new embeddings service, or another
   // model for this one, switches semantic search to it: say what that does.
   const model = draft.model.trim()
@@ -142,8 +145,7 @@ function ProviderDialogBody({
         onChange={setDraft}
         idPrefix={editing ? 'edit-provider' : 'add-provider'}
         purpose={purpose}
-        keySaved={keySaved}
-        providerId={editing?.id ?? null}
+        saved={editing}
       />
       <p className="text-xs text-muted-foreground">{note}</p>
       {switches && (

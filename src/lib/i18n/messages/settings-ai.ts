@@ -241,6 +241,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           'Optional: only for a server on this computer that asks for one. It is kept in the system keychain.',
         apiKeyKeep: 'Leave it empty to keep the saved key.',
+        apiKeyNotSent:
+          'The saved key was for another server or service, so it is not sent here. Type this one’s key if it needs one.',
         optionalLater:
           'You can finish setup, including the API key and a connection test, later in Settings → AI.',
       },
@@ -249,6 +251,7 @@ export const settingsAi = defineMessages({
         search: 'Find a model',
         empty: 'No model matches.',
         loading: 'Reading the service’s models…',
+        keyForThisAddress: 'Type this service’s API key to see its models.',
         found_one: '{count} model on this service. Pick it, or type a name.',
         found_other:
           '{count} models on this service. Pick one, or type a name.',
@@ -580,6 +583,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           '可不填：只有这台电脑上要求密钥的服务器才需要。密钥保存在系统钥匙串里。',
         apiKeyKeep: '留空就保留已保存的密钥。',
+        apiKeyNotSent:
+          '已保存的密钥是给另一台服务器或另一种服务的，不会送到这里。这里需要密钥的话，请输入它的密钥。',
         optionalLater:
           '之后可以在「设置 → AI」里完成设置，包括 API 密钥和连接测试。',
       },
@@ -588,6 +593,7 @@ export const settingsAi = defineMessages({
         search: '查找模型',
         empty: '没有相符的模型。',
         loading: '正在读取服务上的模型…',
+        keyForThisAddress: '输入这个服务的 API 密钥，才能看到它的模型。',
         found_one: '服务上有 {count} 个模型。选一个，或输入名称。',
         found_other: '服务上有 {count} 个模型。选一个，或输入名称。',
         none: '服务上还没有模型。先在那里下载或加载一个，或输入名称。',
@@ -913,6 +919,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           '可不填：只有這台電腦上要求金鑰的伺服器才需要。金鑰儲存在系統鑰匙圈裡。',
         apiKeyKeep: '留空就保留已儲存的金鑰。',
+        apiKeyNotSent:
+          '已儲存的金鑰是給另一台伺服器或另一種服務的，不會送到這裡。這裡需要金鑰的話，請輸入它的金鑰。',
         optionalLater:
           '之後可以在「設定 → AI」裡完成設定，包括 API 金鑰和連線測試。',
       },
@@ -921,6 +929,7 @@ export const settingsAi = defineMessages({
         search: '尋找模型',
         empty: '沒有相符的模型。',
         loading: '正在讀取服務上的模型…',
+        keyForThisAddress: '輸入這個服務的 API 金鑰，才看得到它的模型。',
         found_one: '服務上有 {count} 個模型。選一個，或輸入名稱。',
         found_other: '服務上有 {count} 個模型。選一個，或輸入名稱。',
         none: '服務上還沒有模型。先在那裡下載或載入一個，或輸入名稱。',

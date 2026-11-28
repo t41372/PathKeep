@@ -24,11 +24,13 @@ import {
   type AiProviderConnectionTestReport,
   type AiProviderPurpose,
   type AiSettings,
+  type AppSnapshot,
 } from '@/lib/types'
 import {
   draftToProvider,
   newProviderId,
   presetFor,
+  savedKeyApplies,
   type ProviderDraft,
 } from './providers'
 
@@ -170,12 +172,29 @@ export function useAiProviders(purpose: AiProviderPurpose = 'llm') {
 
   /**
    * Changes a saved service in place: what the form shows, and the key when a
-   * new one was typed. Settings the form does not show are kept.
+   * new one was typed. Settings the form does not show are kept. A stored key
+   * stays only while the service stays on its server (`savedKeyApplies`):
+   * otherwise it is removed before the new address is saved, so no request
+   * ever takes it there.
    */
   const update = useCallback(
     async (providerId: string, draft: ProviderDraft) => {
       const preset = presetFor(draft.kind, purpose)
       const model = draft.model.trim()
+      const ai = client.getQueryData<AppSnapshot>(queryKeys.snapshot)?.config.ai
+      const before = ai
+        ? servicesOf(ai, purpose).find((provider) => provider.id === providerId)
+        : undefined
+      if (
+        before?.apiKeySaved &&
+        !draft.apiKey.trim() &&
+        !savedKeyApplies(before, draft, purpose)
+      ) {
+        client.setQueryData(
+          queryKeys.snapshot,
+          await intelligenceClient.clearProviderApiKey(providerId),
+        )
+      }
       const snapshot = await save.mutateAsync((config) => {
         setServices(
           config.ai,
@@ -203,7 +222,7 @@ export function useAiProviders(purpose: AiProviderPurpose = 'llm') {
       void check(updated)
       return updated
     },
-    [check, purpose, save, storeKey],
+    [check, client, purpose, save, storeKey],
   )
 
   const select = useCallback(

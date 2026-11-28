@@ -141,7 +141,7 @@ pub use self::indexing::{
     build_ai_index, build_ai_index_with_control, collect_index_generations,
     collect_index_generations_in_background, forget_unconfigured_indexes,
 };
-pub use self::model_list::{chat_context_length, list_provider_models};
+pub use self::model_list::{chat_context_length, list_provider_models, model_list_origin};
 pub use self::native_ledger::index_success_summary;
 pub use self::provider::test_provider_connection;
 pub use self::read_model::{

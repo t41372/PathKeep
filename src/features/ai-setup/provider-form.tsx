@@ -13,12 +13,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useI18n } from '@/lib/i18n'
-import type { AiProviderPurpose } from '@/lib/types'
+import type { AiProviderConfig, AiProviderPurpose } from '@/lib/types'
 import { ModelField } from './model-field'
 import {
   draftNeedsKey,
   presetFor,
   presetsFor,
+  savedKeyApplies,
   type ProviderDraft,
   type ProviderKind,
 } from './providers'
@@ -28,21 +29,22 @@ export function ProviderForm({
   onChange,
   idPrefix,
   purpose,
-  keySaved = false,
-  providerId = null,
+  saved = null,
 }: {
   draft: ProviderDraft
   onChange: (draft: ProviderDraft) => void
   idPrefix: string
   purpose?: AiProviderPurpose
-  /** Editing a service whose key is stored: an empty field keeps it. */
-  keySaved?: boolean
-  /** The saved service being edited; its stored key lists its models. */
-  providerId?: string | null
+  /**
+   * The saved service being edited. An empty key field keeps its stored key
+   * while the form points at the same server; another server needs its own.
+   */
+  saved?: AiProviderConfig | null
 }) {
   const { t } = useI18n()
   const preset = presetFor(draft.kind, purpose)
   const needsKey = draftNeedsKey(draft, purpose)
+  const keyKept = savedKeyApplies(saved, draft, purpose)
   const set = (patch: Partial<ProviderDraft>) =>
     onChange({ ...draft, ...patch })
 
@@ -97,7 +99,7 @@ export function ProviderForm({
           id={`${idPrefix}-model`}
           draft={draft}
           purpose={purpose}
-          providerId={providerId}
+          saved={saved}
           placeholder={
             preset.modelHint
               ? t('settingsAi.provider.form.modelPlaceholder', {
@@ -123,11 +125,13 @@ export function ProviderForm({
         id={`${idPrefix}-key`}
         label={t('settingsAi.provider.form.apiKey')}
         hint={
-          keySaved
+          keyKept
             ? t('settingsAi.provider.form.apiKeyKeep')
-            : needsKey
-              ? t('settingsAi.provider.form.apiKeyHint')
-              : t('settingsAi.provider.form.apiKeyOptional')
+            : saved?.apiKeySaved
+              ? t('settingsAi.provider.form.apiKeyNotSent')
+              : needsKey
+                ? t('settingsAi.provider.form.apiKeyHint')
+                : t('settingsAi.provider.form.apiKeyOptional')
         }
       >
         <Input

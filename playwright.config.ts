@@ -222,6 +222,7 @@ export default defineConfig({
     project(
       'change',
       [
+        'ai-service-key.spec.ts',
         'ai-services.spec.ts',
         'background-work.spec.ts',
         'backup.spec.ts',

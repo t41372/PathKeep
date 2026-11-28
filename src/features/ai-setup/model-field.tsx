@@ -32,10 +32,16 @@ import { useDebouncedValue } from '@/lib/hooks/use-debounced-value'
 import { useI18n } from '@/lib/i18n'
 import type {
   AiModelKind,
+  AiProviderConfig,
   AiProviderModel,
   AiProviderPurpose,
 } from '@/lib/types'
-import { contextSize, presetFor, type ProviderDraft } from './providers'
+import {
+  contextSize,
+  keyGoesTo,
+  presetFor,
+  type ProviderDraft,
+} from './providers'
 
 /** Kinds offered for each purpose; a model the service does not type is offered for both. */
 const FITS: Record<AiProviderPurpose, readonly AiModelKind[]> = {
@@ -47,15 +53,18 @@ export function ModelField({
   id,
   draft,
   purpose = 'llm',
-  providerId,
+  saved,
   placeholder,
   onChange,
 }: {
   id: string
   draft: ProviderDraft
   purpose?: AiProviderPurpose
-  /** The saved service being edited, whose stored key is used when none is typed. */
-  providerId?: string | null
+  /**
+   * The saved service being edited. Its stored key lists the models when
+   * none is typed, but only while the form points at its server.
+   */
+  saved?: AiProviderConfig | null
   placeholder?: string
   onChange: (model: string) => void
 }) {
@@ -68,15 +77,21 @@ export function ModelField({
     500,
   )
   const key = useDebouncedValue(draft.apiKey.trim(), 500)
+  // Decided on the same values the request carries, never on newer ones.
+  const keyFollows =
+    saved != null && keyGoesTo(saved, where.format, where.baseUrl, purpose)
+  const providerId = keyFollows ? saved.id : null
+  const hasAddress = where.baseUrl !== '' || preset.baseUrlHint !== ''
+  const needsTypedKey =
+    preset.needsKey && key === '' && Boolean(saved?.apiKeySaved) && !keyFollows
   const ready =
-    (where.baseUrl !== '' || preset.baseUrlHint !== '') &&
-    (!preset.needsKey || key !== '' || Boolean(providerId))
+    hasAddress && (!preset.needsKey || key !== '' || Boolean(providerId))
   const models = useQuery({
     queryKey: [
       'ai-provider-models',
       where.format,
       where.baseUrl,
-      providerId ?? null,
+      providerId,
       key.length,
     ],
     queryFn: () =>
@@ -84,7 +99,7 @@ export function ModelField({
         purpose,
         requestFormat: where.format,
         baseUrl: where.baseUrl || null,
-        providerId: providerId ?? null,
+        providerId,
         apiKey: key || null,
       }),
     enabled: ready,
@@ -168,6 +183,7 @@ export function ModelField({
       </Popover>
       <ListStatus
         ready={ready}
+        needsTypedKey={hasAddress && needsTypedKey}
         loading={models.isFetching}
         error={models.error}
         count={offered.length}
@@ -205,6 +221,7 @@ function ModelFacts({ model }: { model: AiProviderModel }) {
 
 function ListStatus({
   ready,
+  needsTypedKey,
   loading,
   error,
   count,
@@ -212,6 +229,8 @@ function ListStatus({
   purpose,
 }: {
   ready: boolean
+  /** The saved key stays with the saved server, and none is typed for this one. */
+  needsTypedKey: boolean
   loading: boolean
   error: unknown
   count: number
@@ -219,6 +238,12 @@ function ListStatus({
   purpose: AiProviderPurpose
 }) {
   const { t } = useI18n()
+  if (needsTypedKey)
+    return (
+      <p aria-live="polite" className="text-xs text-muted-foreground">
+        {t('settingsAi.provider.models.keyForThisAddress')}
+      </p>
+    )
   if (!ready) return null
   const text = loading
     ? t('settingsAi.provider.models.loading')

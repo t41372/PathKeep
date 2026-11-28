@@ -808,22 +808,51 @@ pub fn test_ai_provider_connection_report(
 /// Asks a service which models it has, for the model field in Settings.
 ///
 /// The form's values are used whether or not the service is saved yet. The key is the one typed
-/// in the form; when that is empty and the service is saved, its stored key.
+/// in the form. When none is typed, a saved service's stored key goes along only if the list is
+/// read from the saved service's own server (scheme, host and port), in its own kind of service:
+/// the form asks while the address is still being typed, before anything is saved, and a typo or
+/// another company's address must not get the key. `docs/features/intelligence.md` has the rule.
 pub fn list_ai_provider_models(
     request: &vault_core::AiProviderModelsRequest,
 ) -> Result<Vec<vault_core::AiProviderModel>> {
+    let base_url = request.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
     let typed = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty());
-    let stored = match (typed, request.provider_id.as_deref()) {
-        (None, Some(provider_id)) => vault_platform::keyring_get_provider_api_key(provider_id)?,
+    let key = match (typed, request.provider_id.as_deref()) {
+        (Some(key), _) => Some(key.to_owned()),
+        (None, Some(provider_id)) if saved_service_is_here(request, provider_id, base_url)? => {
+            vault_platform::keyring_get_provider_api_key(provider_id)?
+        }
         _ => None,
-    };
-    let key = typed.map(str::to_owned).or(stored).filter(|key| !key.trim().is_empty());
+    }
+    .filter(|key| !key.trim().is_empty());
     tokio_runtime()?.block_on(vault_core::list_provider_models(
         &request.request_format,
-        request.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty()),
+        base_url,
         key.as_deref(),
         request.api_root_only,
     ))
+}
+
+/// Whether the saved service `provider_id` is the kind of service `request` asks, on the server
+/// its model list would be read from. A service that is not saved never is.
+fn saved_service_is_here(
+    request: &vault_core::AiProviderModelsRequest,
+    provider_id: &str,
+    base_url: Option<&str>,
+) -> Result<bool> {
+    let config = load_unlocked_config(&vault_core::project_paths()?)?;
+    let services = match request.purpose {
+        AiProviderPurpose::Embedding => &config.ai.embedding_providers,
+        AiProviderPurpose::Llm => &config.ai.llm_providers,
+    };
+    let Some(saved) = services.iter().find(|service| service.id == provider_id) else {
+        return Ok(false);
+    };
+    let saved_url = saved.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
+    let here = vault_core::model_list_origin(&request.request_format, base_url);
+    Ok(saved.request_format == request.request_format
+        && here.is_some()
+        && here == vault_core::model_list_origin(&saved.request_format, saved_url))
 }
 
 #[cfg(test)]
