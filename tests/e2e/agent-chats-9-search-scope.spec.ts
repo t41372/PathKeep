@@ -630,6 +630,14 @@ test('an app reading one conversation through MCP gets all of it, and its search
   })
 })
 
+/** Whether MCP may read conversations, as saved. */
+const mcpMaySaved = async () =>
+  (
+    await backend<{ mcpMayRead: boolean }>('get_agent_viewer_preferences', {
+      request: {},
+    })
+  ).mcpMayRead
+
 test('turned off in Settings, MCP can no longer read or search conversations', async ({
   page,
 }, testInfo) => {
@@ -659,6 +667,9 @@ test('turned off in Settings, MCP can no longer read or search conversations', a
     await expect(mayRead).toHaveAttribute('aria-checked', 'true')
     await mayRead.click()
     await expect(mayRead).toHaveAttribute('aria-checked', 'false')
+    // The switch shows the new value while it is still being saved; MCP reads
+    // the saved one. On macOS a call 60 ms after the click was refused.
+    await expect.poll(mcpMaySaved).toBe(false)
     await refusal(
       client.call('read-conversation', { id: chat.id, start: 0, limit: 50 }),
     )
@@ -676,6 +687,7 @@ test('turned off in Settings, MCP can no longer read or search conversations', a
     // On again: the same app reads them.
     await mayRead.click()
     await expect(mayRead).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(mcpMaySaved).toBe(true)
     await foundOverMcp(client, 'claude-code', chat.id, word, [])
   })
   await testInfo.attach('what MCP said with the switch off', {
