@@ -3302,3 +3302,18 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-28：v0.6.0 發布說明的草稿（`docs/plan/releases/v0.6.0/`，三種語言，Opus 起草、Claude 核對）。起草時對出幾處文件和 app 不一致，一起改了：`agent-history.md` 還寫第一部分「尚未實作」、第二部分「沒有 UI、沒有語意搜尋」；`archive.md` 退回 0.5.0 那一節的按鈕與選項名稱照介面改；`WORK-SEMANTIC-INDEX-CLEAR-ENTRY` 早在 2026-11-22 做完，勾掉。助理在介面上有三個名字，記進 BACKLOG。
 - 2026-11-28：Linux 上用 `cargo check --release --workspace` 檢查了整個 workspace 的 release 版（gate 的 o88），沒有錯誤、沒有警告；前一天修的視窗名稱之後，release 版只剩 Windows 還沒編過，留給發布預演。同一輪試了官網的新檢查：Chrome 全過，Linux 的 WebKit（GTK 版）在 demo 視窗的滾輪上失敗，同一份頁面在 macOS 的 WebKit 全過，所以 WebKit 那一項改在 macOS 上跑。官網 demo 加上 Agent 空間的錄音程式寫好、在 gate 上試錄過（`feat/landing-page`，只在本機）。
 - 2026-11-28：完整檢查加上 release 版的 clippy（`lint:rust:release`，`check:rust` 裡跑，CI 跟著跑；Platform Native 在 macOS、Windows 各跑一次）。先紅再綠驗過（gate 的 o89）：把視窗名稱的修正拿掉，它停在 `E0425: cannot find value MAIN_WINDOW`；放回去就過，沒有警告。官網 demo 改用好看的合成資料錄（`feat/landing-page`），預設資料不變。
+- 2026-11-28：發布預演第一輪（用戶同意：推候選分支、跑 Platform Native、建一個不公開的預演草稿，不發布）。預演分支 `rehearsal/v0.6.0-rc.1` 把版本改成 `0.6.0-rc.1`、凍結儲存格式第 1 版，從不合併。四個平台第一次都從 release 版打包，只有 Apple Silicon 建成，另外三個各有一個原因，都修了：
+  - Linux：檢查 RPM 內容那一步把 `rpm2cpio` 的結束碼當成失敗。`rpm2cpio` 4.18 的原始碼拿寫出的位元組數比對包裡記的封存大小，Tauri 打的 RPM 沒記，所以內容完整也會回 1；在 gate 上照發布流程重建、手動拆開，摘要正確、試裝通過、檔案都在。改成看 `cpio` 的結果，缺內容或被截斷照樣失敗。這段檢查是 v0.5.0 之後才加的，這次是它第一次在 GitHub 上跑。
+  - Intel Mac：檢查完磁碟映像後立刻卸載，macOS 回「Resource busy」。改成重試，最後強制卸載（映像是唯讀的）。
+  - Windows：MSI 的版本只收數字，`rc.1` 建不出來。正式版 `0.6.0` 不受影響；預演分支另外給 MSI `0.6.0.1`。帶字母的預發布版建不出 MSI，記在 BACKLOG。同一次建置有兩個只在 Windows 出現的警告（瀏覽器路徑用的家目錄函式、`atomic_file.rs` 的 `File`），`lint:rust:release` 會擋，兩個都改成只在用到的平台編。
+- 2026-11-28：Platform Native 第一次跑到 v0.6 的 Agent 對話測試。Windows 有兩個失敗：
+  - 四個工具的預覽測試每次都失敗，預覽前後瀏覽紀錄資料庫的位元組不同、每一列都相同。在 Windows 上加了兩輪診斷：寫進去的是開庫時另開的執行緒（重新拆分網站，在新存檔上記下網址後綴清單的版本），它的寫入排在測試拍快照的暫停後面，快照一拍完就寫進去。那條執行緒先跑完時，靜置五秒和預覽都沒有改到一個位元組。預覽本身不寫。session 現在記住這條執行緒、可以等它結束，測試的準備步驟開庫後先等它；Windows 上這個測試從此通過。
+  - 首次備份的崩潰恢復測試給每次恢復十秒。單獨跑時每次不到兩秒，跟同一個 crate 的其他測試一起跑時，「published」那一次超過十秒。這個上限只用來分辨恢復會不會結束，改成一分鐘。
+  - macOS 那一份沒有跑到測試：E2E 的網頁伺服器等桌面程式編譯，15 分鐘到了還沒編完，改成 30 分鐘。Platform Native 現在可以只選一個平台跑，Windows 也可以只跑指定的 Rust 測試（從 PowerShell 跑，Git Bash 的 Perl 缺 OpenSSL 建置要的模組），不同平台的 run 不會互相取消。
+- 2026-11-28：macOS 上的完整 E2E（用戶同意現在跑）跑了五次，每次停在一個測試上，都是測試的等待問題，產品程式沒動：
+  - Agent 備份第三輪換資料夾的測試跑三次完整備份，兩分鐘不夠，改成四分鐘。
+  - 工具全關時「Choose sources」那則通知被另一則警告通知蓋住，滑鼠移上去通知堆也沒展開，測試改成直接觸發按鈕。人用滑鼠點不點得到還沒在 macOS 上看過，記在 BACKLOG。
+  - MCP 開關、語意索引開關：開關按下去就先顯示新的值，存檔還在路上。測試看到開關變了就去問後端，問到的是舊設定；改成等設定存好。語意索引狀態在存檔那一瞬間會報錯而不是回報沒開，記在 BACKLOG。
+  - 任務列表的進度：備份工作還沒數出總數時，後端送出 `{"done":null}`，介面顯示了翻譯鍵的原文。改成只在數過之後才送進度，先紅後綠（gate 的 o90）。
+  - 內建模型在搬家檔匯出時等它做完再安裝：測試等匯出顯示「Copying the archive」才放行下載，Mac 上那一步不到 0.2 秒，從沒看到。複製、建副本的索引、檢查副本都在同一段佔用存檔的時間裡，改成看到哪一步都算。
+- 2026-11-29：發布預演第二輪：四個平台全建成，9 個安裝包和 `RELEASE-MANIFEST.json`、`SHA256SUMS.txt` 在不公開的草稿 `v0.6.0-rc.1` 裡（第一輪的草稿刪掉重建，因為預演分支換了 commit），沒有發布。跨版本測試用這次的 Linux `.deb`、在建它的 commit 上跑（gate 的 o93）：78 項全過，0.4.0、0.5.0 開這一版的存檔與搬家檔照樣拒絕、不改東西，這一版開它們做的存檔每筆紀錄都在。GitHub 的 macOS 機器這次跑到了 E2E，13 個 Agent 測試失敗，本機 Mac 全過，原因沒查清楚，記在 BACKLOG。
