@@ -612,6 +612,16 @@
       - Windows 上修復 Agent 對話的結果畫面顯示的副本路徑 `/` 和 `\` 混用（`…\data\raw-snapshots/maintenance/v06/before-agent-repair-…`）：副本的相對資料夾名 `NATIVE_COPIES_V06` 寫成帶 `/` 的字串再接上去，列出副本時讀到的是 `\`。釋放空間用的是列表裡的路徑，不受影響；結果畫面的「在檔案總管中顯示」帶這種路徑能不能選到檔案還沒在 Windows 上試過（2026-11-28 vault_lifecycle 在 Windows 上比對字串時看到）。改法：照路徑的每一段接起來。
       - 一個視窗存了設定，其他開著的視窗不會知道，要重新打開設定才看到。例如在另一個視窗取消內建模型的下載、關掉語意搜尋時，開始下載的那個視窗開關還亮著。按下去改的是目前存著的設定，不會寫回舊值（2026-11-28 o86 的 `builtin-model` 碰到）。
       - 資料類型關著的頁面一律說「之前存的還在存檔裡，打開後就看得到」；從 0.5.0 回來選「不拿回來」、或從沒打開過 Agent 對話時，裡面其實是空的（2026-11-27 改 `rollback-v05` 時看到）。
+      - 以下是 2026-11-29 Devin 在 Windows Server 2022 和 Kubuntu 22.04（KDE Plasma、X11）上驗收 `v0.6.0-rc.1` 找到、這版不修的（截圖在用戶那裡，報告的結論寫在 CHANGELOG 同一天）：
+        - 匯入完成後畫面沒跟上：Linux 上「設定 › 儲存」整片空白三秒以上，要點別頁才回來；Windows 上匯入對話框停在 `Opening the file`，資料其實已經匯入了。兩個都發生在匯入之後重開存檔那一下。
+        - 「在檔案管理員顯示」在 KDE 的 Dolphin 只打開資料夾，沒有選中那個檔案；Windows 的檔案總管有沒有選中也還沒確認。
+        - Linux 上「Ready for PathKeep 0.5.0」畫面頂端中間那塊拖不動視窗，按住會選到文字；左邊的頂條可以。
+        - Windows 上存 Agent 對話比 Linux 多一條讀取備註（10 條、Linux 9 條，用同一份合成資料），還不知道是哪一條。
+        - Linux 上 app 關著時，排程跑的備份要先在背景開 PathKeep 本體，它會初始化 GTK；systemd 的使用者服務裡沒有 `DISPLAY` 時就開不起來，備份等 30 秒後失敗（`PathKeep did not make its owner endpoint ready within 30 seconds`）。Devin 那台的使用者服務是手動開的，所以沒有；GNOME 和 Plasma 的工作階段會把它放進去。用 i3、Xfce 之類不經 systemd 開工作階段的桌面可能碰到。
+        - Kubuntu 22.04 上看不到 PathKeep 的通知區圖示：AppImage 說這個桌面沒有可用的通知區，`.deb` 有設定可開但面板上沒有圖示。
+        - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
+        - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
+        - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
 
 - [ ] **WORK-ASK-IMPORT-UNDO** — 匯入錯的檔案時加進來的 Ask 對話，撤回匯入不會一起拿掉（2026-11-27，只記錄）
   - 現況：匯入把這台電腦的 Ask 對話留著、加上檔案的。「匯入時加進來的對話」的撤回、從匯入前的副本還原，都只處理 Agent 對話；檔案帶來的 Ask 對話留在清單上，要在 Ask 裡一段一段刪。匯入對話框照實這樣寫。
