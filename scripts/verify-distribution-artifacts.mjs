@@ -271,11 +271,12 @@ export function verifyBundle(input) {
       else run('unzip', ['-q', bundle, '-d', work])
     } else if (bundle.endsWith('.deb')) run('dpkg-deb', ['-x', bundle, work])
     else if (bundle.endsWith('.rpm')) {
-      // Not rpm2cpio's exit status: the packages Tauri writes carry no archive size, and
-      // rpm2cpio 4.18 (Ubuntu 24.04, GitHub's runner) then exits 1 after writing the whole
-      // payload (2026-11-28: digests OK, a test install passed, cpio unpacked every file). A
-      // payload that is really missing or cut short still fails here in cpio, and a damaged
-      // one in the inspection of the executables below.
+      // Not rpm2cpio's exit status: rpm2cpio 4.18 (Ubuntu 24.04, GitHub's runner) exits 1
+      // when the bytes it wrote differ from the package's recorded archive size, and the
+      // packages Tauri writes record none, so it fails after writing a whole payload
+      // (2026-11-28: digests OK, a test install passed, cpio unpacked every file). A payload
+      // that is really missing or cut short still fails here in cpio, and a damaged one in
+      // the inspection of the executables below.
       run(
         'bash',
         ['-c', 'rpm2cpio "$1" | cpio -idm --quiet', 'extract-rpm', bundle],

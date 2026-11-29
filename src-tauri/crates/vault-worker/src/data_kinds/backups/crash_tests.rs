@@ -98,9 +98,12 @@ fn child(point: &str) {
         }
         return;
     }
+    // The limit only tells a recovery that never ends from one that does. With this test alone,
+    // each recovery took under two seconds on GitHub's Windows runner; with the rest of this
+    // crate's tests running beside it, the "published" one went past ten (2026-11-28).
     let start = Instant::now();
     while session.conversations.active.lock().unwrap().is_some() {
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60), "recovery at {point} did not finish");
         std::thread::sleep(Duration::from_millis(10));
     }
     let runs = vault

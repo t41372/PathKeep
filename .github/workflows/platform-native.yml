@@ -22,8 +22,9 @@ on:
         default: ''
         type: string
 
+# One run per branch and platform choice, so a Windows-only run doesn't cancel a macOS-only one.
 concurrency:
-  group: platform-native-${{ github.ref }}
+  group: platform-native-${{ github.ref }}-${{ inputs.platform }}-${{ inputs.rust_tests }}
   cancel-in-progress: true
 
 jobs:

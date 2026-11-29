@@ -26,7 +26,7 @@
 //! temporary file synced, renamed, directory synced) and checks that the envelope opens.
 
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -68,7 +68,7 @@ pub(crate) fn sync_parent_directory(path: &Path) -> io::Result<()> {
 /// Fsyncs a directory, so the entries created or renamed in it survive a power cut.
 #[cfg(unix)]
 pub(crate) fn sync_directory(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    std::fs::File::open(dir)?.sync_all()
 }
 
 #[cfg(not(unix))]
