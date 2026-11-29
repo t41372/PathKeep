@@ -143,6 +143,11 @@ jobs:
         run: |
           $arguments = $env:RUST_TESTS -split '\s+' | Where-Object { $_ }
           cargo test --locked --manifest-path src-tauri/Cargo.toml @arguments
+      # The desktop crate's build needs the worker it bundles; the platform checks make it
+      # otherwise, as check:rust does before its lints.
+      - name: Prepare the bundled worker
+        if: inputs.release_lint_only
+        run: bun run prepare:worker-sidecar --profile debug
       # What ships is a release build: code behind debug_assertions drops out of it, and this
       # platform's own code is compiled here only.
       - name: Lint the release build
