@@ -20,15 +20,18 @@ pub(crate) fn read_git_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
         root: root.to_owned(),
         mark: FileMark::from(&metadata),
     };
-    let mut input = open_regular(&authorized, None).map_err(|error| {
-        #[cfg(unix)]
+    let opened = open_regular(&authorized, None);
+    // Unix reports a path component swapped for a symlink as ELOOP or ENOTDIR.
+    #[cfg(unix)]
+    let opened = opened.map_err(|error| {
         if matches!(&error, Error::Io(cause)
             if matches!(cause.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)))
         {
             return Error::InvalidInput("git path component became a symlink".into());
         }
         error
-    })?;
+    });
+    let mut input = opened?;
     if !input.metadata()?.is_file() || FileMark::from(&input.metadata()?) != authorized.mark {
         return Err(changed("git file changed before open"));
     }
