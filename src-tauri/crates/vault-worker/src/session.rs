@@ -34,6 +34,8 @@ struct Session {
     last_error: Option<String>,
     /// Opens and closes waiting for a maintenance lease to end.
     parked: usize,
+    /// The work the last open started in the background ([`VaultSession::wait_for_open_work`]).
+    open_work: Option<std::thread::JoinHandle<()>>,
 }
 
 /// One session is shared by desktop commands and the owner's IPC service.
@@ -488,10 +490,22 @@ impl VaultSession {
                     eprintln!("PathKeep could not prepare Insights' recent ranges: {error:#}");
                 }
             });
-        if let Err(error) = started {
-            eprintln!("PathKeep could not start its work on open: {error}");
+        match started {
+            Ok(work) => self.inner.0.lock().expect("session state").open_work = Some(work),
+            Err(error) => eprintln!("PathKeep could not start its work on open: {error}"),
         }
         Ok(vault)
+    }
+    /// Waits for the work the last open started in the background. It writes to the archive
+    /// shortly after the open returns (on a new archive it records the public suffix list it
+    /// split sites with), so a test that compares the archive's bytes before and after something
+    /// waits for it first, or counts that write as the change. On GitHub's Windows runner it
+    /// landed after the first comparison (2026-11-28).
+    pub fn wait_for_open_work(&self) {
+        let work = self.inner.0.lock().expect("session state").open_work.take();
+        if let Some(work) = work {
+            let _ = work.join();
+        }
     }
     /// Auto-unlock never returns key material, even to the desktop facade. It brings the
     /// keychain's key, so like a password it does not take the answer of an open already running

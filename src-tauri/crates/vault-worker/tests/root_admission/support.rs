@@ -82,6 +82,8 @@ impl Fixture {
                 session.background_vault().unwrap()
             };
             vault.search().set_paused_for_tests(true);
+            // A census taken before the open's own background work ends would count its write.
+            session.wait_for_open_work();
             Some(vault)
         } else {
             None
