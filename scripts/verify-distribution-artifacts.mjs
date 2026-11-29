@@ -80,7 +80,40 @@ function supportsProbe(binary) {
   }
 }
 
+/**
+ * The subsystem a Windows executable asks for, from its PE header, or null for
+ * any other kind of file. 2 is a window program, 3 a console one.
+ */
+function windowsSubsystem(binary) {
+  const file = openSync(binary, 'r')
+  try {
+    const head = Buffer.alloc(64)
+    if (
+      readSync(file, head, 0, 64, 0) < 64 ||
+      head.toString('latin1', 0, 2) !== 'MZ'
+    )
+      return null
+    const pe = head.readUInt32LE(0x3c)
+    const header = Buffer.alloc(24 + 70)
+    if (readSync(file, header, 0, header.length, pe) < header.length)
+      return null
+    if (header.toString('latin1', 0, 4) !== 'PE\0\0') return null
+    // The optional header follows the 20-byte file header; Subsystem is at 68 in
+    // both its 32- and 64-bit forms.
+    return header.readUInt16LE(24 + 68)
+  } finally {
+    closeSync(file)
+  }
+}
+
 function probe(binary, kind) {
+  // A console program gets a console window of its own when started from the
+  // Start menu or by Task Scheduler.
+  const subsystem = windowsSubsystem(binary)
+  if (subsystem !== null && subsystem !== 2)
+    throw new Error(
+      `${kind} is a console program (PE subsystem ${subsystem}); Windows opens a console window beside it. Build it as a window program: ${binary}`,
+    )
   if (!supportsProbe(binary))
     throw new Error(
       `${kind} does not support --build-identity; refusing to launch an uninspectable artifact: ${binary}`,

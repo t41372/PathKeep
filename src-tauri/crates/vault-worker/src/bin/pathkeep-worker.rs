@@ -5,6 +5,11 @@
 //! This binary deliberately depends on `vault-worker`, not the Tauri desktop
 //! shell. Native schedulers can therefore execute it directly and observe its
 //! real process exit status while the database owner stays in the background.
+//!
+//! On Windows a released build is a window program, not a console one: Task Scheduler would open
+//! a console window on the desktop at every automatic backup. Callers that read its output (an
+//! MCP client, the release checks) hand it pipes, which it writes to either way.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(not(test))]
 fn main() {
