@@ -433,8 +433,11 @@ export default defineConfig({
     // A browsing-only first run that opens move.spec's file: its Agent
     // conversations are readable here without backup; deletes it all again.
     project('view-only', ['agent-view-only.spec.ts'], 'onboarding-agent'),
+    // A delete with no keychain on the computer, and a new archive there that
+    // opens the moved file; deletes it all again.
+    project('wipe-no-keychain', ['wipe-no-keychain.spec.ts'], 'view-only'),
     // Needs an empty data folder.
-    project('upgrade', ['upgrade.spec.ts'], 'view-only'),
+    project('upgrade', ['upgrade.spec.ts'], 'wipe-no-keychain'),
     // Deletes the archive upgrade.spec's file left, then opens v0.5.0's data.
     project('upgrade-v05', ['upgrade-v05.spec.ts'], 'upgrade'),
     // Group 5: an import keeps this computer's conversations and can be undone,

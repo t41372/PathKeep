@@ -49,11 +49,11 @@ import {
   storageRow,
 } from './support/archive-recovery'
 import { backend, fixture } from './support/fixture'
+import { browsingOnlyFirstRun, WELCOME } from './support/first-run'
 
 /** move.spec's file and the password it was made with. */
 const moveFile = () => join(fixture().root, 'move', 'pathkeep-move.pathkeep')
 const FILE_PASSWORD = 'moving day, 2026'
-const WELCOME = 'Keep what gets deleted automatically'
 /** Whether the data-type switcher offers the Agent space. */
 async function switcherHasAgent(page: Page) {
   await page.getByRole('button', { name: /^Switch data type\. Now: / }).click()
@@ -67,54 +67,6 @@ async function switcherHasAgent(page: Page) {
 }
 const VIEW_ONLY =
   'This computer isn’t backing conversations up yet. The archive holds conversations saved on another computer, and you can read and search them.'
-
-/** A first run that keeps browsing history only, the quickest way through. */
-async function browsingOnlyFirstRun(page: Page) {
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: WELCOME })).toBeVisible({
-    timeout: 60_000,
-  })
-  await page.getByRole('button', { name: 'Get started' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'What should PathKeep keep?' }),
-  ).toBeVisible()
-  const agentKind = page.getByRole('checkbox', {
-    name: 'Agent conversations',
-    exact: true,
-  })
-  await expect(agentKind).toBeChecked()
-  await agentKind.click()
-  await expect(agentKind).not.toBeChecked()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'Here’s what PathKeep found' }),
-  ).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'Where the archive lives' }),
-  ).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'Encrypt the archive?' }),
-  ).toBeVisible()
-  await page.getByRole('radio', { name: /^Don’t encrypt/ }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'How often should we back up?' }),
-  ).toBeVisible()
-  await page.getByRole('radio', { name: /^Manual/ }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'Turn on AI features?' }),
-  ).toBeVisible()
-  await page.getByRole('radio', { name: /^Not now/ }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByRole('button', { name: 'Start first backup' }).click()
-  await expect(page.getByText(/Done\. [\d,]+ visits? saved\./)).toBeVisible({
-    timeout: 120_000,
-  })
-  await page.getByRole('button', { name: 'Open PathKeep' }).click()
-}
 
 /** Opens the moved archive if the window asks for its password. */
 async function unlockMovedArchive(page: Page, settled: Locator) {

@@ -68,6 +68,19 @@ fn keyring_entry(user: &str) -> Result<Entry> {
     Ok(Entry::new(&service, user)?)
 }
 
+/// The entry to remove for `user`, or `None` when this computer has no keychain PathKeep can
+/// reach, as a Linux desktop without a Secret Service has none. There is nothing in one to
+/// remove then, and a removal that waited for a keychain would never finish there: Delete all
+/// data stopped at it, and every later start tried again before setup could run.
+fn entry_to_remove(user: &str) -> Result<Option<Entry>> {
+    let service = keyring_service();
+    anyhow::ensure!(native_service_allowed(&service), "development-keyring-service-is-production");
+    if ensure_native_keyring_store().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(Entry::new(&service, user)?))
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "freebsd",))]
 fn ensure_native_keyring_store() -> Result<()> {
     if get_default_store().is_none() {
@@ -195,7 +208,7 @@ pub fn keyring_clear_database_key() -> Result<()> {
         return test_keyring_clear(&path, KEYRING_DATABASE_USER);
     }
 
-    let entry = keyring_entry(KEYRING_DATABASE_USER)?;
+    let Some(entry) = entry_to_remove(KEYRING_DATABASE_USER)? else { return Ok(()) };
     // No key there is what was asked for; a keychain that refuses the delete is not, and the
     // caller says so instead of reporting the key gone.
     match entry.delete_credential() {
@@ -239,8 +252,9 @@ pub fn keyring_clear_provider_api_key(provider_id: &str) -> Result<()> {
         return test_keyring_clear(&path, &user);
     }
 
-    let entry = keyring_entry(&user)?;
-    let _ = entry.delete_credential();
+    if let Some(entry) = entry_to_remove(&user)? {
+        let _ = entry.delete_credential();
+    }
     forget_provider_key_saved(&user);
     Ok(())
 }
@@ -304,7 +318,10 @@ fn test_keyring_set(root: &Path, user: &str, value: &str) -> Result<()> {
 }
 
 fn test_keyring_clear(root: &Path, user: &str) -> Result<()> {
-    test_keyring_available(root)?;
+    // As with the native keychain (`entry_to_remove`): none there, nothing to remove.
+    if test_keyring_available(root).is_err() {
+        return Ok(());
+    }
     let path = test_keyring_path(root, user);
     if path.exists() {
         fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
