@@ -89,7 +89,7 @@ fn repair_from_copy_and_start_fresh_preserve_the_displaced_data() {
         let row = retention
             .copies
             .iter()
-            .find(|c| c.path == installed.previous_files.display().to_string())
+            .find(|c| std::path::Path::new(&c.path) == installed.previous_files)
             .unwrap();
         assert!(row.bytes > 0 && row.conversations_unreadable);
         let used_before =
