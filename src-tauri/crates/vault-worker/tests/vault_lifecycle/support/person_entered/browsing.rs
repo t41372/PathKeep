@@ -140,8 +140,11 @@ fn dismiss(session: &VaultSession, task: String) {
 pub(super) fn run_dismissal(session: &VaultSession, sample: Option<Sample>) -> Value {
     if let Some(sample) = sample {
         let stamp = if sample.second { "2026-11-10T10:00:00Z" } else { "2026-11-09T10:00:00Z" };
-        let sql = "INSERT INTO runs(run_type,trigger,started_at,finished_at,status)
-                   VALUES('backup','manual',?1,?1,'partial') RETURNING id";
+        // With stats, as every backup run since 0.3 is written: the schedule's status reads
+        // them once a schedule is installed, and a NULL there failed every scenario on Windows
+        // (on Linux the suite only writes a plan and never asks).
+        let sql = "INSERT INTO runs(run_type,trigger,started_at,finished_at,status,stats_json)
+                   VALUES('backup','manual',?1,?1,'partial','{}') RETURNING id";
         let id = session
             .vault()
             .unwrap()

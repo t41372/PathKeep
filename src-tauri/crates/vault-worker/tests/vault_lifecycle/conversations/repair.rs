@@ -75,7 +75,9 @@ fn repair_from_copy_and_start_fresh_preserve_the_displaced_data() {
             vault_core::maintenance::list_snapshots(&paths)
                 .unwrap()
                 .iter()
-                .any(|c| c.path == installed.previous_files.display().to_string()
+                // As paths: on Windows the list spells the folder with `\` and the repair
+                // with the `/` of its relative name.
+                .any(|c| std::path::Path::new(&c.path) == installed.previous_files
                     && c.conversations_unreadable
                     && c.size_bytes > 0)
         );
