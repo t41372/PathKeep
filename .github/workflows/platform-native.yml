@@ -130,11 +130,13 @@ jobs:
         run: bun run check:platform
       - name: Run the chosen Rust tests
         if: inputs.rust_tests != ''
-        shell: bash
+        # PowerShell, as for the platform checks: Git Bash's Perl lacks modules OpenSSL's build needs.
+        shell: pwsh
         env:
           RUST_TESTS: ${{ inputs.rust_tests }}
-        # Word splitting is wanted: the input is a list of cargo test arguments.
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml $RUST_TESTS
+        run: |
+          $arguments = $env:RUST_TESTS -split '\s+' | Where-Object { $_ }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml @arguments
       # What ships is a release build: code behind debug_assertions drops out of it, and this
       # platform's own code is compiled here only.
       - name: Lint the release build
