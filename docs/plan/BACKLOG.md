@@ -607,6 +607,7 @@
       - 版本號帶字母的預發布版（如 `0.7.0-beta.1`）建不出 Windows 的 MSI：Tauri 要求 MSI 版本的預發布部分是數字，Release workflow 雖然有 `prerelease` 選項，卻在打包時失敗（2026-11-28 預演 `0.6.0-rc.1` 時遇到，預演分支另外給了 `bundle.windows.wix.version`）。要支援的話，`release:build` 得替 MSI 算出一個版本，而且 Windows Installer 只比前三段，預發布版跟正式版會被看成同一版。
       - macOS 上「全部立即備份」在工具全關時跳出的「Choose sources」通知，會被同時跳出的另一則警告通知蓋住；E2E 把滑鼠移到通知堆上，堆沒有展開，點擊一直落在前面那則上（2026-11-28，兩次逾時），現在測試直接觸發按鈕。人用滑鼠能不能點到後面那則還沒在 macOS 上看過；前面那則警告是什麼也還不知道。
       - Agent 對話的語意索引狀態（`get_agent_semantic_index`）讀兩次設定檔：先看「建立語意搜尋索引」開關，再在 `consent` 裡重讀一次。剛好在兩次之間存了「關」，它就報 `agent-conversations-access-disabled`，而不是回報沒開（2026-11-28 macOS E2E 遇到，測試改成等開關存好）。只在切換那一瞬間出現，設定頁可能短暫顯示錯誤。改成只讀一次設定。
+      - GitHub 的 macOS 機器上，Platform Native 的 E2E 有 13 個 `[agent]` 測試失敗（2026-11-28，run 46206915046）；同一批測試在用戶的 Mac 上全過。第一個失敗是「9 conversations aren’t in the search index yet」兩分鐘沒消失；失敗當下的採樣（開 app 後 21 分鐘）顯示備份執行緒還在 E2E 加的每個檔案延遲（`PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US`）裡睡，後面的失敗看起來都是它沒做完。猜是 CI 上的背景 app 被 macOS 拉長了計時（App Nap、計時器合併；`ExportPace` 的註解記過同一類現象），沒證實。查清楚之前，這一份不能當成 macOS 的綠燈；macOS 的 E2E 以用戶 Mac 上的那一輪為準。
       - 一個視窗存了設定，其他開著的視窗不會知道，要重新打開設定才看到。例如在另一個視窗取消內建模型的下載、關掉語意搜尋時，開始下載的那個視窗開關還亮著。按下去改的是目前存著的設定，不會寫回舊值（2026-11-28 o86 的 `builtin-model` 碰到）。
       - 資料類型關著的頁面一律說「之前存的還在存檔裡，打開後就看得到」；從 0.5.0 回來選「不拿回來」、或從沒打開過 Agent 對話時，裡面其實是空的（2026-11-27 改 `rollback-v05` 時看到）。
 
