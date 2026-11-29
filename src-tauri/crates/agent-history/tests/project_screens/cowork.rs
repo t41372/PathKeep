@@ -56,7 +56,7 @@ fn check_cowork(a: &Archive) {
     let item = &suggestions["items"][0];
     assert_eq!(item["kind"], "coworkSelectedFolders");
     assert_eq!(item["evidence"]["sessionCount"], 1);
-    assert!(item["fromFolder"].as_str().unwrap().ends_with("/plain"));
+    assert!(Path::new(item["fromFolder"].as_str().unwrap()).ends_with("plain"));
 }
 #[test]
 fn presence_cowork_projects() {

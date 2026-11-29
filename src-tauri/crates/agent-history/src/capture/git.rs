@@ -42,7 +42,10 @@ fn inspect(folder: &Path) -> crate::Result<Option<GitObservation>> {
     if !folder.is_absolute() || !folder.is_dir() {
         return Ok(None);
     }
-    let resolved = fs::canonicalize(folder)?;
+    // In the form tools record a working directory in: on Windows `fs::canonicalize` adds a
+    // `\\?\` prefix, and a repository named that way was a different place from the folders
+    // of its conversations, so none of them grouped under it.
+    let resolved = dunce::canonicalize(folder)?;
     for top in resolved.ancestors() {
         let entry = top.join(".git");
         let metadata = match fs::symlink_metadata(&entry) {

@@ -21,6 +21,9 @@ vault-layout = { path = "../vault-layout" }
 chrono.workspace = true
 chrono-tz = "0.10"
 directories.workspace = true
+# Already in the lockfile at this version, through Tauri. Windows paths without the `\\?\` prefix
+# that `std::fs::canonicalize` adds: the form tools record a working directory in.
+dunce = "1.0.5"
 hex.workspace = true
 libc.workspace = true
 same-file = "1.0.6"

@@ -36,8 +36,20 @@ impl Default for Grouping {
 fn windows(path: &str) -> bool {
     path.as_bytes().get(1) == Some(&b':') || path.starts_with("\\\\")
 }
+/// One spelling for one place: on Windows the separators, the case and the `\\?\` prefix differ
+/// between spellings of the same path (a git observation from before it was made without the
+/// prefix still names the folder its conversations name).
 pub(super) fn key(path: &str) -> String {
-    let s = if windows(path) { path.replace('\\', "/").to_lowercase() } else { path.into() };
+    let s = if windows(path) {
+        let s = path.replace('\\', "/").to_lowercase();
+        if let Some(share) = s.strip_prefix("//?/unc/") {
+            format!("//{share}")
+        } else {
+            s.strip_prefix("//?/").map(str::to_owned).unwrap_or(s)
+        }
+    } else {
+        path.into()
+    };
     if s == "/" { s } else { s.trim_end_matches('/').to_owned() }
 }
 pub(super) fn name(path: &str) -> &str {

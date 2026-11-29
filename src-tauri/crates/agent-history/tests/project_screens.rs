@@ -36,7 +36,9 @@ fn project<'a>(list: &'a Value, path: &Path) -> &'a Value {
 #[test]
 fn project_pages_include_worktrees_and_archived_roots_and_remember_manual_moves() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    // As tools record a working directory: on Windows without the `\\?\` prefix that
+    // `canonicalize` adds.
+    let base = dunce::canonicalize(tmp.path()).unwrap();
     let native = base.join("pi");
     let archive = base.join("archive");
     let a = Archive::create_unencrypted(&archive).unwrap();
