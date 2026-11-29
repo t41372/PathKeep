@@ -471,6 +471,13 @@ test('with the switch off, semantic mode says what to turn on and where', async 
   await expect(buildSwitch(page)).toBeChecked()
   await buildSwitch(page).click()
   await expect(buildSwitch(page)).not.toBeChecked()
+  // The switch shows the new value while it is still being saved. The status
+  // reads the settings twice, and a save landing between the two reads makes
+  // it refuse instead of answer (macOS, 2026-11-28; in BACKLOG), so the status
+  // is asked once the switch is saved.
+  await expect
+    .poll(async () => (await viewerPreferences()).buildSemanticIndex)
+    .toBe(false)
   await expect.poll(async () => (await semanticStatus()).enabled).toBe(false)
   await expect(
     wireSemantic(await request(query)),
