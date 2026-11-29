@@ -61,13 +61,13 @@ fn check_cowork(a: &Archive) {
 #[test]
 fn presence_cowork_projects() {
     let t = tempfile::tempdir().unwrap();
-    let a = cowork_archive(&t.path().canonicalize().unwrap());
+    let a = cowork_archive(&dunce::canonicalize(t.path()).unwrap());
     check_cowork(&a);
     let suggestion = a.project_suggestions(None).unwrap()["items"][0].clone();
     edit(&a, json!({"kind":"answer","id":suggestion["id"],"decision":"later"}));
 
     // Only the sibling metadata changes. The next backup must refresh the existing head.
-    let base = t.path().canonicalize().unwrap();
+    let base = dunce::canonicalize(t.path()).unwrap();
     let root = base.join("local-agent-mode-sessions");
     let metadata = root.join("account/workspace/local_missing.json");
     let selection = json!({"userSelectedFolders":[base.join("plain"),base.join("repo")]});
@@ -77,7 +77,9 @@ fn presence_cowork_projects() {
         vault_layout::ArtifactId::AgentHistoryReadModel,
     ))
     .unwrap();
-    let target = format!("cowork/{}/account/workspace/local_missing.json", root.display());
+    // Named under the source root as capture stores it: std's canonical form (`\\?\` on Windows).
+    let stored = fs::canonicalize(&root).unwrap();
+    let target = format!("cowork/{}/account/workspace/local_missing.json", stored.display());
     assert_eq!(
         model.execute("DELETE FROM ah_reader_dependency WHERE target=?1", [&target]).unwrap(),
         1
@@ -111,7 +113,7 @@ fn presence_cowork_projects() {
 #[test]
 fn presence_scheduled_cowork() {
     let t = tempfile::tempdir().unwrap();
-    let a = cowork_archive(&t.path().canonicalize().unwrap());
+    let a = cowork_archive(&dunce::canonicalize(t.path()).unwrap());
     let chats = a.chat_list(&Default::default()).unwrap();
     let chat =
         chats["items"].as_array().unwrap().iter().find(|p| p["title"] == "scheduled").unwrap();

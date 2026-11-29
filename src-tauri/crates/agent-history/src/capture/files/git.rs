@@ -1,6 +1,8 @@
 //! Responsibilities: bound no-follow git reads through capture's descriptor traversal.
 //! Not responsible for: resolving the user's folder alias or interpreting git contents.
-use super::{AuthorizedPath, FileMark, changed, open_regular, reject_link, validate_after};
+use super::{
+    AuthorizedPath, FileMark, authorize, changed, open_regular, reject_link, validate_after,
+};
 use crate::{Error, Result};
 use std::{fs, io::Read, path::Path};
 
@@ -15,6 +17,11 @@ pub(crate) fn read_git_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     // replacement could follow a directory swapped after component validation.
     let metadata = fs::symlink_metadata(path)?;
     reject_link(&metadata)?;
+    // The check after the read resolves the path again and compares; it has to
+    // compare with the path resolved the same way. On Windows the resolved
+    // form carries a `\\?\` prefix, which the path the folder or a `.git`
+    // pointer names doesn't, and every read looked like a swapped file.
+    let expected = authorize(path, root)?;
     let authorized = AuthorizedPath {
         path: path.to_owned(),
         root: root.to_owned(),
@@ -43,6 +50,6 @@ pub(crate) fn read_git_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     if bytes.len() > limit {
         return Err(Error::LimitExceeded("git file size".into()));
     }
-    validate_after(&input, path, root, &authorized)?;
+    validate_after(&input, path, root, &expected)?;
     Ok(bytes)
 }

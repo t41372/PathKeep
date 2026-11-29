@@ -29,7 +29,8 @@ fn project<'a>(list: &'a Value, path: &Path) -> &'a Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["mainFolder"] == path.to_str().unwrap())
+        // By component: one place, however its separators are written.
+        .find(|p| p["mainFolder"].as_str().is_some_and(|main| Path::new(main) == path))
         .unwrap()
 }
 
@@ -48,9 +49,9 @@ fn project_pages_include_worktrees_and_archived_roots_and_remember_manual_moves(
         temporary: vec!["/scratch-fixture".into()],
     };
     a.set_project_grouping(policy.clone());
-    let repo = base.join("old/api");
-    let moved = base.join("new/api");
-    let work = base.join("checkouts/feature");
+    let repo = base.join("old").join("api");
+    let moved = base.join("new").join("api");
+    let work = base.join("checkouts").join("feature");
     let sub = repo.join("deleted");
     let remote = "https://example.invalid/team/api.git";
     git_repository(&repo, "main", &[("origin", remote)]);
@@ -144,9 +145,9 @@ fn a_missing_cwd_is_unknown_and_a_move_requires_the_saved_decision() {
     let policy = Grouping { read_git: true, temporary: vec![], home: None };
     a.set_project_grouping(policy.clone());
     let native = t.path().join("pi");
-    let base = t.path().canonicalize().unwrap();
-    let old = base.join("original/repo");
-    let new = base.join("replacement/repo");
+    let base = dunce::canonicalize(t.path()).unwrap();
+    let old = base.join("original").join("repo");
+    let new = base.join("replacement").join("repo");
     git_repository(&old, "main", &[("origin", "https://example.invalid/renamed")]);
     pi(&native, old.to_str().unwrap(), "before", "before move");
     fs::write(
@@ -325,7 +326,7 @@ fn renaming_a_repository_folder_preserves_both_locations_for_review() {
     let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
     a.set_project_grouping(Grouping { read_git: true, home: None, temporary: vec![] });
     let native = t.path().join("pi");
-    let base = t.path().canonicalize().unwrap();
+    let base = dunce::canonicalize(t.path()).unwrap();
     let old = base.join("old-name");
     let renamed = base.join("new-name");
     git_repository(&old, "main", &[("origin", "https://example.invalid/team/project")]);

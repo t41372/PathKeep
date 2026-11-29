@@ -6,7 +6,7 @@ use vault_store::{Config, Db, Store};
 #[test]
 fn a_move_matches_shared_folders_before_merging_edits_and_ordered_pins() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
     let folders = [base.join("repo-a"), base.join("repo-b")];
     let native = base.join("pi");
     for (i, folder) in folders.iter().enumerate() {
