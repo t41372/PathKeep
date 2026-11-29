@@ -354,7 +354,7 @@ fn conversation_screen_wire_opens_a_saved_pi_turn_and_reads_its_image() {
         );
         // The window's language labels the prompt, and the turn line carries its tokens.
         assert!(
-            html.contains("<p class=\"who\">你")
+            html.contains("<p class=\"who\"><span>你 · ")
                 && html.contains("<p class=\"foot\">")
                 && html.contains("10 token")
         );
