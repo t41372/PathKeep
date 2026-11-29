@@ -1,5 +1,6 @@
 //! Conversation exports follow a published reader line. Original files come from retained
-//! revisions, including child conversations. Destination choice and atomic install are the caller's.
+//! revisions, including child conversations. HTML is drawn like the reader (`export_html.rs`).
+//! Destination choice and atomic install are the caller's.
 use super::{
     WindowQuery,
     reader::{Anchor, View},
@@ -30,6 +31,9 @@ pub enum ConversationFormat {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConversationExport {
     pub locale: Option<super::export_html::ExportLocale>,
+    /// The IANA zone the window shows times in, so the HTML writes the times
+    /// the reader shows; without it, this computer's zone.
+    pub time_zone: Option<String>,
     pub id: String,
     pub format: ConversationFormat,
     pub publication: Option<String>,
@@ -78,21 +82,15 @@ impl Archive {
             ConversationFormat::Jsonl => {
                 self.write_normalized_with_job(&q.id, ExportFormat::Jsonl, out, job)?;
             }
-            format => {
+            ConversationFormat::Html => {
+                self.export_html(q, &h, out, collapse_tools, show_thinking, job)?;
+            }
+            ConversationFormat::Markdown => {
                 let header = self.chat_header(&q.id)?;
                 let title = header["summary"]["title"].as_str().unwrap_or("");
-                let html = format == ConversationFormat::Html;
                 let locale = q.locale.unwrap_or_default();
                 let display = self.insight_preferences()?;
-                if html {
-                    writeln!(
-                        out,
-                        "<!doctype html><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\"><title>{0}</title><style>body{{max-width:54rem;margin:3rem auto;font:1rem/1.5 system-ui}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}}details{{margin:1em 0}}</style><h1>{0}</h1>",
-                        escape(title)
-                    )?;
-                } else {
-                    writeln!(out, "# {title}\n")?;
-                }
+                writeln!(out, "# {title}\n")?;
                 let mut query = WindowQuery {
                     from_evidence: true,
                     id: q.id.clone(),
@@ -111,11 +109,7 @@ impl Archive {
                     let page = self.chat_window(&query, job)?;
                     for row in page["rows"].as_array().expect("reader window rows") {
                         let role = row["role"].as_str().or(row["kind"].as_str()).unwrap_or("");
-                        if html {
-                            writeln!(out, "<section><h2>{}</h2>", escape(locale.label(role)))?;
-                        } else {
-                            writeln!(out, "## {}\n", locale.label(role))?;
-                        }
+                        writeln!(out, "## {}\n", locale.label(role))?;
                         let full;
                         let parts = if row["truncated"] == true {
                             full = self.full_export_parts(&h, row, job)?;
@@ -135,24 +129,10 @@ impl Archive {
                                 } else {
                                     locale.label(kind)
                                 };
-                                if html {
-                                    let open = if collapse_tools { "" } else { " open" };
-                                    writeln!(
-                                        out,
-                                        "<details{open}><summary>{}</summary><pre>{}</pre></details>",
-                                        escape(label),
-                                        escape(text)
-                                    )?;
-                                } else if kind == "thinking" {
+                                if kind == "thinking" {
                                     writeln!(out, "{text}\n")?;
                                 } else {
                                     writeln!(out, "- {label}")?;
-                                }
-                            } else if html {
-                                if role == "assistant" {
-                                    super::export_html::markdown(out, text)?;
-                                } else {
-                                    writeln!(out, "<pre>{}</pre>", escape(text))?;
                                 }
                             } else {
                                 writeln!(out, "{text}\n")?;
@@ -163,15 +143,7 @@ impl Archive {
                                 .as_str()
                                 .or(chip["kind"].as_str())
                                 .unwrap_or("attachment");
-                            if html {
-                                self.export_chip(&h, row, chip, out, job)?;
-                            } else {
-                                writeln!(out, "[{label}]")?;
-                            }
-                        }
-                        if html {
-                            locale.annotations(row, out)?;
-                            writeln!(out, "</section>")?;
+                            writeln!(out, "[{label}]")?;
                         }
                     }
                     let Some(rank) = page["next"].as_u64() else { break };
@@ -200,6 +172,17 @@ impl Archive {
         let ordinal = row["ordinal"]
             .as_u64()
             .ok_or_else(|| Error::Integrity("missing row ordinal".into()))?;
+        self.full_parts(h, source, ordinal, job)
+    }
+
+    /// Every part of a record the reader window cut short, read from the backup.
+    pub(super) fn full_parts(
+        &self,
+        h: &ReaderPublication,
+        source: &str,
+        ordinal: u64,
+        job: &JobControl,
+    ) -> Result<Value> {
         let (version, _) = self.member_version(h, source)?;
         let record = self.evidence_record(&version, ordinal, job)?;
         Ok(json!(record.parts.into_iter().map(|p|{
@@ -260,8 +243,4 @@ impl Archive {
         tar.finish()?;
         Ok(())
     }
-}
-
-pub(super) fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }

@@ -222,9 +222,12 @@ test('the reader’s tool calls follow “Fold tool calls”, and so does the HT
     (await exportConversation(page, /^HTML/, 'html')).path,
     'utf8',
   )
-  const calls = (folded.match(/<details><summary>/g) ?? []).length
-  expect(calls, 'tool calls in the export').toBeGreaterThan(0)
-  expect(folded).not.toContain('<details open>')
+  // Each step's tool calls are one group in the file, as in the reader.
+  const closedGroup = '<details class="tools"><summary>'
+  const openGroup = '<details class="tools" open><summary>'
+  const calls = folded.split(closedGroup).length - 1
+  expect(calls, 'tool call groups in the export').toBeGreaterThan(0)
+  expect(folded).not.toContain(openGroup)
 
   await openSettings(page)
   await settingSwitch(page, 'Fold tool calls').click()
@@ -248,8 +251,8 @@ test('the reader’s tool calls follow “Fold tool calls”, and so does the HT
     (await exportConversation(page, /^HTML/, 'html')).path,
     'utf8',
   )
-  expect((open.match(/<details open><summary>/g) ?? []).length).toBe(calls)
-  expect(open).not.toContain('<details><summary>')
+  expect(open.split(openGroup).length - 1).toBe(calls)
+  expect(open).not.toContain(closedGroup)
 
   // "Show thinking": saved, and still so after a reload.
   await openSettings(page)

@@ -1,197 +1,368 @@
-//! Self-contained reader HTML. Only generated markup is active; transcript markup is escaped.
-use super::{AttachmentQuery, export::escape};
+//! The HTML export: one file that reads like the reader shows the conversation
+//! (`agent-history.md` §4.3, §4.5). The person's prompts are bubbles on the
+//! right, the Agent's replies are Markdown, a step's tool calls fold into the
+//! reader's one line, subagents sent together fold into one group, and the
+//! header says what the reader's header says. It opens offline in any browser:
+//! the style is written once in the head, images are embedded, nothing loads
+//! from elsewhere and nothing runs.
+//!
+//! The conversation is written as it is read, a window of rows at a time, so a
+//! conversation of any length fits in memory. Only a run of tool-only rows
+//! waits until it ends, because its group's line counts the whole run; past
+//! `RUN_BYTES` the group closes and the next row starts another.
+//!
+//! Responsibilities: the page around the rows, reading the rows in order and
+//! deciding which ones join a group. Not responsible for: how each kind of row
+//! looks (`export_html/rows.rs`, `export_html/tools.rs`), the words
+//! (`export_html/words.rs`), the destination file, progress or cancellation
+//! (the caller's, through `JobControl`).
+mod markdown;
+mod model;
+mod rows;
+mod tools;
+mod words;
+
+pub use words::ExportLocale;
+
+use super::{
+    BranchesQuery, WindowQuery,
+    export::ConversationExport,
+    reader::{Anchor, View},
+};
 use crate::{
-    Archive, Result,
+    Archive, Error, Result,
     read_model::{JobControl, ReaderPublication},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use markdown::escaped;
+use model::{Card, Part, Row};
+use serde::Deserialize;
 use serde_json::Value;
-use std::io::Write;
+use std::{borrow::Cow, collections::HashMap, io::Write};
+use words::Zone;
 
-pub(super) fn markdown(out: &mut dyn Write, text: &str) -> std::io::Result<()> {
-    for event in Parser::new(text) {
-        let tag = match event {
-            Event::Start(Tag::Paragraph) => "<p>",
-            Event::End(TagEnd::Paragraph) => "</p>",
-            Event::Start(Tag::Heading { .. }) => "<h3>",
-            Event::End(TagEnd::Heading(_)) => "</h3>",
-            Event::Start(Tag::BlockQuote(_)) => "<blockquote>",
-            Event::End(TagEnd::BlockQuote(_)) => "</blockquote>",
-            Event::Start(Tag::CodeBlock(_)) => "<pre><code>",
-            Event::End(TagEnd::CodeBlock) => "</code></pre>",
-            Event::Start(Tag::List(None)) => "<ul>",
-            Event::Start(Tag::List(Some(_))) => "<ol>",
-            Event::End(TagEnd::List(true)) => "</ol>",
-            Event::End(TagEnd::List(false)) => "</ul>",
-            Event::Start(Tag::Item) => "<li>",
-            Event::End(TagEnd::Item) => "</li>",
-            Event::Start(Tag::Strong) => "<strong>",
-            Event::End(TagEnd::Strong) => "</strong>",
-            Event::Start(Tag::Emphasis) => "<em>",
-            Event::End(TagEnd::Emphasis) => "</em>",
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                if let Ok(url) = url::Url::parse(&dest_url)
-                    && matches!(url.scheme(), "https" | "http")
-                {
-                    write!(out, "<a href=\"{}\" rel=\"noreferrer\">", escape(url.as_str()))?;
-                } else {
-                    out.write_all(b"<a>")?;
-                }
-                continue;
-            }
-            Event::End(TagEnd::Link) => "</a>",
-            Event::SoftBreak => "\n",
-            Event::HardBreak => "<br>",
-            Event::Rule => "<hr>",
-            Event::Code(code) => {
-                write!(out, "<code>{}</code>", escape(&code))?;
-                continue;
-            }
-            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                out.write_all(escape(&text).as_bytes())?;
-                continue;
-            }
-            _ => continue,
-        };
-        out.write_all(tag.as_bytes())?;
-    }
-    Ok(())
+const STYLE: &str = include_str!("export_html/style.css");
+
+/// How much text a run of tool-only rows may hold in memory before its group
+/// closes. Rows come cut to 256 KiB of text, so this is dozens of rows at the
+/// least; a real step of work is far smaller.
+const RUN_BYTES: usize = 8 << 20;
+/// Rows per read: the Markdown export's window.
+const WINDOW_ROWS: usize = 32;
+
+/// The header facts the page writes (`ChatHeader`).
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Header {
+    summary: Summary,
+    unparsed_records: u64,
+    coverage: Coverage,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Summary {
+    title: Option<String>,
+    title_source: String,
+    harness: String,
+    project: Option<Project>,
+    started_at: Option<i64>,
+    agent_ms: Option<f64>,
+    only_in_path_keep: bool,
+    last_saved_at: Option<i64>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Project {
+    label: String,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Coverage {
+    reason: Option<String>,
+}
+
+/// The page being written and what every row needs to draw itself.
+struct Page<'a> {
+    archive: &'a Archive,
+    h: &'a ReaderPublication,
+    out: &'a mut dyn Write,
+    words: ExportLocale,
+    zone: Zone,
+    /// Settings › Agent conversations, as the reader follows them.
+    collapse_tools: bool,
+    show_thinking: bool,
+    job: &'a JobControl,
+    /// Subagents by the row that sent them (`sourceId:ordinal`), taken as drawn.
+    launches: HashMap<String, Vec<Card>>,
+    /// The turn whose section is open; `Some(None)` before the first prompt.
+    turn: Option<Option<(String, u64)>>,
 }
 
 impl Archive {
-    pub(super) fn export_chip(
+    pub(super) fn export_html(
         &self,
+        q: &ConversationExport,
         h: &ReaderPublication,
-        row: &Value,
-        chip: &Value,
         out: &mut dyn Write,
+        collapse_tools: bool,
+        show_thinking: bool,
         job: &JobControl,
     ) -> Result<()> {
-        let label = escape(chip["name"].as_str().or(chip["kind"].as_str()).unwrap_or("attachment"));
-        if chip["availability"] == "missing" {
-            writeln!(out, "<p>{label}</p>")?;
-            return Ok(());
-        }
-        let mime = chip["mimeType"].as_str().unwrap_or("");
-        let image = matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp");
-        if image {
-            write!(out, "<img alt=\"{label}\" src=\"data:{mime};base64,")?;
-        } else {
-            write!(out, "<a download=\"{label}\" href=\"data:application/octet-stream;base64,")?;
-        }
-        let mut q = AttachmentQuery {
-            request_id: None,
-            id: h.conversation_id.clone(),
-            publication: h.publication.0.clone(),
-            source_id: chip["sourceId"]
-                .as_str()
-                .or(row["sourceId"].as_str())
-                .unwrap_or_default()
-                .into(),
-            ordinal: chip["ordinal"].as_u64().or(row["ordinal"].as_u64()).unwrap_or_default(),
-            key: chip["key"].as_str().unwrap_or_default().into(),
-            offset: 0,
-            limit: 48 * 1024,
+        let header: Header = serde_json::from_value(self.chat_header(&q.id)?)?;
+        let (launches, unplaced) = self.export_cards(h, job)?;
+        let display = self.insight_preferences()?;
+        let mut page = Page {
+            archive: self,
+            h,
+            out,
+            words: q.locale.unwrap_or_default(),
+            zone: Zone::parse(q.time_zone.as_deref()),
+            collapse_tools,
+            show_thinking,
+            job,
+            launches,
+            turn: None,
         };
+        page.head(&header)?;
+        let mut rows = Rows {
+            archive: self,
+            job,
+            query: WindowQuery {
+                from_evidence: true,
+                id: q.id.clone(),
+                publication: Some(h.publication.0.clone()),
+                branch: q.branch.clone(),
+                leaf: q.leaf,
+                view: View::Visible,
+                anchor: Anchor::Start,
+                before: None,
+                limit: Some(WINDOW_ROWS),
+                request_id: None,
+                show_cost: Some(display.show_cost),
+                estimate_cost: Some(display.estimate_cost),
+            },
+            page: Vec::new().into_iter(),
+            done: false,
+        };
+        let mut run: Vec<Row> = Vec::new();
+        let mut held = 0;
+        while let Some(row) = rows.next()? {
+            job.cancel.check()?;
+            if row.tool_only(show_thinking) {
+                let joins = run.last().is_some_and(|last| last.turn() == row.turn())
+                    && held + row.held_bytes() <= RUN_BYTES;
+                if !joins && !run.is_empty() {
+                    page.run(&run)?;
+                    run.clear();
+                    held = 0;
+                }
+                held += row.held_bytes();
+                run.push(row);
+                continue;
+            }
+            if !run.is_empty() {
+                page.run(&run)?;
+                run.clear();
+                held = 0;
+            }
+            page.row(&row)?;
+        }
+        if !run.is_empty() {
+            page.run(&run)?;
+        }
+        page.end(&unplaced)
+    }
+
+    /// Every subagent card, as the reader lists them (`chat_branches`): by
+    /// the row that sent each one, and those the tool didn't place.
+    fn export_cards(
+        &self,
+        h: &ReaderPublication,
+        job: &JobControl,
+    ) -> Result<(HashMap<String, Vec<Card>>, Vec<Card>)> {
+        let mut launches: HashMap<String, Vec<Card>> = HashMap::new();
+        let mut unplaced = Vec::new();
+        let mut after = None;
         loop {
-            let mut page = self.chat_attachment(&q, job)?;
-            let bytes: Vec<u8> = serde_json::from_value(page["bytes"].take())?;
-            out.write_all(STANDARD.encode(bytes).as_bytes())?;
-            let Some(next) = page["next"].as_u64() else { break };
-            q.offset = next;
+            job.cancel.check()?;
+            let mut page = self.chat_branches(
+                &BranchesQuery {
+                    request_id: None,
+                    id: h.conversation_id.clone(),
+                    publication: Some(h.publication.0.clone()),
+                    after: None,
+                    children_after: after.take(),
+                    source_id: None,
+                    leaf_start: None,
+                    prompt_ordinal: None,
+                    version_after: None,
+                    limit: Some(200),
+                },
+                job,
+            )?;
+            let cards: Vec<Card> = serde_json::from_value(page["children"].take())?;
+            for card in cards {
+                match &card.launch {
+                    Some(at) => launches
+                        .entry(format!("{}:{}", at.source_id, at.ordinal))
+                        .or_default()
+                        .push(card),
+                    None => unplaced.push(card),
+                }
+            }
+            match page["childrenAfter"].as_str() {
+                Some(next) => after = Some(next.to_owned()),
+                None => return Ok((launches, unplaced)),
+            }
         }
-        if image {
-            writeln!(out, "\">")?;
-        } else {
-            writeln!(out, "\">{label}</a>")?;
-        }
-        Ok(())
     }
 }
 
-/// The window may pass its resolved language for a portable, offline reader.
-#[derive(Clone, Copy, Default, serde::Deserialize)]
-pub enum ExportLocale {
-    #[default]
-    #[serde(rename = "en")]
-    English,
-    #[serde(rename = "zh-CN")]
-    Simplified,
-    #[serde(rename = "zh-TW")]
-    Traditional,
+/// The reader's rows in order, read a window at a time.
+struct Rows<'a> {
+    archive: &'a Archive,
+    job: &'a JobControl,
+    query: WindowQuery,
+    page: std::vec::IntoIter<Value>,
+    done: bool,
 }
-impl ExportLocale {
-    fn words<'a>(self, en: &'a str, cn: &'a str, tw: &'a str) -> &'a str {
-        match self {
-            Self::English => en,
-            Self::Simplified => cn,
-            Self::Traditional => tw,
+impl Rows<'_> {
+    fn next(&mut self) -> Result<Option<Row>> {
+        loop {
+            if let Some(row) = self.page.next() {
+                return Ok(Some(serde_json::from_value(row)?));
+            }
+            if self.done {
+                return Ok(None);
+            }
+            let mut window = self.archive.chat_window(&self.query, self.job)?;
+            match window["next"].as_u64() {
+                Some(rank) => self.query.anchor = Anchor::Rank { rank },
+                None => self.done = true,
+            }
+            let Value::Array(rows) = window["rows"].take() else {
+                return Err(Error::Integrity("reader window without rows".into()));
+            };
+            self.done |= rows.is_empty();
+            self.page = rows.into_iter();
         }
     }
-    pub(super) fn label(self, kind: &str) -> &str {
-        match kind {
-            "user" => self.words("You", "你", "你"),
-            "assistant" => self.words("Assistant", "助理", "助理"),
-            "callResult" => self.words("Tool result", "工具结果", "工具結果"),
-            "thinking" => self.words("Thinking", "思考过程", "思考過程"),
-            "attachment" => self.words("Attachment", "附件", "附件"),
-            "compaction" => self.words("Context compacted", "上下文已压缩", "上下文已壓縮"),
-            "context_edit" => self.words("Context edited", "上下文已编辑", "上下文已編輯"),
-            "unresolved_parent" => {
-                self.words("Earlier branch unresolved", "无法确认先前分支", "無法確認先前分支")
-            }
-            "apiError" => self.words("API error", "API 错误", "API 錯誤"),
-            "retry" => self.words("Retry", "重试", "重試"),
-            "interrupted" => self.words("Interrupted", "已中断", "已中斷"),
-            _ => kind,
-        }
+}
+
+impl Page<'_> {
+    fn put(&mut self, html: &str) -> Result<()> {
+        Ok(self.out.write_all(html.as_bytes())?)
     }
-    pub(super) fn annotations(self, row: &Value, out: &mut dyn Write) -> std::io::Result<()> {
-        if let Some(kind) = row["boundary"]["kind"].as_str() {
-            write!(out, "<aside><strong>{}</strong>", escape(self.label(kind)))?;
-            if let Some(n) = row["boundary"]["tokens_before"].as_u64() {
-                write!(out, " · {n} tokens")?;
-            }
-            writeln!(out, "</aside>")?;
+    /// Conversation text, escaped.
+    fn text(&mut self, text: &str) -> Result<()> {
+        Ok(escaped(self.out, text)?)
+    }
+
+    /// The whole record of a row the window cut short, else the row's own parts.
+    fn parts<'r>(&self, row: &'r Row) -> Result<Cow<'r, [Part]>> {
+        if !row.truncated {
+            return Ok(Cow::Borrowed(&row.parts));
         }
-        for notice in row["notices"].as_array().into_iter().flatten() {
-            if let Some(code) = notice["code"].as_str() {
-                writeln!(out, "<aside>{}</aside>", escape(self.label(code)))?;
-            }
+        let parts = self.archive.full_parts(self.h, &row.source_id, row.ordinal, self.job)?;
+        Ok(Cow::Owned(serde_json::from_value(parts)?))
+    }
+
+    /// The subagents `row` sent, taken so each card is drawn once.
+    fn sent_by(&mut self, row: &Row) -> Vec<Card> {
+        if self.launches.is_empty() {
+            return Vec::new();
         }
-        let footer = &row["footer"];
-        if footer.is_null() {
+        self.launches.remove(&row.key()).unwrap_or_default()
+    }
+
+    /// Rows of one turn share a section, so the turn's line shows while the
+    /// pointer is anywhere in it, as the reader shows it.
+    fn enter(&mut self, turn: Option<(&str, u64)>) -> Result<()> {
+        let open = self.turn.as_ref().map(|t| t.as_ref().map(|(s, n)| (s.as_str(), *n)));
+        if open == Some(turn) {
             return Ok(());
         }
-        let facts = &footer["facts"];
-        let mut pieces = Vec::new();
-        if let Some(turn) = row["turnNumber"].as_u64() {
-            pieces.push(format!("{} {turn}", self.words("Turn", "轮次", "輪次")));
+        if open.is_some() {
+            self.put("</section>\n")?;
         }
-        if let Some(model) = footer["model"].as_str() {
-            pieces.push(escape(model));
+        self.put("<section class=\"turn\">\n")?;
+        self.turn = Some(turn.map(|(s, n)| (s.to_owned(), n)));
+        Ok(())
+    }
+
+    fn head(&mut self, header: &Header) -> Result<()> {
+        let w = self.words;
+        let s = &header.summary;
+        let title = s.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let title = title.unwrap_or(w.untitled());
+        self.put(&format!(
+            "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n\
+             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+             <meta name=\"color-scheme\" content=\"light dark\">\n\
+             <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">\n\
+             <title>",
+            w.lang()
+        ))?;
+        self.text(title)?;
+        self.put("</title>\n<style>\n")?;
+        self.put(STYLE)?;
+        self.put("</style>\n</head>\n<body>\n<header class=\"head\">\n<h1 class=\"title")?;
+        // A title taken from the first prompt reads lighter (`agent-history.md` §3.3).
+        self.put(if s.title_source == "firstPrompt" { " first\">" } else { "\">" })?;
+        self.text(title)?;
+        self.put("</h1>\n<p class=\"context\"><span>")?;
+        self.text(&w.tool(&s.harness))?;
+        self.put("</span><span aria-hidden=\"true\">·</span>")?;
+        match &s.project {
+            Some(project) => {
+                self.put("<span class=\"project\"><i class=\"i i-folder\"></i><span>")?;
+                self.text(&project.label)?;
+                self.put("</span></span>")?;
+            }
+            None => {
+                self.put("<span>")?;
+                self.text(w.no_folder())?;
+                self.put("</span>")?;
+            }
         }
-        if let Some(ms) = facts["agentMs"].as_u64() {
-            pieces.push(format!("{ms} ms"));
+        if let Some(started) = s.started_at.and_then(|at| w.date_time(&self.zone, at)) {
+            self.put("<span aria-hidden=\"true\">·</span><span class=\"num\">")?;
+            self.text(&started)?;
+            self.put("</span>")?;
         }
-        if let Some(tokens) = facts["tokens"].as_object() {
-            let total: u64 = ["input", "output", "cacheRead", "cacheWrite"]
-                .iter()
-                .filter_map(|k| tokens.get(*k)?.as_u64())
-                .sum();
-            pieces.push(format!("{total} tokens"));
-        } else {
-            pieces.push(self.words("Usage unknown", "用量未知", "用量未知").into());
+        self.put("<span aria-hidden=\"true\">·</span><span class=\"num\">")?;
+        self.text(&w.agent_time(s.agent_ms))?;
+        self.put("</span></p>\n")?;
+        if s.only_in_path_keep {
+            let saved = s.last_saved_at.and_then(|at| w.date_time(&self.zone, at));
+            self.put("<p class=\"banner\">")?;
+            self.text(&w.only_in_pathkeep(&w.tool(&s.harness), saved.as_deref().unwrap_or("–")))?;
+            self.put("</p>\n")?;
         }
-        if let Some(cost) = facts["recordedUsd"].as_f64() {
-            pieces.push(format!("USD {cost}"));
-        } else if let Some(cost) = facts["estimatedUsd"].as_f64() {
-            pieces.push(format!("{} USD {cost}", self.words("Estimated", "估算", "估算")));
+        if header.unparsed_records > 0 {
+            self.put("<p class=\"line\">")?;
+            self.text(&w.unparsed(header.unparsed_records))?;
+            self.put("</p>\n")?;
         }
-        if footer["endReason"] == "interrupted" {
-            pieces.push(self.label("interrupted").into());
+        // Bytes after the last record PathKeep could frame: no count exists.
+        if header.coverage.reason.as_deref() == Some("unknown_suffix") {
+            self.put("<p class=\"line\">")?;
+            self.text(w.unread_end())?;
+            self.put("</p>\n")?;
         }
-        writeln!(out, "<footer>{}</footer>", pieces.join(" · "))
+        self.put("</header>\n<main>\n")
+    }
+
+    fn end(&mut self, unplaced: &[Card]) -> Result<()> {
+        if self.turn.take().is_some() {
+            self.put("</section>\n")?;
+        }
+        if !unplaced.is_empty() {
+            self.put("<div class=\"row unplaced\">\n<p class=\"note\">")?;
+            self.text(self.words.unplaced(unplaced.len() as u64))?;
+            self.put("</p>\n")?;
+            self.cards(unplaced)?;
+            self.put("</div>\n")?;
+        }
+        self.put("</main>\n</body>\n</html>\n")
     }
 }

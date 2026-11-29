@@ -545,6 +545,8 @@ export interface ChatExportRequest {
   leaf?: number
   /** The window's language, for the words the file itself writes. */
   locale?: 'en' | 'zh-CN' | 'zh-TW'
+  /** The zone the reader shows times in (IANA), for the times an HTML file writes. */
+  timeZone?: string
 }
 
 /** Where the file went and its size (a decimal string). */

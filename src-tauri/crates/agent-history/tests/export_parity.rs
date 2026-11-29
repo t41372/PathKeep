@@ -1,5 +1,7 @@
-//! Frozen exports from 9a3e53a6. Only installation-root spellings (including
-//! their path-derived source IDs and tar directory hashes) are normalized.
+//! Frozen exports. Only installation-root spellings (including their
+//! path-derived source IDs and tar directory hashes) are normalized. The HTML
+//! digests were taken again when that export was redrawn like the reader; it
+//! writes times, so it is asked for in UTC to be the same on every machine.
 #[allow(dead_code)]
 #[path = "support/fixtures.rs"]
 mod fixtures;
@@ -67,7 +69,10 @@ fn exports(a: &Archive) -> BTreeMap<String, String> {
     for session in a.list_sessions(&Default::default()).unwrap().items {
         let source = a.source(&session.source_id).unwrap();
         for format in ["markdown", "html", "jsonl", "originals"] {
-            let q = serde_json::from_value(json!({"id":session.id,"format":format})).unwrap();
+            let zone = if format == "html" { json!("UTC") } else { Value::Null };
+            let q =
+                serde_json::from_value(json!({"id":session.id,"format":format,"timeZone":zone}))
+                    .unwrap();
             let mut bytes = vec![];
             a.export_conversation(&q, &mut bytes, false, true).unwrap();
             let bytes = match format {

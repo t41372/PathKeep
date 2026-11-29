@@ -6,9 +6,21 @@
  * - the long conversation (112 turns, about 2 MB) exported as Markdown and
  *   as HTML: each file is where the app said, as big as the backend said,
  *   starts with the conversation's title, and holds its first, middle and
- *   last turn; the HTML has one section per row the reader shows (as the
- *   backend counts them), opens nothing from the network and uses the
- *   window's language; JSON Lines is one event per line;
+ *   last turn; the HTML opens nothing from the network and runs nothing,
+ *   uses the window's language, and, opened in a browser, has every turn
+ *   as the reader draws it: the person's bubble, the Agent's two replies
+ *   and the step of tool calls between them, in order; JSON Lines is one
+ *   event per line;
+ * - the HTML of the conversation with three subagents reads like the
+ *   reader: the header names the title, the tool and the project; the
+ *   person's prompt is a filled bubble on the right of the column and the
+ *   Agent's replies are plain text across it (Markdown lists included);
+ *   the three `Task` calls and their results fold into one "Used 3 tools"
+ *   group, open or folded as Settings › Agent conversations says, each
+ *   call named with the task it gave and opening to its output; the three
+ *   subagents fold into one "Sent 3 subagents" group with their type and
+ *   Agent-hours, closed until clicked, then a card for each by name; the
+ *   bubble flips with the system's dark mode;
  * - Stop on a running export: the notice offers it while the file is
  *   written; the backend takes it, the export ends as stopped, the notice
  *   says nothing was written and a file already there is as it was, and
@@ -32,13 +44,16 @@
  * In the agent-chats project, on the conversations the projects before it
  * backed up. Exports go to PATHKEEP_TEST_SAVE_DIR under the name the save
  * dialog suggests (`conversation.<ext>`); each test deletes the file first.
+ * An exported HTML file is opened from disk (`file://`) in a second page of
+ * the same browser, light unless a check says otherwise.
  * The backend holds each export two seconds before it puts the file in
  * place (`PATHKEEP_TEST_AGENT_EXPORT_DELAY_US` in playwright.config.ts), so
  * Stop reaches the export while it can still stop.
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { pathToFileURL } from 'node:url'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { resolveDesktopBridgeEnv } from '../../scripts/pathkeep-dev-desktop-bridge.mjs'
 import { TOOL_NAMES } from './support/agent-tools'
 import {
@@ -89,11 +104,46 @@ async function watchReveals(page: Page) {
   return { asked, folders }
 }
 
+/**
+ * An exported HTML file as a browser opens it from disk: in a page of its
+ * own, with the system's light colours unless the check asks for dark.
+ */
+async function openExport(page: Page, file: string) {
+  const view = await page.context().newPage()
+  await view.emulateMedia({ colorScheme: 'light' })
+  await view.goto(pathToFileURL(file).href)
+  return view
+}
+
+/** The file's own claims: one document, nothing loaded, nothing run. */
+function expectSelfContained(source: string) {
+  expect(source.startsWith('<!doctype html>')).toBe(true)
+  expect(source).toContain("default-src 'none'")
+  expect(source).not.toMatch(/<script|<link|<iframe|src="https?:/i)
+}
+
+async function box(locator: Locator) {
+  const found = await locator.boundingBox()
+  expect(found, 'drawn on the page').not.toBeNull()
+  return found!
+}
+
+function background(locator: Locator) {
+  return locator.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  )
+}
+
+interface ViewerPrefs {
+  readerCollapseToolCalls: boolean
+}
+
 test('the long conversation exported as Markdown, HTML and JSON Lines', async ({
   page,
 }, testInfo) => {
   const large = fixture().agents.scenes.large
-  const chat = await savedChat(agentChat(large.conversation))
+  const conversation = agentChat(large.conversation)
+  const chat = await savedChat(conversation)
   const header = await wireHeader(chat.id)
   const reveals = await watchReveals(page)
   await openChat(page, chat.id)
@@ -116,23 +166,30 @@ test('the long conversation exported as Markdown, HTML and JSON Lines', async ({
 
   const html = await exportAs(page, /^HTML/, 'html')
   await expect(toast(page, 'Exported as HTML')).toBeVisible()
-  const page1 = readFileSync(html.path, 'utf8')
-  expect(page1.startsWith('<!doctype html>')).toBe(true)
-  expect(page1).toContain("default-src 'none'")
-  expect(page1).not.toMatch(/<script|<link|src="https?:/i)
-  const escaped = chat
-    .title!.replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-  expect(page1).toContain(`<h1>${escaped}</h1>`)
-  // One section per row the reader shows, in the window's language.
-  expect((page1.match(/<section><h2>/g) ?? []).length).toBe(
-    header.visibleRecords,
-  )
-  expect(page1).toContain('<section><h2>You</h2>')
+  const source = readFileSync(html.path, 'utf8')
+  expectSelfContained(source)
   for (const word of [large.firstWord, large.middleWord, large.lastWord])
-    expect(page1, word).toContain(word)
+    expect(source, word).toContain(word)
+
+  // Every turn as the reader draws it: a bubble for each message the person
+  // typed, the Agent's replies as text, and (the scene runs one benchmark a
+  // turn, between its two replies) one step of tool calls per turn.
+  const view = await openExport(page, html.path)
+  await expect(view.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText(chat.title!)
+  const prompts = view.locator('[data-sender="person"]')
+  expect(conversation.userMessages).toBe(large.turns)
+  await expect(prompts).toHaveCount(conversation.userMessages)
+  await expect(view.locator('.reply')).toHaveCount(
+    conversation.assistantMessages,
+  )
+  await expect(view.locator('details.tools')).toHaveCount(large.turns)
+  await expect(prompts.first()).toContainText(large.firstWord)
+  await expect(prompts.nth(Math.floor(large.turns / 2))).toContainText(
+    large.middleWord,
+  )
+  await expect(prompts.last()).toContainText(large.lastWord)
+  await view.close()
 
   const jsonl = await exportAs(page, /^JSON Lines/, 'jsonl')
   const lines = readFileSync(jsonl.path, 'utf8').split('\n').filter(Boolean)
@@ -149,6 +206,119 @@ test('the long conversation exported as Markdown, HTML and JSON Lines', async ({
     body: await page.screenshot(),
     contentType: 'image/png',
   })
+})
+
+test('the HTML export reads like the reader: the prompt, the replies, a step of tool calls and the subagents it sent', async ({
+  page,
+}, testInfo) => {
+  const conversation = agentChat(fixture().agents.scenes.subagents.conversation)
+  const subagents = conversation.subagents
+  expect(subagents.length).toBe(3)
+  expect(conversation.userMessages).toBe(1)
+  const chat = await savedChat(conversation)
+  const { readerCollapseToolCalls } = await backend<ViewerPrefs>(
+    'get_agent_viewer_preferences',
+    { request: {} },
+  )
+  await openChat(page, chat.id)
+  const html = await exportAs(page, /^HTML/, 'html')
+  await expect(toast(page, 'Exported as HTML')).toBeVisible()
+  expectSelfContained(readFileSync(html.path, 'utf8'))
+  const view = await openExport(page, html.path)
+
+  // The header: what the reader's header says.
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText(chat.title!)
+  const context = view.locator('header .context')
+  await expect(context).toContainText('Claude Code')
+  await expect(context).toContainText(chat.project!.label)
+
+  // The person's prompt is a filled bubble on the right of the column; the
+  // Agent's replies are plain text across it.
+  const prompt = view.locator('[data-sender="person"]')
+  await expect(prompt).toHaveCount(1)
+  await expect(prompt).toHaveText(conversation.firstUserMessage)
+  await expect(view.locator('.who').first()).toHaveText(/^You · /)
+  const replies = view.locator('.reply')
+  await expect(replies).toHaveCount(conversation.assistantMessages)
+  await expect(replies.last().locator('ol > li')).toHaveCount(subagents.length)
+  const bubble = await box(prompt)
+  const reply = await box(replies.first())
+  expect(bubble.x, 'the bubble starts right of the reply').toBeGreaterThan(
+    reply.x + 40,
+  )
+  expect(
+    Math.abs(bubble.x + bubble.width - (reply.x + reply.width)),
+    'the bubble ends at the column’s right edge',
+  ).toBeLessThan(1)
+  expect(await background(prompt)).toBe('rgb(24, 24, 27)')
+  expect(await background(replies.first())).toBe('rgba(0, 0, 0, 0)')
+
+  // The three Task calls and their results are one step of work.
+  const tools = view.locator('details.tools')
+  await expect(tools).toHaveCount(1)
+  const toolsLine = tools.locator(':scope > summary')
+  await expect(toolsLine).toHaveText('Used 3 tools')
+  // The subagents they sent fold into one group, closed as in the reader.
+  const sent = view.locator('details.agents')
+  await expect(sent).toHaveCount(1)
+  const sentLine = sent.locator(':scope > summary')
+  await expect(sentLine).toContainText(`Sent ${subagents.length} subagents`)
+  await expect(sentLine).toContainText('general-purpose')
+  await expect(sentLine).toContainText('Agent-hours')
+  await expect(sent).not.toHaveAttribute('open')
+  await expect(sent.locator('.agent').first()).toBeHidden()
+
+  // In the reader's order: the prompt, the first reply, the step, the
+  // subagents, the reply that puts the findings together.
+  const tops: number[] = []
+  for (const part of [prompt, replies.first(), tools, sent, replies.last()])
+    tops.push((await box(part)).y)
+  expect(tops).toEqual([...tops].sort((a, b) => a - b))
+
+  // Folded or open as Settings › Agent conversations says.
+  if (readerCollapseToolCalls) {
+    await expect(tools).not.toHaveAttribute('open')
+    await toolsLine.click()
+  }
+  await expect(tools).toHaveAttribute('open', '')
+  await expect(tools.locator('.names')).toHaveText('Task ×3')
+  const calls = tools.locator('details.call')
+  await expect(calls).toHaveCount(subagents.length)
+  for (const [index, subagent] of subagents.entries()) {
+    await expect(calls.nth(index).locator('.name')).toHaveText('Task')
+    // The task it gave, the line the reader shows for the call.
+    await expect(calls.nth(index).locator('.arg')).toHaveText(subagent.title)
+  }
+  const output = calls.first().locator('pre.out')
+  await expect(output).toBeHidden()
+  await calls.first().locator(':scope > summary').click()
+  await expect(output).toBeVisible()
+  await expect(output).not.toBeEmpty()
+
+  await sentLine.click()
+  await expect(sent.locator('.agent')).toHaveCount(subagents.length)
+  for (const subagent of subagents) {
+    const card = sent.locator('.agent', { hasText: subagent.title })
+    await expect(card).toBeVisible()
+    await expect(card.locator('.kind')).toHaveText('subagent')
+  }
+  await testInfo.attach('the HTML export, opened in a browser', {
+    body: await view.screenshot({ fullPage: true }),
+    contentType: 'image/png',
+  })
+
+  // The system's dark mode turns the bubble light, as in the reader.
+  await view.emulateMedia({ colorScheme: 'dark' })
+  expect(await background(prompt)).toBe('rgb(244, 244, 245)')
+  await testInfo.attach('the HTML export, dark', {
+    body: await view.screenshot({ fullPage: true }),
+    contentType: 'image/png',
+  })
+  await testInfo.attach('the HTML export file', {
+    path: html.path,
+    contentType: 'text/html',
+  })
+  await view.close()
 })
 
 test('Stop ends an export: nothing is written, and a file already there is as it was', async ({

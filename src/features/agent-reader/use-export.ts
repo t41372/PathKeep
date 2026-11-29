@@ -25,6 +25,7 @@ import { supportClient } from '@/lib/backend-client/support'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n, type MessageKey } from '@/lib/i18n'
 import { commandErrorCode } from '@/lib/ipc/command-error'
+import { computerTimeZone } from '@/lib/time-zone'
 import { listenDesktopEvent } from '@/lib/ipc/events'
 import { revealLabel } from './reader-words'
 
@@ -158,6 +159,7 @@ export function useExportChat({
         publication,
         ...(leaf === null ? {} : { leaf }),
         locale: language,
+        timeZone: computerTimeZone(),
       })
       if (!saved) {
         toast.dismiss(notice)
