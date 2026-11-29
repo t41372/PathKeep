@@ -46,10 +46,20 @@ pub struct Fixture {
 impl Fixture {
     pub fn new(encrypted: bool) -> Self {
         let guard = ENVIRONMENT.lock().unwrap_or_else(|e| e.into_inner());
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../var/vault-lifecycle");
+        // Without the `..`: on GitHub's Windows runner they made the deepest archive path 270
+        // characters, past the 260 that a rename there accepts (2026-11-28; in BACKLOG).
+        let base = std::path::absolute(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../var/vault-lifecycle"),
+        )
+        .unwrap();
         fs::create_dir_all(&base).unwrap();
         let sandbox = tempfile::Builder::new().prefix("scenario-").tempdir_in(base).unwrap();
         let root = sandbox.path().join("data");
+        // A name, not a path: Windows makes file names from it (a path gave os error 123).
+        let schedule = format!(
+            "synthetic.lifecycle.{}",
+            sandbox.path().file_name().unwrap().to_string_lossy()
+        );
         let overrides = [
             ("CHB_PROJECT_ROOT", root.clone()),
             ("CHB_AGENT_TOOLS_HOME", sandbox.path().join("no-agent-tools")),
@@ -62,7 +72,7 @@ impl Fixture {
                 "PATHKEEP_PLATFORM_TEST_KEYRING_SERVICE",
                 sandbox.path().join("synthetic-key-service"),
             ),
-            ("PATHKEEP_PLATFORM_TEST_SCHEDULE_LABEL", sandbox.path().join("synthetic-schedule")),
+            ("PATHKEEP_PLATFORM_TEST_SCHEDULE_LABEL", PathBuf::from(schedule)),
             ("PATHKEEP_PLATFORM_TEST_LAUNCH_AGENTS_DIR", sandbox.path().join("launch-agents")),
             ("PATHKEEP_PLATFORM_TEST_SANDBOX_DIR", sandbox.path().join("platform")),
             ("PATHKEEP_TEST_SAVE_DIR", sandbox.path().join("saved")),
