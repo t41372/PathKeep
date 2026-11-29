@@ -1,9 +1,10 @@
 /**
  * Link previews downloaded for real.
  *
- * Proves: a backed-up page's og:image is fetched from its site (the page and
- * the image once each, whether History's rows or the details ask first),
- * drawn at its own size and kept: after a reload the site is asked for
+ * Proves: a backed-up page's og:image is fetched from its site after the
+ * backup, before anything shows the page (the default "After each backup"),
+ * the page and the image once each; the details then draw it at its own size
+ * without asking again, and it is kept: after a reload the site is asked for
  * nothing more. An og:image that redirects to a private address
  * (169.254.169.254, where cloud machines keep their credentials) is refused
  * at the redirect, and the details say no preview could be had.
@@ -100,6 +101,17 @@ test('a page’s preview image is downloaded once; a redirect to a private addre
       timeout: 60_000,
     })
 
+    // Fetched after the backup, before History or the details show the page:
+    // what "After each backup" is for.
+    const asked = (path: string) =>
+      site.requests.filter((request) => request === path).length
+    expect(
+      (await backend<AppSnapshot>('app_snapshot')).config.ogImage!.fetchMode,
+    ).toBe('background')
+    await expect
+      .poll(() => ['/article', '/cover.png'].map(asked), { timeout: 60_000 })
+      .toEqual([1, 1])
+
     let figure = await openDetails(page, ARTICLE_TITLE)
     const image = figure.getByRole('img', {
       name: `Preview image of ${ARTICLE_TITLE}`,
@@ -109,9 +121,7 @@ test('a page’s preview image is downloaded once; a redirect to a private addre
     expect(
       await image.evaluate((img: HTMLImageElement) => img.naturalWidth),
     ).toBe(40)
-    // Each asked for once, whichever part of History asked first.
-    const asked = (path: string) =>
-      site.requests.filter((request) => request === path).length
+    // Shown without asking the site again.
     expect(asked('/article')).toBe(1)
     expect(asked('/cover.png')).toBe(1)
 

@@ -127,13 +127,12 @@ fn fetch(vault: &Vault, report: &mut BackupReport) -> Result<()> {
 }
 
 /// The link-preview settings as saved now, not as they were when the backup started: the user
-/// may have turned fetching off meanwhile. A missing settings file is an error, not the defaults,
-/// which could turn fetching on.
+/// may have turned fetching off meanwhile. Read the way every open reads the settings file, which
+/// this version writes with its format stamp. A missing settings file is an error, not the
+/// defaults, which could turn fetching on: beside an archive, `load_config` refuses it.
 fn current_settings(vault: &Vault) -> Result<Vault> {
-    let text = std::fs::read_to_string(&vault.paths().config_path)
-        .context("reading the link-preview settings")?;
-    let saved: vault_core::AppConfig =
-        serde_json::from_str(&text).context("reading the link-preview settings")?;
+    let saved =
+        vault_core::load_config(vault.paths()).context("reading the link-preview settings")?;
     let mut config = vault.config().clone();
     config.og_image = saved.og_image;
     Ok(vault.with_config(config))
