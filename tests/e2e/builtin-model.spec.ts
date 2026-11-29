@@ -875,9 +875,15 @@ test('a download that finishes while a move export holds the archive waits for i
     await dialog.getByLabel('Password for this file').fill(EXPORT_PASSWORD)
     await dialog.getByLabel('Type it again').fill(EXPORT_PASSWORD)
     await dialog.getByRole('button', { name: 'Export', exact: true }).click()
-    await expect(dialog.getByText(/Copying the archive/)).toBeVisible({
-      timeout: 120_000,
-    })
+    // The export holds the archive while it copies each database, builds the
+    // copy's indexes and checks it. On a fast Mac the copying is over before a
+    // check can see it (2026-11-28: it went from "Preparing the file" straight
+    // to "Building the search index"), so any of the three will do.
+    await expect(
+      dialog.getByText(
+        /Copying the archive|Building the search index|Checking the copy/,
+      ),
+    ).toBeVisible({ timeout: 120_000 })
 
     // The last bytes arrive; installing them needs the archive.
     hold.release()
