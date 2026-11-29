@@ -352,8 +352,11 @@ fn conversation_screen_wire_opens_a_saved_pi_turn_and_reads_its_image() {
                 && html.contains("Answer")
                 && html.contains("data:image/png;base64,iVBORw0KGgo=")
         );
+        // The window's language labels the prompt, and the turn line carries its tokens.
         assert!(
-            html.contains("<h2>你</h2>") && html.contains("<footer>") && html.contains("10 tokens")
+            html.contains("<p class=\"who\">你")
+                && html.contains("<p class=\"foot\">")
+                && html.contains("10 token")
         );
         let err = dispatch_command(&state, "reveal_file", json!({"path":"relative.jsonl"}))
             .await
