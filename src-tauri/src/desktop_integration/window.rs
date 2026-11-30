@@ -19,7 +19,8 @@
 //!   its window buttons on every screen (`src/app/window-chrome/`), so the
 //!   window is the same two layers as on macOS
 //!   (`back-forward-window-frame-tradeoff.md` D). The window is created
-//!   without it (`lib.rs`).
+//!   without it (`lib.rs`). On Linux the band along its edges that resizes it
+//!   is PathKeep's (`resize_edges.rs`).
 //!
 //! ## Responsibilities
 //! - Startup visibility, the close-button policy, and bringing the window back.
@@ -68,6 +69,8 @@ pub(crate) fn startup_window(
 /// Carries out [`startup_window`] for this launch.
 pub(crate) fn apply_startup_window<R: Runtime>(app: &AppHandle<R>, startup: StartupWindow) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    #[cfg(target_os = "linux")]
+    super::resize_edges::attach(&window);
     match startup {
         StartupWindow::Show => focus(&window),
         StartupWindow::StayHidden => {}
@@ -84,10 +87,15 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     // Background owners create their first webview only when explicitly opened.
     let window = app.get_webview_window(MAIN_WINDOW).or_else(|| {
         let config = app.config().app.windows.iter().find(|window| window.label == MAIN_WINDOW)?;
-        tauri::WebviewWindowBuilder::from_config(app, config)
+        let window = tauri::WebviewWindowBuilder::from_config(app, config)
             .and_then(|builder| builder.build())
             .inspect_err(|error| log::error!("opening main window: {error}"))
-            .ok()
+            .ok();
+        #[cfg(target_os = "linux")]
+        if let Some(window) = &window {
+            super::resize_edges::attach(window);
+        }
+        window
     });
     if let Some(window) = window {
         focus(&window);

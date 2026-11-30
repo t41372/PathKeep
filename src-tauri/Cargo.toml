@@ -118,6 +118,12 @@ vault-owner-ipc = { path = "crates/vault-owner-ipc" }
 vault-store = { path = "crates/vault-store" }
 vault-worker = { version = "0.1.0", path = "crates/vault-worker" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The webview's GTK events, for the band along the window's edges that resizes it
+# (`desktop_integration/resize_edges.rs`). Both already come with Tauri, at these versions.
+gtk = "0.18.2"
+webkit2gtk = "2.0.2"
+
 [dev-dependencies]
 vault-core = { path = "crates/vault-core", features = ["test-fixtures"] }
 vault-convert-sqlcipher = { path = "crates/vault-convert-sqlcipher", features = ["test-fixtures"] }

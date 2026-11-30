@@ -36,6 +36,8 @@ mod app_menu;
 mod copy;
 mod login_item;
 mod quit;
+#[cfg(target_os = "linux")]
+mod resize_edges;
 mod status;
 mod tray;
 mod window;

@@ -4845,6 +4845,7 @@ dependencies = [
  "chrono",
  "futures-core",
  "futures-util",
+ "gtk",
  "log",
  "rusqlite",
  "serde",
@@ -4867,6 +4868,7 @@ dependencies = [
  "vault-platform",
  "vault-store",
  "vault-worker",
+ "webkit2gtk",
 ]
 
 [[package]]

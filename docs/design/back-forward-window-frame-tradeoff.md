@@ -69,6 +69,8 @@ Linux 的這部分現在每次 CI 都跑：`first-run-native-window.spec.ts` 用
 - Windows。
 - macOS：這次只在瀏覽器代身上看過。新手引導面板外圍現在可以拖，是這次 macOS 上唯一的行為變化。
 
+**2026-11-30（Linux 縮放 200% 時視窗按鈕沒反應）。** Kubuntu 22.04（KDE Plasma、X11、縮放 200%）上，最小化、最大化、關閉按在圖示上沒反應，最大化時「還原」卻能按。Tauri 在沒有標題列的視窗四邊留一圈「按下就開始縮放」的邊（tauri-runtime-wry 的 `undecorated_resizing.rs`），寬度是 5 乘上顯示縮放，但它比的座標已經是 GTK 縮放過的單位，所以 200% 時這圈是 20 個螢幕像素，不是 10，蓋住了按鈕的圖示；邊外的點它也算在邊上。視窗最大化時這圈不作用。Linux 上這圈邊現在是 PathKeep 的（`desktop_integration/resize_edges.rs`）：GTK 先發 `event` 再發 Tauri 接的 `button-press-event`，PathKeep 在 `event` 裡判斷；離邊 5 個 GTK 單位內、在視窗裡，照 Tauri 的做法開始縮放或換游標；其他地方把 Tauri 的處理暫停這一下，按下交給頁面。在 Plasma 5.27（KWin X11、GDK_SCALE=2、2560×1600）上同一份腳本：rc.2 的按鈕按圖示與圖示上方都沒反應；修好之後都有反應，最上緣 3 像素仍是縮放，拖右邊仍能拉寬。
+
 **2026-11-27（`WORK-WAYLAND-UNDECORATED`）。** KDE Plasma 5.27 的 Wayland 上，KWin 在 app 的按鈕上方又畫了一條自己的標題列。視窗原本先帶著系統標題列建立，第一次顯示前才關；tao 只替建立時就沒有標題列的 Wayland 視窗擋掉合成器的標題列。改成建立時就沒有之後，KWin 上只剩 app 的按鈕，最大化、還原、從角落縮放都有效；GNOME 46 的 Wayland 與 X11 重跑 11-14 那套檢查，結果與修之前相同（`artifacts/investigations/2026-11-27-kde-wayland-title-bar/`）。
 
 **2026-11-15（`WORK-DRAG-ON-MOVE`）。** Xfce 的 xfwm4 上，在拖動區按下立刻放開（觸控板輕點），視窗會跟著指標走，直到再點一下。Tauri 的 `drag.js` 在按下時就請視窗管理員開始拖，請求到的時候鍵已經放開；GNOME 不會這樣。Windows、Linux 的拖動標記改成 PathKeep 自己的（`data-window-drag`，`window-chrome/drag.ts`）：按下只記住位置，按著移動超過 4 px 才請視窗管理員開始拖，雙擊照舊在第二次按下時最大化／還原。輕點不會移動，就不會開始拖。代價是視窗比指標少走那幾個像素，因為 `startDragging` 不能指定從哪裡開始算。macOS 照用 Tauri 的標記：輕點的問題只在 Xfce 上見過，這台 Mac 也看不了真視窗（`WORK-NATIVE-WINDOW-CHECK`）。真視窗的 E2E 先在 mutter 下檢查一次，再換成 xfwm4，檢查同樣的事，並在三個地方各輕點兩次。
