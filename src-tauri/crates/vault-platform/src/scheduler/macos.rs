@@ -29,7 +29,7 @@ use anyhow::{Context, Result};
 #[cfg(not(test))]
 use directories::UserDirs;
 #[cfg(not(test))]
-use std::process::{Command, Output};
+use std::process::Output;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -536,7 +536,7 @@ fn native_launch_agents_dir() -> Result<PathBuf> {
 
 #[cfg(not(test))]
 fn native_scheduler_uid() -> Result<String> {
-    let uid = Command::new("id").arg("-u").output().context("running id -u")?;
+    let uid = vault_build::command("id").arg("-u").output().context("running id -u")?;
     Ok(String::from_utf8_lossy(&uid.stdout).trim().to_string())
 }
 
@@ -550,7 +550,7 @@ fn native_launch_agent_loaded(label: &str) -> bool {
     let Ok(uid) = native_scheduler_uid() else {
         return false;
     };
-    Command::new("launchctl")
+    vault_build::command("launchctl")
         .args(["print", &format!("gui/{uid}/{label}")])
         .output()
         .map(|output| output.status.success())
@@ -598,7 +598,7 @@ fn native_bootstrap_launch_agent(
             ),
         });
     }
-    let output = Command::new("launchctl")
+    let output = vault_build::command("launchctl")
         .args(["bootstrap", &format!("gui/{uid}"), plist_path])
         .output()
         .context("bootstrapping launch agent")?;
@@ -627,7 +627,7 @@ fn native_bootstrap_launch_agent(
 #[cfg(not(test))]
 fn native_bootout_launch_agent(uid: &str, label: &str) -> Result<LaunchctlOutcome> {
     let target = format!("gui/{uid}/{label}");
-    let output = Command::new("launchctl")
+    let output = vault_build::command("launchctl")
         .args(["bootout", &target])
         .output()
         .context("unloading launch agent")?;

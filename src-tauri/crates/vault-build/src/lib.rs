@@ -1,5 +1,10 @@
-//! Responsibilities: build classification, machine-resource identities and packaged executable paths.
+//! Responsibilities: build classification, machine-resource identities, packaged executable paths
+//! and how PathKeep starts another program (`process.rs`).
 //! Not responsible for: archive formats, native integration calls or packaging.
+mod process;
+
+pub use process::command;
+
 use std::{
     ffi::OsString,
     fmt,

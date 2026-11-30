@@ -8,7 +8,7 @@
 //! `file://` URL can launch an application, so it never accepts one on its own.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use vault_build::command;
 
 /// Fixed macOS System Settings target for granting Safari History.db access.
 pub const MACOS_FULL_DISK_ACCESS_SETTINGS_URL: &str =
@@ -144,7 +144,7 @@ fn spawn_file_manager_command(
     arguments: Vec<String>,
     target: &Path,
 ) -> Result<(), String> {
-    Command::new(program)
+    command(program)
         .args(arguments)
         .spawn()
         .map_err(|error| format!("Failed to open {}: {error}", target.display()))?;
@@ -156,7 +156,7 @@ fn spawn_external_url_command(
     arguments: Vec<String>,
     target: &str,
 ) -> Result<(), String> {
-    Command::new(program)
+    command(program)
         .args(arguments)
         .spawn()
         .map_err(|error| format!("Failed to open {target}: {error}"))?;
@@ -172,12 +172,11 @@ pub fn reveal_file(path: String) -> Result<String, String> {
     let folder = file.parent().filter(|p| p.is_dir()).ok_or("Source folder is unavailable")?;
     if file.is_file() {
         #[cfg(target_os = "macos")]
-        let selected =
-            Command::new("open").arg("-R").arg(&file).status().is_ok_and(|s| s.success());
+        let selected = command("open").arg("-R").arg(&file).status().is_ok_and(|s| s.success());
         #[cfg(target_os = "windows")]
         let selected = {
             use std::os::windows::process::CommandExt;
-            Command::new("explorer.exe")
+            command("explorer.exe")
                 .raw_arg(format!("/select,\"{}\"", file.display()))
                 .spawn()
                 .is_ok()

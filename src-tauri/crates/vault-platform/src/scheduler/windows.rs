@@ -12,7 +12,7 @@
 //! ## Dependencies
 //! - Parent scheduler facade for shared status initialization.
 //! - `audit` for audit artifact writes.
-//! - `std::process::Command` for production `schtasks.exe` calls.
+//! - `vault_build::command` for production `schtasks.exe` calls, so no console window opens.
 //! - A file-backed `schtasks` emulator when the debug sandbox is active
 //!   (`crate::sandbox`): registered tasks are XML files under
 //!   `<sandbox>/TaskScheduler`.
@@ -25,7 +25,7 @@
 use crate::test_support::TEST_WINDOWS_USER_ID_ENV;
 use anyhow::{Context, Result};
 #[cfg(not(test))]
-use std::process::{Command, Output};
+use std::process::Output;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -212,8 +212,9 @@ fn configured_windows_task_user_id() -> Option<String> {
 
 #[cfg(all(not(test), target_os = "windows"))]
 fn whoami_windows_user_id() -> Result<Option<String>> {
-    let output =
-        Command::new("whoami").output().context("resolving current Windows user with whoami")?;
+    let output = vault_build::command("whoami")
+        .output()
+        .context("resolving current Windows user with whoami")?;
     if !output.status.success() {
         return Ok(None);
     }
@@ -538,7 +539,8 @@ fn sandbox_schtasks(store: &Path, args: &[String]) -> Result<SchtasksOutcome> {
 
 #[cfg(not(test))]
 fn native_schtasks(args: &[String]) -> Result<SchtasksOutcome> {
-    let output = Command::new("schtasks").args(args).output().context("running schtasks.exe")?;
+    let output =
+        vault_build::command("schtasks").args(args).output().context("running schtasks.exe")?;
     let status_description = describe_process_output("schtasks", &args.join(" "), &output);
     Ok(SchtasksOutcome {
         success: output.status.success(),
