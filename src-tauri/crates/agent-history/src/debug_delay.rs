@@ -1,6 +1,6 @@
 //! Debug-only pacing lets desktop tests observe and cancel real capture and export jobs.
 use crate::{Error, Result};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vault_store::CancelToken;
 
 pub(super) fn configured(name: &str) -> Duration {
@@ -12,12 +12,18 @@ pub(super) fn configured(name: &str) -> Duration {
     }
 }
 
-pub(super) fn wait(mut remaining: Duration, cancel: &CancelToken) -> Result<()> {
-    while !remaining.is_zero() {
+/// Waits `total` by the clock, in sleeps of at most 10 ms so a cancel is seen soon. Counting the
+/// sleeps instead did not: macOS stretches a background app's short sleeps (timer coalescing, as
+/// `ExportPace` in vault-core says). On GitHub's Macs a file paced at 0.3 s by thirty 10 ms sleeps
+/// took 1.2 to 1.7 s, its thread asleep in every sample, so a test's first backup outlasted the
+/// test and the tests after it found it still running.
+pub(super) fn wait(total: Duration, cancel: &CancelToken) -> Result<()> {
+    let deadline = Instant::now() + total;
+    let mut left = total;
+    while !left.is_zero() {
         cancel.check().map_err(|_| Error::Cancelled)?;
-        let slice = remaining.min(Duration::from_millis(10));
-        std::thread::sleep(slice);
-        remaining -= slice;
+        std::thread::sleep(left.min(Duration::from_millis(10)));
+        left = deadline.saturating_duration_since(Instant::now());
     }
     Ok(())
 }
