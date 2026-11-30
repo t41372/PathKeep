@@ -619,7 +619,7 @@
         - Linux 上「Ready for PathKeep 0.5.0」畫面頂端中間那塊拖不動視窗，按住會選到文字；左邊的頂條可以。
         - Windows 上存 Agent 對話比 Linux 多一條讀取備註（10 條、Linux 9 條，用同一份合成資料），還不知道是哪一條。
         - Linux 上 app 關著時，排程跑的備份要先在背景開 PathKeep 本體，它會初始化 GTK；systemd 的使用者服務裡沒有 `DISPLAY` 時就開不起來，備份等 30 秒後失敗（`PathKeep did not make its owner endpoint ready within 30 seconds`）。Devin 那台的使用者服務是手動開的，所以沒有；GNOME 和 Plasma 的工作階段會把它放進去。用 i3、Xfce 之類不經 systemd 開工作階段的桌面可能碰到。
-        - Kubuntu 22.04 上看不到 PathKeep 的通知區圖示：AppImage 說這個桌面沒有可用的通知區，`.deb` 有設定可開但面板上沒有圖示。Ubuntu 24.04 的 Plasma 5.27 上圖示會出現。
+        - Kubuntu 22.04 上看不到 PathKeep 的通知區圖示：AppImage 說這個桌面沒有可用的通知區，`.deb` 有設定可開但面板上沒有圖示。Ubuntu 24.04 的 Plasma 5.27 上圖示會出現。2026-11-30 重驗 rc.3 時查清楚 `.deb` 那一半：那台的面板上根本沒有系統匣元件（只有四個工作列項目，沒有時鐘、沒有「顯示隱藏的圖示」箭頭），而 PathKeep 的圖示已經向 kded5 的 `StatusNotifierWatcher` 註冊（註冊者的 PID 就是 app），關掉之後狀態是 `Passive`。面板沒有地方畫，不是 PathKeep 的問題。AppImage 說沒有通知區那一半還沒在有系統匣的 Plasma 上看過。
       - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.2` 時找到、這版不修的：
         - Windows 上在垃圾桶按「放回」之後，Agent 的「專案」頁還是舊的：放回的三段對話馬上出現在 History，「專案」重新進入、再手動備份一次都沒變，完整結束再打開才更新。資料沒有少，是專案清單沒有在放回之後重讀。
         - Linux 上用觸控螢幕縮放視窗，仍是 Tauri 那圈太寬的邊（縮放 200% 時 20 個螢幕像素）：PathKeep 只接手了滑鼠的按下與移動（`resize_edges.rs`），觸控事件照舊交給 Tauri。用手指點視窗按鈕的圖示，可能變成開始縮放。要做時，觸控也走同一個判斷。
@@ -627,6 +627,8 @@
         - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
         - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
         - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
+      - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.3` 時看到、這版不修的：
+        - Windows 上 rc.2 有一次從開始功能表打開沒有出現視窗：程序在，`Responding` 是 False，看不到錯誤；完整結束再打開就正常。只出現這一次，那台當時剛從休眠回來，沒有記錄可看。再遇到時要當下的程序清單（`Get-Process *pathkeep*`）和資料夾裡的 `logs\rust*.log`。
 
 - [ ] **WORK-ASK-IMPORT-UNDO** — 匯入錯的檔案時加進來的 Ask 對話，撤回匯入不會一起拿掉（2026-11-27，只記錄）
   - 現況：匯入把這台電腦的 Ask 對話留著、加上檔案的。「匯入時加進來的對話」的撤回、從匯入前的副本還原，都只處理 Agent 對話；檔案帶來的 Ask 對話留在清單上，要在 Ask 裡一段一段刪。匯入對話框照實這樣寫。
