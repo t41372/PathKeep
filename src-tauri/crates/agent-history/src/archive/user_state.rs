@@ -18,6 +18,12 @@ pub struct ConversationMark {
 
 impl Archive {
     /// Publishes one reversible edit without blocking readers or backup publication.
+    ///
+    /// Putting a conversation back also clears the trash marks of the subagents below it.
+    /// A subagent is never trashed on its own from the app: it follows its parent into the
+    /// trash without a mark of its own. Undoing an import is the exception, since it marks
+    /// every conversation that import added, subagents included. Without this, a parent put
+    /// back after that undo would leave its subagents hidden from search and Insights.
     pub fn mark_conversation(
         &self,
         id: &str,
@@ -38,6 +44,7 @@ impl Archive {
             .map_err(|_| Error::Integrity("state writer was interrupted".into()))?;
         // A cleared override needs the projection's title even if the mirror is offline.
         let mut item = self.session_with_title(id, false).map_err(lookup_error)?;
+        let below = if mark.trash == Some(false) { self.subagents_below(id)? } else { Vec::new() };
         let id = id.to_owned();
         let mark = mark.clone();
         let now = chrono::Utc::now().timestamp_millis();
@@ -82,6 +89,21 @@ impl Archive {
                     UPDATE SET generation=excluded.generation",
                     [id.as_str()],
                 )?;
+                for child in &below {
+                    let cleared = tx.execute(
+                        "UPDATE ah_user_state SET trashed_at=NULL
+                        WHERE conversation_id=?1 AND trashed_at IS NOT NULL",
+                        [child.as_str()],
+                    )?;
+                    if cleared > 0 {
+                        tx.execute(
+                            "INSERT INTO ah_user_state_pending(conversation_id, generation) SELECT
+                            ?1, generation FROM ah_state_generation WHERE id=1 ON
+                            CONFLICT(conversation_id) DO UPDATE SET generation=excluded.generation",
+                            [child.as_str()],
+                        )?;
+                    }
+                }
                 tx.query_one(
                     "SELECT starred,put_away,trashed_at,title FROM ah_user_state
                     WHERE conversation_id=?1",
@@ -109,6 +131,21 @@ impl Archive {
             item.title_source = "user".into();
         }
         Ok(item)
+    }
+
+    /// Every subagent below `id`, at any depth, by the parent links the reader shows.
+    /// UNION stops a corrupt cycle in native parent evidence.
+    fn subagents_below(&self, id: &str) -> Result<Vec<String>> {
+        let id = id.to_owned();
+        Ok(self.store.read(Db::AgentHistoryReadModel, move |tx| {
+            tx.query(
+                "WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT c.id FROM tree t
+                JOIN ah_chat_summary c ON c.parent=t.id AND c.live=1)
+                SELECT id FROM tree WHERE id<>?1",
+                [id.as_str()],
+                |row| Ok(row.get::<String>(0)?),
+            )
+        })?)
     }
 
     pub(crate) fn state_visibility(&self) -> Result<i64> {

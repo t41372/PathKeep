@@ -140,6 +140,130 @@ fn move_import_counts_one_root_and_undo_trashes_all_three_subagents_with_it() {
     assert_eq!(after[0]["eligible"], 0);
 }
 
+/// Backing the same folder up again after a move import gives each conversation a second
+/// source: the import names its sources after the archive that exported them. Both hold the
+/// same launching calls, and the cards still sit under the calls the reader draws. Undoing
+/// the import marks the conversation and each subagent as trashed; putting the conversation
+/// back brings its subagents back too, so search finds what they wrote again.
+#[test]
+fn subagents_of_an_imported_conversation_stay_placed_and_come_back_with_it() {
+    use agent_history::{Harness, SourceRoot, archive::ConversationMark, search::ScreenQuery};
+    use std::io::Write;
+    use vault_core::migration::conversations::{imports, undo};
+
+    let transfer = tempfile::tempdir().unwrap();
+    let bundle = transfer.path().join("family.pathkeep");
+    // The tool folder outlives the donor: this computer backs it up again after the import.
+    let root = transfer.path().join("claude");
+    let mut rows = vec![native::claude_user("parent", "u", None, "/project", "delegate work")];
+    let mut previous = "u".to_owned();
+    for child in ["a", "b", "c"] {
+        let launch = format!("launch-{child}");
+        let input = json!({"description":format!("Task {child}"),"prompt":"delegated work"});
+        let mut task = native::claude_tool_call("parent", &launch, &previous, "/project", input);
+        task["message"]["content"][0]["name"] = json!("Task");
+        rows.push(task);
+        previous = launch;
+        let path = native::claude_subagent(
+            &root,
+            "parent",
+            &format!("agent-{child}.jsonl"),
+            child,
+            "/project",
+            "delegated work",
+        );
+        // Search finds what a subagent wrote. The task it was handed came from the parent
+        // agent, so like any message a program sent it is never indexed.
+        let mut reply = native::claude_reply(
+            "parent",
+            &format!("{child}-r"),
+            &format!("{child}-a"),
+            "/project",
+            &format!("orchard{child}needle"),
+        );
+        reply["agentId"] = json!(child);
+        reply["isSidechain"] = json!(true);
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, "{reply}").unwrap();
+        let meta = json!({"toolUseId":format!("call-launch-{child}")});
+        write(&path.with_extension("meta.json"), &serde_json::to_vec(&meta).unwrap());
+    }
+    native::claude_main(&root, "parent", &rows);
+    let source = SourceRoot { harness: Harness::ClaudeCode, root };
+    {
+        let donor = Fixture::new(true);
+        let archive = donor.vault().agent_history().unwrap();
+        archive.backup(&[source.clone()], &Default::default()).unwrap();
+        vault_worker::export_app_data(donor.vault(), bundle.clone(), support::PASSWORD).unwrap();
+    }
+
+    let destination = Fixture::new(true);
+    let (_, installed) = vault_worker::apply_import(
+        &destination.paths(),
+        Some(destination.vault()),
+        destination.session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(support::PASSWORD.into()),
+        },
+    )
+    .unwrap();
+    let vault = installed.vault;
+    let archive = vault.agent_history().unwrap();
+    archive.backup(&[source], &Default::default()).unwrap();
+
+    let family = archive.list_sessions(&Default::default()).unwrap().items;
+    let parent = family.iter().find(|row| row.parent_id.is_none()).unwrap().id.clone();
+    let children = family
+        .iter()
+        .filter(|row| row.parent_id.as_ref() == Some(&parent))
+        .map(|row| row.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 3);
+    let current = archive.chat_header(&parent).unwrap()["currentSource"].clone();
+    let branches = archive
+        .chat_branches(&from_value(json!({"id":parent})).unwrap(), &Default::default())
+        .unwrap();
+    assert_eq!(branches["sources"].as_array().unwrap().len(), 2, "imported and backed up here");
+    let cards = branches["children"].as_array().unwrap();
+    assert_eq!(cards.len(), 3);
+    for card in cards {
+        assert_eq!(card["launch"]["sourceId"], current, "placed on the drawn line: {card}");
+    }
+    archive.synchronize_search().unwrap();
+    // Whether search finds each subagent's word; its reply counts in the parent's group.
+    let found = || {
+        ["a", "b", "c"].map(|child| {
+            let query: ScreenQuery =
+                from_value(json!({"query":format!("orchard{child}needle")})).unwrap();
+            let mut last = Value::Null;
+            let cancel = vault_store::CancelToken::new();
+            archive
+                .stream_conversations(None, &query, &cancel, |_, frame| {
+                    last = frame;
+                    Ok(())
+                })
+                .unwrap();
+            last["hits"].as_u64().unwrap() > 0
+        })
+    };
+    assert_eq!(found(), [true; 3], "search finds each subagent before the undo");
+
+    let receipt = imports(&vault).unwrap().remove(0);
+    assert_eq!(undo(&vault, receipt["id"].as_str().unwrap().into()).unwrap()["moved"], 1);
+    for id in children.iter().chain([&parent]) {
+        assert!(archive.session(id).unwrap().trashed, "{id}");
+    }
+    assert_eq!(found(), [false; 3], "the trash hides them");
+    let put_back = ConversationMark { trash: Some(false), ..Default::default() };
+    archive.mark_conversation(&parent, &put_back, true).unwrap();
+    for id in children.iter().chain([&parent]) {
+        assert_eq!(archive.chat_header(id).unwrap()["summary"]["trashed"], false, "{id}");
+    }
+    assert_eq!(found(), [true; 3], "putting the parent back brings its subagents back");
+}
+
 fn imported_copy(before_export: bool, local_mark: bool) {
     use agent_history::{Harness, SourceRoot};
     use vault_store::{Db, Priority};
