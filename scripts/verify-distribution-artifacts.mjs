@@ -118,9 +118,9 @@ function probe(binary, kind) {
     throw new Error(
       `${kind} does not support --build-identity; refusing to launch an uninspectable artifact: ${binary}`,
     )
-  // A fresh build is slow to start on GitHub's Intel Macs: the app took
-  // 12.5 s to answer this (2026-11-29) and more than 15 s the next day. The
-  // run's own two-minute limit still catches a binary that hangs.
+  // A fresh build can be slow to answer on GitHub's Intel Macs: with a
+  // 15-second limit, the check failed there twice in a row on 2026-11-30.
+  // The run's own two-minute limit still catches a binary that hangs.
   const raw = run(path.resolve(binary), ['--build-identity'])
   let value
   try {

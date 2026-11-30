@@ -628,7 +628,9 @@
         - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
         - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
       - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.3` 時看到、這版不修的：
-        - Windows 上 rc.2 有一次從開始功能表打開沒有出現視窗：程序在，`Responding` 是 False，看不到錯誤；完整結束再打開就正常。只出現這一次，那台當時剛從休眠回來，沒有記錄可看。再遇到時要當下的程序清單（`Get-Process *pathkeep*`）和資料夾裡的 `logs\rust*.log`。
+        - Windows 上 rc.2 有一次從開始功能表打開沒有出現視窗：程序在，`Responding` 是 False，看不到錯誤；完整結束再打開就正常。只出現這一次，報告裡沒有記錄或錯誤訊息。要查就先收那台的 `logs\rust*.log` 和 Windows 的 Application Hang 事件（交接資料夾 `devin/collect-windows-launch.md`）；再遇到時也要當下的程序清單（`Get-Process *pathkeep*`）。
+        - 閱讀器 `Info` › `Saved` 的「另有 N 個子代理檔」數的是每個子代理的每一份來源：匯入後又在這台備份到的對話，三個子代理寫成 6 個；對話本身那一行只算現在畫的那一份。資料沒有少，數字跟旁邊的說法對不上。
+        - Windows 上 `Info` › `Saved` 的原始檔路徑前面多了 `\\?\`（Windows 的長路徑寫法），應該照一般路徑顯示；用這個路徑的「在檔案總管顯示」有沒有受影響還沒確認。
 
 - [ ] **WORK-ASK-IMPORT-UNDO** — 匯入錯的檔案時加進來的 Ask 對話，撤回匯入不會一起拿掉（2026-11-27，只記錄）
   - 現況：匯入把這台電腦的 Ask 對話留著、加上檔案的。「匯入時加進來的對話」的撤回、從匯入前的副本還原，都只處理 Agent 對話；檔案帶來的 Ask 對話留在清單上，要在 Ask 裡一段一段刪。匯入對話框照實這樣寫。
