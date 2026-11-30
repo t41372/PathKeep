@@ -4,7 +4,8 @@
   "bundle": {
     "windows": {
       "wix": {
-        "upgradeCode": "818daeb2-ee49-5696-a1db-bee51050939c"
+        "upgradeCode": "818daeb2-ee49-5696-a1db-bee51050939c",
+        "version": "0.6.0.4"
       }
     }
   }
