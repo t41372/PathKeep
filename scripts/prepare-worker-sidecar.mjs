@@ -71,6 +71,14 @@ export function sidecarLayout(root, target, profile) {
   }
 }
 
+/**
+ * The app package is selected too, though only the worker is built: Cargo then
+ * resolves dependency features for both together, as the app's own build
+ * right after does, and the app reuses every crate the worker compiled. With
+ * the worker selected alone the shared crates got a narrower set of features,
+ * and a release build compiled about 500 of them twice (2026-11-30: about 40
+ * minutes of each Mac build).
+ */
 export function cargoBuildArguments(target, profile) {
   const cargoArguments = [
     'build',
@@ -79,6 +87,8 @@ export function cargoBuildArguments(target, profile) {
     '--locked',
     '--package',
     'vault-worker',
+    '--package',
+    'pathkeep-desktop',
     '--bin',
     'pathkeep-worker',
     '--target',
