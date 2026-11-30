@@ -622,6 +622,7 @@
         - Kubuntu 22.04 上看不到 PathKeep 的通知區圖示：AppImage 說這個桌面沒有可用的通知區，`.deb` 有設定可開但面板上沒有圖示。Ubuntu 24.04 的 Plasma 5.27 上圖示會出現。
       - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.2` 時找到、這版不修的：
         - Windows 上在垃圾桶按「放回」之後，Agent 的「專案」頁還是舊的：放回的三段對話馬上出現在 History，「專案」重新進入、再手動備份一次都沒變，完整結束再打開才更新。資料沒有少，是專案清單沒有在放回之後重讀。
+        - Linux 上用觸控螢幕縮放視窗，仍是 Tauri 那圈太寬的邊（縮放 200% 時 20 個螢幕像素）：PathKeep 只接手了滑鼠的按下與移動（`resize_edges.rs`），觸控事件照舊交給 Tauri。用手指點視窗按鈕的圖示，可能變成開始縮放。要做時，觸控也走同一個判斷。
         - 「放回」帶回子代理時，照的是讀取模型裡現有的子代理清單（`ah_chat_summary` 的 `live` 列）。某個子代理的那一列當下不在（例如它的發布被擱著），它在撤銷匯入時得到的垃圾桶標記就留著。正常使用碰不到；要做時改從證據層的父子關係找。
         - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
         - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
