@@ -16,6 +16,12 @@
 //!   the resize, a move shows the resize cursor, and the page doesn't get the event.
 //! - Anywhere else it holds Tauri's handlers back for that one event, and the page gets it.
 //!
+//! A double click is two presses and then a third event, GTK's double press, which goes to the
+//! same `button-press-event` handlers (a triple click adds a triple press). Tauri's handler
+//! takes it for a press like any other, so all three are decided here: left to Tauri, the
+//! double press on the title strip inside Tauri's band started a resize, and the double click
+//! the page had just seen didn't maximize the window.
+//!
 //! The band is Tauri's when the window is maximized or has a title bar: none, as before.
 //!
 //! Responsibilities: that band. Not responsible for: moving the window
@@ -53,7 +59,11 @@ fn take_edges(webview: &webkit2gtk::WebView) {
             hold(webview, signal, false);
         }
         let (pressed, signal) = match event.event_type() {
-            gdk::EventType::ButtonPress if event.button() == Some(1) => {
+            gdk::EventType::ButtonPress
+            | gdk::EventType::DoubleButtonPress
+            | gdk::EventType::TripleButtonPress
+                if event.button() == Some(1) =>
+            {
                 (true, "button-press-event")
             }
             gdk::EventType::MotionNotify => (false, "motion-notify-event"),
