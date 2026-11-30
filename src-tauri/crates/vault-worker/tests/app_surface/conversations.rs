@@ -193,7 +193,7 @@ fn subagents_of_an_imported_conversation_stay_placed_and_come_back_with_it() {
     {
         let donor = Fixture::new(true);
         let archive = donor.vault().agent_history().unwrap();
-        archive.backup(&[source.clone()], &Default::default()).unwrap();
+        archive.backup(std::slice::from_ref(&source), &Default::default()).unwrap();
         vault_worker::export_app_data(donor.vault(), bundle.clone(), support::PASSWORD).unwrap();
     }
 
