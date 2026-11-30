@@ -233,6 +233,7 @@
   - 方向（量過再選）：Windows 上換一種接受條件，例如兩次複製逐位元組比對（每次備份多讀一兩次檔案，要量成本）；或拿不到一致的複製時照實回報這個來源這次讀不到。不要無限重試，也不要沒量過就讓所有平台多複製。
 
 - [ ] **WORK-FLAKY-NATIVE-MAXIMIZE** — Linux 真視窗的 E2E 偶爾按最大化沒反應（2026-11-26 boxd gate 一次：`first-run-native-window.spec.ts` 的 `Maximize never took effect`，90 秒裡每 1.5 秒按一次都沒最大化；同一棵樹接著重跑整套 E2E，300 個都過）
+  - 2026-11-30 可能的原因：Tauri 在沒有標題列的視窗四邊留的縮放邊，用的是上一次 configure 事件記下的視窗位置，而且把邊外的點也算在邊上；位置一舊，右上角的按下就被當成縮放交給視窗管理員。Linux 上這條邊現在是 PathKeep 自己的（`desktop_integration/resize_edges.rs`，不看視窗位置），之後再看還會不會出現。
   - 已知：app 有回應、找得到它的視窗，mutter 也起來了；這次的改動沒碰視窗和標題列。它在專案鏈的第一節，一失敗後面 295 個 E2E 都不跑。
   - 沒有證據：沒有截圖，boxd 沒裝 gdb，執行緒堆疊是空的。下次出現時先留下那一刻的螢幕（`xwd` 或 `import -window root`）和 `wmctrl -l -G`、`xprop` 的輸出，看是按鈕沒畫出來、點到別處，還是 mutter 沒收到。
   - 先查清楚原因再改；不要只是把等待拉長。
@@ -618,8 +619,10 @@
         - Linux 上「Ready for PathKeep 0.5.0」畫面頂端中間那塊拖不動視窗，按住會選到文字；左邊的頂條可以。
         - Windows 上存 Agent 對話比 Linux 多一條讀取備註（10 條、Linux 9 條，用同一份合成資料），還不知道是哪一條。
         - Linux 上 app 關著時，排程跑的備份要先在背景開 PathKeep 本體，它會初始化 GTK；systemd 的使用者服務裡沒有 `DISPLAY` 時就開不起來，備份等 30 秒後失敗（`PathKeep did not make its owner endpoint ready within 30 seconds`）。Devin 那台的使用者服務是手動開的，所以沒有；GNOME 和 Plasma 的工作階段會把它放進去。用 i3、Xfce 之類不經 systemd 開工作階段的桌面可能碰到。
-        - Kubuntu 22.04 上用選單打開 `.deb` 版、把 `Tray icon` 打開又關掉之後，右上角三顆按鈕只有滑過的顏色、按了沒反應（`Close` 也不結束），側欄照樣拖得動、`Alt+F4` 能結束；剛打開時 `Restore` 是能用的。AppImage 版同一台都正常。在 Ubuntu 24.04 的 KDE Plasma 5.27（KWin X11、Xvfb）上裝同一個 `.deb`，照這個順序做（系統匣開關、最小化後從工作列叫回、最大化與還原、先拖側欄或頂條再按、關掉系統匣後按 `Close`），每一下都生效，重現不了。按鈕直接呼叫視窗的 minimize／toggleMaximize／close，拖動走同一條 IPC，所以不是 IPC 斷了；剩下的可能是點擊沒送到 WebKit（`click` 沒觸發）。要再查，先在 22.04（Plasma 5.24）上錄影重做，記下按鈕時 `rust.log` 有沒有新的行。
         - Kubuntu 22.04 上看不到 PathKeep 的通知區圖示：AppImage 說這個桌面沒有可用的通知區，`.deb` 有設定可開但面板上沒有圖示。Ubuntu 24.04 的 Plasma 5.27 上圖示會出現。
+      - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.2` 時找到、這版不修的：
+        - Windows 上在垃圾桶按「放回」之後，Agent 的「專案」頁還是舊的：放回的三段對話馬上出現在 History，「專案」重新進入、再手動備份一次都沒變，完整結束再打開才更新。資料沒有少，是專案清單沒有在放回之後重讀。
+        - 「放回」帶回子代理時，照的是讀取模型裡現有的子代理清單（`ah_chat_summary` 的 `live` 列）。某個子代理的那一列當下不在（例如它的發布被擱著），它在撤銷匯入時得到的垃圾桶標記就留著。正常使用碰不到；要做時改從證據層的父子關係找。
         - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
         - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
         - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
