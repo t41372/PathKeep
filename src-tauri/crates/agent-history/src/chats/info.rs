@@ -4,6 +4,14 @@ use crate::{Archive, Error, Result, read_model::JobControl};
 use serde_json::{Value, json};
 use vault_store::{Db, OptionalRow, params};
 const DB: Db = Db::AgentHistoryReadModel;
+/// Keeps a child card's launch to a call the reader draws. Every source of a conversation
+/// records its calls at its own position: the same session saved from two folders, or saved
+/// again after a move import, holds the same call twice. The reader and the HTML export draw
+/// the current source's line and place a card under the row `launch` names, so a launch on
+/// another source's copy of the call would put the card nowhere. A record is on the line when
+/// a run of its source reaches its ordinal, as `screen_rank` finds it; `?3` is that line.
+const DRAWN: &str = "EXISTS(SELECT 1 FROM ah_reader_line l WHERE l.publication=c.publication
+    AND l.branch=?3 AND l.source=c.source AND l.records>c.ordinal)";
 impl Archive {
     pub(super) fn screen_folder(&self, path: Option<&str>) -> Result<Value> {
         let Some(path) = path else { return Ok(Value::Null) };
@@ -127,6 +135,7 @@ impl Archive {
         };
         let end_children = more_children.then(|| children.last().cloned()).flatten();
         let parent = h.publication.0.clone();
+        let line = h.current_source.clone();
         let cards=self.store.read(DB,move|s|{
             let mut cards=vec![];
             for id in children {
@@ -135,9 +144,9 @@ impl Archive {
                     let detail:Value=serde_json::from_str(&detail).map_err(crate::query::operation)?;
                     let totals:Totals=serde_json::from_str(&totals).map_err(crate::query::operation)?;
                     let launch=if let Some(call)=detail["launchCallId"].as_str(){
-                        s.query_one("SELECT source,ordinal FROM ah_chat_call WHERE publication=?1 AND call_id=?2 AND ordinal IS NOT NULL LIMIT 1",params![parent.as_str(),call],|r|Ok(json!({"sourceId":r.get::<String>(0)?,"ordinal":r.get::<i64>(1)?,"callId":call}))).optional()?
+                        s.query_one(&format!("SELECT c.source,c.ordinal FROM ah_chat_call c WHERE c.publication=?1 AND c.call_id=?2 AND c.ordinal IS NOT NULL AND {DRAWN} LIMIT 1"),params![parent.as_str(),call,line.as_str()],|r|Ok(json!({"sourceId":r.get::<String>(0)?,"ordinal":r.get::<i64>(1)?,"callId":call}))).optional()?
                     }else if let Some(agent)=detail["agentId"].as_str(){
-                        s.query_one("SELECT min(source),min(ordinal),min(call_id) FROM ah_chat_call WHERE publication=?1 AND child_ref=?2 AND ordinal IS NOT NULL HAVING count(*)=1",params![parent.as_str(),agent],|r|Ok(json!({"sourceId":r.get::<String>(0)?,"ordinal":r.get::<i64>(1)?,"callId":r.get::<String>(2)?}))).optional()?
+                        s.query_one(&format!("SELECT min(c.source),min(c.ordinal),min(c.call_id) FROM ah_chat_call c WHERE c.publication=?1 AND c.child_ref=?2 AND c.ordinal IS NOT NULL AND {DRAWN} HAVING count(*)=1"),params![parent.as_str(),agent,line.as_str()],|r|Ok(json!({"sourceId":r.get::<String>(0)?,"ordinal":r.get::<i64>(1)?,"callId":r.get::<String>(2)?}))).optional()?
                     }else{None};
                     card["launch"]=json!(launch);card["agentType"]=detail["agentType"].clone();
                     card["model"]=json!(totals.models.iter().max_by_key(|(_,n)|*n).map(|(m,_)|m));

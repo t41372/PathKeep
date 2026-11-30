@@ -96,6 +96,64 @@ fn saved_subagent_metadata_links_the_launch_and_names_the_child() {
     assert!(children.iter().any(|c| c["launch"].is_null() && c["title"] == "Check the schema"));
 }
 
+/// The same Claude session saved from two folders is one conversation with two sources, and
+/// each source records the launching call at its own position. The reader draws only the
+/// elected source's line, so a card placed on the other source's copy of the call shows
+/// nowhere: not under the call, and not among the unplaced cards either.
+#[test]
+fn a_card_is_placed_on_the_line_the_reader_draws_when_a_copy_holds_the_same_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    let roots = [dir.path().join("claude"), dir.path().join("claude-copy")];
+    for root in &roots {
+        let mut task = native::claude_tool_call(
+            "parent",
+            "launch",
+            "u",
+            "/repo",
+            json!({"description":"Inspect migrations","prompt":"Review each migration"}),
+        );
+        task["message"]["content"][0]["name"] = json!("Task");
+        native::claude_main(
+            root,
+            "parent",
+            &[native::claude_user("parent", "u", None, "/repo", "Start review"), task],
+        );
+        let child = native::claude_subagent(
+            root,
+            "parent",
+            "agent-kid.jsonl",
+            "kid",
+            "/repo",
+            "Review each migration",
+        );
+        write(&child.with_extension("meta.json"), br#"{"toolUseId":"call-launch"}"#);
+        capture(&archive, agent_history::Harness::ClaudeCode, root);
+    }
+    let rows = all(&archive);
+    assert_eq!(rows.len(), 1, "both folders hold the same conversation");
+    let id = rows[0]["id"].as_str().unwrap().to_owned();
+    let current = archive.chat_header(&id).unwrap()["currentSource"].clone();
+    let branches = archive
+        .chat_branches(&serde_json::from_value(json!({"id":id})).unwrap(), &Default::default())
+        .unwrap();
+    assert_eq!(branches["sources"].as_array().unwrap().len(), 2, "one source per folder");
+    let children = branches["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    let launch = &children[0]["launch"];
+    assert_eq!(launch["callId"], "call-launch");
+    assert_eq!(launch["sourceId"], current, "the card is placed on the line the reader draws");
+    let window = archive
+        .chat_window(&serde_json::from_value(json!({"id":id})).unwrap(), &Default::default())
+        .unwrap();
+    let at = (&launch["sourceId"], &launch["ordinal"]);
+    let rows = window["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|row| (&row["sourceId"], &row["ordinal"]) == at),
+        "the reader draws a row where the card is placed: {launch} in {window}"
+    );
+}
+
 #[test]
 fn branch_cards_use_the_matching_launch_type_when_the_child_has_none() {
     use std::io::Write;
