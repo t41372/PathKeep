@@ -215,6 +215,7 @@ pub(super) fn stopped_inspection(
         detected_locale: detail.detected_locale,
         preview_range_start: detail.preview_range_start,
         preview_range_end: detail.preview_range_end,
+        skipped_by_reason: detail.batch.skipped_by_reason.clone(),
         import_batch: Some(detail.batch),
         ..TakeoutInspection::default()
     })
@@ -234,6 +235,7 @@ pub(super) fn finalize_import_batch(
             imported_items: inspection.imported_items,
             duplicate_items: inspection.duplicate_items,
             candidate_items: inspection.candidate_items,
+            skipped_by_reason: &inspection.skipped_by_reason,
             recognized_files: &inspection.recognized_files,
             quarantined_files: &inspection.quarantined_files,
             notes: &inspection.notes,
@@ -257,6 +259,8 @@ fn update_batch_summary(archive: &Session<'_>, update: BatchSummaryUpdate<'_>) -
         "candidateItems": update.candidate_items,
         "importedItems": update.imported_items,
         "duplicateItems": update.duplicate_items,
+        "skippedItems": update.skipped_by_reason.values().sum::<usize>(),
+        "skippedByReason": update.skipped_by_reason,
         "recognizedFiles": update.recognized_files,
         "quarantinedFiles": update.quarantined_files,
         "notes": update.notes,
@@ -325,6 +329,8 @@ pub(super) fn save_partial_review(
             Ok(r.get::<String>(0)?)
         })?;
     let mut summary: Value = serde_json::from_str(&text)?;
+    summary["skippedItems"] = json!(inspection.skipped_by_reason.values().sum::<usize>());
+    summary["skippedByReason"] = json!(inspection.skipped_by_reason);
     summary["recognizedFiles"] = serde_json::to_value(&inspection.recognized_files)?;
     summary["quarantinedFiles"] = serde_json::to_value(&inspection.quarantined_files)?;
     summary["notes"] = serde_json::to_value(&inspection.notes)?;

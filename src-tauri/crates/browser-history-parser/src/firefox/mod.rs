@@ -6,7 +6,10 @@
 
 use crate::{
     ParseError, ParsedHistory,
-    observation::{capability_snapshot, capture_native_row, capture_native_rows, inspect_schema},
+    observation::{
+        capability_snapshot, capture_native_row, capture_native_rows, inspect_schema,
+        stream_native_table_source_evidence,
+    },
     types::{
         CapabilityCoverage, ContextEvidence, DatabaseInspection, HistoryBatchConsumer,
         NavigationEvidence, ParsedUrl, ParsedVisit, ParserWarning, SourceEvidenceChunk,
@@ -250,18 +253,22 @@ where
         if inspection.table_names.iter().any(|existing| existing == optional_table) {
             let sql = format!("SELECT * FROM {optional_table}");
             let entity_kind = format!("firefox-{}", optional_table.replace('_', "-"));
-            let optional_rows =
-                capture_native_rows(&connection, &sql, &[], &entity_kind, "id", None)?;
             if retain_source_evidence {
-                native_entities.extend(optional_rows);
+                native_entities.extend(capture_native_rows(
+                    &connection,
+                    &sql,
+                    &[],
+                    &entity_kind,
+                    "id",
+                    None,
+                )?);
             } else {
-                source_evidence_chunk.native_entities.extend(optional_rows);
-                flush_source_evidence(
+                stream_native_table_source_evidence(
+                    &connection,
+                    &sql,
+                    &entity_kind,
+                    chunk_size,
                     consumer,
-                    retain_source_evidence,
-                    &mut typed_evidence,
-                    &mut native_entities,
-                    &mut source_evidence_chunk,
                 )?;
             }
         }
@@ -350,6 +357,7 @@ fn parsed_visit_from_row(row: &Row<'_>) -> rusqlite::Result<ParsedVisit> {
         title: row.get(3)?,
         visit_time_ms: firefox_time_to_unix_ms(visit_date),
         visit_time_iso: firefox_time_to_iso(visit_date),
+        opener_visit: None,
         from_visit: row.get(5)?,
         transition: row.get(6)?,
         visit_duration_ms: None,
@@ -465,6 +473,37 @@ mod tests {
         fn retain_source_evidence_in_report(&self) -> bool {
             !self.spool_source_evidence
         }
+    }
+
+    #[test]
+    fn bounded_input_firefox_optional_rows_arrive_in_three_chunks() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("places.sqlite");
+        write_history_fixture(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE moz_places_metadata(id INTEGER PRIMARY KEY, tag TEXT);
+             INSERT INTO moz_places_metadata VALUES(1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e');",
+            )
+            .unwrap();
+        let mut sink = RecordingConsumer { spool_source_evidence: true, ..Default::default() };
+        stream_history(&path, 0, 0, None, 2, &mut sink).unwrap();
+        let chunks: Vec<_> = sink
+            .source_evidence_chunks
+            .iter()
+            .map(|chunk| {
+                chunk
+                    .native_entities
+                    .iter()
+                    .filter(|row| row.entity_kind == "firefox-moz-places-metadata")
+                    .collect::<Vec<_>>()
+            })
+            .filter(|rows| !rows.is_empty())
+            .collect();
+        assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+        assert_eq!(chunks[2][0].native_primary_key, "5");
+        assert_eq!(chunks[2][0].payload_json, r#"{"id":5,"tag":"e"}"#);
     }
 
     fn write_history_fixture(path: &Path) {

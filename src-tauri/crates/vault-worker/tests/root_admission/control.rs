@@ -230,7 +230,7 @@ fn an_install_cut_short_while_the_control_was_moved_aside_is_rolled_back() {
 #[test]
 fn after_delete_all_data_the_root_is_a_first_run_again() {
     let mut f = Fixture::new(true);
-    vault_core::run_backup(f.vault(), None).unwrap();
+    vault_platform::run_backup(f.vault(), None).unwrap();
     f.write(".DS_Store", "finder");
     f.write("my-export.pkexport", "an export saved into the data folder");
     f.write("schedule/logs/worker.stderr.log", "written by launchd");

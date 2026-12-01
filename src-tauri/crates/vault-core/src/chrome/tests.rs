@@ -8,37 +8,6 @@ fn sample_paths(root: &Path) -> ProjectPaths {
 }
 
 #[test]
-fn no_two_browsers_share_a_default_profile_root() {
-    // On a real machine each browser must look in its own folder, or one profile would be archived
-    // under several browser names. Compared case-insensitively for macOS and Windows file systems.
-    type PerPlatform = (Vec<&'static str>, Vec<&'static str>, Vec<&'static str>);
-    let roots: Vec<(&str, PerPlatform)> = CHROMIUM_BROWSERS
-        .iter()
-        .map(|definition| (definition.key, chromium_relative_paths(definition.key)))
-        .chain(
-            FIREFOX_BROWSERS
-                .iter()
-                .map(|definition| (definition.key, firefox_relative_paths(definition.key))),
-        )
-        .collect();
-    for platform in 0..3 {
-        let mut seen = std::collections::BTreeMap::new();
-        for (key, per_platform) in &roots {
-            let paths = match platform {
-                0 => &per_platform.0,
-                1 => &per_platform.1,
-                _ => &per_platform.2,
-            };
-            for path in paths {
-                if let Some(other) = seen.insert(path.to_ascii_lowercase(), *key) {
-                    panic!("{key} and {other} share the profile root {path}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn fallback_chromium_profiles_support_direct_history_layouts() {
     let dir = tempdir().expect("tempdir");
     fs::write(dir.path().join("History"), b"history").expect("write history");
@@ -50,7 +19,8 @@ fn fallback_chromium_profiles_support_direct_history_layouts() {
         .find(|definition| definition.key == "opera")
         .expect("opera definition");
     let profiles =
-        fallback_chromium_profiles(definition, dir.path(), Some("118.0")).expect("profiles");
+        fallback_chromium_profiles(definition, dir.path(), Some("118.0"), &mut Vec::new())
+            .expect("profiles");
 
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].profile_id, "opera:default");
@@ -231,4 +201,46 @@ fn staging_backs_up_a_live_wal_source_to_a_complete_journal_free_copy() {
     let count: i64 =
         reader.query_row("SELECT count(*) FROM t", [], |row| row.get(0)).expect("count rows");
     assert_eq!(count, 3, "all committed WAL rows survive staging");
+}
+
+#[test]
+fn platform_roots_keep_safari_names_and_histories_without_metadata() {
+    let home = tempdir().unwrap();
+    let default = home.path().join("Library/Safari");
+    let container = home.path().join("Library/Containers/com.apple.Safari/Data/Library/Safari");
+    for dir in [&default, &container.join("Profiles/UUID-A"), &container.join("Profiles/UUID-B")] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("History.db"), []).unwrap();
+    }
+    let tabs = container.join("SafariTabs.db");
+    let db = rusqlite::Connection::open(&tabs).unwrap();
+    db.execute_batch(
+        "CREATE TABLE bookmarks(parent,type,subtype,external_uuid,title);
+        INSERT INTO bookmarks VALUES(0,1,2,'UUID-A','Work'),(0,1,2,'UUID-B','Personal'),
+            (0,1,2,'DefaultProfile','Main'),(9,1,2,'UUID-A','Unrelated');",
+    )
+    .unwrap();
+    drop(db);
+    let scan = || {
+        discover_profiles(
+            None,
+            BrowserRoots {
+                safari_default: Some(default.clone()),
+                safari_container: Some(container.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .profiles
+        .into_iter()
+        .map(|p| (p.profile_id, p.profile_name))
+        .collect::<BTreeMap<_, _>>()
+    };
+    let named = scan();
+    assert_eq!(named.len(), 3);
+    assert_eq!(named["safari:default"], "Main");
+    assert_eq!(named["safari:UUID-A"], "Work");
+    assert_eq!(named["safari:UUID-B"], "Personal");
+    fs::remove_file(tabs).unwrap();
+    assert_eq!(scan()["safari:UUID-A"], "UUID-A");
 }

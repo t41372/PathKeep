@@ -307,8 +307,16 @@ fn a_lost_control_can_be_rebuilt_without_touching_the_browser_archive() {
 #[test]
 #[ignore = "requires the released PathKeep v0.5.0 desktop executable"]
 fn released_binary_can_back_up_into_the_handoff() {
+    let desktop = std::env::var_os("PATHKEEP_TEST_V05_DESKTOP").expect("released desktop path");
+    let importer = std::env::var_os("PATHKEEP_TEST_V05_IMPORT").expect("v0.5.0 Takeout importer");
+    for rejoin in [false, true] {
+        exercise_released_handoff(Path::new(&desktop), Path::new(&importer), rejoin);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exercise_released_handoff(desktop: &Path, importer: &Path, rejoin: bool) {
     use std::time::{Duration, Instant};
-    let bin = std::env::var("PATHKEEP_TEST_V05_DESKTOP").expect("released desktop path");
     let f = Fixture::new(false);
     f.session.close_vault().unwrap();
     fs::remove_dir_all(&f.root).unwrap();
@@ -356,15 +364,43 @@ fn released_binary_can_back_up_into_the_handoff() {
     vault_core::save_config(&vault_core::ControlGate::acquire(&paths), &config).unwrap();
     let v = v.with_config(config);
     f.create_browser();
-    assert_eq!(vault_core::run_backup(&v, None).unwrap().run.unwrap().new_visits, 1);
-    rollback::detach(&paths, Some(&v), None, None).unwrap();
+    assert_eq!(vault_platform::run_backup(&v, None).unwrap().run.unwrap().new_visits, 1);
+    let export = f.sandbox.path().join("BrowserHistory.json");
+    fs::write(
+        &export,
+        br#"{"Browser History":[
+        {"url":"https://handoff.test/twins","title":"Twins","time_usec":1700000000000100},
+        {"url":"https://handoff.test/twins","title":"Twins","time_usec":1700000000000200}
+    ]}"#,
+    )
+    .unwrap();
+    let report = vault_core::import_takeout(
+        &v,
+        &vault_core::TakeoutRequest { source_path: export.display().to_string(), dry_run: false },
+    )
+    .unwrap();
+    assert_eq!(report.imported_items, 2);
+    let saved = |v: &Vault| {
+        v.store()
+            .read(Db::Archive, |s| {
+                s.query("SELECT id,visit_time_iso FROM visits ORDER BY id", (), |r| {
+                    Ok((r.get::<i64>(0)?, r.get::<String>(1)?))
+                })
+            })
+            .unwrap()
+    };
+    let before_handoff = saved(&v);
+    let detached = rollback::detach(&paths, Some(&v), None, None).unwrap();
     let source = rusqlite::Connection::open(f.browser()).unwrap();
     source.execute_batch("INSERT INTO urls VALUES(2,'https://after-handoff.test/','Old release backup',1,1,13412823400000000,0);
         INSERT INTO visits VALUES(2,2,13412823400000000,0,1,1000000,0,NULL,NULL,NULL)").unwrap();
     drop(source);
     let short_root = f.root.canonicalize().unwrap();
-    let mut child =
-        Command::new(bin).env("CHB_PROJECT_ROOT", &short_root).arg("--background").spawn().unwrap();
+    let mut child = Command::new(desktop)
+        .env("CHB_PROJECT_ROOT", &short_root)
+        .arg("--background")
+        .spawn()
+        .unwrap();
     let client = vault_owner_ipc::Client::new(&short_root);
     let rt = tokio::runtime::Runtime::new().unwrap();
     let started = Instant::now();
@@ -398,15 +434,13 @@ fn released_binary_can_back_up_into_the_handoff() {
     }
     let output = output.unwrap();
     assert_eq!(output["run"]["newVisits"], 1, "{output}");
-    rollback::resolve(&paths, None, false, None, None).unwrap();
+    assert!(Command::new(importer).arg(&short_root).arg(&export).status().unwrap().success());
+    rollback::resolve(&paths, None, rejoin, None, None).unwrap();
+    assert_eq!(detached.join("agent-history").is_dir(), !rejoin);
     let v = Vault::open(paths.clone(), vault_core::load_config(&paths).unwrap(), None).unwrap();
-    assert!(
-        v.store()
-            .read(Db::Archive, |s| s
-                .query_one("SELECT count(*) FROM visits", (), |r| Ok(r.get::<i64>(0)?)))
-            .unwrap()
-            >= 1954
-    );
+    let after_resolve = saved(&v);
+    assert_eq!(after_resolve.len(), before_handoff.len() + 1);
+    assert_eq!(after_resolve[..before_handoff.len()], before_handoff);
 }
 
 #[test]

@@ -391,7 +391,10 @@ fn observe(operation: Operation, control: &str) -> Observation {
                     from_value(json!({"readGit":false,"expectedToken":"old"})).unwrap(),
                     |_| {},
                 )),
-                error(preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap())),
+                error(preview::detect(
+                    from_value(json!({"kinds":["agent-history"]})).unwrap(),
+                    None,
+                )),
                 error(
                     preview::start(&f.session, from_value(json!({"purpose":"rescan"})).unwrap())
                         .map(drop),
@@ -403,7 +406,7 @@ fn observe(operation: Operation, control: &str) -> Observation {
             assert!(failures.iter().all(|result| result == &failures[0]), "{failures:?}");
             failures[0].clone()
         }
-        CoreBackup => error(vault_core::run_backup(f.vault(), None)),
+        CoreBackup => error(vault_platform::run_backup(f.vault(), None)),
     };
     let after = f.observe();
     let outside_after = f.outside();

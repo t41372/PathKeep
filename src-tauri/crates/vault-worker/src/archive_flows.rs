@@ -357,10 +357,14 @@ where
     }
     let wake_interval = (trigger == BrowsingTrigger::Scheduled)
         .then(|| vault_platform::ScheduleParameters::from(config).wake_interval(None));
-    let mut report =
-        run_backup_with_progress(&vault.with_config(config.clone()), wake_interval, |event| {
+    let mut report = run_backup_with_progress(
+        &vault.with_config(config.clone()),
+        wake_interval,
+        || vault_platform::discover_browser_profiles(Some(vault)),
+        |event| {
             report_progress(event);
-        })?;
+        },
+    )?;
     // The run record holds the warnings up to here; what the follow-ups add is saved at the end.
     let recorded = report.warning_details.len();
     if !report.due_skipped
@@ -379,25 +383,37 @@ where
     {
         maybe_spawn_ai_queue_drain(vault, paths, config, session_database_key, 1);
     }
-    if !report.due_skipped && backup_changed_archive(report.run.as_ref()) {
+    let corrected = report
+        .profiles
+        .iter()
+        .filter(|p| p.corrected_arrival)
+        .map(|p| p.profile_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    if !report.due_skipped && (!corrected.is_empty() || backup_changed_archive(report.run.as_ref()))
+    {
         // Sources whose copies of a visit a backed-up visit now stands in for count fewer
         // visits, so their Insights are built again too.
         let mut dirty_profiles = report
             .profiles
             .iter()
             .filter(|profile| {
-                profile.new_visits > 0 || profile.new_urls > 0 || profile.new_downloads > 0
+                profile.corrected_arrival
+                    || profile.new_visits > 0
+                    || profile.new_urls > 0
+                    || profile.new_downloads > 0
             })
             .map(|profile| profile.profile_id.clone())
             .chain(report.profiles.iter().flat_map(|profile| profile.replaced_profiles.clone()))
             .collect::<Vec<_>>();
         dirty_profiles.sort();
         dirty_profiles.dedup();
-        append_core_refresh_backup_result(
-            &mut report,
-            enqueue_and_spawn_deterministic_refresh(vault, &dirty_profiles),
-        );
-        if config.ai.content_fetch_enabled {
+        let mut scopes = core_refresh_rebuild_scopes(&dirty_profiles);
+        for request in &mut scopes {
+            request.full_rebuild =
+                request.profile_id.as_deref().is_some_and(|id| corrected.contains(id));
+        }
+        append_core_refresh_backup_result(&mut report, enqueue_refresh_scopes(vault, &scopes));
+        if config.ai.content_fetch_enabled && backup_changed_archive(report.run.as_ref()) {
             match vault_core::reoffer_archived_candidates(vault) {
                 Ok(count) if count > 0 => {
                     crate::intelligence::maybe_spawn_content_fetch_drain(vault, config)
@@ -1057,7 +1073,8 @@ fn refresh_after_visibility_change(
 
 /// Runs doctor checks against the current archive.
 pub fn doctor_report(vault: &Vault) -> Result<HealthReport> {
-    let mut report = doctor(vault)?;
+    let discovery = vault_platform::discover_browser_profiles(Some(vault));
+    let mut report = doctor(vault, discovery)?;
     report.checks.push(vault_core::derived_health(vault)?);
     Ok(report)
 }
@@ -1075,14 +1092,29 @@ fn enqueue_and_spawn_deterministic_refresh(
     vault: &Vault,
     dirty_profiles: &[String],
 ) -> Result<Vec<i64>> {
+    enqueue_refresh_scopes(vault, &core_refresh_rebuild_scopes(dirty_profiles))
+}
+
+fn enqueue_refresh_scopes(
+    vault: &Vault,
+    rebuild_scopes: &[CoreIntelligenceRebuildRequest],
+) -> Result<Vec<i64>> {
     mark_all_deterministic_modules_stale(
         vault,
         vault_core::DERIVED_STALE_ARCHIVE_DATA_CHANGED,
         "Archive data changed and Core Intelligence refresh jobs were queued.",
     )?;
-    let rebuild_scopes = core_refresh_rebuild_scopes(dirty_profiles);
     let mut job_ids = Vec::with_capacity(rebuild_scopes.len() * 3);
-    for request in &rebuild_scopes {
+    for request in rebuild_scopes {
+        if request.full_rebuild {
+            job_ids.push(enqueue_core_intelligence_job(
+                vault,
+                vault_core::intelligence_runtime::FULL_REBUILD_JOB_TYPE,
+                request,
+                "Archive data changed and Core Intelligence refresh jobs were queued.",
+            )?);
+            continue;
+        }
         let scope_label = request.profile_id.as_deref().unwrap_or("all profiles").to_string();
         job_ids.push(enqueue_core_intelligence_job(
             vault,

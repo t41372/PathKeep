@@ -15,7 +15,9 @@ The worktree started at `ff4f6f1c`. The Linux runs used a dedicated 4-vCPU, 16-G
 
 The release test unpacked `PathKeep_0.5.0_linux_amd64.deb`. Its SHA-256 matched the release checksum, `429234a1e42945474d8a1b4aebfd705c6b8078d906223e2e81eca3a7b2a07a2f`. It upgraded the released archive, backed up a new visit, prepared it for the previous version, and had v0.5.0 back up a second new visit. The checked-in encrypted data folder and the separate format-2 move file came from [the v0.5.0 fixture](../../tests/fixtures/v0.5-archive/README.md).
 
-The released-binary test takes `PATHKEEP_TEST_V05_DESKTOP` and runs under Xvfb and a private D-Bus session. The filesystem test takes `PATHKEEP_TEST_FAT_VOLUME` and requires a writable mounted test volume. Both tests are explicitly selected with `--ignored` when those inputs are available.
+The released-binary test runs under Xvfb and a private D-Bus session. Set `PATHKEEP_TEST_V05_DESKTOP` to the unpacked v0.5.0 desktop executable and `PATHKEEP_TEST_V05_IMPORT` to the importer built in a v0.5.0 checkout. Copy the example into `src-tauri/crates/vault-core/examples/` there and run `cargo build -p vault-core --example reimport-takeout-v05` from `src-tauri/`. The importer reimports the same Takeout export before each of the two handoff choices. [Importer source](../../scripts/cross-version/reimport-takeout-v05.rs)
+
+The filesystem test takes `PATHKEEP_TEST_FAT_VOLUME` and requires a writable mounted test volume. Both tests are explicitly selected with `--ignored` when those inputs are available.
 
 From `src-tauri/`, the focused checks can be repeated with these commands.
 
@@ -24,7 +26,9 @@ cargo test --locked -p vault-worker --test vault_lifecycle group5::
 cargo test --locked -p vault-worker --test vault_lifecycle move_to_empty_and_populated_destinations
 cargo test --locked -p vault-worker --test root_admission
 xvfb-run -a dbus-run-session -- cargo test --locked -p pathkeep-desktop --features devtools-bridge --test root_admission_startup dev_ipc_bridge_foreground_refusal
-PATHKEEP_TEST_V05_DESKTOP=/path/to/released/pathkeep-desktop xvfb-run -a dbus-run-session -- cargo test --locked -p vault-worker --test vault_lifecycle released_binary_can_back_up_into_the_handoff -- --ignored
+PATHKEEP_TEST_V05_DESKTOP=/path/to/released/pathkeep-desktop \
+  PATHKEEP_TEST_V05_IMPORT=/path/to/target/debug/examples/reimport-takeout-v05 \
+  xvfb-run -a dbus-run-session -- cargo test --locked -p vault-worker --test vault_lifecycle released_binary_can_back_up_into_the_handoff -- --ignored
 PATHKEEP_TEST_FAT_VOLUME=/mnt/test-volume cargo test --locked -p vault-core --test storage_volume -- --ignored
 ```
 

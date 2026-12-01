@@ -333,7 +333,9 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                 backup_events(state)
             )?)
         }
-        "detect_data_sources" => worker_bridge::detect_data_sources_impl(surface_request(payload)?),
+        "detect_data_sources" => {
+            worker_bridge::detect_data_sources_impl(&state.session, surface_request(payload)?)
+        }
         "search_agent_conversations" => {
             let frames = worker_bridge::search_agent_conversations_impl(
                 &state.session,

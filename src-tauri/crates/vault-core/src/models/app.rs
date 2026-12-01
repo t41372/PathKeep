@@ -471,17 +471,15 @@ pub struct AppSnapshot {
     pub intelligence_status: IntelligenceStatus,
     #[serde(alias = "chromeProfiles")]
     pub browser_profiles: Vec<BrowserProfile>,
-    /// Why `browser_profiles` is what it is, so the front end can tell a genuine "no
-    /// browsers installed" apart from a permission wall. `None` means discovery
-    /// succeeded (even with zero browsers); a marker string means it did not. Marker
-    /// values: `"macos-full-disk-access"` (a Full Disk Access denial was detected) and
-    /// `"discovery-error"` (discovery failed for some other, surfaced reason). See
-    /// `vault_worker::app::resolve_browser_discovery_issue_core` for the precedence.
-    ///
-    /// `#[serde(default)]` so older persisted snapshots and the frozen browser-preview
-    /// fixture keep deserializing without carrying this field.
+    #[serde(default)]
+    pub selected_browser_sources: Vec<super::SelectedBrowserSource>,
+    /// An app-wide discovery problem when no profiles could be returned. A populated list
+    /// carries individual failures in `browser_discovery_issues`. An empty list and no
+    /// marker is a successful scan that found no profiles.
     #[serde(default)]
     pub browser_discovery_issue: Option<String>,
+    #[serde(default)]
+    pub browser_discovery_issues: Vec<super::BrowserDiscoveryIssue>,
     pub recent_runs: Vec<BackupRunOverview>,
     #[serde(default)]
     pub recent_runs_next_cursor: Option<i64>,

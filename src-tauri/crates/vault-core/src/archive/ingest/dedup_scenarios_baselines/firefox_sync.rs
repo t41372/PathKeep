@@ -167,6 +167,7 @@ fn the_import_preview_takes_the_same_rows_for_copies_as_the_import() {
         title: None,
         visit_time_ms: T,
         visit_time_iso: String::new(),
+        opener_visit: None,
         from_visit: None,
         transition: Some(1),
         visit_duration_ms: None,

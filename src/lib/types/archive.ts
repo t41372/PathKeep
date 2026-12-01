@@ -31,6 +31,12 @@ import type { ProgressLogEvent } from './import'
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export type ArchiveMode = 'Plaintext' | 'Encrypted'
+
+export interface FinishedBrowsingBackup {
+  outcome: 'success' | 'partial' | 'failed' | 'interrupted'
+  finishedAt: string
+}
+
 /**
  * Represents a read model or status snapshot for archive.
  *
@@ -42,6 +48,7 @@ export interface ArchiveStatus {
   unlocked: boolean
   databasePath: string
   lastSuccessfulBackupAt?: string | null
+  lastFinishedBackup?: FinishedBrowsingBackup | null
   warning?: string | null
 }
 /**

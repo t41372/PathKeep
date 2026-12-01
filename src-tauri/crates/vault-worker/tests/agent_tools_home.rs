@@ -143,7 +143,8 @@ fn check_worker(home: &Path) {
         expected.clone().into_iter().filter(|p| !p.ends_with(".dsh")).collect::<Vec<_>>()
     );
     fs::rename(home.join("removed-tool"), home.join(".dsh")).unwrap();
-    let read = preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap()).unwrap();
+    let read =
+        preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap(), None).unwrap();
     let rows = read["sources"].as_array().unwrap();
     assert_eq!(rows.len(), expected.len());
     for (row, path) in rows.iter().zip(&expected) {

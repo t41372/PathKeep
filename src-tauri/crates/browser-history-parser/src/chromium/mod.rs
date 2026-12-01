@@ -71,14 +71,65 @@ struct VisitCapabilityStats {
     engagement_evidence_count: usize,
 }
 
-const VISIT_COLUMNS: &str =
-    "visits.id, visits.url, urls.url, urls.title, visits.visit_time, visits.from_visit,
-            visits.transition, visits.visit_duration, visits.is_known_to_sync,
-            visits.visited_link_id, visits.external_referrer_url, visits.app_id";
+/// Keep the canonical columns at fixed positions. Remaining source columns follow under
+/// their original names so an unfamiliar Chromium column still reaches native evidence.
+const OPTIONAL_VISIT_COLUMNS: &[(&str, &str)] = &[
+    ("from_visit", "nav.from_visit"),
+    ("transition", "nav.transition"),
+    ("visit_duration", "engagement.visit_duration_ms"),
+    ("is_known_to_sync", "context.sync_state"),
+    ("visited_link_id", "context.visited_link_id"),
+    ("external_referrer_url", "nav.external_referrer"),
+    ("app_id", "context.app_id"),
+    ("opener_visit", "nav.opener_visit"),
+];
 
-/// Selects visits and their page metadata for the parser's batches and query-plan tests.
-pub(crate) fn ingest_visits_sql(window: crate::VisitWindow) -> String {
-    crate::visit_query::visits(crate::native_visits::VisitTable::Chromium, VISIT_COLUMNS, window)
+fn visit_projection(schema: &crate::SchemaObservation) -> (String, &'static str) {
+    let visits = schema.tables.iter().find(|t| t.name == "visits").expect("required visit table");
+    let mut columns = vec![
+        "visits.id, visits.url, urls.url AS page_url, urls.title AS page_title, visits.visit_time"
+            .to_owned(),
+    ];
+    for &(name, _) in OPTIONAL_VISIT_COLUMNS {
+        columns.push(if visits.columns.iter().any(|column| column.name == name) {
+            format!("visits.{name}")
+        } else {
+            format!("NULL AS {name}")
+        });
+    }
+    for column in &visits.columns {
+        let name = column.name.as_str();
+        if !matches!(name, "id" | "url" | "visit_time")
+            && !OPTIONAL_VISIT_COLUMNS.iter().any(|(known, _)| *known == name)
+        {
+            columns.push(format!("visits.{}", crate::observation::quoted_identifier(name)));
+        }
+    }
+    let supported = schema.tables.iter().any(|t| {
+        t.name == "visit_source"
+            && ["id", "source"].iter().all(|name| t.columns.iter().any(|c| c.name == *name))
+    });
+    let join = if supported {
+        // Chromium omits SOURCE_BROWSED (1) from this sparse table.
+        columns.push(
+            "CASE WHEN visit_source.id IS NULL THEN 1 ELSE visit_source.source END AS visit_source"
+                .into(),
+        );
+        "LEFT JOIN visit_source ON visit_source.id=visits.id"
+    } else {
+        columns.push("NULL AS visit_source".into());
+        ""
+    };
+    (columns.join(", "), join)
+}
+
+fn ingest_visits_sql(columns: &str, join: &str, window: crate::VisitWindow) -> String {
+    crate::visit_query::visits_with_join(
+        crate::native_visits::VisitTable::Chromium,
+        columns,
+        join,
+        window,
+    )
 }
 /// Incremental download ingest query used by the archive pipeline.
 pub const DOWNLOADS_SQL: &str =
@@ -175,12 +226,12 @@ where
     let mut warnings = inspection.warnings.clone();
     let mut typed_evidence = TypedEvidenceBatch::default();
     let mut native_entities = Vec::new();
-    let mut visit_stats = VisitCapabilityStats::default();
     let retain_source_evidence = consumer.retain_source_evidence_in_report();
 
     stream_url_batches(&history, cursor, chunk_size, consumer, &mut native_entities)?;
-    stream_visit_batches(
+    let mut visit_stats = stream_visit_batches(
         &history,
+        &schema_observation,
         crate::VisitWindow {
             after_id: cursor.after_visit_id,
             recent_since_ms: cursor.recent_visits_since_ms,
@@ -189,7 +240,6 @@ where
         consumer,
         retain_source_evidence,
         &mut typed_evidence,
-        &mut visit_stats,
         &mut native_entities,
     )?;
 
@@ -238,7 +288,24 @@ where
         }),
     }
 
-    let capability_snapshot = build_capability_snapshot(&inspection, &visit_stats);
+    let mut capability_snapshot = build_capability_snapshot(&inspection, &visit_stats);
+    let visits = schema_observation
+        .tables
+        .iter()
+        .find(|t| t.name == "visits")
+        .expect("required visit table");
+    for &(column, key) in OPTIONAL_VISIT_COLUMNS {
+        if !visits.columns.iter().any(|c| c.name == column)
+            && !capability_snapshot.items.iter().any(|item| item.key == key)
+        {
+            capability_snapshot.items.push(CapabilityCoverage {
+                key: key.into(),
+                available: false,
+                total_rows: visit_stats.total_visits,
+                ..Default::default()
+            });
+        }
+    }
     Ok(StreamedHistory {
         inspection,
         schema_observation,
@@ -354,18 +421,21 @@ where
 
 fn stream_visit_batches<C>(
     connection: &Connection,
+    schema: &crate::SchemaObservation,
     window: crate::VisitWindow,
     chunk_size: usize,
     consumer: &mut C,
     retain_source_evidence: bool,
     typed_evidence: &mut TypedEvidenceBatch,
-    visit_stats: &mut VisitCapabilityStats,
     native_entities: &mut Vec<crate::types::NativeEntity>,
-) -> Result<(), StreamHistoryError<C::Error>>
+) -> Result<VisitCapabilityStats, StreamHistoryError<C::Error>>
 where
     C: HistoryBatchConsumer,
 {
-    let mut statement = stream_sql(connection.prepare(&ingest_visits_sql(window)))?;
+    let mut visit_stats = VisitCapabilityStats::default();
+    let (projection, join) = visit_projection(schema);
+    let mut statement =
+        stream_sql(connection.prepare(&ingest_visits_sql(&projection, join, window)))?;
     let column_names =
         statement.column_names().iter().map(|name| name.to_string()).collect::<Vec<_>>();
     let mut rows = stream_sql(statement.query(rusqlite::params_from_iter(
@@ -375,7 +445,7 @@ where
     let mut source_evidence = SourceEvidenceChunk::default();
     while let Some(row) = stream_sql(rows.next())? {
         let visit = stream_sql(parsed_visit_from_row(row))?;
-        track_visit_capability_stats(visit_stats, &visit);
+        track_visit_capability_stats(&mut visit_stats, &visit);
         if let Some(evidence) = navigation_evidence_for_visit(&visit) {
             source_evidence.typed_evidence.navigation.push(evidence);
         }
@@ -413,7 +483,7 @@ where
         native_entities,
         &mut source_evidence,
     )?;
-    Ok(())
+    Ok(visit_stats)
 }
 
 fn stream_download_batches<C>(
@@ -701,6 +771,8 @@ fn parsed_url_from_row(row: &Row<'_>) -> rusqlite::Result<ParsedUrl> {
 
 fn parsed_visit_from_row(row: &Row<'_>) -> rusqlite::Result<ParsedVisit> {
     let visit_time = row.get::<_, i64>(4)?;
+    let from_visit = row.get(5)?;
+    let opener_visit: Option<i64> = row.get(12)?;
     Ok(ParsedVisit {
         source_visit_time: Some(crate::native_visits::chromium_key(visit_time)),
         source_visit_id: row.get(0)?,
@@ -709,7 +781,8 @@ fn parsed_visit_from_row(row: &Row<'_>) -> rusqlite::Result<ParsedVisit> {
         title: row.get(3)?,
         visit_time_ms: chrome_time_to_unix_ms(visit_time),
         visit_time_iso: chrome_time_to_iso(visit_time),
-        from_visit: row.get(5)?,
+        from_visit,
+        opener_visit: opener_visit.filter(|opener| from_visit == Some(0) && *opener > 0),
         transition: row.get(6)?,
         // Chromium records `visit_duration` in microseconds; the archive keeps milliseconds.
         visit_duration_ms: row.get::<_, Option<i64>>(7)?.map(|micros| micros.div_euclid(1_000)),

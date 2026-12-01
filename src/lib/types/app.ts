@@ -327,6 +327,19 @@ export interface RuntimeDiagnostics {
   latestCrashReport?: CrashReportSummary | null
 }
 
+export interface BrowserDiscoveryIssue {
+  browserKey: string
+  rootPath: string
+  profileId: string | null
+  code: 'source-permission-denied' | 'source-unreadable'
+}
+
+export interface SelectedBrowserSource {
+  profileId: string
+  availability: 'readable' | 'missing' | 'denied' | 'unresolved'
+  lastKnownDisplayName: string | null
+}
+
 /**
  * Defines the typed shape for app snapshot.
  *
@@ -348,18 +361,13 @@ export interface AppSnapshot {
   intelligenceStatus: IntelligenceStatus
   browserProfiles: BrowserProfile[]
   /**
-   * Optional discovery-outcome marker set by the backend when browser discovery
-   * could not honestly report the machine's browsers. Absent/`null` means
-   * discovery succeeded (a genuine empty machine is still a `null` here, NOT a
-   * permission problem). Known markers:
-   * - `"macos-full-disk-access"` — a Full Disk Access denial was detected, so the
-   *   real cause of "no browsers" is a missing OS permission, not the machine.
-   * - `"discovery-error"` — discovery failed for some other reason; surface it as
-   *   an error instead of disguising it as "no browsers".
-   * Additive/optional so older snapshots and the frozen preview fixture keep
-   * working. Consume via `browserDiscoveryState` in `platform-guidance`.
+   * App-wide diagnosis when discovery returns no profiles. `macos-full-disk-access` identifies
+   * a permission denial and `discovery-error` covers other discovery failures. A populated list
+   * can still carry individual failures in `browserDiscoveryIssues`.
    */
   browserDiscoveryIssue?: string | null
+  browserDiscoveryIssues?: BrowserDiscoveryIssue[]
+  selectedBrowserSources?: SelectedBrowserSource[]
   recentRuns: BackupRunOverview[]
   recentImportBatches: ImportBatchOverview[]
 }

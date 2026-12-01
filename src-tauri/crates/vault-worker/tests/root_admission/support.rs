@@ -162,7 +162,7 @@ impl Fixture {
         let db = rusqlite::Connection::open(chrome.join("Default/History")).unwrap();
         db.execute_batch("CREATE TABLE urls(id INTEGER PRIMARY KEY,url TEXT,title TEXT,visit_count INTEGER,typed_count INTEGER,last_visit_time INTEGER,hidden INTEGER); CREATE TABLE visits(id INTEGER PRIMARY KEY,url INTEGER,visit_time INTEGER,from_visit INTEGER,transition INTEGER,visit_duration INTEGER,is_known_to_sync INTEGER,visited_link_id INTEGER,external_referrer_url TEXT,app_id TEXT); INSERT INTO urls VALUES(1,'https://admission.example.test/','source fixture',1,1,13412822400000000,0); INSERT INTO visits VALUES(1,1,13412822400000000,0,1,1000000,0,NULL,NULL,NULL);").unwrap();
         drop(db);
-        vault_core::run_backup(self.vault(), None).unwrap();
+        vault_platform::run_backup(self.vault(), None).unwrap();
         self.vault()
             .store()
             .read(vault_store::Db::Archive, |s| {

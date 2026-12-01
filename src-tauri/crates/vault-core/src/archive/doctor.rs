@@ -21,9 +21,34 @@ mod tests;
 fn check(code: &str, name: &str, ok: bool, detail: impl ToString) -> HealthCheck {
     HealthCheck { code: code.into(), name: name.into(), ok, detail: detail.to_string() }
 }
+
+/// Keep discovery diagnostics and the number of profiles that were found in the same finding.
+fn browser_source_check(discovery: Result<crate::chrome::DiscoveredProfiles>) -> HealthCheck {
+    let (ok, detail) = match discovery {
+        Ok(found) => {
+            let mut details =
+                vec![format!("{} supported browser profiles detected", found.profiles.len())];
+            for issue in &found.issues {
+                let source = issue.profile_id.as_deref().unwrap_or(&issue.browser_key);
+                let reason = if issue.code == "source-permission-denied" {
+                    "Permission denied"
+                } else {
+                    "Read failed"
+                };
+                details.push(format!("{reason} for {source} at {}", issue.root_path.display()));
+            }
+            (!found.profiles.is_empty() && found.issues.is_empty(), details.join("\n"))
+        }
+        Err(error) => (false, format!("Could not discover browser profiles ({error:#}).")),
+    };
+    check("browser-sources", "Browser sources", ok, detail)
+}
+
 /// Checks the catalog-selected durable stores and canonical metadata through the existing owner.
-pub fn doctor(vault: &Vault) -> Result<HealthReport> {
-    let profiles = crate::chrome::discover_profiles().unwrap_or_default();
+pub fn doctor(
+    vault: &Vault,
+    discovery: Result<crate::chrome::DiscoveredProfiles>,
+) -> Result<HealthReport> {
     let mut checks = vec![
         check(
             "config",
@@ -31,12 +56,7 @@ pub fn doctor(vault: &Vault) -> Result<HealthReport> {
             vault.paths().config_path.exists(),
             vault.paths().config_path.display(),
         ),
-        check(
-            "browser-sources",
-            "Browser sources",
-            !profiles.is_empty(),
-            format!("{} supported browser profiles detected", profiles.len()),
-        ),
+        browser_source_check(discovery),
         check(
             "archive-db",
             "Archive DB",

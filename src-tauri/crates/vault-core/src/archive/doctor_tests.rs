@@ -24,7 +24,11 @@ fn repairs_counters_missing_documents_and_visibility_provenance_without_unhiding
                 Ok(())
             })
             .unwrap();
-        let before = doctor(&vault).unwrap();
+        let before =
+            doctor(&vault, Err(anyhow::anyhow!("could not resolve the browser roots"))).unwrap();
+        assert!(before.checks.iter().any(|c| c.code == "browser-sources"
+            && !c.ok
+            && c.detail.contains("could not resolve the browser roots")));
         for code in ["cached-totals", "search-outbox", "broken-visibility-references"] {
             assert!(before.checks.iter().any(|c| c.code == code && !c.ok), "{code}");
         }
@@ -36,7 +40,7 @@ fn repairs_counters_missing_documents_and_visibility_provenance_without_unhiding
         assert_eq!(repaired.repaired_total_counters, 8);
         assert_eq!(repaired.refreshed_search_pages, 1);
         assert!(repaired.queued_search_updates >= 2);
-        let after = doctor(&vault).unwrap();
+        let after = doctor(&vault, Ok(Default::default())).unwrap();
         for code in ["cached-totals", "search-outbox", "broken-visibility-references"] {
             assert!(after.checks.iter().any(|c| c.code == code && c.ok), "{code}: {after:?}");
         }

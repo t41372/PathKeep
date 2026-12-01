@@ -22,7 +22,8 @@ pub struct RunPage {
 pub fn archive_status(vault: &Vault) -> Result<ArchiveStatus> {
     let mut status = archive_availability(vault.paths(), vault.config());
     status.unlocked = true;
-    status.last_successful_backup_at = vault.read(Db::Archive, last_successful_backup)?;
+    (status.last_successful_backup_at, status.last_finished_backup) = vault
+        .read(Db::Archive, |s| Ok((last_successful_backup(s)?, last_finished_backup_in(s)?)))?;
     Ok(status)
 }
 
@@ -36,22 +37,26 @@ pub fn archive_availability(paths: &ProjectPaths, config: &AppConfig) -> Archive
         unlocked: false,
         database_path: path.display().to_string(),
         last_successful_backup_at: None,
+        last_finished_backup: None,
         warning: None,
     }
 }
 
-/// The newest backup that ended and how (`success`, `partial` or `failed`), with when: the menu
-/// bar says it after a restart, not only when a backup last succeeded.
+/// The menu bar and snapshot read the same completed browsing attempt after a restart.
 pub fn last_finished_backup(vault: &Vault) -> Result<Option<(String, String)>> {
-    vault.read(Db::Archive, |s| {
-        Ok(s.query(
-            "SELECT finished_at,status FROM runs WHERE run_type='backup' AND finished_at IS NOT NULL
-               AND status IN ('success','partial','failed') ORDER BY id DESC LIMIT 1",
-            (),
-            |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
-        )?
-        .pop())
-    })
+    Ok(vault
+        .read(Db::Archive, last_finished_backup_in)?
+        .map(|last| (last.finished_at, last.outcome)))
+}
+
+fn last_finished_backup_in(s: &Session<'_>) -> Result<Option<crate::FinishedBrowsingBackup>> {
+    Ok(s.query(
+        "SELECT finished_at,status FROM runs WHERE run_type='backup' AND finished_at IS NOT NULL
+         AND status IN ('success','partial','failed','interrupted') ORDER BY id DESC LIMIT 1",
+        (),
+        |r| Ok(crate::FinishedBrowsingBackup { finished_at: r.get(0)?, outcome: r.get(1)? }),
+    )?
+    .pop())
 }
 
 fn last_successful_backup(s: &Session<'_>) -> Result<Option<String>> {

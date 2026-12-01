@@ -109,6 +109,23 @@ impl Fixture {
         fixture
     }
 
+    /// Exercise the real Linux root layout under this fixture's private home.
+    #[cfg(target_os = "linux")]
+    pub fn use_browser_roots(&mut self) {
+        for name in ["HOME", "XDG_CONFIG_HOME"] {
+            self.saved_env.push((name, std::env::var_os(name)));
+        }
+        // The fixture owns the process-wide environment guard through Drop.
+        unsafe {
+            std::env::set_var("HOME", self.sandbox.path());
+            std::env::remove_var("XDG_CONFIG_HOME");
+            for name in ["CHB_CHROME_USER_DATA_DIR", "CHB_FIREFOX_PROFILES_DIR", "CHB_SAFARI_ROOT"]
+            {
+                std::env::remove_var(name);
+            }
+        }
+    }
+
     pub fn vault(&self) -> Vault {
         self.session.vault().unwrap()
     }

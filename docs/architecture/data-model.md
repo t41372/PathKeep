@@ -279,7 +279,7 @@ Source evidence is a separate database. Its bounded chunks commit before the arc
 watermark references them. A crash can leave unreferenced evidence, but cannot commit a
 cursor past evidence that was never saved. Browser files still use rusqlite staging and
 parsers. Browser-import schema fingerprints describe schema observations, not whole-file
-contents. Takeout file and ZIP readers emit batches before reaching the end of input,
+contents. Takeout file and ZIP readers stream previews and emit import batches before reaching the end of input,
 avoiding an allocation proportional to the complete input file; there is no plaintext
 JSON evidence spool. The parser continues to accept trailing bytes as it did before this port. Imports
 still drain the input with cancellation checks to validate ZIP checksums and late I/O
@@ -664,7 +664,13 @@ of replaying the range's visits.
 opened, so the site page sums a range's days instead of reading the site's visits and their
 neighbours.
 
-`visits.from_visit` keeps what the browser wrote, and its three states mean different things
+Chromium native visit evidence preserves the numeric page ID, the raw referrer and opener,
+and all other visit columns. The joined page fields are `page_url` and `page_title`.
+For a supported sparse `visit_source` table, a missing entry means browsed (1). Older
+schemas without the table leave the source unknown.
+
+The canonical `visits.from_visit` uses Chromium's positive cross-tab opener when its referrer
+is zero. A positive referrer takes precedence and NULL stays unknown. Its three states differ
 (`visit_taxonomy::Opener`): Chromium and Firefox write `0` when nothing opened the page (an
 address typed, a bookmark, a new tab, another app) and the browser's own id of the opener
 otherwise; Safari and Google Takeout record nothing (`NULL`), so their visits say neither.
@@ -711,3 +717,5 @@ Entity explanations return evidence visit IDs in cursor pages. Their factors des
 whole entity on every page. Path-flow explanations still describe the latest occurrence;
 they seek backward from its stored timestamp and retain only its domain window, rather
 than buffering a profile's visit history.
+
+Firefox streams optional native-table evidence in the same bounded chunks as Safari. An explicit collecting parser call retains all native rows.

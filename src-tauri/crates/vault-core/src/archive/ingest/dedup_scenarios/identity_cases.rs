@@ -140,6 +140,7 @@ fn the_import_preview_counts_one_version_one_visit_once() {
         title: None,
         visit_time_ms: T,
         visit_time_iso: String::new(),
+        opener_visit: None,
         from_visit: None,
         transition: None,
         visit_duration_ms: None,

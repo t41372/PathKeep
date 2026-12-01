@@ -235,7 +235,8 @@ pub(super) fn begin_full_read(
         "INSERT INTO profile_watermarks(profile_id,updated_at,full_scan_started_at) VALUES(?1,?2,?2)
          ON CONFLICT(profile_id) DO UPDATE SET last_visit_id=0, last_visit_key=NULL,
            last_visit_url=NULL, last_visit_kind=NULL, last_url_last_visit_time=0, last_search_url_time=0,
-           url_scan_json=NULL, newest_visit_ms=0, full_scan_started_at=excluded.full_scan_started_at",
+           last_favicon_last_updated=0, url_scan_json=NULL, newest_visit_ms=0,
+           full_scan_started_at=excluded.full_scan_started_at",
         [profile_id, started_at],
     )?;
     Ok(())

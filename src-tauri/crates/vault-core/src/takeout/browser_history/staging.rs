@@ -206,6 +206,7 @@ pub(super) fn browser_file_report(
     records: usize,
 ) -> TakeoutFileReport {
     TakeoutFileReport {
+        skipped_by_reason: Default::default(),
         path: staged.requested_path.display().to_string(),
         kind: staged.family.file_kind().to_string(),
         status: status.to_string(),

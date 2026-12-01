@@ -206,7 +206,7 @@ fn native_home_presence_and_one_complete_four_tool_preview() {
         std::env::set_var("CHB_AGENT_TOOLS_HOME", &home);
     }
     let detected =
-        preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap()).unwrap();
+        preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap(), None).unwrap();
     let home = std::path::PathBuf::from(home);
     let roots = detected["sources"].as_array().unwrap();
     let expected = [".claude", ".codex", ".pi/agent", ".dsh", "Claude"].map(|p| home.join(p));

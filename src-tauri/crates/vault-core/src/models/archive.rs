@@ -16,6 +16,14 @@ pub enum ArchiveMode {
     Encrypted,
 }
 
+/// The most recent browsing backup that actually ran and finished.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishedBrowsingBackup {
+    pub finished_at: String,
+    pub outcome: String,
+}
+
 /// High-level archive readiness/unlock status.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +33,8 @@ pub struct ArchiveStatus {
     pub unlocked: bool,
     pub database_path: String,
     pub last_successful_backup_at: Option<String>,
+    #[serde(default)]
+    pub last_finished_backup: Option<FinishedBrowsingBackup>,
     pub warning: Option<String>,
 }
 
@@ -57,6 +67,36 @@ pub struct BrowserProfile {
     pub favicons_bytes: u64,
     pub supporting_bytes: u64,
     pub retention_boundary: BrowserRetentionBoundary,
+}
+
+/// A root that could not be enumerated, or a known profile whose history could not be read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserDiscoveryIssue {
+    pub browser_key: String,
+    pub root_path: std::path::PathBuf,
+    pub profile_id: Option<String>,
+    pub code: String,
+    #[serde(skip)]
+    pub(crate) root_tag: String,
+}
+
+/// What discovery could establish about a saved selection on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserAvailability {
+    Readable,
+    Missing,
+    Denied,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedBrowserSource {
+    pub profile_id: String,
+    pub availability: BrowserAvailability,
+    pub last_known_display_name: Option<String>,
 }
 
 /// Visits one source profile has contributed to the archive.
@@ -190,6 +230,9 @@ impl ProfileOutcome {
 pub struct BackupProfileSummary {
     #[serde(default)]
     pub outcome: ProfileOutcome,
+    /// The worker must rebuild this profile's already published site flows.
+    #[serde(skip)]
+    pub corrected_arrival: bool,
     pub profile_id: String,
     pub new_visits: usize,
     /// New visits that another source already had (a Takeout import of the same visit): kept,

@@ -178,9 +178,9 @@ fn same_mark(mark: &VisitMark, key: Option<&str>, url: Option<&str>, kind: Optio
 pub(super) fn openers(
     path: &Path,
     table: VisitTable,
-    unresolved: &[(i64, i64)],
+    unresolved: &[super::identity::PendingOpener],
 ) -> anyhow::Result<HashMap<i64, VisitMark>> {
-    let mut ids = unresolved.iter().map(|(_, opener)| *opener).collect::<Vec<_>>();
+    let mut ids = unresolved.iter().map(|link| link.native_parent).collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
     Ok(native_visits::visit_marks(path, table, &ids)?.into_iter().collect())

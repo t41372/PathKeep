@@ -73,10 +73,12 @@ pub(crate) async fn update_agent_sources(
 }
 #[tauri::command]
 pub(crate) async fn detect_data_sources(
+    state: State<'_, SessionState>,
     request: Request<preview::Detect>,
 ) -> Result<Value, CommandError> {
+    let session = state.inner().clone();
     run_blocking_command("detect_data_sources", move || {
-        worker_bridge::detect_data_sources_impl(request.0)
+        worker_bridge::detect_data_sources_impl(&session, request.0)
     })
     .await
 }

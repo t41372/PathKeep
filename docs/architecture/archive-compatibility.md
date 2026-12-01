@@ -573,3 +573,10 @@ Standalone open, rejoin, staged move import and repair from a selected pair requ
 The v0.6 owner detaches Agent History and v0.6 safety copies before writing the bare v0.5 control. The four browsing databases stay in place. The sibling `<root>.pathkeep-rollback/<operationId>/` holds the receipt, intent, settings, target control, independently openable `agent-history/` and `copies/`. A confirmed rejoin copies and verifies the pair. Its old password and the current browsing password can differ. A fresh choice leaves the detached conversations intact. A pending receipt suppresses automatic promotion. A 0.5 wipe reaches only the browsing root. Ordinary snapshots, moves and encryption changes act on the live archive. The package keeps its own envelope until the owner resolves it.
 
 New safety copies use `raw-snapshots/maintenance/v06/`. Previous generations use `quarantine/v06/previous-generations/`. In-root move files use `exports/pathkeep/format-3/`. The old snapshot directory remains readable. Native maintenance records its path in the audit run and manifest. The browsing checkpoint ledger continues to refer to browser checkpoints. Tests cover the handoff from a real released archive, a password change while detached, standalone access and the released Linux reader in `vault-worker/tests/vault_lifecycle/group5.rs`.
+
+After explicit handoff, reimporting the unchanged export that supplied the legacy fingerprints
+adds zero visits in 0.5. Each fingerprint keeps its first holder, including a hidden visit.
+A later export that changes a title can have a fingerprint 0.5 has not seen. Exact visits
+that share a fingerprint survive handoff and rejoin under their own archive IDs.
+
+After explicit handoff, selections pass through unchanged and 0.5 uses its first-root rule for plain profile IDs, treating unfamiliar qualified IDs as unavailable.

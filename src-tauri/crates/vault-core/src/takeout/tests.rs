@@ -1,6 +1,8 @@
 //! Regression tests for the Takeout import boundary.
 
 mod browser_history;
+mod input_accounting;
+mod streaming_inputs;
 
 use super::*;
 use crate::config::{ensure_paths, project_paths_with_root};
@@ -99,4 +101,55 @@ fn trailing_zip_checksum_failure_keeps_a_failed_import_prefix() {
     let batch = load_import_batches(&vault, None, 16).unwrap().items.remove(0);
     assert_eq!(batch.status, "failed");
     assert_eq!(batch.imported_items, 1);
+}
+
+#[test]
+fn will_import_plans_only_activity_beside_a_session_companion() {
+    let vault = crate::Vault::open_temp().unwrap();
+    let dir = tempdir().unwrap();
+    let activity = dir.path().join("My Activity/Chrome");
+    let chrome = dir.path().join("Chrome");
+    fs::create_dir_all(&activity).unwrap();
+    fs::create_dir_all(&chrome).unwrap();
+    let visit = json!({
+        "products": ["Chrome"],
+        "titleUrl": "https://activity.test/",
+        "time": "2025-01-02T03:04:05Z",
+    });
+    fs::write(activity.join("MyActivity.json"), json!([visit]).to_string()).unwrap();
+    fs::write(chrome.join("Session.json"), r#"{"Session":[{"sessionTag":"device"}]}"#).unwrap();
+    let request = TakeoutRequest { source_path: dir.path().display().to_string(), dry_run: false };
+    let mut dispatches = Vec::new();
+    let imported = import_takeout_with_progress(&vault, &request, |event| {
+        if event.phase == "import-file" && event.processed_records.is_none() {
+            dispatches.push((event.current, event.total));
+        }
+    })
+    .unwrap();
+    assert_eq!(imported.imported_items, 1);
+    assert_eq!(imported.import_batch.as_ref().unwrap().status, "imported");
+    assert!(!dispatches.is_empty());
+    assert!(dispatches.iter().all(|&counts| counts == (1, 1)));
+    let preview = inspect_takeout(vault.paths(), &request).unwrap();
+    for report in [preview, imported] {
+        assert_eq!(report.candidate_items, 1);
+        let companion = report
+            .recognized_files
+            .iter()
+            .find(|file| file.path.ends_with("Session.json"))
+            .unwrap();
+        assert_eq!(companion.status, "ignored");
+        assert_eq!(report.recognized_files.len(), 2);
+    }
+    let profiles = Probe::new(&vault)
+        .query("SELECT profile_key FROM source_profiles", (), |r| Ok(r.get::<String>(0)?))
+        .unwrap();
+    assert_eq!(profiles, ["takeout::my-activity"]);
+    let history = json!({
+        "Browser History": [{"url": "https://dedicated.test", "time_usec": 1000000}],
+        "Typed Url": [],
+        "Session": [],
+    });
+    fs::write(chrome.join("History.json"), history.to_string()).unwrap();
+    assert_eq!(import_takeout(&vault, &request).unwrap().imported_items, 1);
 }

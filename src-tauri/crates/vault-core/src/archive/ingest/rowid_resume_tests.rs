@@ -271,6 +271,7 @@ fn a_visit_whose_url_row_is_missing_is_kept_with_its_address() {
         title: Some(title.into()),
         visit_time_ms: at + id,
         visit_time_iso: iso(at + id),
+        opener_visit: None,
         from_visit: None,
         transition: None,
         visit_duration_ms: None,

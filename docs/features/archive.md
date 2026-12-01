@@ -45,6 +45,8 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 ### 需求要點
 
 - 支援自動發現本機安裝的瀏覽器和 profiles。
+  - 同一瀏覽器的兩個安裝即使都叫 Default，也能個別選取和備份。更改顯示名稱或暫時移走其中一個，不會把它的造訪記到另一個設定檔。
+  - Linux 的 Firefox 會讀取舊目錄和 XDG 設定目錄各自登記的設定檔。Windows 支援 Microsoft Store 版 Firefox，Linux 支援 Snap Chromium。Safari 保留預設歷史紀錄，也列出各設定檔；即使讀不到名稱，仍可用目錄識別並選取。
   - 對外公開承諾目前包含 `Google Chrome`、`Microsoft Edge` / `Microsoft Edge Dev`、`Firefox`、macOS 上的 `ChatGPT Atlas` browser-history profile、macOS 上的 `Perplexity Comet` browser-history profile，以及 macOS 上已授權 Full Disk Access 的 `Safari` 基礎支持。
   - `Google Chrome` 與 `Microsoft Edge` 的 `Favicons` sidecar 屬正式 backup 範圍；History 的列表與詳情面板會顯示 archive 中已保存的 favicon（沒有時顯示網域首字母色塊）。
   - `Microsoft Edge` / `Microsoft Edge Dev` 使用 Chromium parser；discovery 進入的 profile 必須保留 Edge product metadata，不能在 archive/source-profile 或 Browser Direct review 中退回 generic `Google Chrome`。
@@ -77,6 +79,9 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - 對於會變動的記錄（如 URL metadata），採用 row versioning，保留所有歷史版本。
 - 原始來源數據採 **checkpoint-first**：保留 source checkpoint、schema 指紋、瀏覽器版本、run ID 與 manifest trace，不再把每筆來源 row 的完整 JSON payload 長期熱存在 canonical archive。
 - 備份不讀取正在運行的瀏覽器的 live 數據庫 — 一律先複製到 staging。
+- 完整重讀會補上沒有日期的圖示對應。網站圖示優先採用首頁圖示，其次採用最多不同頁面使用的圖示；同一頁重複更新圖示只算一票。
+- 原始 checkpoint 的檔案與目錄完成平台提供的同步後才會登記。同步失敗時保留前一次成功時間。
+- 重開 checkpoint 時沿用瀏覽器探索的產品名稱。即使設定檔列已不在存檔內，Edge Dev 的備份仍顯示為 Microsoft Edge Dev。
 
 ### 重複處理
 
@@ -85,6 +90,10 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - 多次導入相同數據不會產生重複記錄。同一次讀到的同網址、同時間的列是同一筆造訪（重新導向的各步共用一個時間）；Firefox Sync 送回、時間被截到毫秒的副本也算同一筆。搜尋詞跟著頁面的網址，下載以 guid 認定。
 
 ### 完整性與部分完成
+
+- 有一處瀏覽器目錄讀不到時，仍備份其他選到且可讀的設定檔。探索結果會指出阻擋的目錄，Safari 的歷史檔遭拒絕時保留預期路徑。探索找到設定檔時，快照會分別回報成功的探索結果與各來源的錯誤。
+- 每個已選來源都會回報是否可讀、已確認遺失、遭拒或仍無法判定，並附上已知的名稱。查詢狀態會保留原本的選取和歷史筆數。
+- 存檔狀態分別記錄最近一次瀏覽備份的結果、結束時間，以及最近一次完整成功的時間。排程略過這次備份或其他資料類型備份成功時，仍可讀到前一次瀏覽備份的結果。
 
 - 每個選定的 profile 都有結果：完成、讀不到（找不到或沒有權限，`unavailable`）、讀到一半停了（`failed`，停之前讀到的都已保存）。全部完成是 `success`；備份有跑完但有 profile 沒完成是 `partial`；只有備份本身出錯（存檔、磁碟、鎖）才是 `failed`，保留原本的錯誤。選定範圍裡一個 profile 都沒有是 `backup-no-profiles` 錯誤，不是讀了零筆的成功。
 - 瀏覽器自己也顯示不了的列（頁面那一列已經不在、沒有網址）沒有東西可存：在備註裡按 profile 算出筆數，run 仍然是 `success`。
@@ -97,6 +106,8 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
   - Chrome 的 `urls` 表中同一 URL 的 metadata 可能變化（如 title 更新），這些變化應作為新 version 保存。
 
 ### 瀏覽器版本追蹤與前向兼容
+
+- Chromium 舊版缺少選用的造訪欄位時，備份仍保存網址和造訪時間。新版的原始造訪欄位會連同網頁資料保存，重讀相同的紀錄不會增加一份原始資料。
 
 我們的目標是**永遠跟進最新版本的瀏覽器**，盡可能從中獲取最多信息，同時**保持對舊版瀏覽器數據格式的向後兼容**。
 
@@ -196,7 +207,7 @@ Settings → General 的兩個開關。
   4. dedicated Chrome history payload 的 parser 也必須對齊真實 Takeout envelope，而不是只靠 repo 自造 fixture；目前已驗到的 canonical shape 是頂層 `Browser History` 陣列，時間欄位使用 `time_usec`。
   5. wizard 的第一屏就必須明講「PathKeep 現在要什麼 Takeout 類型」，並教使用者在 Google Takeout 完成匯出後，先確認 zip / 資料夾 / 單一 JSON 檔裡是否真的有 dedicated Chrome history payload，再進入掃描。
   6. 若使用者提供的是「我的活動」的 `.html` 匯出（Takeout 的預設格式），UI 不能只顯示 generic ignored / no matches；必須直接說 PathKeep 讀不了 HTML，請在 Takeout 把「我的活動」改為 JSON，或改勾 Chrome。
-  7. 已知但刻意不導入的檔案（例如 typed URL / session companion、Takeout index、其他 Google product export）必須明確標示為 `known-but-ignored`，而不是混進 quarantine 噪音。
+  7. 獨立的 Typed Url、Session、Takeout 索引和其他產品檔案列為 `known-but-ignored`。只有會匯入的歷史檔計入進度並建立來源。Chrome 歷史檔同時含有 Typed Url 或 Session 時，仍匯入其中的歷史陣列。
   8. 看起來像瀏覽歷史、但其實屬於更寬的 Google activity surface（搜尋、地圖等其他產品的「我的活動」）不匯入；「我的活動 → Chrome」的 JSON 只取 `products` 含 Chrome、有網址的紀錄（「Used Chrome」不是造訪）。
   9. 真正未支援或 parse 失敗的 payload 才進入 review / quarantine follow-through，並在 UI 中顯示原因和檔案摘要。
   10. 用戶確認後，才正式寫入 archive。
@@ -207,6 +218,9 @@ Settings → General 的兩個開關。
 - import / manual backup 這類 archive-write 任務必須下沉到 shell-owned task store：Import route 只負責啟動與顯示 handoff card，Jobs 是 canonical live progress / console / recovery surface，sidebar footer 顯示 compact status；使用者切頁後不得丟失進度。當已有 archive-write task 正在跑時，第二個 import / backup action 必須連到現有任務並通知使用者，而不是啟動並行寫入。
 - 若 import batch 的 audit artifact 遺失或上一次 post-commit 寫入失敗，recent batch preview 與 doctor repair 都必須能重建同一批 JSON review artifact，而不是讓 committed batch 永久失去 review surface。
 - 批次列表與批次內的記錄都有續讀游標；16 個批次、24 筆預覽只是預設頁大小，不能讓較舊批次或其餘記錄無法到達。未完成的撤銷 / 恢復與 interrupted 批次（app 關掉或當掉時停在中途的匯入）優先顯示；使用者按「停止」的是 stopped，照時間排，不排到前面。後端契約見 [data-model](../architecture/data-model.md#turso-archive-read-contract)。
+- Takeout 預覽逐筆讀取壓縮檔或資料夾中的歷史，僅保留預覽列和統計。需審閱的檔案讀完且通過 ZIP 校驗後才出現在隔離目錄。
+- Takeout 逐檔列出缺少可讀網址或時間的筆數，預覽、匯入與批次紀錄採用同一組數字。Google 以加密標記代替瀏覽紀錄時，會指出哪些檔案的瀏覽資料未匯出，筆數未知。缺少歷史陣列或 JSON 後有多餘內容會回報解析失敗；走訪無法讀取的子目錄時，回報其路徑。
+- Chrome 歷史和「我的活動」都保留微秒。同一頁在同一毫秒內開了兩次，兩次都會保存。再次匯出時，檔案開頭多了新紀錄也能對上先前的造訪。
 - 中斷的匯入接著做（2026-10-11）：Takeout 匯入在使用者按「停止」、app 關掉或當掉時停在中途，已寫入的部分照常保留（狀態 stopped 或 interrupted）。同一份匯出（同一個路徑）再匯入一次，就接著寫進同一批，而不是另開一批：整份重新讀過，之前那次寫過的紀錄既不算新增、也不算「已經在存檔裡」，寫過的頁不再重寫搜尋文件，所以前段很快；結束時這一批的數字包括兩次寫入的，匯入卡寫「接著完成了 {日期} 中斷的這份匯出」。已經完成或已撤銷的匯入不會被重新打開：同一份檔案再匯入是新的一批，裡面的紀錄都是重複。瀏覽器檔案匯入（Browser Direct）每次仍是新的一批。
 - 匯入中可以停止（2026-10-11）：Takeout 與瀏覽器檔案匯入的卡片在匯入中有「停止」，寫完手上這一批（最多 10,000 筆）就停。停下不算失敗：卡片寫「已停止。存下了 N 筆新的瀏覽記錄」，N 是這一批匯入實際存下的；Takeout 再匯入同一份就寫進同一批完成它（從頭再讀一遍，已存的很快略過：100 萬筆約 62 秒，進度從 0 數起），瀏覽器檔案再匯入則補上其餘的、已存下的算作已在存檔裡。存下的造訪照常進洞察。剛好寫完最後一批才按的，照常完成。匯入在整個 app 裡只有一份（`import-runner.tsx`），離開 Backup 再回來，進度與「停止」都還在。
 - 導入後可回滾：用戶可以查看每次導入的記錄，如果發現導入的數據有問題（髒數據），可以回滾整次導入。

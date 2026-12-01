@@ -15,19 +15,28 @@
 //! - Takeout payload recognition/parsing from `browser_history_parser::takeout`.
 //!
 //! ## Performance notes
-//! - Inspection intentionally stops at preview data and avoids any archive
-//!   writes, but zipped sources are still read entry-by-entry into memory.
+//! - Preview streams each file and ZIP entry and retains only its capped preview rows.
 
 use super::*;
 use browser_history_parser::{
     HistoryBatchConsumer, ParsedUrl, ParsedVisit, StreamHistoryError,
-    takeout::{TakeoutStreamOptions, stream_payload_with_options},
+    takeout::{
+        TakeoutSourceEvidenceChunk, TakeoutSourceEvidenceConsumer, TakeoutStreamOptions,
+        stream_payload_reader_with_sink,
+    },
 };
 
 /// Inspects a Takeout source and builds a preview-only import report.
 pub fn inspect_takeout(
     _paths: &ProjectPaths,
     request: &TakeoutRequest,
+) -> Result<TakeoutInspection> {
+    inspect_with_control(request, &vault_store::CancelToken::new())
+}
+
+pub(super) fn inspect_with_control(
+    request: &TakeoutRequest,
+    cancel: &vault_store::CancelToken,
 ) -> Result<TakeoutInspection> {
     let files = gather_takeout_files(Path::new(&request.source_path))?;
     let mut inspection = TakeoutInspection {
@@ -39,6 +48,7 @@ pub fn inspect_takeout(
 
     let source_root = Path::new(&request.source_path);
     for file in files {
+        cancel.check()?;
         let classified_file = classify_takeout_file(source_root, &file)?;
         merge_detected_locale(&mut inspection.detected_locale, classified_file.path_match.locale);
 
@@ -52,7 +62,7 @@ pub fn inspect_takeout(
             continue;
         }
 
-        let Some(kind) = classified_file.path_match.recognized_kind else {
+        let Some(kind) = classified_file.import_kind() else {
             inspection.recognized_files.push(file_report_from_match(
                 classified_file,
                 "ignored",
@@ -62,40 +72,21 @@ pub fn inspect_takeout(
             continue;
         };
 
-        if kind == KIND_INDEX {
-            inspection.recognized_files.push(file_report_from_match(
-                classified_file,
-                "ignored",
-                0,
-                None,
-            ));
-            continue;
-        }
-
-        if classified_file.path_match.disposition == TakeoutPathDisposition::WillImport {
-            found_importable_payload = true;
-        }
-
-        let bytes = if file.from_zip {
-            read_zip_entry(Path::new(&request.source_path), &file.path)?
-        } else {
-            fs::read(&file.path)?
-        };
-
-        match preview_payload_stream(
-            &file.path,
-            kind,
-            &bytes,
-            PREVIEW_LIMIT.saturating_sub(inspection.preview_entries.len()),
-        ) {
+        found_importable_payload = true;
+        let limit = PREVIEW_LIMIT.saturating_sub(inspection.preview_entries.len());
+        let preview = super::source_reader::with_reader(source_root, &file, cancel, |reader| {
+            preview_payload_stream(&file.path, kind, reader, limit)
+        });
+        cancel.check()?;
+        match preview {
             Ok(payload) => {
-                let status = if payload.skipped_missing_visit_time > 0 {
-                    "previewed-with-skips"
-                } else {
-                    "previewed"
-                };
-                let report =
-                    file_report_from_match(classified_file, status, payload.record_count, None);
+                let report = payload_file_report(
+                    classified_file,
+                    payload.record_count,
+                    payload.skipped_missing_url,
+                    payload.skipped_missing_visit_time,
+                    payload.withheld_data,
+                );
                 inspection.candidate_items += payload.candidate_items;
                 let mut preview_range = PreviewRangeSummary {
                     start: inspection.preview_range_start.take(),
@@ -108,16 +99,10 @@ pub fn inspect_takeout(
                 );
                 inspection.preview_range_start = preview_range.start;
                 inspection.preview_range_end = preview_range.end;
-                if payload.skipped_missing_visit_time > 0 {
-                    inspection.push_note(skipped_missing_visit_time_note(
-                        payload.skipped_missing_visit_time,
-                        &file.path,
-                    ));
-                }
                 for record in payload.records {
                     inspection.preview_entries.push(preview_entry(&record, "candidate"));
                 }
-                inspection.recognized_files.push(report);
+                record_payload_report(&mut inspection, report);
             }
             Err(error) => {
                 let mut report = file_report_from_match(
@@ -142,6 +127,60 @@ pub fn inspect_takeout(
     }
 
     Ok(inspection)
+}
+
+pub(super) fn payload_file_report(
+    file: ClassifiedTakeoutFile<'_>,
+    records: usize,
+    missing_url: usize,
+    missing_time: usize,
+    withheld: bool,
+) -> TakeoutFileReport {
+    let skipped = missing_url > 0 || missing_time > 0 || withheld;
+    let status = if skipped { "previewed-with-skips" } else { "previewed" };
+    let mut report = file_report_from_match(file, status, records, None);
+    for (code, count) in
+        [("skipped-missing-url", missing_url), ("skipped-missing-timestamp", missing_time)]
+    {
+        if count > 0 {
+            report.skipped_by_reason.insert(code.into(), count);
+        }
+    }
+    if withheld {
+        report.reason_code = Some("takeout-data-withheld".into());
+    }
+    report
+}
+
+/// Preview and execution report the same per-file reasons. An encryption marker has no visit count.
+pub(super) fn record_payload_report(inspection: &mut TakeoutInspection, file: TakeoutFileReport) {
+    for (code, &count) in &file.skipped_by_reason {
+        *inspection.skipped_by_reason.entry(code.clone()).or_default() += count;
+        let note = if code == "skipped-missing-timestamp" {
+            skipped_missing_visit_time_note(count, &file.path)
+        } else {
+            TakeoutNote::new(
+                code,
+                format!(
+                    "Skipped {count} records from {} because they had no readable URL.",
+                    file.path
+                ),
+            )
+            .with_count(count)
+            .with_source(&file.path)
+        };
+        inspection.push_note(note);
+    }
+    if file.reason_code.as_deref() == Some("takeout-data-withheld") {
+        inspection.push_note(
+            TakeoutNote::new(
+                "takeout-data-withheld",
+                format!("Google withheld encrypted browsing history from {}.", file.path),
+            )
+            .with_source(&file.path),
+        );
+    }
+    inspection.recognized_files.push(file);
 }
 
 /// Builds the coded note for records the parser skipped for a missing timestamp.
@@ -184,7 +223,7 @@ fn preview_entry(record: &ParsedTakeoutRecord, status: &str) -> TakeoutPreviewEn
 fn preview_payload_stream(
     source_path: &str,
     kind: &str,
-    bytes: &[u8],
+    reader: &mut dyn std::io::Read,
     preview_limit: usize,
 ) -> Result<PreviewPayload> {
     let mut consumer = TakeoutPreviewCollector {
@@ -195,10 +234,10 @@ fn preview_payload_stream(
         earliest_visit_iso: None,
         latest_visit_iso: None,
     };
-    let report = stream_payload_with_options(
+    let report = stream_payload_reader_with_sink(
         source_path,
         kind,
-        bytes,
+        reader,
         PREVIEW_LIMIT,
         TakeoutStreamOptions {
             collect_source_evidence: false,
@@ -216,6 +255,8 @@ fn preview_payload_stream(
         candidate_items: consumer.candidate_items,
         record_count: report.record_count,
         skipped_missing_visit_time: report.skipped_missing_visit_time,
+        skipped_missing_url: report.skipped_missing_url,
+        withheld_data: report.withheld_data,
         earliest_visit_iso: report.earliest_visit_iso,
         latest_visit_iso: report.latest_visit_iso,
     })
@@ -227,6 +268,8 @@ struct PreviewPayload {
     candidate_items: usize,
     record_count: usize,
     skipped_missing_visit_time: usize,
+    skipped_missing_url: usize,
+    withheld_data: bool,
     earliest_visit_iso: Option<String>,
     latest_visit_iso: Option<String>,
 }
@@ -239,6 +282,15 @@ struct TakeoutPreviewCollector {
     candidate_items: usize,
     earliest_visit_iso: Option<String>,
     latest_visit_iso: Option<String>,
+}
+
+impl TakeoutSourceEvidenceConsumer<std::convert::Infallible> for TakeoutPreviewCollector {
+    fn source_evidence(
+        &mut self,
+        _: TakeoutSourceEvidenceChunk,
+    ) -> Result<(), std::convert::Infallible> {
+        Ok(())
+    }
 }
 
 impl HistoryBatchConsumer for TakeoutPreviewCollector {
@@ -284,14 +336,19 @@ pub(super) fn gather_takeout_files(source: &Path) -> Result<Vec<TakeoutFile>> {
     if source.is_dir() {
         // Name order, not the file system's: APFS lists sorted and ext4 in hash order, and
         // an import must do the same thing on every computer.
-        return Ok(WalkDir::new(source)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_file())
-            .filter(|entry| !should_skip_takeout_file(entry.path().to_string_lossy().as_ref()))
-            .map(|entry| TakeoutFile { path: entry.path().display().to_string(), from_zip: false })
-            .collect());
+        let mut files = Vec::new();
+        for entry in WalkDir::new(source).sort_by_file_name() {
+            let entry = entry?;
+            if entry.file_type().is_file()
+                && !should_skip_takeout_file(&entry.path().to_string_lossy())
+            {
+                files.push(TakeoutFile {
+                    path: entry.path().display().to_string(),
+                    from_zip: false,
+                });
+            }
+        }
+        return Ok(files);
     }
 
     if source.is_file() && !is_zip_source(source) {
@@ -326,49 +383,23 @@ pub(super) fn classify_takeout_file<'a>(
     })
 }
 
-/// Reads one zip entry into memory so inspection/import can parse it.
-pub(super) fn read_zip_entry(source_zip: &Path, entry_name: &str) -> Result<Vec<u8>> {
-    let file = fs::File::open(source_zip)?;
-    let mut archive = ZipArchive::new(file)?;
-    let mut entry = archive.by_name(entry_name)?;
-    let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// Copies one unsupported Takeout file into the quarantine directory.
+/// Publish a quarantine file only after its source has been read and its ZIP CRC verified.
 pub(super) fn quarantine_takeout_file(
     paths: &ProjectPaths,
     source_root: &Path,
     file: &TakeoutFile,
+    cancel: &vault_store::CancelToken,
 ) -> Result<()> {
-    if file.from_zip {
-        let bytes = read_zip_entry(source_root, &file.path)?;
-        quarantine_bytes(paths, source_root, &file.path, &bytes)?;
-    } else {
-        quarantine_file(paths, source_root, &file.path)?;
-    }
-    Ok(())
-}
-
-/// Copies one unsupported on-disk file into quarantine if the source still exists.
-pub(super) fn quarantine_file(paths: &ProjectPaths, source_root: &Path, path: &str) -> Result<()> {
-    let destination = quarantine_destination(paths, source_root, path);
-    ensure_parent_dir(&destination)?;
-    copy_if_exists(path, &destination)?;
-    Ok(())
-}
-
-/// Persists an unsupported zip entry into the quarantine directory.
-fn quarantine_bytes(
-    paths: &ProjectPaths,
-    source_root: &Path,
-    path: &str,
-    bytes: &[u8],
-) -> Result<()> {
-    let destination = quarantine_destination(paths, source_root, path);
-    ensure_parent_dir(&destination)?;
-    fs::write(&destination, bytes).with_context(|| format!("writing {}", destination.display()))?;
+    let destination = quarantine_destination(paths, source_root, &file.path);
+    let parent = destination.parent().expect("quarantine file has a parent");
+    fs::create_dir_all(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    super::source_reader::with_reader(source_root, file, cancel, |reader| {
+        Ok(std::io::copy(reader, staged.as_file_mut())?)
+    })?;
+    staged
+        .persist(&destination)
+        .with_context(|| format!("publishing {}", destination.display()))?;
     Ok(())
 }
 
@@ -411,22 +442,6 @@ fn sanitized_relative_path(path: &Path) -> PathBuf {
         }
     }
     sanitized
-}
-
-/// Ensures the parent directory exists before a quarantine write.
-fn ensure_parent_dir(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    Ok(())
-}
-
-/// Copies a file into quarantine when the source still exists on disk.
-fn copy_if_exists(source: &str, destination: &Path) -> Result<()> {
-    if Path::new(source).exists() {
-        fs::copy(source, destination)?;
-    }
-    Ok(())
 }
 
 fn should_skip_takeout_file(path: &str) -> bool {

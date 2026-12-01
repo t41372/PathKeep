@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 
 pub use source::{classify_payload_path, classify_payload_path_with_sniff, recognize_payload};
 
+pub(super) const ENCRYPTED_EXPORT: &str = "Your data is encrypted and cannot be exported";
 pub const KIND_BROWSER_JSON: &str = "browser-json";
 /// My Activity's Chrome entries as JSON (`docs/architecture/takeout-my-activity-tradeoff.md`).
 pub const KIND_MY_ACTIVITY_JSON: &str = "my-activity-json";
@@ -136,6 +137,8 @@ pub struct TakeoutPayloadStreamReport {
     pub counts: TakeoutPayloadCounts,
     pub record_count: usize,
     pub skipped_missing_visit_time: usize,
+    pub skipped_missing_url: usize,
+    pub withheld_data: bool,
     pub earliest_visit_iso: Option<String>,
     pub latest_visit_iso: Option<String>,
 }
@@ -147,6 +150,8 @@ pub struct TakeoutPayloadReport {
     pub history: ChromiumHistory,
     pub record_count: usize,
     pub skipped_missing_visit_time: usize,
+    pub skipped_missing_url: usize,
+    pub withheld_data: bool,
 }
 
 /// Parses one recognized Takeout payload into a full in-memory parser report.
@@ -184,6 +189,8 @@ pub fn parse_payload(
         },
         record_count: streamed.record_count,
         skipped_missing_visit_time: streamed.skipped_missing_visit_time,
+        skipped_missing_url: streamed.skipped_missing_url,
+        withheld_data: streamed.withheld_data,
     })
 }
 

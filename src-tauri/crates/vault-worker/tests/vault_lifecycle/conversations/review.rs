@@ -45,7 +45,7 @@ fn execute_consumes_the_prepared_preview() {
     vault_core::fault_inject::once_at("conversation-repair-preparing", move || {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tx.send(vault_core::run_backup(&browser, None).is_ok()).unwrap()
+            tx.send(vault_platform::run_backup(&browser, None).is_ok()).unwrap()
         });
         assert!(
             rx.recv_timeout(std::time::Duration::from_secs(30))

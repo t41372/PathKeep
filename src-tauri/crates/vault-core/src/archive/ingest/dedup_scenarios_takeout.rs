@@ -241,25 +241,8 @@ fn t6_takeout_payload_import_url_upsert_protects_against_older_snapshot_regressi
 // T7: Same-URL same-microsecond Takeout records must NOT collapse silently
 // ======================================================================
 
-/// T7 — When Google's Takeout export emits multiple records for the same
-/// URL within the same microsecond (Chrome sync replay, redirect within
-/// 1 µs, multiple devices syncing the same event), they must produce
-/// distinct `source_visit_id` values so the
-/// `(source_profile_id, source_visit_id)` UNIQUE index doesn't silently
-/// drop later records via INSERT OR IGNORE.
-///
-/// Before the ordinal-tiebreaker fix, `source_visit_id` was derived from
-/// `stable_key_i64("{url}:{visit_time_micros}")` alone — identical for
-/// every record at the same URL+microsecond. The first record landed;
-/// the rest were silently dropped because both UNIQUE indexes (source
-/// id + event_fingerprint, since transition=None and app_id="takeout"
-/// are constant) fired on every subsequent INSERT OR IGNORE.
-///
-/// The fix adds `ordinal` (per-record position in the source file) as a
-/// tiebreaker. Within a single file, ordinals are unique; across renames
-/// of the same file the same record keeps the same ordinal (Google's
-/// JSON export is deterministic), so per-record-stability and dedup
-/// across path renames both hold.
+/// Different titles at the same address and instant are two occurrences. Reimporting
+/// both occurrences from another path must preserve their original rows.
 #[test]
 fn t7_takeout_same_url_same_microsecond_records_land_as_distinct_visits() {
     for key in [None, Some([83; 32])] {
@@ -292,20 +275,82 @@ fn t7_takeout_same_url_same_microsecond_records_land_as_distinct_visits() {
         import_takeout_fixture(&env, &records, "same-microsecond");
 
         let visits = count_visits_for_profile(&env, "takeout::browser-history");
-        assert_eq!(
-            visits, 2,
-            "Two Takeout records at the same URL+microsecond must produce two distinct visit rows (ordinal tiebreaker), not silently collapse to 1"
-        );
+        assert_eq!(visits, 2, "same-page, same-instant twins must retain both visits");
 
         // Cross-path stability check: re-importing the SAME file content
         // (same records in same order) must still dedup — the second pass
-        // produces the same ordinals and therefore the same
+        // produces the same occurrence numbers and therefore the same
         // source_visit_ids, so INSERT OR IGNORE catches the dupes.
         import_takeout_fixture(&env, &records, "same-microsecond-reimport");
         let visits_after_reimport = count_visits_for_profile(&env, "takeout::browser-history");
         assert_eq!(
             visits_after_reimport, 2,
-            "Re-importing the same file (same records, same ordinals) must dedup, not double the visit count"
+            "reimporting both occurrences must find their original visits"
         );
     }
+}
+
+#[test]
+fn exact_takeout_identity_preserves_legacy_instants_on_reexport() {
+    let env = ScenarioEnv::new(None);
+    let root = tempdir().unwrap();
+    let file = root.path().join("BrowserHistory.json");
+    let import = |times: &[i64]| {
+        let records: Vec<_> = times
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "url": "https://takeout.test/page", "title": "Page", "time_usec": t
+                })
+            })
+            .collect();
+        std::fs::write(&file, serde_json::json!({"Browser History": records}).to_string()).unwrap();
+        crate::takeout::import_takeout(
+            &env.vault,
+            &crate::models::TakeoutRequest {
+                source_path: file.display().to_string(),
+                dry_run: false,
+            },
+        )
+        .unwrap()
+        .imported_items
+    };
+    let t = 1_777_680_000_000_000;
+    assert_eq!(import(&[t + 100]), 1);
+    let db = env.open_archive();
+    db.execute("UPDATE visits SET source_visit_time=NULL", ()).unwrap();
+    let batch =
+        db.query_row("SELECT import_batch_id FROM visits", (), |r| Ok(r.get::<i64>(0)?)).unwrap();
+    crate::takeout::revert_import_batch(&env.vault, batch).unwrap();
+    let original = || {
+        db.query_row(
+            "SELECT id, import_batch_id, event_fingerprint, reverted_at
+             FROM visits ORDER BY id LIMIT 1",
+            (),
+            |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?, r.get::<String>(2)?, r.get::<String>(3)?)),
+        )
+        .unwrap()
+    };
+    let legacy = original();
+    assert_eq!(
+        import(&[t + 200]),
+        1,
+        "different microseconds must survive a legacy fingerprint collision"
+    );
+    assert_eq!(import(&[t + 1000, t + 200, t + 100]), 1);
+    assert_eq!(original(), legacy);
+    let keys = db
+        .query("SELECT source_visit_time FROM visits ORDER BY visit_time_iso", (), |r| {
+            Ok(r.get::<String>(0)?)
+        })
+        .unwrap();
+    assert_eq!(keys, [100, 200, 1000].map(|offset| format!("takeout-us:{}", t + offset)));
+    let holders = db
+        .query_row(
+            "SELECT COUNT(event_fingerprint) FROM visits WHERE visit_time_ms=?1",
+            [t / 1000],
+            |r| Ok(r.get::<i64>(0)?),
+        )
+        .unwrap();
+    assert_eq!(holders, 1);
 }

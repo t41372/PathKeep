@@ -25,7 +25,7 @@ pub mod test_support;
 /// Returns the current App Lock biometric capability state for the host.
 pub use biometric::{app_lock_biometric_state, authenticate_app_lock_biometric};
 /// Discovers browser profiles through the host-facing platform adapter.
-pub use discovery::discover_browser_profiles;
+pub use discovery::{discover_browser_profiles, run_backup};
 /// Probes whether macOS Full Disk Access is denied, independent of browser discovery.
 pub use full_disk_access::{
     FullDiskAccessProbe, probe_full_disk_access, probe_full_disk_access_at,

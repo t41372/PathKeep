@@ -44,6 +44,11 @@ export interface BrowserHistoryImportRequest {
   profileName?: string | null
 }
 
+export type TakeoutUnreadableReason =
+  'skipped-missing-url' | 'skipped-missing-timestamp'
+
+type SkippedRecords = Partial<Record<TakeoutUnreadableReason, number>>
+
 /**
  * Represents a completed report that the UI can review after a run finishes.
  *
@@ -54,6 +59,7 @@ export interface TakeoutFileReport {
   kind: string
   status: string
   records: number
+  skippedByReason?: SkippedRecords
   classification: string
   reasonCode?: string | null
   reasonDetail?: string | null
@@ -91,6 +97,7 @@ export interface ImportBatchOverview {
   candidateItems: number
   importedItems: number
   duplicateItems: number
+  skippedByReason?: SkippedRecords
   visibleItems: number
   auditPath?: string | null
   gitCommit?: string | null
@@ -148,6 +155,7 @@ export interface TakeoutInspection {
   candidateItems: number
   importedItems: number
   duplicateItems: number
+  skippedByReason?: SkippedRecords
   /**
    * Written, but another source (the browser, another export) already had the
    * same visit, which counts there (`same-visit-across-sources.md`). Absent

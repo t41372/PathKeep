@@ -30,14 +30,14 @@ use std::{
 };
 use tempfile::TempDir;
 
-pub use self::{discovery::discover_profiles, staging::stage_profile_snapshot};
+pub use self::{
+    discovery::{DiscoveredProfiles, discover_profiles},
+    paths::{BrowserRoots, ProfileRoot},
+    staging::stage_profile_snapshot,
+};
 
 #[cfg(test)]
-use self::{
-    discovery::fallback_chromium_profiles,
-    paths::{chromium_relative_paths, firefox_relative_paths},
-    staging::copy_database_with_sidecars,
-};
+use self::{discovery::fallback_chromium_profiles, staging::copy_database_with_sidecars};
 
 // Detection coverage is informed by the browser location patterns used in 1History
 // and browserexport, then adapted to this archive's Rust-native data model.
@@ -112,6 +112,11 @@ const FIREFOX_BROWSERS: [FirefoxBrowserDefinition; 4] = [
     FirefoxBrowserDefinition { key: "floorp", name: "Floorp" },
     FirefoxBrowserDefinition { key: "waterfox", name: "Waterfox" },
 ];
+
+/// The products for which the platform supplies Chromium and Firefox installation roots.
+pub fn browser_keys() -> impl Iterator<Item = &'static str> {
+    CHROMIUM_BROWSERS.iter().map(|b| b.key).chain(FIREFOX_BROWSERS.iter().map(|b| b.key))
+}
 
 /// User-visible browser name for a persisted `browser_kind`, matching discovery's `browser_name`.
 pub fn browser_display_name(browser_kind: &str) -> String {

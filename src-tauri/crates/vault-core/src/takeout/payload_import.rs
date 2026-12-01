@@ -115,7 +115,8 @@ pub(super) fn import_supported_payload_with_progress<'a>(
     .map_err(takeout_stream_error_to_anyhow)
     .with_context(|| format!("parsing Takeout payload {} ({kind})", file.file.path))?;
     let counts = consumer.finish()?;
-    let skipped = report.skipped_missing_visit_time + counts.skipped_visits;
+    let missing_url = report.skipped_missing_url + counts.skipped_visits;
+    let skipped = report.skipped_missing_visit_time + missing_url;
     let result = ImportedPayload {
         stats: ImportStats {
             imported_items: counts.new_visits,
@@ -128,11 +129,12 @@ pub(super) fn import_supported_payload_with_progress<'a>(
             skipped_items: skipped,
         },
         record_count: report.record_count,
-        recognized_file: file_report_from_match(
+        recognized_file: super::inspect::payload_file_report(
             file,
-            if skipped > 0 { "previewed-with-skips" } else { "previewed" },
             report.record_count,
-            None,
+            missing_url,
+            report.skipped_missing_visit_time,
+            report.withheld_data,
         ),
         earliest_visit_iso: report.earliest_visit_iso.clone(),
         latest_visit_iso: report.latest_visit_iso.clone(),

@@ -17,8 +17,9 @@
 use crate::utils::now_rfc3339;
 use vault_store::{Result, Session, params};
 
-/// Copies further apart than this are separate visits. Measured on real data, the copies of
-/// one visit are 0 ms apart; the same page opened again is minutes later.
+/// Same-page revisits within this window are common. In the measured exports, six Chrome
+/// visits were each the only candidate for two distinct My Activity instants. Both source
+/// records survive when the same Chrome visit represents them.
 pub(crate) const SAME_VISIT_MS: i64 = 1_000;
 
 /// Which copy stands in for a visit, best first: the browser's own record, then Takeout's copy

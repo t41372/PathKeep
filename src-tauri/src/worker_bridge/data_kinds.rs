@@ -70,8 +70,11 @@ pub(crate) fn update_agent_sources_impl(
     }
     Ok(settings)
 }
-pub(crate) fn detect_data_sources_impl(request: preview::Detect) -> Result<Value, CommandError> {
-    surface_result(preview::detect(request))
+pub(crate) fn detect_data_sources_impl(
+    session: &SessionState,
+    request: preview::Detect,
+) -> Result<Value, CommandError> {
+    surface_result(preview::detect(request, session.current_vault().as_ref()))
 }
 pub(crate) fn preview_agent_sources_impl(
     session: &SessionState,

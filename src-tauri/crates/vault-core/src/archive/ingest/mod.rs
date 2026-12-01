@@ -87,6 +87,7 @@ pub(super) fn process_profile_snapshot(
             last_visit_kind: None,
             last_url_last_visit_time: 0,
             last_search_url_time: 0,
+            last_favicon_last_updated: 0,
             url_scan: None,
             full_scan_started_at: Some(started),
             newest_visit_ms: 0,
@@ -144,7 +145,11 @@ pub(super) fn process_profile_snapshot(
                 after_url_last_visit_time: watermark.last_url_last_visit_time,
                 // Downloads are few and their ids come back (max+1): all of them, every time.
                 after_download_id: 0,
-                after_favicon_last_updated: watermark.last_favicon_last_updated,
+                after_favicon_last_updated: if plan == ReadPlan::Continue {
+                    0
+                } else {
+                    watermark.last_favicon_last_updated
+                },
             },
             BATCH_ROWS,
             &mut consumer,
@@ -204,7 +209,8 @@ pub(super) fn process_profile_snapshot(
             }
         };
         let family = snapshot.profile.browser_family.clone();
-        name_openers(vault, source_profile_id, &family, unresolved, openers, cancel)?;
+        progress.corrected_arrival |=
+            name_openers(vault, source_profile_id, &family, unresolved, openers, cancel)?;
     }
     let mut warnings = streamed
         .warnings
@@ -311,13 +317,13 @@ pub(crate) fn name_openers_in(
     profile: i64,
     path: &std::path::Path,
     family: &str,
-    unresolved: Vec<(i64, i64)>,
+    unresolved: Vec<identity::PendingOpener>,
     cancel: &CancelToken,
 ) -> Result<()> {
     match read_plan::table(family) {
         Some(table) => {
             let openers = opener_marks(path, table, &unresolved, cancel)?;
-            name_openers(vault, profile, family, unresolved, openers, cancel)
+            name_openers(vault, profile, family, unresolved, openers, cancel).map(|_| ())
         }
         None => Ok(()),
     }
@@ -330,7 +336,7 @@ pub(crate) fn name_openers_in(
 fn opener_marks(
     path: &std::path::Path,
     table: browser_history_parser::native_visits::VisitTable,
-    unresolved: &[(i64, i64)],
+    unresolved: &[identity::PendingOpener],
     cancel: &CancelToken,
 ) -> Result<HashMap<i64, VisitMark>> {
     let mut marks = HashMap::new();
@@ -346,29 +352,29 @@ fn name_openers(
     vault: &crate::Vault,
     profile: i64,
     family: &str,
-    unresolved: Vec<(i64, i64)>,
+    unresolved: Vec<identity::PendingOpener>,
     openers: HashMap<i64, VisitMark>,
     cancel: &CancelToken,
-) -> Result<()> {
+) -> Result<bool> {
     let links = unresolved
         .into_iter()
-        .filter_map(|(child, opener)| openers.get(&opener).map(|mark| (child, mark.clone())))
+        .filter_map(|link| openers.get(&link.native_parent).map(|mark| (link, mark.clone())))
         .collect::<Vec<_>>();
+    let mut corrected = false;
     for chunk in links.chunks(BATCH_ROWS) {
         cancel.check()?;
         let (chunk, family) = (chunk.to_vec(), family.to_owned());
-        vault.write(Db::Archive, Priority::Batch, move |s| {
-            for (child, mark) in chunk {
-                if let Some(parent) = identity::archived(s, profile, &family, &mark)?
-                    && parent != child
-                {
-                    writes::set_parent(s, child, parent)?;
+        corrected |= vault.write(Db::Archive, Priority::Batch, move |s| {
+            let mut changed = false;
+            for (link, mark) in chunk {
+                if let Some(parent) = identity::archived(s, profile, &family, &mark)? {
+                    changed |= writes::set_parent(s, link, parent)?;
                 }
             }
-            Ok(())
+            Ok(changed)
         })?;
     }
-    Ok(())
+    Ok(corrected)
 }
 
 fn profile_summary(
@@ -388,6 +394,7 @@ fn profile_summary(
         new_urls: progress.new_urls,
         new_visits: progress.new_visits,
         same_visits: progress.same_visits,
+        corrected_arrival: progress.corrected_arrival,
         replaced_profiles,
         new_downloads: progress.new_downloads,
         checkpoint_created: checkpoint,

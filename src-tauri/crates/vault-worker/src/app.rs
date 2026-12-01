@@ -104,7 +104,7 @@ fn runtime_diagnostics_fallback(
 /// denial yields the SAME empty list a fresh machine does. `issue` carries the stable
 /// marker the onboarding UI keys on (see [`resolve_browser_discovery_issue_core`]).
 pub(crate) struct BrowserDiscovery {
-    pub(crate) profiles: Vec<vault_core::BrowserProfile>,
+    pub(crate) found: vault_core::chrome::DiscoveredProfiles,
     pub(crate) issue: Option<String>,
 }
 
@@ -114,12 +114,18 @@ pub(crate) struct BrowserDiscovery {
 /// The probe matters even when discovery does not error: on some macOS setups a TCC wall
 /// makes discovery silently skip a browser (its path "does not exist") instead of
 /// surfacing an error, so an empty list with no error can still be a permission problem.
-pub(crate) fn snapshot_browser_profiles() -> BrowserDiscovery {
+pub(crate) fn snapshot_browser_profiles(vault: Option<&vault_core::Vault>) -> BrowserDiscovery {
     let probe = probe_full_disk_access();
-    match discover_browser_profiles() {
-        Ok(profiles) => {
-            let issue = resolve_browser_discovery_issue(Ok(profiles.len()), false, probe);
-            BrowserDiscovery { profiles, issue }
+    match discover_browser_profiles(vault) {
+        Ok(found) => {
+            let issue = if found.profiles.is_empty() && !found.issues.is_empty() {
+                let denied =
+                    found.issues.iter().any(|issue| issue.code == "source-permission-denied");
+                resolve_browser_discovery_issue(Err(()), denied, probe)
+            } else {
+                resolve_browser_discovery_issue(Ok(found.profiles.len()), false, probe)
+            };
+            BrowserDiscovery { found, issue }
         }
         Err(error) => browser_profiles_fallback(&error, probe),
     }
@@ -135,7 +141,7 @@ fn browser_profiles_fallback(
 ) -> BrowserDiscovery {
     log::warn!(target: "pathkeep::app_snapshot", "browser discovery fallback during shell bootstrap: {error:#}");
     let issue = resolve_browser_discovery_issue(Err(()), is_permission_denied(error), probe);
-    BrowserDiscovery { profiles: Vec::new(), issue }
+    BrowserDiscovery { found: Default::default(), issue }
 }
 
 /// Thin host wrapper over [`resolve_browser_discovery_issue_core`] that supplies the real
@@ -203,7 +209,9 @@ pub fn app_snapshot_with_vault(
     // The session's vault keeps the settings it was opened with. Its reads must describe the saved
     // ones, or a search index built with a newly chosen embeddings service reads as empty.
     let vault = vault.map(|vault| vault.with_config(config.clone()));
-    let browser_discovery = snapshot_browser_profiles();
+    let browser_discovery = snapshot_browser_profiles(vault.as_ref());
+    let selected_browser_sources =
+        browser_discovery.found.selected_sources(&config.selected_profile_ids);
     // One archive open and one intelligence open for everything below; each open of an encrypted
     // archive derives its key again.
     let reads = load_snapshot_reads(&paths, &config, session_database_key, vault.as_ref())?;
@@ -241,8 +249,10 @@ pub fn app_snapshot_with_vault(
         keyring_status: keyring_status(),
         ai_status,
         intelligence_status,
-        browser_profiles: browser_discovery.profiles,
+        browser_profiles: browser_discovery.found.profiles,
+        selected_browser_sources,
         browser_discovery_issue: browser_discovery.issue,
+        browser_discovery_issues: browser_discovery.found.issues,
         recent_runs: reads.recent_runs,
         recent_runs_next_cursor: reads.recent_runs_next_cursor,
         recent_import_batches: reads.recent_import_batches,
@@ -867,7 +877,7 @@ mod tests {
         .context("reading /Users/me/Library/Application Support/Google/Chrome");
 
         let fallback = browser_profiles_fallback(&denied, FullDiskAccessProbe::Inconclusive);
-        assert!(fallback.profiles.is_empty(), "a denied discovery still yields no profiles");
+        assert!(fallback.found.profiles.is_empty(), "a denied discovery still yields no profiles");
         assert!(
             fallback.issue.is_some(),
             "the swallow is fixed: a discovery failure must carry a reason, never a silent None"

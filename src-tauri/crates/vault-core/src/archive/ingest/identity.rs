@@ -7,9 +7,16 @@
 //! browser row is renumbered, or two of them at one millisecond swap their times; a Firefox row
 //! takes another kind's version 1 visit, losing its own kind or naming the wrong opener; two
 //! visits less than a millisecond apart become one; a visit hidden behind another source's copy
-//! is not found and is added again on every backup.
+//! is not found and is added again on every backup. A Takeout re-export can move a visit's file
+//! position, and distinct Takeout instants can share the same millisecond fingerprint.
 //!
-//! A captured row is the visit with its page's address and its browser time, kept without loss
+//! Both Takeout formats first match the exact URL and microsecond key, including its occurrence
+//! number for same-instant twins. A legacy candidate must have the same profile, URL and exact
+//! instant in its saved ISO timestamp. Among those, prefer the matching synthetic visit ID,
+//! then the matching legacy fingerprint, then the lowest archive ID. The import stamps the key
+//! on adoption, so subsequent rows can look it up directly.
+//!
+//! A native browser visit is identified by the page address and the lossless browser time
 //! (`visits.source_visit_time`), and for Firefox its kind (transition): Firefox tells two visits
 //! at one address and time apart by it, as Sync does. Among this profile's visits at the same
 //! millisecond and address:
@@ -39,8 +46,11 @@ pub(super) struct Archived {
     pub(super) key: Option<String>,
     pub(super) payload_hash: Option<String>,
     pub(super) parent_visit_id: Option<i64>,
+    pub(super) from_visit: Option<i64>,
     pub(super) import_batch_id: Option<i64>,
     pub(super) transition: Option<i64>,
+    legacy_time_iso: Option<String>,
+    legacy_fingerprint: Option<String>,
     /// The browser row id it was read from, as text (a version 1 visit's only link to its row;
     /// Takeout's are synthetic).
     pub(super) source_visit_id: Option<String>,
@@ -82,6 +92,15 @@ pub(super) enum Found {
     New,
 }
 
+/// An unresolved native parent. A link first established on a later read can change the
+/// already published arrival of a Chromium child that was opened in another tab.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingOpener {
+    pub(super) child: i64,
+    pub(super) native_parent: i64,
+    pub(super) corrects_arrival: bool,
+}
+
 /// One capture's rows and the archived visits they became. Its size is the capture's: a backup
 /// that reads the visits after its last one holds those, a full read holds every visit in the
 /// browser file (about 50 MB for two million).
@@ -91,12 +110,16 @@ pub(super) struct Capture {
     pub(super) visits: HashMap<i64, i64>,
     /// Archive ids this capture wrote or matched: rules 2 and 3 never take one of these twice.
     claimed: HashSet<i64>,
-    /// Visits whose opener the read has not reached yet: (archive id, the opener's browser row
-    /// id). Sync writes older visits after newer ones, so many are found later in the read.
-    pub(super) pending_openers: Vec<(i64, i64)>,
+    /// Visits whose opener the read has not reached. Sync can write the opener after its child.
+    pub(super) pending_openers: Vec<PendingOpener>,
 }
 
 impl Capture {
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.visits.is_empty() && self.claimed.is_empty() && self.pending_openers.is_empty()
+    }
+
     /// A row that is `copy`, a hidden copy of `counted`: the copy is taken, and the row's
     /// children open `counted`, the visit reads show. `counted` is not taken: its own row may
     /// come later in the read and is that visit, not another row of it.
@@ -123,7 +146,9 @@ pub(super) fn archived_at(s: &Session<'_>, profile: i64, time_ms: i64) -> Result
     s.query(
         "SELECT v.id,u.url,v.source_visit_time,v.payload_hash,v.parent_visit_id,v.import_batch_id,
                 v.transition_type,v.source_visit_id,v.same_as,
-                (SELECT g.reverted_at IS NULL FROM visits g WHERE g.id=COALESCE(v.same_as,v.id))
+                (SELECT g.reverted_at IS NULL FROM visits g WHERE g.id=COALESCE(v.same_as,v.id)),
+                CASE WHEN v.source_visit_time IS NULL THEN v.visit_time_iso END,
+                CASE WHEN v.source_visit_time IS NULL THEN v.event_fingerprint END,v.from_visit
          FROM visits v INDEXED BY idx_visits_profile_time
          JOIN urls u ON u.id=v.url_id
          WHERE v.source_profile_id=?1 AND v.visit_time_ms=?2
@@ -141,6 +166,9 @@ pub(super) fn archived_at(s: &Session<'_>, profile: i64, time_ms: i64) -> Result
                 source_visit_id: r.get(7)?,
                 same_as: r.get(8)?,
                 counts: r.get(9)?,
+                legacy_time_iso: r.get(10)?,
+                legacy_fingerprint: r.get(11)?,
+                from_visit: r.get(12)?,
             })
         },
     )
@@ -259,6 +287,39 @@ pub(super) fn find(
         });
     }
     let open = |a: &&Archived| !capture.claimed.contains(&a.id);
+    if family == "takeout" {
+        if candidates.is_empty() {
+            return Ok(Found::New);
+        }
+        let micros = key.split(':').nth(1).and_then(|time| time.parse::<i64>().ok());
+        let synthetic_id = visit.source_visit_id.to_string();
+        let fingerprint = crate::archive::visit_event_fingerprint(
+            "takeout",
+            &visit.url,
+            visit.visit_time_ms,
+            visit.title.as_deref(),
+            None,
+            Some("takeout"),
+        );
+        let legacy = candidates
+            .into_iter()
+            .filter(|row| {
+                !capture.claimed.contains(&row.id)
+                    && row
+                        .legacy_time_iso
+                        .as_deref()
+                        .and_then(|iso| chrono::DateTime::parse_from_rfc3339(iso).ok())
+                        .is_some_and(|instant| Some(instant.timestamp_micros()) == micros)
+            })
+            .min_by_key(|row| {
+                (
+                    row.source_visit_id.as_deref() != Some(synthetic_id.as_str()),
+                    row.legacy_fingerprint.as_deref() != Some(fingerprint.as_str()),
+                    row.id,
+                )
+            });
+        return Ok(legacy.map_or(Found::New, Found::Legacy));
+    }
     // Only beside a visit that counts: a copy hidden behind an undone import's visit would not
     // be seen while its own import is.
     if family == "firefox"

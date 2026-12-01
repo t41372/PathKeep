@@ -72,9 +72,14 @@ source's copy):
    the transition (a renumbered file keeps that, not the row id), then the row id, then the first;
 4. otherwise the row is a new visit. Nothing is left out because it looks familiar.
 
-Rows with a browser time have no event fingerprint: one built from the millisecond would make
-two visits less than a millisecond apart into one. Takeout keeps its fingerprints and its
-existing identity ([same-visit-across-sources.md](same-visit-across-sources.md)).
+Native browser visits use the browser time for identity. Both Takeout formats use the exact
+address and Unix microsecond, with an occurrence number for repeated records of the same page
+at that instant. A re-export can prepend records without changing those keys. A legacy
+Takeout visit keeps its ID, batch and visibility when its saved ISO timestamp matches.
+Inside the same write transaction, the importer looks up the legacy millisecond fingerprint
+in the profile’s fingerprint index. The first row gets the fingerprint for 0.5 imports.
+Later exact visits in that group are inserted with NULL. The saved key also lets the importer
+match a later row directly, so Takeout keeps no per-visit opener map or claimed-ID set.
 
 - **URLs** are found by `(profile, address)`. Version 1 could leave more than one row for an
   address; the first one is used. A newer read updates the title, counts and last visit.
@@ -96,8 +101,9 @@ The time and address never change. A later read of a visit brings in a longer du
 only ever writes it once the tab closes), the mark that Sync knows it (it never goes off), a
 visited-link id the visit did not have, and the visit that opened it when the read can name it
 and it had none. A read never takes these back, so replaying an older checkpoint cannot undo a
-later backup. Its opener's row id, transition and referrer stay as first read: Insights
-classified the visit by them. A read whose payload equals the saved one writes nothing; the
+later backup. Chromium's zero referrer can gain a positive cross-tab opener on a later
+read. The correction keeps an established archive parent and schedules a full Insights
+refresh for that profile even when the backup adds no visits. A read whose payload equals the saved one writes nothing; the
 payload includes the row id, so the first full read after a renumbering rewrites each
 still-present visit's payload once.
 
@@ -121,11 +127,11 @@ children at the visit that opened it, and the archive still has the deleted one.
 later hop names the earlier one; merged into one visit, that is not an opener. Version 1 visits got theirs when the archive was updated, from the row id they
 named (migration 15), before any backup could give one of them its browser time: a link then
 survives either visit being matched to its browser row again, or neither. Navigation follows
-`parent_visit_id` alone, and so does Insights (structural version 13): a visit's opener there
+`parent_visit_id` alone, and so does Insights (structural version 14): a visit's opener there
 is its archive id, so a redirect's hops are one visit and a renumbered file's ids do not meet
-old ones. An opener the browser names but the archive never had is still a link for
+old ones. A positive Chromium referrer takes precedence over a cross-tab opener. A missing referrer stays unknown. An opener the browser names but the archive never had is still a link for
 classification and matches no visit. Insights builds visits once and then adds the ones after
-them, so an opener given to a visit it already built (Sync bringing the opener in a later
+them. Outside the Chromium arrival correction above, an opener given to a visit it already built (Sync bringing the opener in a later
 backup, a read cut off before naming it) reaches its site flows and trails only at its next
 full build; Navigation follows the link at once (`WORK-INSIGHTS-LATE-OPENERS`).
 
@@ -295,3 +301,25 @@ the target machine are not measured yet (`WORK-BACKUP-INTEGRITY-SCALE` in BACKLO
   Firefox's Sync takes them for one too). Without the rule a reset Sync would count the
   device's whole history a second time. Two rows of one read are never matched to each other
   this way.
+
+A profile key belongs to its installation and directory. An archived plain key retains its bound path while the installation is absent. Other installations with the same directory name receive a root-qualified key and their own watermarks.
+
+Discovery returns the profiles it found alongside per-root access failures. A snapshot with
+profiles keeps these failures scoped to their sources. Doctor reports them in its browser-sources
+finding and continues checking the archive. A known history file can have an expected path
+and a permission issue even when the OS denies its metadata probe.
+
+Takeout keeps separate per-file totals for missing addresses and unusable timestamps. The run and batch carry their sums. An encryption marker identifies withheld history in that file without assigning it a number of visits. Empty history arrays are valid.
+
+Snapshot, manual and scheduled backups, and Doctor use the platform browser resolver. Backup resolves the roots after its due check. Directory aliases and repeated INI registrations contribute one physical profile per product.
+
+Raw checkpoint checksums cover the sorted logical members `History` and, when present,
+`Favicons`, each paired with its SHA-256 digest. Each copy and its directory entries
+pass the platform durability barriers before the snapshot ledger is written. A failed
+flush leaves the last successful checkpoint time in place. Earlier checksum records
+retain their original values.
+
+A full Chromium read starts the favicon cursor at zero and reads from zero again when resumed.
+An incremental read advances on every observed mapping, including duplicates. Timestamped
+refetches remain available to historical page and host lookups. Site icons give each distinct
+page URL one vote per image, with homepage priority and the latest observation breaking ties.

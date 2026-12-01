@@ -454,5 +454,8 @@ fn snippet_contains_my_activity_payload(snippet: &[u8]) -> bool {
 
 fn snippet_contains_browser_history_payload(snippet: &[u8]) -> bool {
     let text = String::from_utf8_lossy(snippet);
-    text.contains("\"Browser History\"") && text.contains("\"time_usec\"")
+    text.contains("\"Browser History\"")
+        && (text.contains("\"time_usec\"")
+            || text.contains(super::ENCRYPTED_EXPORT)
+            || text.contains("\"Encrypted\""))
 }

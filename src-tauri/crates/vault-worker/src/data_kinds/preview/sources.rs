@@ -15,7 +15,7 @@ pub struct Detect {
 }
 
 /// Presence for the intro and onboarding without starting a transcript walk.
-pub fn detect(request: Detect) -> Result<Value> {
+pub fn detect(request: Detect, vault: Option<&vault_core::Vault>) -> Result<Value> {
     let paths = vault_core::project_paths()?;
     admitted_config(&paths)?;
     let mut sources = Vec::new();
@@ -39,9 +39,9 @@ pub fn detect(request: Detect) -> Result<Value> {
     let mut profiles = Vec::new();
     let mut issue = None;
     if request.kinds.contains(&DataKind::Browsing) {
-        let discovery = crate::app::snapshot_browser_profiles();
+        let discovery = crate::app::snapshot_browser_profiles(vault);
         issue = discovery.issue;
-        for p in discovery.profiles {
+        for p in discovery.found.profiles {
             let blocked_safari = p.browser_family == "safari"
                 && (p.access_issue.as_deref()
                     == Some(vault_core::DISCOVERY_ISSUE_FULL_DISK_ACCESS)

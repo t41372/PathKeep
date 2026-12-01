@@ -117,6 +117,8 @@ pub use app_lock::{
     lock_app_session, set_app_lock_passcode, unlock_app_session, unlock_app_session_with_biometric,
     validate_app_lock_change, validate_app_lock_config_with_biometric,
 };
+#[cfg(test)]
+pub use archive::run_backup;
 pub use archive::{
     ARCHIVE_RECOVERY_REQUIRED_PREFIX, ArchiveRecoveryKind, ArchiveRecoveryReport,
     DiskEncryptionMode, ExportCancelled, LaunchRecovery, McpQueryPage, McpQueryRecord,
@@ -128,7 +130,7 @@ pub use archive::{
     load_history_favicons, load_mcp_queries, load_recent_runs, load_site_favicons,
     load_source_stats, next_scheduled_backup_at, og_images, og_images_fetch, preview_data_wipe,
     preview_snapshot_restore, record_export_failure, recover_archive_on_launch,
-    repair_health_issues, request_running_jobs_stop, run_backup, run_backup_with_progress,
+    repair_health_issues, request_running_jobs_stop, run_backup_with_progress,
     run_snapshot_restore, search_history, suggested_export_name, wipe_all_data,
 };
 pub use browser_access::{

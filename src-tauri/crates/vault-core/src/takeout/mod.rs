@@ -32,7 +32,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use browser_history_parser::takeout::{
-    KIND_INDEX, KIND_MY_ACTIVITY_JSON, TakeoutPathDisposition, TakeoutPathMatch,
+    KIND_MY_ACTIVITY_JSON, TakeoutPathDisposition, TakeoutPathMatch,
     classify_payload_path_with_sniff as classify_takeout_payload_with_sniff,
 };
 
@@ -40,7 +40,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
@@ -128,6 +127,7 @@ struct BatchSummaryUpdate<'a> {
     imported_items: usize,
     duplicate_items: usize,
     candidate_items: usize,
+    skipped_by_reason: &'a std::collections::BTreeMap<String, usize>,
     recognized_files: &'a [TakeoutFileReport],
     quarantined_files: &'a [TakeoutFileReport],
     notes: &'a [String],
@@ -167,6 +167,17 @@ struct PreviewRangeSummary {
 struct ClassifiedTakeoutFile<'a> {
     file: &'a TakeoutFile,
     path_match: TakeoutPathMatch,
+}
+
+impl ClassifiedTakeoutFile<'_> {
+    /// A recognized companion can be reported without ever dispatching a parser.
+    fn import_kind(&self) -> Option<&'static str> {
+        if self.path_match.disposition == TakeoutPathDisposition::WillImport {
+            self.path_match.recognized_kind
+        } else {
+            None
+        }
+    }
 }
 
 fn merge_detected_locale(detected_locale: &mut Option<String>, next_locale: Option<&str>) {
@@ -232,6 +243,7 @@ fn file_report_from_match(
     reason_detail: Option<String>,
 ) -> TakeoutFileReport {
     TakeoutFileReport {
+        skipped_by_reason: Default::default(),
         path: classified_file.file.path.clone(),
         kind: file_report_kind(classified_file.path_match),
         status: status.to_string(),

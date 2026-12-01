@@ -49,7 +49,7 @@ where
     let chunk_size = chunk_size.max(1);
     let format = match kind {
         KIND_BROWSER_JSON => RecordFormat::BrowserHistory,
-        KIND_MY_ACTIVITY_JSON => RecordFormat::MyActivity(SameInstant::default()),
+        KIND_MY_ACTIVITY_JSON => RecordFormat::MyActivity,
         _ => {
             return Err(StreamHistoryError::Parse(ParseError::UnsupportedProvider {
                 provider: "google-takeout-browser-history",
@@ -62,7 +62,7 @@ where
         reader,
         source_path,
         &["BrowserHistory", "Browser History"],
-        |record, ordinal| accumulator.observe_record(record, ordinal, consumer),
+        |record, _| accumulator.observe_record(record, consumer),
     )
     .map_err(|error| match error {
         json_stream::JsonRecordStreamError::Parse(error) => StreamHistoryError::Parse(error),
@@ -80,12 +80,44 @@ struct ParsedBrowserRecord {
     visit_time_micros: i64,
     source_url_id: i64,
     source_visit_id: i64,
+    source_visit_time: String,
     raw_record: Value,
+}
+
+impl ParsedBrowserRecord {
+    fn new(
+        source_path: &str,
+        url: String,
+        title: Option<String>,
+        visit_time_micros: i64,
+        raw_record: Value,
+        same_instant: &mut SameInstant,
+    ) -> Self {
+        let occurrence = same_instant.occurrence(&url, visit_time_micros);
+        let source_visit_time = if occurrence == 0 {
+            format!("takeout-us:{visit_time_micros}")
+        } else {
+            format!("takeout-us:{visit_time_micros}:{occurrence}")
+        };
+        Self {
+            source_path: source_path.to_owned(),
+            source_url_id: stable_key_i64(format!("url::{url}").as_bytes()),
+            source_visit_id: stable_key_i64(
+                format!("{url}:{visit_time_micros}:{occurrence}").as_bytes(),
+            ),
+            source_visit_time,
+            url,
+            title,
+            visit_time_micros,
+            raw_record,
+        }
+    }
 }
 
 enum BrowserRecordOutcome {
     Parsed(ParsedBrowserRecord),
-    Ignore,
+    MissingUrl,
+    Withheld,
     MissingVisitTime,
     /// A My Activity record of Chrome itself ("Used Chrome"), not of a page.
     NoPage,
@@ -96,21 +128,21 @@ enum BrowserRecordOutcome {
 /// Which of the two Takeout formats the records are in.
 enum RecordFormat {
     BrowserHistory,
-    MyActivity(SameInstant),
+    MyActivity,
 }
 
 impl RecordFormat {
     fn table(&self) -> &'static str {
         match self {
             Self::BrowserHistory => "browser-history",
-            Self::MyActivity(_) => "my-activity",
+            Self::MyActivity => "my-activity",
         }
     }
 
     fn label(&self) -> &'static str {
         match self {
             Self::BrowserHistory => "Takeout Browser History",
-            Self::MyActivity(_) => "Takeout My Activity (Chrome)",
+            Self::MyActivity => "Takeout My Activity (Chrome)",
         }
     }
 }
@@ -119,6 +151,7 @@ struct BrowserHistoryAccumulator<'a> {
     source_path: &'a str,
     kind: &'a str,
     format: RecordFormat,
+    same_instant: SameInstant,
     chunk_size: usize,
     options: TakeoutStreamOptions,
     pending_urls: BTreeMap<i64, ParsedUrl>,
@@ -132,6 +165,8 @@ struct BrowserHistoryAccumulator<'a> {
     record_count: usize,
     observed_record_count: usize,
     skipped_missing_visit_time: usize,
+    skipped_missing_url: usize,
+    withheld_data: bool,
     skipped_without_page: usize,
     skipped_other_products: usize,
     earliest_visit_micros: Option<i64>,
@@ -151,6 +186,7 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             source_path,
             kind,
             format,
+            same_instant: SameInstant::default(),
             chunk_size,
             options,
             pending_urls: BTreeMap::new(),
@@ -164,6 +200,8 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             record_count: 0,
             observed_record_count: 0,
             skipped_missing_visit_time: 0,
+            skipped_missing_url: 0,
+            withheld_data: false,
             skipped_without_page: 0,
             skipped_other_products: 0,
             earliest_visit_micros: None,
@@ -175,7 +213,6 @@ impl<'a> BrowserHistoryAccumulator<'a> {
     fn observe_record<C>(
         &mut self,
         record: Value,
-        ordinal: usize,
         consumer: &mut C,
     ) -> Result<(), StreamHistoryError<C::Error>>
     where
@@ -188,10 +225,10 @@ impl<'a> BrowserHistoryAccumulator<'a> {
 
         let outcome = match &mut self.format {
             RecordFormat::BrowserHistory => {
-                parse_browser_record(self.source_path, ordinal as i64, record)?
+                parse_browser_record(self.source_path, &mut self.same_instant, record)?
             }
-            RecordFormat::MyActivity(same_instant) => {
-                parse_activity_record(self.source_path, same_instant, record)
+            RecordFormat::MyActivity => {
+                parse_activity_record(self.source_path, &mut self.same_instant, record)
             }
         };
         match outcome {
@@ -226,7 +263,8 @@ impl<'a> BrowserHistoryAccumulator<'a> {
                     self.flush(consumer)?;
                 }
             }
-            BrowserRecordOutcome::Ignore => {}
+            BrowserRecordOutcome::MissingUrl => self.skipped_missing_url += 1,
+            BrowserRecordOutcome::Withheld => self.withheld_data = true,
             BrowserRecordOutcome::MissingVisitTime => self.skipped_missing_visit_time += 1,
             BrowserRecordOutcome::NoPage => self.skipped_without_page += 1,
             BrowserRecordOutcome::NotChrome => self.skipped_other_products += 1,
@@ -270,7 +308,8 @@ impl<'a> BrowserHistoryAccumulator<'a> {
     {
         self.flush(consumer)?;
         let label = self.format.label();
-        let warnings = [
+        let mut warnings = [
+            (self.skipped_missing_url, "skipped-missing-url", "record(s) without a readable URL"),
             (
                 self.skipped_missing_visit_time,
                 "missing-visit-time",
@@ -286,6 +325,12 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             message: format!("Skipped {count} {label} {what}."),
         })
         .collect::<Vec<_>>();
+        if self.withheld_data {
+            warnings.push(ParserWarning {
+                code: "takeout-data-withheld".into(),
+                message: "Google withheld encrypted browsing history from this export.".into(),
+            });
+        }
         let table = self.format.table();
         Ok(TakeoutPayloadStreamReport {
             kind: self.kind.to_string(),
@@ -339,6 +384,8 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             },
             record_count: self.record_count,
             skipped_missing_visit_time: self.skipped_missing_visit_time,
+            skipped_missing_url: self.skipped_missing_url,
+            withheld_data: self.withheld_data,
             earliest_visit_iso: self.earliest_visit_micros.map(chrome_time_to_rfc3339),
             latest_visit_iso: self.latest_visit_micros.map(chrome_time_to_rfc3339),
         })
@@ -347,12 +394,15 @@ impl<'a> BrowserHistoryAccumulator<'a> {
 
 fn parse_browser_record(
     source_path: &str,
-    ordinal: i64,
+    same_instant: &mut SameInstant,
     mut record: Value,
 ) -> Result<BrowserRecordOutcome, ParseError> {
+    if record.as_str() == Some(super::ENCRYPTED_EXPORT) || record.get("Encrypted").is_some() {
+        return Ok(BrowserRecordOutcome::Withheld);
+    }
     let url = record.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
     if url.is_empty() {
-        return Ok(BrowserRecordOutcome::Ignore);
+        return Ok(BrowserRecordOutcome::MissingUrl);
     }
     crate::canonicalize_json(&mut record);
     let Some(visit_time_micros) = record
@@ -364,28 +414,14 @@ fn parse_browser_record(
         return Ok(BrowserRecordOutcome::MissingVisitTime);
     };
     let title = record.get("title").and_then(Value::as_str).map(ToString::to_string);
-    Ok(BrowserRecordOutcome::Parsed(ParsedBrowserRecord {
-        source_path: source_path.to_string(),
-        source_url_id: stable_key_i64(format!("url::{url}").as_bytes()),
-        // `ordinal` is the position of this record within the source
-        // file. It ties broken otherwise-identical keys when Google
-        // emits multiple Takeout records for the same URL within the
-        // same microsecond (sync replay, redirect-within-1µs, multiple
-        // devices syncing the same event). Without it, identical
-        // {url, visit_time_micros} keys collide on the
-        // (source_profile_id, source_visit_id) UNIQUE index and the
-        // second visit is silently dropped by INSERT OR IGNORE.
-        //
-        // Google's Takeout JSON is a deterministic database export, so
-        // the same record at the same position survives renames of the
-        // source file — the cross-path stability the original B3 fix
-        // sought is preserved as long as record order is stable.
-        source_visit_id: stable_key_i64(format!("{url}:{visit_time_micros}:{ordinal}").as_bytes()),
+    Ok(BrowserRecordOutcome::Parsed(ParsedBrowserRecord::new(
+        source_path,
         url,
         title,
         visit_time_micros,
-        raw_record: record,
-    }))
+        record,
+        same_instant,
+    )))
 }
 
 /// One My Activity record. Its keys come from the page, the instant and which of the same page
@@ -398,18 +434,14 @@ fn parse_activity_record(
 ) -> BrowserRecordOutcome {
     crate::canonicalize_json(&mut record);
     match my_activity::read_record(&record) {
-        ActivityRecord::Visit(visit) => {
-            let key = same_instant.key(&visit);
-            BrowserRecordOutcome::Parsed(ParsedBrowserRecord {
-                source_path: source_path.to_string(),
-                source_url_id: stable_key_i64(format!("url::{}", visit.url).as_bytes()),
-                source_visit_id: stable_key_i64(key.as_bytes()),
-                url: visit.url,
-                title: visit.title,
-                visit_time_micros: visit.time_micros,
-                raw_record: record,
-            })
-        }
+        ActivityRecord::Visit(visit) => BrowserRecordOutcome::Parsed(ParsedBrowserRecord::new(
+            source_path,
+            visit.url,
+            visit.title,
+            visit.time_micros,
+            record,
+            same_instant,
+        )),
         ActivityRecord::NoPage => BrowserRecordOutcome::NoPage,
         ActivityRecord::NotChrome => BrowserRecordOutcome::NotChrome,
         ActivityRecord::NoTime => BrowserRecordOutcome::MissingVisitTime,
@@ -448,13 +480,14 @@ fn merge_url_state(existing: &mut ParsedUrl, record: &ParsedBrowserRecord) {
 
 fn parsed_visit_from_record(record: &ParsedBrowserRecord) -> ParsedVisit {
     ParsedVisit {
-        source_visit_time: None,
+        source_visit_time: Some(record.source_visit_time.clone()),
         source_visit_id: record.source_visit_id,
         source_url_id: record.source_url_id,
         url: record.url.clone(),
         title: record.title.clone(),
         visit_time_ms: micros_to_unix_ms(record.visit_time_micros),
         visit_time_iso: chrome_time_to_rfc3339(record.visit_time_micros),
+        opener_visit: None,
         from_visit: None,
         transition: None,
         visit_duration_ms: None,
@@ -521,51 +554,8 @@ fn chrome_time_to_rfc3339(value: i64) -> String {
         .to_rfc3339()
 }
 
-/// Derives a stable, non-negative `i64` dedup key from raw input bytes.
-///
-/// ## Why this exists
-/// Takeout payloads carry no native database rowid (unlike the Chromium /
-/// Firefox / Safari parsers, which read SQLite `rowid`s directly), so the
-/// canonical `source_url_id` / `source_visit_id` keys must be *synthesized*
-/// from the record's natural identity (`url`, visit time, ordinal). Those keys
-/// land in the `(source_profile_id, source_url_id)` and
-/// `(source_profile_id, source_visit_id)` UNIQUE indexes and drive
-/// `INSERT OR IGNORE` dedup plus the staging `url_id_map` lookup, so a hash
-/// collision is not cosmetic: a `source_visit_id` collision silently drops a
-/// legitimate visit, and a `source_url_id` collision merges unrelated URLs.
-///
-/// ## Why SHA-256 (not the former polynomial hash)
-/// The previous implementation hex-encoded the input and folded it with
-/// `wrapping_mul(31).wrapping_add(byte)` — a Java-style `hashCode()` whose low
-/// bits dominate and whose effective spread is far below 64 bits. Per the
-/// import-dedup audit (§B5), birthday collisions on that hash hit well before
-/// the 14.4M-record design ceiling (≈2^15.5 ≈ 47k records). We replace it with
-/// SHA-256, a uniform 256-bit digest, and keep the leading 63 bits (the sign
-/// bit is masked off below). Across that 2^63-key space the birthday collision
-/// probability at 14.4M (≈2^23.8) keys is ≈n²/(2·2^63) ≈ 1.1e-5 (≈2^-16.4) —
-/// negligible — so the dedup keys stay practically unique at scale.
-/// `sha2` is already a vetted workspace dependency (RustCrypto), used by
-/// vault-core for archive/migration digests.
-///
-/// ## Contract
-/// Total on every `&[u8]`; always returns a value in `0..=i64::MAX`. The
-/// sign bit is masked off rather than `.abs()`-ed, so there is no `i64::MIN`
-/// overflow corner to special-case. Sacrificing one bit of key space is
-/// irrelevant to the collision math above and preserves the documented
-/// non-negative key invariant. The hex pre-expansion is dropped: SHA-256
-/// consumes raw bytes directly, halving the hashed length.
-///
-/// ## Stability caveat (cross-version dedup)
-/// These keys are persisted as `source_url_id` / `source_visit_id` and are the
-/// dedup identity across separate Takeout imports. Changing this algorithm
-/// therefore breaks dedup *across the version boundary*: Takeout rows written
-/// by a pre-SHA-256 binary will not match a re-import of the same period by a
-/// post-SHA-256 binary, so overlapping re-imports across that boundary can
-/// duplicate visits. No automatic re-key migration is possible because the
-/// `source_visit_id` input includes a per-import `ordinal` that is not
-/// persisted. This is acceptable (the old keys were already collision-corrupt,
-/// so a fresh re-import is strictly more correct) but **must not be changed
-/// again without the same analysis** — see `docs/plan/program/import-dedup-audit.md` §B5.
+/// Takeout supplies no numeric row IDs. Changing this hash breaks cross-version deduplication.
+/// My Activity's IDs and the synthetic-ID preference when adopting legacy visits depend on it.
 fn stable_key_i64(bytes: &[u8]) -> i64 {
     let digest = Sha256::digest(bytes);
     // SHA-256 is uniform, so any 8-byte window is an unbiased 64-bit value;

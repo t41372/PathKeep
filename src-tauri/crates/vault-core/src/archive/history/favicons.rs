@@ -126,7 +126,7 @@ pub(crate) const LOAD_SITE_ICON_SQL: &str = r#"
 SELECT COALESCE(favicon_blobs.image_data, icon.image_data)
 FROM (
   SELECT image_blob_hash, image_data, MAX(page_url IN (?2, ?3)) AS front_page,
-         COUNT(*) AS pages, MAX(last_updated_ms) AS updated
+         COUNT(DISTINCT page_url) AS pages, MAX(last_updated_ms) AS updated
   FROM favicons INDEXED BY idx_favicons_host_lookup
   WHERE page_host IS NOT NULL
     AND page_host = ?1
