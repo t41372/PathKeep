@@ -366,6 +366,16 @@ impl ExportLocale {
                 "PathKeep 还不能保存这种附件",
                 "PathKeep 還不能存這種附件",
             ),
+            "damaged" => self.words(
+                "the saved file doesn’t match what the tool recorded, so PathKeep left it out",
+                "存下的文件跟工具记下的不符，所以 PathKeep 没有放进来",
+                "存下的檔案跟工具記下的不符，所以 PathKeep 沒有放進來",
+            ),
+            "changing" => self.words(
+                "it kept changing while PathKeep backed it up, so PathKeep doesn’t have it yet",
+                "备份时它一直在变，所以 PathKeep 还没有它",
+                "備份時它一直在變，所以 PathKeep 還沒有它",
+            ),
             "unresolved" => self.words(
                 "the tool didn’t keep it in the conversation’s records, so PathKeep doesn’t have it either",
                 "工具没有把它存进对话记录，所以 PathKeep 也拿不到",

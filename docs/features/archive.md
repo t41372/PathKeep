@@ -169,6 +169,10 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - Schedule 的 Verify surface 必須直接列出 install state、detected files、typed issues、verification checks、latest audit artifact 與最近一次 apply / remove / repair 結果，避免 verify 只剩一段模糊狀態字串或 raw backend English warning。
 - 2026-10 介面：Backup → 自動備份卡有每小時 / 每 6 小時 / 每天 / 自訂 / 關。選任何間隔、關閉、重新安裝或移除舊版工作都先開對話框：安裝類顯示 `preview_schedule`（帶 `dueAfterHours`，不寫 config）產生的完整 plist / XML / systemd 檔與存放位置，關閉類列出會移除的檔案；按下確認才存間隔並 `apply_schedule` 剛才顯示的那份 plan。關閉不改存下的間隔。「詳情」sheet 是 Verify：檢查項（後端 `schedule.verify*` key 的在地化文字）、問題（`schedule.issue*`）、找到的檔案、最近一次變更（`lastAction`，讀最新的 `audit/scheduler/*.json`，含寫入 / 移除的檔案與記錄檔路徑；舊記錄沒有結果欄位時顯示「沒有記錄結果」）、最近的自動執行、手動步驟（`schedule.manual*`，檔案與指令都可複製）。Linux 卡片直接顯示手動步驟，選間隔只存設定。
 - 每次排程都等它啟動的兩種備份結束，詳情保留各自的結果與收據。有資料存好或確認過，也有沒存到的資料時，這次排程記為部分完成。
+- 畫面上：「詳情」的最近的自動執行，每一次下面各列一行 `{類型}：{結果}`（`kindResults`）。結果照那一種類型自己的：已備份、備份未完成、失敗、中途停止、還沒到時間、等待另一個備份；`already-running` 寫 `另一個備份已經在備份它`（另一個請求在備份這種類型，不是失敗），關著的寫 `關著`、暫停中的寫 `暫停中`，其他略過的寫 `略過了`。舊版留下、沒有分類型的紀錄只有那一行總結果。
+- 上次自動備份的問題屬於某一種類型時（`issues[].kind`），詳情的「問題」和每個空間第一頁的提醒都寫出是哪一種：`瀏覽紀錄上次的自動備份未完成`、`Agent 對話上次的自動備份失敗`、`…中途停止`。Agent 對話未完成時說明改成 `有些 Agent 對話沒有存下來。已經存下的都還在。`，失敗時後果改成 `修好之前，新的對話不會被儲存。記錄檔裡有原因。`；其餘沿用後端的說明。兩種類型可以同時有同一個問題，各算一則。沒有類型的問題照後端的 key 寫，跟以前一樣。
+- 兩種類型都開著時，自動備份卡的 `上次自動備份` 分成 `瀏覽紀錄上次自動備份` 和 `Agent 對話上次自動備份` 兩行，各寫 `lastScheduledSuccessByKind` 裡自己的時間（沒有就寫 `還沒有`）；只開一種時仍是一行，寫那一種的時間，紀錄裡還沒有分類型時寫 `lastScheduledSuccessAt`。
+- 選單列的狀態行（`desktop_integration/copy.rs` 的 `status_text`：`Backup incomplete` / `Backup failed` 等）在 Rust 那邊寫，不跟前端的文案走，現在不寫是哪一種類型。
 - Agent 備份會另列兩次讀取時都在變動的檔案。只存在這類延後項目時，排程仍可成功完成。
 - 來源消失時，已存的對話仍可閱讀。只有在原目錄中確認找不到該檔案，才把它標為已移除。
 - 在 Windows 上只核准 Claude CLI 時，這次備份只讀它的資料夾。商店版 Desktop 裡的本機對話可以另選。

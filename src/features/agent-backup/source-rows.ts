@@ -31,6 +31,11 @@ export interface ToolRow {
   availability: SourceAvailability
   /** The last run that read one of its folders. */
   lastRun: string | undefined
+  /**
+   * What its folders' last backups left for the next one because it kept
+   * changing while it was read; not a problem.
+   */
+  deferredCount: number
   /** Notes its folders' last backups left; the files are saved. */
   noteCount: number
   newNoteCount: number
@@ -106,6 +111,10 @@ export function toolRows(
             ? worst
             : 'stale',
         lastRun: roots.find((root) => root.lastRun)?.lastRun,
+        deferredCount: roots.reduce(
+          (sum, root) => sum + wireNumber(root.deferredCount),
+          0,
+        ),
         noteCount: roots.reduce(
           (sum, root) => sum + wireNumber(root.noteCount),
           0,

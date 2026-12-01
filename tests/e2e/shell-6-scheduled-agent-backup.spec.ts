@@ -16,7 +16,12 @@
  * - History, open in a window nobody touches while it runs, lists the new
  *   conversation on its own;
  * - the backup page lists the run, and its details say the schedule
- *   started it.
+ *   started it;
+ * - the schedule's record of that wake keeps each kind's result apart:
+ *   browsing history as its own backup ended, Agent conversations backed
+ *   up with this run, and Agent conversations' last automatic success is
+ *   this wake's; Settings › Schedule and background work › Details lists
+ *   the wake with one line per kind.
  *
  * Adds the conversation to the fixture for the specs after this one
  * (`replaceAgents`); puts the saved interval back.
@@ -26,7 +31,12 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { addAgentConversation } from '../../scripts/fixtures/synthetic-agents.mjs'
-import type { AppSnapshot, BackupReport } from '../../src/lib/types'
+import type {
+  AppSnapshot,
+  BackupReport,
+  ScheduleStatus,
+} from '../../src/lib/types'
+import { unlockIfLocked } from './support/app'
 import {
   agentOverview,
   agentRunWhole,
@@ -145,6 +155,53 @@ test('a scheduled wake backs up Agent conversations too', async ({
     ).toHaveText('Scheduled')
     await testInfo.attach('the scheduled run’s details', {
       body: await sheet.screenshot(),
+      contentType: 'image/png',
+    })
+    await page.keyboard.press('Escape')
+
+    // The schedule's record keeps each kind's result apart; this wake is
+    // the newest it has.
+    const schedule = await backend<ScheduleStatus>('schedule_status', {
+      platform: null,
+    })
+    const wake = schedule.recentAttempts?.[0]
+    const agentPart = wake?.kindResults.find(
+      (result) => result.kind === 'agent-history',
+    )
+    expect(agentPart?.runRef, 'the newest wake is this one').toBe(run!.runRef)
+    expect(agentPart?.outcome).toBe('success')
+    const browsingOutcome =
+      report.run?.status === 'partial' ? 'partial' : 'success'
+    expect(
+      wake?.kindResults.find((result) => result.kind === 'browsing')?.outcome,
+    ).toBe(browsingOutcome)
+    expect(schedule.lastScheduledSuccessByKind?.['agent-history']).toBe(
+      wake?.finishedAt,
+    )
+
+    // Its details list the wake with one line per kind (read afresh: the
+    // scheduler's status is otherwise kept for a minute).
+    await page.goto('/#/settings/background')
+    await page.reload()
+    await unlockIfLocked(page)
+    const card = page
+      .getByRole('heading', { name: 'Automatic backup' })
+      .locator('xpath=ancestor::section[1]')
+    await card.getByRole('button', { name: 'Details' }).click()
+    const details = page.getByRole('dialog', {
+      name: 'Automatic backup details',
+    })
+    const kinds = details
+      .getByRole('list', { name: 'Each kind of data in this run' })
+      .first()
+    await expect(kinds.locator('li[data-kind="browsing"]')).toHaveText(
+      `Browsing history: ${browsingOutcome === 'partial' ? 'Backup incomplete' : 'Backed up'}`,
+    )
+    await expect(kinds.locator('li[data-kind="agent-history"]')).toHaveText(
+      'Agent conversations: Backed up',
+    )
+    await testInfo.attach('the wake in the schedule’s details', {
+      body: await details.screenshot(),
       contentType: 'image/png',
     })
     await page.keyboard.press('Escape')

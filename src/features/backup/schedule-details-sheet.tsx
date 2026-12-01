@@ -1,8 +1,9 @@
 /**
  * Verify: everything PathKeep knows about the automatic backup, in one
- * sheet. The checks the backend ran, problems with what they mean, the
- * files found, the last install / remove and its record, recent runs the
- * scheduler started, and the manual steps for doing it by hand.
+ * sheet. The checks the backend ran, problems with what they mean (one that
+ * belongs to a kind of data names it), the files found, the last install /
+ * remove and its record, recent runs the scheduler started with what each
+ * kind of data came to in them, and the manual steps for doing it by hand.
  *
  * Reads `schedule_status` only; changes go through the card's dialog.
  */
@@ -25,12 +26,18 @@ import {
 import { cn } from '@/lib/cn'
 import { useFormat, useI18n } from '@/lib/i18n'
 import type {
+  ScheduledBackupAttempt,
   ScheduleIssue,
   ScheduleStatus,
   ScheduleVerificationCheck,
 } from '@/lib/types'
 import { PathLine } from './path-actions'
-import { scheduleCopy } from './schedule-copy'
+import {
+  kindName,
+  kindResultText,
+  scheduleCopy,
+  scheduleIssueText,
+} from './schedule-copy'
 import { ManualSteps } from './schedule-plan-view'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -87,24 +94,22 @@ function CheckRow({ check }: { check: ScheduleVerificationCheck }) {
 
 function IssueRow({ issue }: { issue: ScheduleIssue }) {
   const { t } = useI18n()
+  const text = scheduleIssueText(t, issue)
   return (
     <li
+      data-issue-kind={issue.kind ?? undefined}
       className={cn(
         'flex flex-col gap-0.5 rounded-lg p-3 text-[13px]',
         issue.severity === 'error' ? 'bg-destructive/10' : 'bg-brand-soft',
       )}
     >
-      <span className="font-medium">
-        {scheduleCopy(t, issue.titleKey) ?? issue.code}
-      </span>
-      {[issue.detailKey, issue.consequenceKey].map((key) => {
-        const text = scheduleCopy(t, key)
-        return text ? (
-          <span key={key} className="text-muted-foreground">
-            {text}
-          </span>
-        ) : null
-      })}
+      <span className="font-medium">{text.title ?? issue.code}</span>
+      {text.detail && (
+        <span className="text-muted-foreground">{text.detail}</span>
+      )}
+      {text.consequence && (
+        <span className="text-muted-foreground">{text.consequence}</span>
+      )}
       {issue.evidence.length > 0 && (
         <span className="font-mono text-[11px] break-all text-muted-foreground">
           {issue.evidence.join(' · ')}
@@ -123,6 +128,56 @@ const attemptOutcomes = [
   'failed',
   'interrupted',
 ] as const
+
+const outcomeTone = (outcome: string) =>
+  cn(
+    outcome === 'partial' && 'text-brand',
+    (outcome === 'failed' || outcome === 'interrupted') && 'text-destructive',
+  )
+
+/**
+ * One automatic run: how it ended and when, and under it what each kind of
+ * data came to in it. Runs recorded before kinds were have only the first.
+ */
+function AttemptRow({ attempt }: { attempt: ScheduledBackupAttempt }) {
+  const { t } = useI18n()
+  const format = useFormat()
+  const outcome = attemptOutcomes.find((value) => value === attempt.outcome)
+  const kinds = attempt.kindResults ?? []
+  return (
+    <li className="flex flex-col gap-0.5 py-1">
+      <span className="flex justify-between gap-3">
+        <span className={outcomeTone(attempt.outcome)}>
+          {outcome
+            ? t(`backupSchedule.verify.attempt.${outcome}`)
+            : attempt.outcome}
+        </span>
+        <span className="font-mono text-xs text-muted-foreground tabular">
+          {format.dayAndTime(attempt.startedAt)}
+        </span>
+      </span>
+      {kinds.length > 0 && (
+        <ul
+          aria-label={t('backupSchedule.verify.kindLabel')}
+          className="flex flex-col text-xs text-muted-foreground"
+        >
+          {kinds.map((result) => (
+            <li
+              key={result.kind}
+              data-kind={result.kind}
+              className={outcomeTone(result.outcome)}
+            >
+              {t('backupSchedule.verify.kindLine', {
+                kind: kindName(t, result.kind),
+                result: kindResultText(t, result),
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  )
+}
 
 function LastChange({ status }: { status: ScheduleStatus }) {
   const { t } = useI18n()
@@ -217,8 +272,9 @@ export function ScheduleDetailsSheet({
             <Section title={t('backupSchedule.verify.problems')}>
               <ul className="flex flex-col gap-2">
                 {issues.map((issue) => (
+                  // Each kind can have the same problem at once.
                   <IssueRow
-                    key={`${issue.code}-${issue.titleKey}`}
+                    key={`${issue.kind ?? 'all'}-${issue.code}-${issue.titleKey}`}
                     issue={issue}
                   />
                 ))}
@@ -259,32 +315,9 @@ export function ScheduleDetailsSheet({
               <Empty>{t('backupSchedule.verify.noAttempts')}</Empty>
             ) : (
               <ul className="flex flex-col text-[13px]">
-                {attempts.slice(0, 8).map((attempt) => {
-                  const outcome = attemptOutcomes.find(
-                    (value) => value === attempt.outcome,
-                  )
-                  return (
-                    <li
-                      key={attempt.id}
-                      className="flex justify-between gap-3 py-1"
-                    >
-                      <span
-                        className={cn(
-                          outcome === 'partial' && 'text-brand',
-                          (outcome === 'failed' || outcome === 'interrupted') &&
-                            'text-destructive',
-                        )}
-                      >
-                        {outcome
-                          ? t(`backupSchedule.verify.attempt.${outcome}`)
-                          : attempt.outcome}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground tabular">
-                        {format.dayAndTime(attempt.startedAt)}
-                      </span>
-                    </li>
-                  )
-                })}
+                {attempts.slice(0, 8).map((attempt) => (
+                  <AttemptRow key={attempt.id} attempt={attempt} />
+                ))}
               </ul>
             )}
           </Section>

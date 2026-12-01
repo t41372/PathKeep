@@ -4,9 +4,11 @@
  * was started (this page, the rail, another window, the schedule): done
  * with what was added or nothing new, done without saving everything,
  * stopped, or failed, each with the run's details a click away
- * (`data-spaces.md` §4). A done backup also says how many files left new
- * notes (notes a backup saw before are not repeated every hour) and which
- * format versions it could not read yet.
+ * (`data-spaces.md` §4). A done backup also says how many files it left
+ * for the next backup because they kept changing while it read them (then
+ * it no longer says everything was saved), how many files left new notes
+ * (notes a backup saw before are not repeated every hour) and which format
+ * versions it could not read yet.
  *
  * Responsibilities: the notice. The enable dialog shows its own first
  * save's end, so a first save that ends while the dialog is open gets no
@@ -41,6 +43,9 @@ export function useAgentBackupNotices() {
       onClick: () => openRun(event.runRef),
     }
     const did = runSummaryText(t, event.summary, t('dataKinds.listSeparator'))
+    const deferred = wireNumber(event.deferredCount)
+    const deferredLine =
+      deferred > 0 && t('agentTasks.finished.deferred', { count: deferred })
     switch (event.result) {
       case 'success': {
         const fresh = wireNumber(event.newNoteCount)
@@ -48,16 +53,25 @@ export function useAgentBackupNotices() {
         const description = [
           did,
           ...notices.map((notice) => formatNoticeText(t, notice)),
-          fresh > 0 && t('agentTasks.finished.notes', { count: fresh }),
+          deferredLine,
+          // With files left for the next backup, not everything was saved.
+          fresh > 0 &&
+            t(
+              deferred > 0
+                ? 'agentTasks.finished.savedNotes'
+                : 'agentTasks.finished.notes',
+              { count: fresh },
+            ),
         ]
           .filter(Boolean)
           .join(t('agentTasks.finished.sentenceJoin'))
         toast.success(t('agentTasks.finished.done'), {
           description,
-          ...(notices.length > 0 || fresh > 0
+          ...(notices.length > 0 || fresh > 0 || deferred > 0
             ? {
                 action: details,
-                duration: notices.length > 0 ? 10_000 : undefined,
+                duration:
+                  notices.length > 0 || deferred > 0 ? 10_000 : undefined,
               }
             : {}),
         })
@@ -65,7 +79,9 @@ export function useAgentBackupNotices() {
       }
       case 'partial':
         toast.warning(t('agentTasks.finished.partial'), {
-          description: did,
+          description: [did, deferredLine]
+            .filter(Boolean)
+            .join(t('agentTasks.finished.sentenceJoin')),
           duration: 10_000,
           action: details,
         })

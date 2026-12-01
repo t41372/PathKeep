@@ -107,12 +107,13 @@ impl BackupStatus {
                     .max_by_key(|issue| issue.at)
                     .filter(|issue| self.unresolved(issue))
             })
-            .peekable();
-        if pending.peek().is_some() {
-            return if pending.all(|issue| issue.partial) {
-                StatusLine::Partial
+            .collect::<Vec<_>>();
+        if let Some(first) = pending.first() {
+            let kind = first.kind.filter(|_| pending.iter().all(|issue| issue.kind == first.kind));
+            return if pending.iter().all(|issue| issue.partial) {
+                StatusLine::Partial(kind)
             } else {
-                StatusLine::Failed
+                StatusLine::Failed(kind)
             };
         }
         if let Some(at) = self.latest_success() {
@@ -410,7 +411,13 @@ mod tests {
             partial: true,
         });
         status.finished("success", later);
-        assert_eq!(status.line(), StatusLine::Partial);
+        assert_eq!(status.line(), StatusLine::Partial(Some(DataKind::AgentHistory)));
+        let says = |language| super::super::copy::status_text(language, &status.line(), later);
+        assert_eq!(
+            says(super::super::copy::MenuLanguage::En),
+            "Agent conversations: backup incomplete"
+        );
+        assert_eq!(says(super::super::copy::MenuLanguage::ZhTw), "Agent 對話備份未完成");
         let mut policy =
             vault_core::CapturePolicy { agent_history: KindState::Off, ..Default::default() };
         status.apply_policy(&policy);
@@ -451,7 +458,11 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(after_restart(&vault), StatusLine::Partial, "the archive's newest run");
+        assert_eq!(
+            after_restart(&vault),
+            StatusLine::Partial(Some(DataKind::Browsing)),
+            "the archive's newest run"
+        );
 
         let scheduled = |outcome| {
             vault_core::ScheduleAttemptRecorder::begin(&paths)
@@ -462,6 +473,6 @@ mod tests {
         scheduled(Success);
         assert!(matches!(after_restart(&vault), StatusLine::BackedUp(_)), "a newer success");
         scheduled(Partial);
-        assert_eq!(after_restart(&vault), StatusLine::Partial, "a scheduled backup's");
+        assert_eq!(after_restart(&vault), StatusLine::Partial(None), "a scheduled backup's");
     }
 }

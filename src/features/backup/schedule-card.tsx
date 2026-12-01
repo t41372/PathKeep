@@ -1,8 +1,10 @@
 /**
  * Automatic backup, in Settings › Schedule and background work: how often
  * the native scheduler runs PathKeep, when the next backup of any kind is
- * (Agent conversations keep their own clock, so it can be theirs), and
- * whether the scheduler is healthy. Choosing an interval,
+ * (Agent conversations keep their own clock, so it can be theirs), when it
+ * last backed up (each kind that is on on its own line, since one kind can
+ * succeed while the other doesn't), and whether the scheduler is healthy.
+ * Choosing an interval,
  * turning it off or fixing a problem opens a preview first
  * (`schedule-dialog.tsx`); "Details" shows what PathKeep verified
  * (`schedule-details-sheet.tsx`).
@@ -19,7 +21,9 @@ import {
   needsSchedulerReview,
   normalizePlatform,
 } from '@/lib/platform-guidance'
+import type { DataKindId } from '@/lib/backend-client/data-kinds'
 import { useSnapshot } from '@/lib/queries/app'
+import { useDataKinds } from '@/lib/queries/data-kinds'
 import {
   nextScheduledBackupOfAny,
   scheduleInstalled,
@@ -72,6 +76,50 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 const segmentClass =
   'h-8 flex-1 rounded-md px-2 text-[13px] font-normal text-muted-foreground hover:bg-transparent data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-card'
+
+const SCHEDULED_KINDS: DataKindId[] = ['browsing', 'agent-history']
+
+/**
+ * The last successful automatic backup: one line while one kind of data is
+ * on, one per kind once more are (each has its own last success). A
+ * schedule ledger from before kinds were recorded has only the shared time.
+ */
+function LastAutomaticBackup({ status }: { status: ScheduleStatus }) {
+  const { t } = useI18n()
+  const format = useFormat()
+  const states = useDataKinds().data?.kinds
+  const byKind = status.lastScheduledSuccessByKind ?? {}
+  const on = SCHEDULED_KINDS.filter(
+    (kind) => states?.find((row) => row.kind === kind)?.state === 'on',
+  )
+  const time = (at: string | null | undefined) =>
+    at ? format.dayAndTime(at) : t('backupSchedule.lastRunNever')
+  if (on.length < 2) {
+    const only = on[0]
+    const recorded = Object.keys(byKind).length > 0
+    return (
+      <Row label={t('backupSchedule.lastRun')}>
+        {time(only && recorded ? byKind[only] : status.lastScheduledSuccessAt)}
+      </Row>
+    )
+  }
+  return (
+    <>
+      {on.map((kind) => (
+        <Row
+          key={kind}
+          label={t(
+            kind === 'browsing'
+              ? 'backupSchedule.lastRunKind.browsing'
+              : 'backupSchedule.lastRunKind.agent',
+          )}
+        >
+          {time(byKind[kind])}
+        </Row>
+      ))}
+    </>
+  )
+}
 
 export function ScheduleCard() {
   const { t } = useI18n()
@@ -165,13 +213,7 @@ export function ScheduleCard() {
           <Row label={t('backup.schedule.next')}>
             {next ? format.dayAndTime(next) : '—'}
           </Row>
-          {active && (
-            <Row label={t('backupSchedule.lastRun')}>
-              {status.lastScheduledSuccessAt
-                ? format.dayAndTime(status.lastScheduledSuccessAt)
-                : t('backupSchedule.lastRunNever')}
-            </Row>
-          )}
+          {active && <LastAutomaticBackup status={status} />}
           <Row label={t('backup.schedule.scheduler')}>
             {platformNames[platform]} ·{' '}
             {t(

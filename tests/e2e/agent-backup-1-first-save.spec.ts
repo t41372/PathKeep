@@ -29,7 +29,9 @@
  * - the fixture's 0-byte Claude Code transcript and its Codex rollout with a
  *   line cut off in the middle are saved, and leave notes, not a problem:
  *   the run succeeded with nothing unsaved, every note is new, nothing asks
- *   for a look; Done says everything was saved with that many notes; the
+ *   for a look; nothing was left for the next backup (no file kept
+ *   changing), so Done says everything was saved with that many notes and
+ *   the details have no "Left for the next backup"; the
  *   run's row and the header count them; the run's details list both in
  *   plain words and say the files are saved as they are; each tool's
  *   source row counts its notes and, unfolded, names them.
@@ -180,6 +182,9 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
   expect(detail.warnings).toEqual([])
   expect(run.result).toBe('success')
   expect(count(run.warningCount)).toBe(0)
+  // Nothing kept changing: "everything was saved" below is true.
+  expect(count(run.deferredCount)).toBe(0)
+  expect(detail.deferred).toEqual([])
   const held = heldBy(fixture().agents, CHOSEN)
   const conversations =
     count(detail.summary.newRoots) + count(detail.summary.updatedRoots)
@@ -267,6 +272,9 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
   await expect(sheet.getByText(`Done · ${notesText(notes)}`)).toBeVisible()
   const notSaved = sheet.getByRole('region', { name: 'Not saved' })
   await expect(notSaved).toContainText('Everything it read was saved.')
+  await expect(
+    sheet.getByRole('region', { name: 'Left for the next backup' }),
+  ).toHaveCount(0)
   const listed = sheet.getByRole('region', { name: 'Notes' })
   await expect(listed).toContainText(
     'These files are saved as they are. The notes say what PathKeep couldn’t make sense of while reading them; nothing is missing because of them.',

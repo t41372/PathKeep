@@ -211,6 +211,10 @@ export const agentReader = defineMessages({
         unsupported: 'PathKeep can’t keep this kind of attachment yet',
         notInRecord:
           'the tool didn’t keep it in the conversation’s records, so PathKeep doesn’t have it either',
+        damaged:
+          'the saved file doesn’t match what the tool recorded, so PathKeep won’t show it',
+        changing:
+          'it kept changing during the last backup; the next backup tries again',
         other: 'PathKeep doesn’t have it ({reason})',
       },
     },
@@ -422,6 +426,8 @@ export const agentReader = defineMessages({
         denied: 'PathKeep 没有权限读取它',
         unsupported: 'PathKeep 还不能保存这种附件',
         notInRecord: '工具没有把它存进对话记录，所以 PathKeep 也拿不到',
+        damaged: '存下的文件跟工具记下的不符，所以 PathKeep 不会显示它',
+        changing: '上次备份时它一直在变，下次备份会再试',
         other: 'PathKeep 没有它（{reason}）',
       },
     },
@@ -633,6 +639,8 @@ export const agentReader = defineMessages({
         denied: 'PathKeep 沒有權限讀它',
         unsupported: 'PathKeep 還不能存這種附件',
         notInRecord: '工具沒有把它存進對話紀錄，所以 PathKeep 也拿不到',
+        damaged: '存下的檔案跟工具記下的不符，所以 PathKeep 不會顯示它',
+        changing: '上次備份時它一直在變，下次備份會再試',
         other: 'PathKeep 沒有它（{reason}）',
       },
     },

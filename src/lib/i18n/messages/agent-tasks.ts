@@ -87,6 +87,17 @@ export const agentTasks = defineMessages({
         'A file it points to was gone by the time of the backup, so it wasn’t saved.',
       attachmentUnreadable:
         'A file it points to couldn’t be read (no permission, or a read error), so it wasn’t saved.',
+      attachmentDamaged:
+        'A file it points to doesn’t match what the tool recorded for it, so it wasn’t saved.',
+    },
+    // After the tool's name; a file has its path under it, the other two
+    // come without one.
+    deferred: {
+      file: 'This file kept changing.',
+      attachment: 'An attachment in one of its conversations kept changing.',
+      lineage: 'A conversation that another one continues kept changing.',
+      kept: 'The earlier copy is kept.',
+      notSaved: 'Not saved yet.',
     },
     notes: {
       empty: 'An empty file: it holds no conversation yet.',
@@ -106,7 +117,7 @@ export const agentTasks = defineMessages({
       writing:
         'It was being written while the backup read it; the rest is read next time.',
       skipped:
-        'A link or a special file, which PathKeep doesn’t copy; the conversations themselves are saved.',
+        'A link or a special file. PathKeep doesn’t follow links or copy special files, so anything behind it isn’t saved.',
       attachment:
         'An attachment it points to wasn’t copied (outside the folder, on the network, or past the size limit).',
       lineage:
@@ -168,6 +179,13 @@ export const agentTasks = defineMessages({
         'Everything was saved, with {count} new note about reading it.',
       notes_other:
         'Everything was saved, with {count} new notes about reading it.',
+      // Said instead of `notes` when files were left for the next backup.
+      savedNotes_one: '{count} new note about reading the saved files.',
+      savedNotes_other: '{count} new notes about reading the saved files.',
+      deferred_one:
+        '{count} file kept changing while it was read, so it’s left for the next backup.',
+      deferred_other:
+        '{count} files kept changing while they were read, so they’re left for the next backup.',
       nothingNew: 'Nothing new.',
       newConversations_one: '{count} new conversation',
       newConversations_other: '{count} new conversations',
@@ -249,6 +267,14 @@ export const agentTasks = defineMessages({
       attachmentMissing: '它指向的文件在备份时已经不在了，所以没有存下来。',
       attachmentUnreadable:
         '它指向的文件读不了（没有权限或读取出错），所以没有存下来。',
+      attachmentDamaged: '它指向的文件跟工具记下的不符，所以没有存下来。',
+    },
+    deferred: {
+      file: '这个文件一直在变。',
+      attachment: '其中一段对话的附件一直在变。',
+      lineage: '另一段对话接续的那段对话一直在变。',
+      kept: '之前存下的版本还在。',
+      notSaved: '还没存下。',
     },
     notes: {
       empty: '空文件：里面还没有对话。',
@@ -262,7 +288,8 @@ export const agentTasks = defineMessages({
       encrypted:
         '工具把它加密保存了。已原样备份，PathKeep 没法显示其中的消息。',
       writing: '备份读它的时候它正在写入；剩下的下次再读。',
-      skipped: '链接或特殊文件，PathKeep 不复制这些；对话本身都存下了。',
+      skipped:
+        '链接或特殊文件。PathKeep 不跟随链接，也不复制特殊文件，所以它后面的东西没有存下。',
       attachment:
         '它指向的附件没有复制（在文件夹外面、在网络上，或者超过大小上限）。',
       lineage: '还不清楚它接着哪一段对话；弄清楚后会放到对的位置。',
@@ -319,6 +346,10 @@ export const agentTasks = defineMessages({
       interruptedBody: '已经存下的留着。再备份一次就会存完剩下的。',
       notes_one: '全部都存下了，读取时留下 {count} 条新备注。',
       notes_other: '全部都存下了，读取时留下 {count} 条新备注。',
+      savedNotes_one: '读取存下的文件时留下 {count} 条新备注。',
+      savedNotes_other: '读取存下的文件时留下 {count} 条新备注。',
+      deferred_one: '有 {count} 个文件读取时一直在变，留到下次备份。',
+      deferred_other: '有 {count} 个文件读取时一直在变，留到下次备份。',
       nothingNew: '没有新增。',
       newConversations_one: '新增 {count} 段对话',
       newConversations_other: '新增 {count} 段对话',
@@ -399,6 +430,14 @@ export const agentTasks = defineMessages({
       attachmentMissing: '它指向的檔案在備份時已經不在了，所以沒有存下來。',
       attachmentUnreadable:
         '它指向的檔案讀不了（沒有權限或讀取出錯），所以沒有存下來。',
+      attachmentDamaged: '它指向的檔案跟工具記下的不符，所以沒有存下來。',
+    },
+    deferred: {
+      file: '這個檔案一直在變。',
+      attachment: '其中一段對話的附件一直在變。',
+      lineage: '另一段對話接續的那段對話一直在變。',
+      kept: '之前存下的版本還在。',
+      notSaved: '還沒存下。',
     },
     notes: {
       empty: '空檔案：裡面還沒有對話。',
@@ -412,7 +451,8 @@ export const agentTasks = defineMessages({
       encrypted:
         '工具把它加密存起來了。已原樣備份，PathKeep 沒辦法顯示裡面的訊息。',
       writing: '備份讀它的時候它正在寫入；剩下的下次再讀。',
-      skipped: '連結或特殊檔案，PathKeep 不複製這些；對話本身都存下了。',
+      skipped:
+        '連結或特殊檔案。PathKeep 不跟隨連結，也不複製特殊檔案，所以它後面的東西沒有存下。',
       attachment:
         '它指向的附件沒有複製（在資料夾外面、在網路上，或超過大小上限）。',
       lineage: '還不清楚它接著哪一段對話；弄清楚後會放到對的位置。',
@@ -469,6 +509,10 @@ export const agentTasks = defineMessages({
       interruptedBody: '已經存下的留著。再備份一次就會存完剩下的。',
       notes_one: '全部都存下了，讀取時留下 {count} 則新備註。',
       notes_other: '全部都存下了，讀取時留下 {count} 則新備註。',
+      savedNotes_one: '讀取存下的檔案時留下 {count} 則新備註。',
+      savedNotes_other: '讀取存下的檔案時留下 {count} 則新備註。',
+      deferred_one: '有 {count} 個檔案讀取時一直在變，留到下次備份。',
+      deferred_other: '有 {count} 個檔案讀取時一直在變，留到下次備份。',
       nothingNew: '沒有新增。',
       newConversations_one: '新增 {count} 段對話',
       newConversations_other: '新增 {count} 段對話',

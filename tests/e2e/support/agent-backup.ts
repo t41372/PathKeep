@@ -35,11 +35,23 @@ export interface WireRun {
   summary: Record<string, string | null>
   /** Things the run could not save. */
   warningCount: string
+  /** Things left for the next backup because they kept changing; not a failure. */
+  deferredCount?: string | null
   /** Conditions of files it saved; never a reason for attention. */
   noteCount?: string | null
   newNoteCount?: string | null
   /** Format versions met first by this run and not dismissed yet. */
   formatNotices?: WireFormatNotice[]
+}
+
+/** Something that kept changing while the run read it, also on its retry. */
+export interface WireDeferred {
+  code: string
+  subject: 'file' | 'attachment' | 'lineage'
+  earlierCopyKept: boolean
+  rootId: string
+  tool: AgentTool
+  path: string | null
 }
 
 export interface WireFormatNotice {
@@ -66,6 +78,8 @@ export interface WireRunDetail extends WireRun {
     availability: string
   }[]
   warnings?: { code: string; tool?: AgentTool; path?: string }[]
+  /** Comes a page at a time with the notes. */
+  deferred?: WireDeferred[]
   notes?: WireNote[]
   nextCursor?: string
 }
@@ -118,10 +132,11 @@ export function agentRun(runRef: string) {
   return backend<WireRunDetail>('get_archive_run', { request: { runRef } })
 }
 
-/** A run with every page of its warnings and notes (50 a page). */
+/** A run with every page of its warnings, deferred items and notes (50 a page). */
 export async function agentRunWhole(runRef: string) {
   const first = await agentRun(runRef)
   const warnings = [...(first.warnings ?? [])]
+  const deferred = [...(first.deferred ?? [])]
   const notes = [...(first.notes ?? [])]
   let cursor = first.nextCursor
   while (cursor) {
@@ -129,10 +144,11 @@ export async function agentRunWhole(runRef: string) {
       request: { runRef, detailCursor: cursor },
     })
     warnings.push(...(next.warnings ?? []))
+    deferred.push(...(next.deferred ?? []))
     notes.push(...(next.notes ?? []))
     cursor = next.nextCursor
   }
-  return { ...first, warnings, notes }
+  return { ...first, warnings, deferred, notes }
 }
 
 /** Every source row of the backup page (a tool's folders, or the tool). */

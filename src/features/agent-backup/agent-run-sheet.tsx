@@ -2,8 +2,10 @@
  * One backup's details on the Agent backup page (`?run={runRef}`), also for
  * a run that is not in the list. A conversation backup shows how it ended,
  * when, how long, what started it, whether it read `.git`, what it counted,
- * each tool and folder, what it could not save, the format versions it met
- * that PathKeep cannot read yet, and the notes it left on files it saved
+ * each tool and folder, what it could not save, what it left for the next
+ * backup because it kept changing while it was read (with whether an
+ * earlier copy is kept; such a run still succeeded), the format versions it
+ * met that PathKeep cannot read yet, and the notes it left on files it saved
  * (a run with only notes succeeded, and says so), a page at a time; with
  * Try again and Dismiss from the run's own task, so an attempt from before
  * a restart or yesterday can still be retried. A run of the
@@ -40,7 +42,7 @@ import { RunSheet } from '@/features/backup/run-sheet'
 import { RunResultIcon } from './recent-runs'
 import { useRunParam } from './run-param'
 import { RunFormatNotices } from './format-notice-card'
-import { NoteEntry, WarningEntry } from './run-entries'
+import { DeferredEntry, NoteEntry, WarningEntry } from './run-entries'
 import { useTaskControl } from './use-task-control'
 import { availabilityText, runTook, taskName } from './words'
 
@@ -165,6 +167,13 @@ function Detail({
     : []
   // Runs recorded before notes were counted listed everything as notes.
   const counted = detail.noteCount != null
+  // Counted by the run itself: the entries arrive page by page with the
+  // notes, so the first page can hold none of them.
+  const deferred = detail.deferred ?? []
+  const deferredCount = Math.max(
+    wireNumber(detail.deferredCount),
+    deferred.length,
+  )
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 text-[13px]">
       {detail.task && <RunActions task={detail.task} />}
@@ -220,6 +229,13 @@ function Detail({
                 <span className="text-xs text-muted-foreground">
                   {availabilityText(t, tool.availability)}
                 </span>
+                {wireNumber(tool.deferredCount) > 0 && (
+                  <span className="text-xs text-muted-foreground tabular">
+                    {t('agentBackup.runs.deferred', {
+                      count: wireNumber(tool.deferredCount),
+                    })}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -254,9 +270,11 @@ function Detail({
         {(detail.warnings?.length ?? 0) === 0 ? (
           <p className="text-muted-foreground">
             {t(
-              counted
-                ? 'agentBackup.run.noWarnings'
-                : 'agentBackup.run.noNotes',
+              !counted
+                ? 'agentBackup.run.noNotes'
+                : deferredCount > 0
+                  ? 'agentBackup.run.noWarningsDeferred'
+                  : 'agentBackup.run.noWarnings',
             )}
           </p>
         ) : (
@@ -271,6 +289,32 @@ function Detail({
           </ul>
         )}
       </section>
+      {deferredCount > 0 && (
+        <section
+          aria-label={t('agentBackup.run.deferred')}
+          className="flex flex-col gap-2"
+        >
+          <h3 className="font-medium">
+            {t('agentBackup.run.deferred')}
+            <span className="ml-1.5 font-normal text-muted-foreground tabular">
+              {deferredCount}
+            </span>
+          </h3>
+          <p className="text-muted-foreground">
+            {t('agentBackup.run.deferredBody')}
+          </p>
+          {deferred.length > 0 && (
+            <ul className="flex flex-col gap-1.5">
+              {deferred.map((item, index) => (
+                <DeferredEntry
+                  key={`${item.rootId}-${item.path}-${index}`}
+                  item={item}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       {(detail.formatNotices?.length ?? 0) > 0 && (
         <section
           aria-label={t('agentBackup.run.formats')}
@@ -355,6 +399,10 @@ function AgentRun({
                     resultWords[detail.result] ??
                       'agentBackup.run.result.failed',
                   ),
+                  wireNumber(detail.deferredCount) > 0 &&
+                    t('agentBackup.runs.deferred', {
+                      count: wireNumber(detail.deferredCount),
+                    }),
                   wireNumber(detail.noteCount) > 0 &&
                     t('agentBackup.runs.notes', {
                       count: wireNumber(detail.noteCount),

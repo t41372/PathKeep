@@ -38,7 +38,13 @@ export function isFound(row: RootInventory) {
   return row.reason !== 'root-missing'
 }
 
-/** The note under a folder that could not be read, or was read only in part. */
+/**
+ * The note under a folder that could not be read, was read only in part,
+ * or holds nothing PathKeep would back up although it has files: a Codex
+ * folder in a layout PathKeep doesn't know, or a Pi folder whose `sessions`
+ * is a link (PathKeep doesn't follow links; the person can choose the
+ * folder it points to).
+ */
 export function rowNote(row: RootInventory): MessageKey | null {
   const reason: RootReason | undefined = row.reason
   if (!reason || reason === 'root-missing') return null
@@ -52,6 +58,10 @@ export function rowNote(row: RootInventory): MessageKey | null {
       return 'enableAgent.preview.rows.tooDeep'
     case 'unsupported-format':
       return 'enableAgent.preview.rows.unknownFormat'
+    case 'codex-source-layout-unrecognized':
+      return 'enableAgent.preview.rows.layoutUnrecognized'
+    case 'symlink-skipped':
+      return 'enableAgent.preview.rows.linkSkipped'
   }
 }
 

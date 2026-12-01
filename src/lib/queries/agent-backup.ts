@@ -112,7 +112,11 @@ export function useArchiveRun(runRef: string | null, enabled = true) {
   })
 }
 
-/** The first page's header with every page's warnings, notes and folders after it. */
+/**
+ * The first page's header with every page's warnings, deferred items, notes
+ * and folders after it. Deferred items arrive in the same pages as the
+ * notes, so a page can hold none of them while later pages do.
+ */
 export function joinRunPages(
   data: InfiniteData<ArchiveRunDetail> | undefined,
 ): ArchiveRunDetail | undefined {
@@ -121,6 +125,7 @@ export function joinRunPages(
   return {
     ...first,
     warnings: [first, ...rest].flatMap((page) => page.warnings ?? []),
+    deferred: [first, ...rest].flatMap((page) => page.deferred ?? []),
     notes: [first, ...rest].flatMap((page) => page.notes ?? []),
     roots: [first, ...rest].flatMap((page) => page.roots ?? []),
   }

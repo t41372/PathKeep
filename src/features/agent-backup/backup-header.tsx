@@ -1,7 +1,9 @@
 /**
  * The Agent backup page's header: what the archive holds, the last finished
- * backup (its dot follows how it ended, with its notes counted beside it; one
- * that failed, did not save everything or left notes opens its details),
+ * backup (its dot follows how it ended, with what it left for the next
+ * backup and its notes counted beside it; one that failed, did not save
+ * everything, left something for the next backup or left notes opens its
+ * details),
  * "Back up now", or while this kind backs up
  * a line of progress in real units and a bar that slides (no total is
  * known; paused in its last step, the bar holds still and says so). Under it, the states the spec asks for: paused, this computer not
@@ -64,8 +66,10 @@ function LastBackup({ run }: { run: ArchiveRun | undefined }) {
   }
   const time = format.dayAndTime(run.finishedAt ?? run.startedAt ?? 0)
   const notes = wireNumber(run.noteCount)
+  const deferred = wireNumber(run.deferredCount)
   const text = [
     t(lastWords[run.result] ?? 'agentBackup.last.failed', { time }),
+    deferred > 0 && t('agentBackup.runs.deferred', { count: deferred }),
     notes > 0 && t('agentBackup.runs.notes', { count: notes }),
   ]
     .filter(Boolean)
@@ -76,7 +80,7 @@ function LastBackup({ run }: { run: ArchiveRun | undefined }) {
       className={cn('size-1.5 rounded-full', dotColour[run.result] ?? 'bg-red')}
     />
   )
-  if (run.result === 'success' && notes === 0) {
+  if (run.result === 'success' && notes === 0 && deferred === 0) {
     return (
       <span className={pill}>
         {dot}

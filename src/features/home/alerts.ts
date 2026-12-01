@@ -17,7 +17,7 @@
  * the fixes themselves, which live in Backup and Settings.
  */
 import { useMemo } from 'react'
-import { scheduleCopy } from '@/features/backup/schedule-copy'
+import { scheduleIssueText } from '@/features/backup/schedule-copy'
 import { useI18n } from '@/lib/i18n'
 import { browserDiscoveryState } from '@/lib/platform-guidance'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
@@ -60,15 +60,14 @@ export function useHomeAlerts(
       // Dismissible issues describe what this platform can't check (Linux
       // has no install-status detection), not something gone wrong.
       if (issue.severity === 'info' || issue.dismissible) continue
+      // One that belongs to a kind of data names it; each kind can have
+      // the same problem at once.
+      const text = scheduleIssueText(t, issue)
       alerts.push({
-        id: `schedule:${issue.code}`,
+        id: `schedule:${issue.kind ?? 'all'}:${issue.code}`,
         tone: issue.severity === 'error' ? 'error' : 'warning',
-        title:
-          scheduleCopy(t, issue.titleKey) ?? t('home.alerts.scheduleFallback'),
-        detail:
-          scheduleCopy(t, issue.consequenceKey) ??
-          scheduleCopy(t, issue.detailKey) ??
-          '',
+        title: text.title ?? t('home.alerts.scheduleFallback'),
+        detail: text.consequence ?? text.detail ?? '',
         action: openSchedule,
       })
     }

@@ -2,7 +2,10 @@
  * What a prompt carried (`agent-history.md` §4.5): an image shows a
  * thumbnail, read from the archive when it scrolls into view; another
  * file shows a chip with its name; one PathKeep does not have is a dashed
- * chip that says why.
+ * chip that says why. That includes a saved file whose bytes don't match
+ * the name the tool gave them (`damaged`; with an earlier verified copy the
+ * backend serves that one instead) and one that kept changing during the
+ * backup (`changing`; the next backup tries again).
  */
 import { useQuery } from '@tanstack/react-query'
 import { File, ImageIcon, ImageOff } from 'lucide-react'
@@ -27,6 +30,8 @@ const reasons: Record<string, MessageKey> = {
   denied: 'agentReader.attachment.missing.denied',
   unsupported: 'agentReader.attachment.missing.unsupported',
   unresolved: 'agentReader.attachment.missing.notInRecord',
+  damaged: 'agentReader.attachment.missing.damaged',
+  changing: 'agentReader.attachment.missing.changing',
 }
 
 function isImage(attachment: ChatAttachment) {

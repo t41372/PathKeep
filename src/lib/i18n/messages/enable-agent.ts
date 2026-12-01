@@ -80,6 +80,10 @@ export const enableAgent = defineMessages({
           'Some files here are in a form PathKeep doesn’t recognise yet; the numbers leave them out.',
         changed:
           'This folder changed while it was being counted. Run the preview again.',
+        layoutUnrecognized:
+          'This folder has files, but they aren’t laid out the way Codex keeps its history, so nothing in it is backed up. Choose Codex’s own folder, or its sessions or archived_sessions folder.',
+        linkSkipped:
+          'Pi’s sessions folder here is a link, and PathKeep doesn’t follow links, so nothing in it is backed up. Choose the folder the link points to instead.',
       },
       reasons: {
         busy: 'Another task is using the archive. Try again when it has finished.',
@@ -164,6 +168,15 @@ export const enableAgent = defineMessages({
         'Everything was saved, with {count} note about reading it; the backup page lists it.',
       withNotes_other:
         'Everything was saved, with {count} notes about reading it; the backup page lists them.',
+      deferred_one:
+        '{count} file kept changing while it was read, so it’s left for the next backup; the backup page lists it.',
+      deferred_other:
+        '{count} files kept changing while they were read, so they’re left for the next backup; the backup page lists them.',
+      // Said instead of `withNotes` when files were left for the next backup.
+      savedNotes_one:
+        'Reading the saved files left {count} note; the backup page lists it.',
+      savedNotes_other:
+        'Reading the saved files left {count} notes; the backup page lists them.',
     },
     actions: {
       noThanks: 'No thanks',
@@ -239,6 +252,10 @@ export const enableAgent = defineMessages({
         tooDeep: '太深的文件夹跳过了，数字只算其余的部分。',
         unknownFormat: '这里有些文件 PathKeep 还不认得，数字没有算进去。',
         changed: '这个文件夹在计数时变了，请再预览一次。',
+        layoutUnrecognized:
+          '这个文件夹里有文件，但不是 Codex 存历史记录的样子，所以里面的东西都不会备份。请选 Codex 自己的文件夹，或者它的 sessions 或 archived_sessions 文件夹。',
+        linkSkipped:
+          '这里 Pi 的 sessions 文件夹是一个链接，PathKeep 不会跟着链接走，所以里面的东西都不会备份。请改选链接指向的那个文件夹。',
       },
       reasons: {
         busy: '另一项工作正在使用存档。等它做完再试一次。',
@@ -312,6 +329,13 @@ export const enableAgent = defineMessages({
         '全部都存下了，读取时留下 {count} 条备注；备份页上有列出来。',
       withNotes_other:
         '全部都存下了，读取时留下 {count} 条备注；备份页上有列出来。',
+      deferred_one:
+        '有 {count} 个文件读取时一直在变，留到下次备份；备份页上有列出来。',
+      deferred_other:
+        '有 {count} 个文件读取时一直在变，留到下次备份；备份页上有列出来。',
+      savedNotes_one: '读取存下的文件时留下 {count} 条备注；备份页上有列出来。',
+      savedNotes_other:
+        '读取存下的文件时留下 {count} 条备注；备份页上有列出来。',
     },
     actions: {
       noThanks: '不用了',
@@ -387,6 +411,10 @@ export const enableAgent = defineMessages({
         tooDeep: '太深的資料夾跳過了，數字只算其餘的部分。',
         unknownFormat: '這裡有些檔案 PathKeep 還不認得，數字沒有算進去。',
         changed: '這個資料夾在計數時變了，請再預覽一次。',
+        layoutUnrecognized:
+          '這個資料夾裡有檔案，但不是 Codex 存歷史紀錄的樣子，所以裡面的東西都不會備份。請選 Codex 自己的資料夾，或者它的 sessions 或 archived_sessions 資料夾。',
+        linkSkipped:
+          '這裡 Pi 的 sessions 資料夾是一個連結，PathKeep 不會跟著連結走，所以裡面的東西都不會備份。請改選連結指向的那個資料夾。',
       },
       reasons: {
         busy: '另一項工作正在用存檔。等它做完再試一次。',
@@ -460,6 +488,13 @@ export const enableAgent = defineMessages({
         '全部都存下了，讀取時留下 {count} 則備註；備份頁上有列出來。',
       withNotes_other:
         '全部都存下了，讀取時留下 {count} 則備註；備份頁上有列出來。',
+      deferred_one:
+        '有 {count} 個檔案讀取時一直在變，留到下次備份；備份頁上有列出來。',
+      deferred_other:
+        '有 {count} 個檔案讀取時一直在變，留到下次備份；備份頁上有列出來。',
+      savedNotes_one: '讀取存下的檔案時留下 {count} 則備註；備份頁上有列出來。',
+      savedNotes_other:
+        '讀取存下的檔案時留下 {count} 則備註；備份頁上有列出來。',
     },
     actions: {
       noThanks: '不用了',

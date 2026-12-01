@@ -187,8 +187,9 @@ pub(crate) fn app_menu_labels(language: MenuLanguage) -> AppMenuLabels {
 pub(crate) enum StatusLine {
     BackingUp,
     BackedUp(DateTime<Utc>),
-    Failed,
-    Partial,
+    /// The kind is named when every unresolved problem belongs to that one kind.
+    Failed(Option<vault_core::DataKind>),
+    Partial(Option<vault_core::DataKind>),
     NeverBackedUp,
     NotSetUp,
     /// The archive could not be read (for example, it is locked) and no
@@ -205,12 +206,26 @@ pub(crate) fn status_text(language: MenuLanguage, line: &StatusLine, now: DateTi
         (StatusLine::BackedUp(at), En) => format!("Backed up {}", ago(language, *at, now)),
         (StatusLine::BackedUp(at), ZhCn) => format!("{}已备份", ago(language, *at, now)),
         (StatusLine::BackedUp(at), ZhTw) => format!("{}已備份", ago(language, *at, now)),
-        (StatusLine::Partial, En) => "Backup incomplete".into(),
-        (StatusLine::Partial, ZhCn) => "备份未完成".into(),
-        (StatusLine::Partial, ZhTw) => "備份未完成".into(),
-        (StatusLine::Failed, En) => "Backup failed".into(),
-        (StatusLine::Failed, ZhCn) => "备份失败".into(),
-        (StatusLine::Failed, ZhTw) => "備份失敗".into(),
+        (StatusLine::Partial(kind), _) => format!(
+            "{}{}",
+            kind_prefix(language, *kind),
+            match language {
+                En if kind.is_some() => "backup incomplete",
+                En => "Backup incomplete",
+                ZhCn => "备份未完成",
+                ZhTw => "備份未完成",
+            }
+        ),
+        (StatusLine::Failed(kind), _) => format!(
+            "{}{}",
+            kind_prefix(language, *kind),
+            match language {
+                En if kind.is_some() => "backup failed",
+                En => "Backup failed",
+                ZhCn => "备份失败",
+                ZhTw => "備份失敗",
+            }
+        ),
         (StatusLine::NeverBackedUp, En) => "Not backed up yet".into(),
         (StatusLine::NeverBackedUp, ZhCn) => "还没有备份过".into(),
         (StatusLine::NeverBackedUp, ZhTw) => "還沒有備份過".into(),
@@ -220,6 +235,20 @@ pub(crate) fn status_text(language: MenuLanguage, line: &StatusLine, now: DateTi
         (StatusLine::Unknown, En) => "Backup status unavailable".into(),
         (StatusLine::Unknown, ZhCn) => "暂时无法读取备份状态".into(),
         (StatusLine::Unknown, ZhTw) => "暫時無法讀取備份狀態".into(),
+    }
+}
+
+/// Which backup has the problem, in the words the schedule details use.
+fn kind_prefix(language: MenuLanguage, kind: Option<vault_core::DataKind>) -> &'static str {
+    use vault_core::DataKind::*;
+    match (kind, language) {
+        (None, _) => "",
+        (Some(Browsing), MenuLanguage::En) => "Browsing history: ",
+        (Some(Browsing), MenuLanguage::ZhCn) => "浏览记录",
+        (Some(Browsing), MenuLanguage::ZhTw) => "瀏覽紀錄",
+        (Some(AgentHistory), MenuLanguage::En) => "Agent conversations: ",
+        (Some(AgentHistory), MenuLanguage::ZhCn) => "Agent 对话",
+        (Some(AgentHistory), MenuLanguage::ZhTw) => "Agent 對話",
     }
 }
 

@@ -24,7 +24,33 @@ export const backupSchedule = defineMessages({
     changeCustom: 'Change',
     lastRun: 'Last automatic backup',
     lastRunNever: 'None yet',
+    // With more than one kind of data on: each kind's own last success.
+    lastRunKind: {
+      browsing: 'Last automatic backup of browsing history',
+      agent: 'Last automatic backup of Agent conversations',
+    },
     details: 'Details',
+    // A problem with the last automatic backup that belongs to one kind.
+    kindIssue: {
+      browsing: {
+        incomplete:
+          'The last automatic backup of browsing history was incomplete',
+        failed: 'The last automatic backup of browsing history failed',
+        interrupted:
+          'The last automatic backup of browsing history stopped early',
+      },
+      agent: {
+        incomplete:
+          'The last automatic backup of Agent conversations was incomplete',
+        failed: 'The last automatic backup of Agent conversations failed',
+        interrupted:
+          'The last automatic backup of Agent conversations stopped early',
+        incompleteDetail:
+          'Some Agent conversations weren’t saved. What was already saved is kept.',
+        failedConsequence:
+          'New conversations aren’t saved until this is fixed. The log says why.',
+      },
+    },
     change: {
       installTitle: 'Turn on automatic backup',
       updateTitle: 'Change automatic backup',
@@ -99,6 +125,15 @@ export const backupSchedule = defineMessages({
         deferred: 'Waited for another backup',
         failed: 'Failed',
         interrupted: 'Stopped early',
+      },
+      // One kind's part of an automatic run, under the run.
+      kindLine: '{kind}: {result}',
+      kindLabel: 'Each kind of data in this run',
+      kindResult: {
+        alreadyRunning: 'Another backup of it was already running',
+        off: 'Off',
+        paused: 'Paused',
+        skipped: 'Skipped',
       },
       status: {
         ok: 'OK',
@@ -263,7 +298,25 @@ export const backupSchedule = defineMessages({
     changeCustom: '更改',
     lastRun: '上次自动备份',
     lastRunNever: '还没有',
+    lastRunKind: {
+      browsing: '浏览记录上次自动备份',
+      agent: 'Agent 对话上次自动备份',
+    },
     details: '详情',
+    kindIssue: {
+      browsing: {
+        incomplete: '浏览记录上次的自动备份未完成',
+        failed: '浏览记录上次的自动备份失败',
+        interrupted: '浏览记录上次的自动备份中途停止',
+      },
+      agent: {
+        incomplete: 'Agent 对话上次的自动备份未完成',
+        failed: 'Agent 对话上次的自动备份失败',
+        interrupted: 'Agent 对话上次的自动备份中途停止',
+        incompleteDetail: '有些 Agent 对话没有存下来。已经存下的都还在。',
+        failedConsequence: '修好之前，新的对话不会被保存。日志里有原因。',
+      },
+    },
     change: {
       installTitle: '开启自动备份',
       updateTitle: '更改自动备份',
@@ -334,6 +387,14 @@ export const backupSchedule = defineMessages({
         deferred: '等待另一个备份',
         failed: '失败',
         interrupted: '中途停止',
+      },
+      kindLine: '{kind}：{result}',
+      kindLabel: '这次运行中每种数据的结果',
+      kindResult: {
+        alreadyRunning: '另一个备份已经在备份它',
+        off: '关着',
+        paused: '暂停中',
+        skipped: '略过了',
       },
       status: { ok: '正常', warning: '注意', error: '有问题', pending: '尚未' },
       manual: '自己设置',
@@ -477,7 +538,25 @@ export const backupSchedule = defineMessages({
     changeCustom: '變更',
     lastRun: '上次自動備份',
     lastRunNever: '還沒有',
+    lastRunKind: {
+      browsing: '瀏覽紀錄上次自動備份',
+      agent: 'Agent 對話上次自動備份',
+    },
     details: '詳情',
+    kindIssue: {
+      browsing: {
+        incomplete: '瀏覽紀錄上次的自動備份未完成',
+        failed: '瀏覽紀錄上次的自動備份失敗',
+        interrupted: '瀏覽紀錄上次的自動備份中途停止',
+      },
+      agent: {
+        incomplete: 'Agent 對話上次的自動備份未完成',
+        failed: 'Agent 對話上次的自動備份失敗',
+        interrupted: 'Agent 對話上次的自動備份中途停止',
+        incompleteDetail: '有些 Agent 對話沒有存下來。已經存下的都還在。',
+        failedConsequence: '修好之前，新的對話不會被儲存。記錄檔裡有原因。',
+      },
+    },
     change: {
       installTitle: '開啟自動備份',
       updateTitle: '變更自動備份',
@@ -548,6 +627,14 @@ export const backupSchedule = defineMessages({
         deferred: '等待另一個備份',
         failed: '失敗',
         interrupted: '中途停止',
+      },
+      kindLine: '{kind}：{result}',
+      kindLabel: '這次執行中每種資料的結果',
+      kindResult: {
+        alreadyRunning: '另一個備份已經在備份它',
+        off: '關著',
+        paused: '暫停中',
+        skipped: '略過了',
       },
       status: { ok: '正常', warning: '注意', error: '有問題', pending: '尚未' },
       manual: '自己設定',

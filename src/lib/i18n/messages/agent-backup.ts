@@ -111,6 +111,8 @@ export const agentBackup = defineMessages({
         'Not backed up from this computer yet. Turning it on looks at its folder first, and only counts files.',
       notHereNote:
         'Its folder isn’t on this computer. What was saved from it stays in the archive, and you can still read and search it.',
+      deferred_one: '{count} left for the next backup',
+      deferred_other: '{count} left for the next backup',
       notes_one: '{count} note',
       notes_other: '{count} notes',
       notesTitle: 'Notes from its last backup',
@@ -194,6 +196,10 @@ export const agentBackup = defineMessages({
       allFine: '{time} · all fine',
       warned_one: '{time} · {count} backup didn’t save everything',
       warned_other: '{time} · {count} backups didn’t save everything',
+      deferring_one:
+        '{time} · {count} backup left files that kept changing for the next one',
+      deferring_other:
+        '{time} · {count} backups left files that kept changing for the next one',
       none: 'No backups yet.',
       took: 'took {duration}',
       open: 'Details of the backup at {time}',
@@ -205,6 +211,8 @@ export const agentBackup = defineMessages({
       },
       warnings_one: '{count} thing wasn’t saved',
       warnings_other: '{count} things weren’t saved',
+      deferred_one: '{count} left for the next backup',
+      deferred_other: '{count} left for the next backup',
       notes_one: '{count} note',
       notes_other: '{count} notes',
       newNotes_one: '{count} new',
@@ -245,6 +253,11 @@ export const agentBackup = defineMessages({
       folders: 'Folders',
       warnings: 'Not saved',
       noWarnings: 'Everything it read was saved.',
+      noWarningsDeferred:
+        'Apart from what was left for the next backup, everything it read was saved.',
+      deferred: 'Left for the next backup',
+      deferredBody:
+        'These kept changing while PathKeep read them, also when it read them once more at the end. The next backup reads them again.',
       notes: 'Notes',
       noNotes: 'No notes.',
       notesBody:
@@ -373,6 +386,8 @@ export const agentBackup = defineMessages({
         '还没从这台电脑备份过它。打开时会先看它的文件夹，只数文件。',
       notHereNote:
         '这台电脑上没有它的文件夹。从它存下的留在存档里，照样能看、能搜。',
+      deferred_one: '{count} 个留到下次备份',
+      deferred_other: '{count} 个留到下次备份',
       notes_one: '{count} 条备注',
       notes_other: '{count} 条备注',
       notesTitle: '上次备份留下的备注',
@@ -454,6 +469,8 @@ export const agentBackup = defineMessages({
       allFine: '{time} · 都正常',
       warned_one: '{time} · 有 {count} 次没有全部存下',
       warned_other: '{time} · 有 {count} 次没有全部存下',
+      deferring_one: '{time} · 有 {count} 次把一直在变的文件留给了下一次',
+      deferring_other: '{time} · 有 {count} 次把一直在变的文件留给了下一次',
       none: '还没有备份。',
       took: '花了 {duration}',
       open: '{time} 那次备份的详情',
@@ -465,6 +482,8 @@ export const agentBackup = defineMessages({
       },
       warnings_one: '有 {count} 项没存下来',
       warnings_other: '有 {count} 项没存下来',
+      deferred_one: '{count} 个留到下次备份',
+      deferred_other: '{count} 个留到下次备份',
       notes_one: '{count} 条备注',
       notes_other: '{count} 条备注',
       newNotes_one: '{count} 条新的',
@@ -505,6 +524,10 @@ export const agentBackup = defineMessages({
       folders: '文件夹',
       warnings: '没存下来的',
       noWarnings: '读到的都存下了。',
+      noWarningsDeferred: '除了留到下次备份的，读到的都存下了。',
+      deferred: '留到下次备份的',
+      deferredBody:
+        '它们在 PathKeep 读取时一直在变，最后再读一次也一样。下次备份会再读它们。',
       notes: '备注',
       noNotes: '没有备注。',
       notesBody:
@@ -633,6 +656,8 @@ export const agentBackup = defineMessages({
         '還沒從這台電腦備份過它。打開時會先看它的資料夾，只數檔案。',
       notHereNote:
         '這台電腦上沒有它的資料夾。從它存下的留在存檔裡，照樣能看、能搜。',
+      deferred_one: '{count} 個留到下次備份',
+      deferred_other: '{count} 個留到下次備份',
       notes_one: '{count} 則備註',
       notes_other: '{count} 則備註',
       notesTitle: '上次備份留下的備註',
@@ -714,6 +739,8 @@ export const agentBackup = defineMessages({
       allFine: '{time} · 都正常',
       warned_one: '{time} · 有 {count} 次沒有全部存下',
       warned_other: '{time} · 有 {count} 次沒有全部存下',
+      deferring_one: '{time} · 有 {count} 次把一直在變的檔案留給了下一次',
+      deferring_other: '{time} · 有 {count} 次把一直在變的檔案留給了下一次',
       none: '還沒有備份。',
       took: '花了 {duration}',
       open: '{time} 那次備份的詳情',
@@ -725,6 +752,8 @@ export const agentBackup = defineMessages({
       },
       warnings_one: '有 {count} 項沒存下來',
       warnings_other: '有 {count} 項沒存下來',
+      deferred_one: '{count} 個留到下次備份',
+      deferred_other: '{count} 個留到下次備份',
       notes_one: '{count} 則備註',
       notes_other: '{count} 則備註',
       newNotes_one: '{count} 則新的',
@@ -765,6 +794,10 @@ export const agentBackup = defineMessages({
       folders: '資料夾',
       warnings: '沒存下來的',
       noWarnings: '讀到的都存下了。',
+      noWarningsDeferred: '除了留到下次備份的，讀到的都存下了。',
+      deferred: '留到下次備份的',
+      deferredBody:
+        '它們在 PathKeep 讀取時一直在變，最後再讀一次也一樣。下次備份會再讀它們。',
       notes: '備註',
       noNotes: '沒有備註。',
       notesBody:

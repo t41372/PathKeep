@@ -3,7 +3,8 @@
  * that shows one: its progress in the units it has at each moment (files
  * found, then files and size saved, then conversations once they are
  * known; never a percentage, since no total is known), how a tool's folder
- * fared, what was not saved (warnings), what a saved file's notes mean, a
+ * fared, what was not saved (warnings), what was left for the next backup
+ * because it kept changing (deferred), what a saved file's notes mean, a
  * format version not read yet, and what a run did.
  *
  * Responsibilities: choosing the sentence. An outcome or note this build
@@ -14,6 +15,7 @@
 import type {
   AgentRunSummary,
   ArchiveRun,
+  DeferredCapture,
   FormatNotice,
   KindTask,
   SourceAvailability,
@@ -193,8 +195,35 @@ export function warningText(
       return t('agentTasks.warnings.attachmentMissing')
     if (warning.detail === 'authority_unavailable')
       return t('agentTasks.warnings.attachmentUnreadable')
+    if (warning.detail === 'damaged')
+      return t('agentTasks.warnings.attachmentDamaged')
   }
   return t(warningKey(warning.code, counted))
+}
+
+const deferredSubjects: Record<DeferredCapture['subject'], MessageKey> = {
+  file: 'agentTasks.deferred.file',
+  attachment: 'agentTasks.deferred.attachment',
+  lineage: 'agentTasks.deferred.lineage',
+}
+
+/**
+ * Something left for the next backup because it kept changing: what it was
+ * (the file itself, an attachment, or the conversation it continues) and
+ * whether the archive still has an earlier copy of it.
+ */
+export function deferredText(
+  t: Translator,
+  item: Pick<DeferredCapture, 'subject' | 'earlierCopyKept'>,
+) {
+  return [
+    t(deferredSubjects[item.subject] ?? 'agentTasks.deferred.file'),
+    t(
+      item.earlierCopyKept
+        ? 'agentTasks.deferred.kept'
+        : 'agentTasks.deferred.notSaved',
+    ),
+  ].join(t('agentTasks.finished.sentenceJoin'))
 }
 
 /** Note codes a person reads the same way, from every code the capture emits. */

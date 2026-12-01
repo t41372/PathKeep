@@ -1,8 +1,9 @@
 /**
  * One tool on the backup page's sources card: its switch (the one control a
  * source has), its icon and name, the auto-delete badge, how many
- * conversations of it the archive holds, its last backup, its state and
- * how many notes its last backup left; expanded, the folders it reads, what
+ * conversations of it the archive holds, its last backup, its state, how
+ * many files its last backup left for the next one because they kept
+ * changing, and how many notes it left; expanded, the folders it reads, what
  * is kept of it, why it was not read in full (a folder made again where
  * the approved one was offers to look at it and approve it again), and its
  * notes by kind (the files are saved; a note is about reading them). Its ⋯
@@ -219,6 +220,13 @@ export function SourceRow({
                 >
                   {t('agentBackup.sources.autoDeletes')}
                 </Badge>
+              )}
+              {row.enabled && row.deferredCount > 0 && (
+                <span className="text-xs text-muted-foreground tabular">
+                  {t('agentBackup.sources.deferred', {
+                    count: row.deferredCount,
+                  })}
+                </span>
               )}
               {row.enabled && row.noteCount > 0 && (
                 <span className="text-xs text-muted-foreground tabular">

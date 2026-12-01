@@ -7,7 +7,9 @@
  * Responsibilities: drawing the run and its end, and the retry. A tool
  * whose files were kept as they are (format not read yet) is part of a
  * normal save, not a failure: a save that only left notes is `Saved`, with
- * how many files left them and any format version not read yet; a folder
+ * how many files left them and any format version not read yet; so is one
+ * that left files for the next backup because they kept changing, which
+ * says how many and then no longer says everything was saved; a folder
  * that could not be read says why.
  * Not responsible for: starting the save (`use-start-saving.ts`), the
  * dialog's buttons (`enable-agent-dialog.tsx`).
@@ -251,6 +253,7 @@ function EndedView({ shown, save }: { shown: ShownRun; save: ShownSave }) {
     ? wireNumber(summary.newRoots) + wireNumber(summary.updatedRoots)
     : 0
   const subagents = summary ? wireNumber(summary.newChildren) : 0
+  const deferred = wireNumber(detail.deferredCount)
   const ended = useEndedTask(save.taskId)
   const reason = taskReasonText(t, ended?.reason)
 
@@ -287,11 +290,20 @@ function EndedView({ shown, save }: { shown: ShownRun; save: ShownSave }) {
               size: format.bytes(wireNumber(summary?.sourceBytes)),
             })}
       </p>
+      {deferred > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('enableAgent.done.deferred', { count: deferred })}
+        </p>
+      )}
       {detail.result === 'success' && wireNumber(detail.noteCount) > 0 && (
         <p className="text-xs text-muted-foreground">
-          {t('enableAgent.done.withNotes', {
-            count: wireNumber(detail.noteCount),
-          })}
+          {t(
+            // Files left for the next backup: not everything was saved.
+            deferred > 0
+              ? 'enableAgent.done.savedNotes'
+              : 'enableAgent.done.withNotes',
+            { count: wireNumber(detail.noteCount) },
+          )}
         </p>
       )}
       {(detail.formatNotices?.length ?? 0) > 0 && (

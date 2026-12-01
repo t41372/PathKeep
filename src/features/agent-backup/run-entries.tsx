@@ -1,16 +1,21 @@
 /**
  * The entries of one conversation backup's details: what it could not save
- * (warnings) and the notes it left on files it did save. Each entry is in
+ * (warnings), what it left for the next backup because it kept changing
+ * (deferred), and the notes it left on files it did save. Each entry is in
  * plain words, with its tool, its file and its code for anyone who needs
  * to look further. Format notices are `format-notice-card.tsx`.
  *
  * Not responsible for: which entries a run has or paging them
  * (`agent-run-sheet.tsx`).
  */
-import type { RunNote, RunWarning } from '@/lib/backend-client/agent-backup'
+import type {
+  DeferredCapture,
+  RunNote,
+  RunWarning,
+} from '@/lib/backend-client/agent-backup'
 import { useI18n } from '@/lib/i18n'
 import { toolName } from '@/features/data-kinds/tools'
-import { noteText, warningText } from './words'
+import { deferredText, noteText, warningText } from './words'
 
 const OMITTED = new Set(['diagnostics_omitted', 'capture_warnings_omitted'])
 
@@ -76,6 +81,24 @@ export function WarningEntry({
       tool={warning.tool}
       path={warning.path}
       code={warning.code}
+    />
+  )
+}
+
+/**
+ * Something that kept changing while the run read it, also on its one try
+ * at the end of its folder: what it was, and whether an earlier copy of it
+ * is in the archive. A file names its path; an attachment or the
+ * conversation a file continues comes without one.
+ */
+export function DeferredEntry({ item }: { item: DeferredCapture }) {
+  const { t } = useI18n()
+  return (
+    <Entry
+      text={deferredText(t, item)}
+      tool={item.tool}
+      path={item.path}
+      code={item.code}
     />
   )
 }

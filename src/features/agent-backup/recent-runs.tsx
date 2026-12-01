@@ -1,10 +1,11 @@
 /**
  * "Recent backups" on the Agent backup page, folded by default: folded, one
  * line with the newest backup's time and how many of those listed did not
- * save everything; unfolded, a row per backup with how it ended, when, how
+ * save everything, or else how many left files for the next backup; unfolded, a row per backup with how it ended, when, how
  * long it took, what it did for Agent conversations, what it could not save,
+ * how many files it left for the next backup because they kept changing,
  * and its notes (conditions of files it did save: a backup with only notes
- * succeeded, and reads that way). Work done to
+ * or deferred files succeeded, and reads that way). Work done to
  * the whole archive (health checks, clean-ups) is listed too, as on every
  * space's backup page. A row opens its details (`?run=`).
  *
@@ -60,6 +61,7 @@ function RunRow({ run }: { run: ArchiveRun }) {
   const time = format.dayAndTime(run.startedAt ?? 0)
   const took = runTook(t, run.durationMs)
   const warnings = wireNumber(run.warningCount)
+  const deferred = wireNumber(run.deferredCount)
   const notes = wireNumber(run.noteCount)
   const fresh = wireNumber(run.newNoteCount)
   return (
@@ -90,6 +92,12 @@ function RunRow({ run }: { run: ArchiveRun }) {
               {t('agentBackup.runs.warnings', { count: warnings })}
             </span>
           )}
+          {deferred > 0 && (
+            // The next backup reads them again: said, but not a warning.
+            <span className="text-xs text-muted-foreground tabular">
+              {t('agentBackup.runs.deferred', { count: deferred })}
+            </span>
+          )}
           {notes > 0 && (
             // Notes are about files that are saved: quiet, never a warning.
             <span className="text-xs text-muted-foreground tabular">
@@ -112,6 +120,10 @@ export function RecentRuns() {
   const items = runs.data?.pages.flatMap((page) => page.items) ?? []
   const newest = items[0]
   const warned = items.filter(hasWarnings).length
+  // A run that left files for the next backup succeeded, but it isn't "all fine".
+  const deferring = items.filter(
+    (run) => wireNumber(run.deferredCount) > 0,
+  ).length
 
   return (
     <Collapsible
@@ -132,6 +144,11 @@ export function RecentRuns() {
             t('agentBackup.runs.warned', {
               time: format.dayAndTime(newest.startedAt ?? 0),
               count: warned,
+            })
+          ) : deferring > 0 ? (
+            t('agentBackup.runs.deferring', {
+              time: format.dayAndTime(newest.startedAt ?? 0),
+              count: deferring,
             })
           ) : (
             t('agentBackup.runs.allFine', {

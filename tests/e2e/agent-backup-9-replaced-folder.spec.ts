@@ -18,9 +18,29 @@
  *   and ends as the baseline did;
  * - the old backup still needs a look (it cannot be retried as it was), and
  *   Dismiss puts it away.
+ *
+ * And, looking at a folder with "Add another folder…" before adding it
+ * (`agent-history.md` §6; nothing is added, so the specs after see the
+ * sources as they were):
+ * - a folder chosen as Codex's that holds files, but not in a layout Codex
+ *   keeps its history in, says nothing in it is backed up and which folders
+ *   to choose instead;
+ * - a folder chosen as Pi's whose `sessions` is a link says PathKeep doesn't
+ *   follow links and to choose the folder the link points to (POSIX only:
+ *   making a link on Windows needs rights the test runner may not have).
  */
-import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
-import { expect, test } from '@playwright/test'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import path from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import type { AgentTool } from '../../scripts/fixtures/synthetic-agents.mjs'
 import {
   agentRunWhole,
   agentSources,
@@ -31,11 +51,35 @@ import {
   waitForRunAfter,
   type WireRunDetail,
 } from './support/agent-backup'
+import { TOOL_NAMES } from './support/agent-tools'
 import { unlockIfLocked } from './support/app'
 import { fixture } from './support/fixture'
 
 const REPLACED =
   'Its folder was replaced by a different one since it was approved, so PathKeep didn’t read it. Look at it again before backing it up.'
+
+const LAYOUT =
+  'This folder has files, but they aren’t laid out the way Codex keeps its history, so nothing in it is backed up. Choose Codex’s own folder, or its sessions or archived_sessions folder.'
+
+const LINKED =
+  'Pi’s sessions folder here is a link, and PathKeep doesn’t follow links, so nothing in it is backed up. Choose the folder the link points to instead.'
+
+/**
+ * "Add another folder…": looks at `folder` as `tool`'s and returns the
+ * dialog with the look's row for it; nothing is added.
+ */
+async function lookAtFolder(page: Page, tool: AgentTool, folder: string) {
+  await openBackupPage(page)
+  await page.getByRole('button', { name: 'Add another folder…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add another folder' })
+  await dialog.getByLabel('Folder', { exact: true }).fill(folder)
+  await dialog.getByLabel('It holds conversations of').click()
+  await page
+    .getByRole('option', { name: TOOL_NAMES[tool], exact: true })
+    .click()
+  await dialog.getByRole('button', { name: 'Look at it' }).click()
+  return { dialog, row: dialog.locator(`tr[data-tool="${tool}"]`) }
+}
 
 const codexToken = async () =>
   (await agentSources()).find(
@@ -151,5 +195,59 @@ test('a folder made again at the same path is approved again, and backed up', as
       rmSync(root, { recursive: true, force: true })
       renameSync(aside, root)
     }
+  }
+})
+
+test('a chosen folder that holds nothing PathKeep backs up says why before it is added', async ({
+  page,
+}, testInfo) => {
+  const home = fixture().agents.home
+  // Files, but not where Codex keeps its history: a notes folder someone
+  // picked by mistake.
+  const notes = path.join(home, 'codex-notes')
+  // Pi's folder whose `sessions` is a link to the real sessions elsewhere.
+  const linked = path.join(home, 'pi-linked')
+  const target = path.join(home, 'pi-linked-target')
+  const sourcesBefore = (await agentSources()).map((source) => source.rootId)
+  try {
+    mkdirSync(notes, { recursive: true })
+    writeFileSync(
+      path.join(notes, 'ideas.jsonl'),
+      `${JSON.stringify({ note: 'not a Codex rollout' })}\n`,
+    )
+    const codex = await lookAtFolder(page, 'codex', notes)
+    await expect(codex.row).toContainText(LAYOUT, { timeout: 60_000 })
+    await testInfo.attach('a Codex folder in a layout PathKeep doesn’t know', {
+      body: await codex.dialog.screenshot(),
+      contentType: 'image/png',
+    })
+    await page.keyboard.press('Escape')
+    await expect(codex.dialog).toBeHidden()
+
+    if (process.platform !== 'win32') {
+      mkdirSync(target, { recursive: true })
+      writeFileSync(
+        path.join(target, 'session.jsonl'),
+        `${JSON.stringify({ type: 'session', version: 3, id: 'linked' })}\n`,
+      )
+      mkdirSync(linked, { recursive: true })
+      symlinkSync(target, path.join(linked, 'sessions'))
+      const pi = await lookAtFolder(page, 'pi', linked)
+      await expect(pi.row).toContainText(LINKED, { timeout: 60_000 })
+      await testInfo.attach('a Pi folder whose sessions is a link', {
+        body: await pi.dialog.screenshot(),
+        contentType: 'image/png',
+      })
+      await page.keyboard.press('Escape')
+      await expect(pi.dialog).toBeHidden()
+    }
+
+    // Looking adds nothing.
+    expect((await agentSources()).map((source) => source.rootId)).toEqual(
+      sourcesBefore,
+    )
+  } finally {
+    for (const folder of [notes, linked, target])
+      rmSync(folder, { recursive: true, force: true })
   }
 })
