@@ -67,6 +67,37 @@ fn flatpak_binding_survives_native_install_absence_and_rename() {
     assert_eq!(archived(), original);
 }
 
+/// A direct import that names the native profile's key binds the History file inside that
+/// profile, not its folder. Discovery must still treat the folder as the key's owner: a
+/// qualified key would leave the saved selection pointing at a profile that "isn't found".
+#[test]
+fn a_direct_import_of_the_profiles_own_history_keeps_its_key() {
+    let mut f = Fixture::new(false);
+    f.use_browser_roots();
+    let native = f.sandbox.path().join(".config/google-chrome");
+    install_chrome(&f, &native);
+    vault_worker::import_browser_history_source(
+        &f.vault(),
+        None,
+        &vault_core::BrowserHistoryImportRequest {
+            source_path: native.join("Default/History").display().to_string(),
+            dry_run: false,
+            browser_family: Some("chromium".into()),
+            profile_id: Some("chrome:Default".into()),
+            browser_name: Some("Chrome".into()),
+            profile_name: Some("Default".into()),
+        },
+    )
+    .unwrap();
+    let keys: Vec<_> = vault_worker::app_snapshot_with_vault(Some(&f.vault()), None)
+        .unwrap()
+        .browser_profiles
+        .into_iter()
+        .map(|p| p.profile_id)
+        .collect();
+    assert_eq!(keys, ["chrome:Default"]);
+}
+
 fn select(f: &Fixture, ids: &[&str]) {
     let v = f.vault();
     let mut config = v.config().clone();

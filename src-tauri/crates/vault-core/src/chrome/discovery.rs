@@ -218,12 +218,14 @@ fn profiles_for_roots(
                 })
             })
         });
+        // A backup binds the profile folder; a direct import under this key binds the History
+        // file inside it. Either names this folder as the key's owner.
         let keep_plain = owner.map_or_else(
             || {
                 !assigned.contains(&profile.profile_id)
                     && bindings.get(&qualified).is_none_or(|b| path != b.path)
             },
-            |bound| path == bound,
+            |bound| bound.starts_with(path),
         );
         if !keep_plain {
             profile.profile_id = qualified;
