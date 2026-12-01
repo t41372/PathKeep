@@ -1502,6 +1502,13 @@
             "null"
           ],
           "format": "int64"
+        },
+        "kindResults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduledKindResult"
+          },
+          "default": []
         }
       },
       "required": [
@@ -1531,6 +1538,48 @@
             "config",
             "backup",
             "finished"
+          ]
+        },
+        "ScheduledKindResult": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/DataKind"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ScheduledBackupAttemptOutcome"
+            },
+            "savedOrConfirmed": {
+              "type": "boolean"
+            },
+            "missed": {
+              "type": "boolean"
+            },
+            "reasonCode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runRef": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "outcome",
+            "savedOrConfirmed",
+            "missed"
+          ]
+        },
+        "DataKind": {
+          "type": "string",
+          "enum": [
+            "browsing",
+            "agent-history"
           ]
         }
       }
