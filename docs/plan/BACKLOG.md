@@ -110,6 +110,8 @@
 - [ ] **WORK-AH-ANTIGRAVITY-RECORDINGS** — 在閱讀器播放已備份的錄影與有序影格。
 - [ ] **WORK-AH-ANTIGRAVITY-RESUME** — 等對話能證明 CLI 產品版本，再驗證綁定原工具資料夾的接續指令。
 - [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
+- [ ] **WORK-AH-DEFERRAL-E2E** — 「檔案一直在變，留到下次」只有 Rust 測試證明。E2E 需要一個只在測試版本存在的延遲，放在 `writer.rs` 檢查檔案與複製之間（現有的測試延遲在檔案之間，測試寫入者只能和讀取賽跑）。DeepSeek 附件「存下的內容和名稱不符」同樣只有 Rust 測試：E2E 可在 wipe 之前加一個 v4 對話，附件放錯的位元組。
+- [ ] **WORK-BROWSER-DIRECT-ARRIVAL-CORRECTION** — Browser Direct 匯入時，`ingest/mod.rs` 的 `name_openers_in` 丟掉「到達方式被更正」的旗標，只更正到達方式的匯入不會排洞察重建。
 - [ ] **WORK-AH-SQLITE-EVIDENCE-GROWTH** — 最大的對話資料庫新增一步後，重寫含 `steps` 結尾的 4 MiB 分片（壓縮後 728,428 bytes）與結尾紀錄（79 bytes），新增 728,507 bytes，約 728 KB；活躍對話每小時備份且變更量相近時，每次約增這麼多。評估縮小 SQLite 證據分片及依內容決定分片邊界（content-defined chunking）。
 
 - [ ] **WORK-AH-PROGRAM-RUN-LINKS** — 程式啟動的對話連回啟動它的那段對話（用戶 2026-11-26：「如果我們能知道是那個 agent session 調用的話，可以當作 subagent 來處理，但這可能不好查。當成獨立 session 也行。」）
