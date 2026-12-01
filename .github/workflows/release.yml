@@ -147,6 +147,9 @@ jobs:
           if selected not in platform_sets:
               raise SystemExit(f"Unsupported platforms input: {selected}")
 
+          # Every build names its target, the host's too: the worker sidecar is always built for
+          # an explicit target (scripts/prepare-worker-sidecar.mjs), and Cargo shares compiled
+          # crates between the two builds only when the app's lands in the same target folder.
           targets = [
               {
                   "label": "macOS Apple Silicon",
@@ -167,14 +170,14 @@ jobs:
                   "platform": "windows",
                   "os": "windows-latest",
                   "rust_targets": "",
-                  "args": "",
+                  "args": "--target x86_64-pc-windows-msvc",
               },
               {
                   "label": "Linux",
                   "platform": "linux",
                   "os": "ubuntu-22.04",
                   "rust_targets": "",
-                  "args": "",
+                  "args": "--target x86_64-unknown-linux-gnu",
               },
           ]
           include = [target for target in targets if target["platform"] in platform_sets[selected]]
