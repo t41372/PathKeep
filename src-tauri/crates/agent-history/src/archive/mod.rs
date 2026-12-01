@@ -33,7 +33,7 @@ mod read_concurrency_tests;
 mod reader;
 pub mod reader_probe;
 mod references;
-pub(crate) use references::ReferenceBatch;
+pub(crate) use references::{ReferenceBatch, reference_key};
 mod reports;
 mod retained_input;
 mod retention;

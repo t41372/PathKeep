@@ -194,8 +194,10 @@ impl Writer {
             obs.assignment = Some(event.text.chars().take(160).collect());
             self.named = true;
         }
-        obs.images =
-            attachments::inline(v, sqlite_transcript).into_iter().map(|i| i.typed()).collect();
+        obs.images = attachments::inline(harness, v, sqlite_transcript)
+            .into_iter()
+            .map(|i| i.typed())
+            .collect();
         obs.filename = v
             .pointer("/attachment/filename")
             .and_then(serde_json::Value::as_str)

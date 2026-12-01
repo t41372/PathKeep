@@ -3,6 +3,12 @@
 use super::{BackupOptions, BackupReport, check_cancel, issue, progress, writer};
 use crate::{Archive, Artifact, Error, Result, SourceRoot, adapters::common};
 
+pub(super) enum Raw {
+    Saved(writer::Captured),
+    Changing,
+    Unavailable(&'static str),
+}
+
 pub(super) fn capture_raw(
     archive: &Archive,
     source_id: &str,
@@ -10,15 +16,13 @@ pub(super) fn capture_raw(
     artifact: &Artifact,
     options: &BackupOptions,
     report: &mut BackupReport,
-    reference: Option<&mut Option<String>>,
-    prepared: Option<super::preparation::PreparedFile>,
-) -> Result<Option<writer::Captured>> {
-    archive.register_observation(source_id, source, artifact, Some(report.run_id))?;
-    let input = if reference.is_some() {
-        writer::Input::Reference
-    } else {
-        writer::Input::Discovered(prepared)
-    };
+    input: writer::Input,
+    retry: bool,
+) -> Result<Raw> {
+    if !retry {
+        archive.register_observation(source_id, source, artifact, Some(report.run_id))?;
+    }
+    let reference = matches!(input, writer::Input::Reference);
     match writer::capture(archive, source_id, source, artifact, options, report.run_id, input) {
         Ok(captured) => {
             if captured.unchanged {
@@ -62,10 +66,10 @@ pub(super) fn capture_raw(
             for diagnostic in &captured.diagnostics {
                 common::push_diagnostic(&mut report.issues, diagnostic.clone());
             }
-            if reference.is_some() {
+            if reference {
                 archive.reference_coverage_scope(source_id)?;
             }
-            Ok(Some(captured))
+            Ok(Raw::Saved(captured))
         }
         Err(writer::CaptureFailure::Destination(error)) => Err(error),
         Err(writer::CaptureFailure::Source(error)) => {
@@ -74,35 +78,27 @@ pub(super) fn capture_raw(
                 return Err(error);
             }
             archive.set_coverage(source_id, false)?;
-            if reference.is_some() {
+            if reference {
                 archive.reference_coverage_scope(source_id)?;
             }
-            let transient = matches!(error, Error::SourceChanged(_));
-            let code = if transient {
-                "source_changed_during_capture"
-            } else {
-                "source_capture_unavailable"
-            };
-            archive.file_problem(
-                report.run_id,
-                source_id,
-                if transient { "unstable" } else { "unavailable" },
-            )?;
-            if let Some(reason) = reference {
-                *reason = Some(
-                    match error {
-                        Error::SourceChanged(_) => "changing",
-                        Error::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            "missing"
-                        }
-                        _ => "authority_unavailable",
-                    }
-                    .into(),
-                );
-            } else {
-                issue(&mut report.issues, code, Some(&artifact.relative_path));
+            if matches!(error, Error::SourceChanged(_)) {
+                if retry {
+                    archive.file_problem(report.run_id, source_id, "unstable")?;
+                }
+                return Ok(Raw::Changing);
             }
-            Ok(None)
+            archive.file_problem(report.run_id, source_id, "unavailable")?;
+            if !reference {
+                issue(
+                    &mut report.issues,
+                    "source_capture_unavailable",
+                    Some(&artifact.relative_path),
+                );
+            }
+            Ok(Raw::Unavailable(match error {
+                Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+                _ => "authority_unavailable",
+            }))
         }
     }
 }

@@ -333,6 +333,7 @@ pub(super) fn macos_schedule_status(
                     } else {
                         status.install_state = "permission-warning".to_string();
                         status.issues.push(ScheduleIssue {
+                            kind: None,
                             code: "macos-launch-agent-not-loaded".to_string(),
                             severity: "error".to_string(),
                             title_key: "schedule.issueLaunchAgentNotLoadedTitle".to_string(),
@@ -357,6 +358,7 @@ pub(super) fn macos_schedule_status(
                         .warnings
                         .push("Installed LaunchAgent content no longer matches the current PathKeep schedule plan.".to_string());
                     status.issues.push(ScheduleIssue {
+                        kind: None,
                         code: "macos-plist-mismatch".to_string(),
                         severity: "warning".to_string(),
                         title_key: "schedule.issuePlistMismatchTitle".to_string(),
@@ -382,6 +384,7 @@ pub(super) fn macos_schedule_status(
                     target_path.display()
                 ));
                 status.issues.push(ScheduleIssue {
+                    kind: None,
                     code: "macos-plist-unreadable".to_string(),
                     severity: "error".to_string(),
                     title_key: "schedule.issueInspectionFailedTitle".to_string(),
@@ -396,6 +399,7 @@ pub(super) fn macos_schedule_status(
     } else if host.launch_agent_loaded(&plan.label) {
         status.install_state = "permission-warning".to_string();
         status.issues.push(ScheduleIssue {
+            kind: None,
             code: "macos-plist-missing-loaded".to_string(),
             severity: "error".to_string(),
             title_key: "schedule.issuePlistMissingLoadedTitle".to_string(),
@@ -443,6 +447,7 @@ pub(super) fn macos_schedule_status(
             plan.label
         ));
         status.issues.push(ScheduleIssue {
+            kind: None,
             code: "legacy-launch-agent".to_string(),
             severity: "warning".to_string(),
             title_key: "schedule.issueLegacyAgentTitle".to_string(),

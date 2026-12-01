@@ -119,11 +119,11 @@ fn directory_is_regular(
     }
 }
 
-fn directory_entries(
-    cancel: &crate::capture::Discovery,
+fn directory_entries<'a>(
+    cancel: &'a crate::capture::Discovery,
     path: &Path,
     issues: &mut Vec<Diagnostic>,
-) -> Option<crate::capture::discovery::Entries> {
+) -> Option<crate::capture::discovery::Entries<'a>> {
     match cancel.read_dir(path) {
         Ok(entries) => Some(entries),
         Err(_) => {

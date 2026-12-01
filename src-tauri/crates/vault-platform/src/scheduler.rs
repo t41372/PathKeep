@@ -346,6 +346,7 @@ pub fn schedule_status(
             "Automatic install-status detection is only implemented on macOS in v1. Use the manual verification steps for this platform.".to_string(),
         );
         status.issues.push(ScheduleIssue {
+            kind: None,
             code: "status-detection-unavailable".to_string(),
             severity: "warning".to_string(),
             title_key: "schedule.issueStatusDetectionUnavailableTitle".to_string(),

@@ -10,13 +10,24 @@ use crate::{
 };
 use std::{io::Read, path::PathBuf};
 
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Manual,
+    Maintenance,
+    Rebuild { revision: i64, preserve_previous: bool },
+}
+
+pub(super) fn native_limitation(error: &Error) -> bool {
+    matches!(error, Error::Unsupported(_) | Error::LimitExceeded(_) | Error::NativeTransport(_))
+}
+
 impl Archive {
     /// Reinterprets the most recently retained source bytes after a parser or
     /// resource-budget change, even when the native source no longer exists.
     /// Only evidence already bound during capture can satisfy an attachment.
     pub fn reparse_source(&self, source_id: &str, options: &BackupOptions) -> Result<BackupReport> {
         let _job = self.jobs.enter(Some(&options.cancel))?;
-        self.reinterpret(source_id, options, None)
+        self.reinterpret(source_id, options, Mode::Manual).map(|(report, _)| report)
     }
 
     // Rebuild stages a fresh reader. It has one search synchronization for the
@@ -25,9 +36,9 @@ impl Archive {
         &self,
         source_id: &str,
         options: &BackupOptions,
-        recorded_revision: Option<i64>,
-    ) -> Result<BackupReport> {
-        let rebuild = recorded_revision.is_some();
+        mode: Mode,
+    ) -> Result<(BackupReport, bool)> {
+        let manual = matches!(mode, Mode::Manual);
         check_cancel(options)?;
         if options.max_record_bytes == 0
             || options.max_record_bytes > 64 * 1024 * 1024
@@ -49,7 +60,11 @@ impl Archive {
         let head = provenance
             .latest_revision_id
             .ok_or_else(|| Error::NotFound("retained source revision".into()))?;
-        let raw = self.revision(recorded_revision.unwrap_or(head))?;
+        let revision = match mode {
+            Mode::Rebuild { revision, .. } => revision,
+            _ => head,
+        };
+        let raw = self.revision(revision)?;
         if raw.source_id != source_id {
             return Err(Error::Integrity("published revision belongs to another source".into()));
         }
@@ -63,7 +78,7 @@ impl Archive {
             ));
         }
         let offline_options =
-            if rebuild { Some(super::rebuild::budgets(self, raw.id, options)?) } else { None };
+            if !manual { Some(super::rebuild::budgets(self, raw.id, options)?) } else { None };
         let source = SourceRoot {
             harness: provenance.harness.parse()?,
             root: PathBuf::from(provenance.root),
@@ -74,7 +89,7 @@ impl Archive {
             path: source.root.join(&provenance.relative_path),
             relative_path: provenance.relative_path,
             kind: ArtifactKind::Transcript,
-            project_hint: if rebuild {
+            project_hint: if !manual {
                 use vault_store::{Db, OptionalRow};
                 let revision = raw.id;
                 self.store.read(Db::AgentHistoryEvidence,move |s| {
@@ -86,7 +101,7 @@ impl Archive {
             generation: None,
             current: true,
         };
-        let run_id = if rebuild {
+        let run_id = if !manual {
             0
         } else {
             self.begin_identity_batch()?;
@@ -109,23 +124,35 @@ impl Archive {
             &raw,
             offline_options.as_ref().unwrap_or(options),
             &mut report,
-            rebuild,
+            mode,
             head,
         );
-        let outcome = outcome.and_then(|()| {
-            if !rebuild {
+        let outcome = outcome.and_then(|observe| {
+            if observe && !matches!(mode, Mode::Rebuild { .. }) {
+                self.observe_membership(None, source_id, raw.id, false, None, &options.cancel)?;
+            }
+            if manual {
                 self.finish_identity_batch(
                     crate::archive::MembershipRun::Reparse(report.run_id),
                     &options.cancel,
                 )?;
+                if observe {
+                    self.append_lineage_issues(&mut report.issues)?;
+                }
+                self.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
+                super::maintenance(self, options)?;
             }
-            Ok(())
+            Ok(observe)
         });
-        let outcome = self.finish_reader_work(outcome, options);
-        if rebuild {
-            return outcome.map(|()| report);
+        if matches!(mode, Mode::Maintenance) {
+            return outcome.map(|observe| (report, observe));
         }
-        finish(self, source_id, report, outcome)
+        let observed = matches!(outcome, Ok(true));
+        let finished = self.finish_reader_work(outcome.map(|_| ()), options);
+        if !manual {
+            return finished.map(|()| (report, observed));
+        }
+        finish(self, source_id, report, finished).map(|report| (report, observed))
     }
 }
 
@@ -136,10 +163,15 @@ fn reparse(
     raw: &RevisionInfo,
     options: &BackupOptions,
     report: &mut BackupReport,
-    rebuild: bool,
+    mode: Mode,
     expected_head: i64,
-) -> Result<()> {
+) -> Result<bool> {
     archive.set_coverage(&raw.source_id, false)?;
+    let preserve_previous = match mode {
+        Mode::Manual => false,
+        Mode::Maintenance => archive.current_projection_id(&raw.source_id)?.is_some(),
+        Mode::Rebuild { preserve_previous, .. } => preserve_previous,
+    };
     let prepared = match projection::prepare(
         archive,
         source,
@@ -151,7 +183,14 @@ fn reparse(
         projection::Mode::Reparse(expected_head),
     )? {
         projection::Preparation::Ready(prepared) => prepared,
-        projection::Preparation::Writing => return Ok(()),
+        projection::Preparation::Writing | projection::Preparation::Unreadable(_)
+            if preserve_previous =>
+        {
+            return Err(Error::Unsupported(
+                "retained transcript cannot publish a replacement".into(),
+            ));
+        }
+        projection::Preparation::Writing => return Ok(false),
         projection::Preparation::Unreadable(parsed) => {
             let identified = super::unreadable::publish(
                 archive,
@@ -167,24 +206,26 @@ fn reparse(
                 &artifact.relative_path,
                 identified,
             );
-            let retired =
-                !identified && archive.retire_unidentified_revision(&raw.source_id, raw.id)?;
-            if !rebuild && (identified || retired) {
-                archive.observe_membership(
-                    None,
-                    &raw.source_id,
-                    raw.id,
-                    false,
-                    None,
-                    &options.cancel,
-                )?;
-            }
-            if !rebuild {
-                archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
-            }
-            return Ok(());
+            let published = archive.current_projection(&raw.source_id)? == Some(raw.id);
+            let retired = !identified
+                && published
+                && archive.retire_unidentified_revision(&raw.source_id, raw.id)?;
+            // The gap publisher can keep a different generation visible. Only a
+            // publication of this revision or an explicit retirement changes membership.
+            return Ok(retired || (identified && published));
         }
     };
+    if preserve_previous
+        && (prepared.report.session.as_ref().is_none_or(|s| s.native_id.is_empty())
+            || prepared.report.unknown_suffix.is_some())
+    {
+        if let Some((attempt, _)) = &prepared.attempt {
+            archive.discard_unpublished(attempt)?;
+        }
+        return Err(Error::Unsupported(
+            "retained transcript has an unreadable identity or suffix".into(),
+        ));
+    }
     for diagnostic in &prepared.report.diagnostics {
         if diagnostic.detail.as_deref() != Some("remote") {
             common::push_diagnostic(&mut report.issues, diagnostic.clone());
@@ -224,14 +265,7 @@ fn reparse(
         progress(options, "projection_published", raw);
     }
     check_cancel(options)?;
-    if rebuild {
-        return Ok(());
-    }
-    archive.observe_membership(None, &raw.source_id, raw.id, false, None, &options.cancel)?;
-    archive.append_lineage_issues(&mut report.issues)?;
-    archive.synchronize_search_with_cancel(&|| options.cancel.check().is_err())?;
-    super::maintenance(archive, options)?;
-    Ok(())
+    Ok(prepared.report.session.as_ref().is_some_and(|metadata| !metadata.native_id.is_empty()))
 }
 
 fn retained_reference(
@@ -260,7 +294,11 @@ fn retained_reference(
                 break;
             }
         }
-        archive.record_reference_outcome(parent_revision, reference, None)?;
+        archive.cache_reference_reason(
+            parent_revision,
+            crate::archive::reference_key(reference)?,
+            None,
+        )?;
         return Ok(true);
     }
     if reference.kind == "lineage" {
@@ -287,7 +325,11 @@ fn retained_reference(
             .unwrap_or_else(|| "authority_unavailable".into())
     };
     super::reference_capture::attachment_issue(issues, &reason);
-    archive.record_reference_outcome(parent_revision, reference, Some(&reason))?;
+    archive.cache_reference_reason(
+        parent_revision,
+        crate::archive::reference_key(reference)?,
+        Some(&reason),
+    )?;
     Ok(false)
 }
 

@@ -116,6 +116,7 @@ pub(super) struct Edit {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Attachment {
+    pub tool_call_id: Option<String>,
     pub source_id: Option<String>,
     pub ordinal: Option<u64>,
     pub key: String,
@@ -158,7 +159,8 @@ impl Row {
         self.parts.iter().any(|p| p.kind == kind)
     }
     fn has_calls(&self) -> bool {
-        self.has("callInput")
+        self.attachments.iter().any(|chip| chip.tool_call_id.is_some())
+            || self.has("callInput")
             || self.has("callResult")
             || self.operations.iter().any(|op| op.kind == "call" || op.kind == "result")
     }
@@ -233,6 +235,7 @@ pub(super) struct Call<'r> {
     pub edit: Option<&'r Edit>,
     /// Which row of the group holds the output, and which of its results it is.
     pub output: Option<(usize, usize)>,
+    pub images: Vec<(usize, &'r Attachment)>,
 }
 
 /// The calls of `rows` in order, each result joined to its call by its ID;
@@ -264,6 +267,7 @@ pub(super) fn calls(rows: &[Row]) -> Vec<Call<'_>> {
                         status: op.status.as_deref(),
                         duration_ms: op.duration_ms,
                         edit: op.edit.as_ref(),
+                        images: Vec::new(),
                         output: None,
                     });
                 }
@@ -277,17 +281,41 @@ pub(super) fn calls(rows: &[Row]) -> Vec<Call<'_>> {
                             call.status = call.status.or(op.status.as_deref());
                             call.duration_ms = call.duration_ms.or(op.duration_ms);
                         }
-                        None => calls.push(Call {
-                            name: None,
-                            label: String::new(),
-                            status: op.status.as_deref(),
-                            duration_ms: op.duration_ms,
-                            edit: None,
-                            output: here,
-                        }),
+                        None => {
+                            if let Some(id) = op.call_id.as_deref() {
+                                by_id.insert(id, calls.len());
+                            }
+                            calls.push(Call {
+                                name: None,
+                                label: String::new(),
+                                status: op.status.as_deref(),
+                                duration_ms: op.duration_ms,
+                                edit: None,
+                                images: Vec::new(),
+                                output: here,
+                            });
+                        }
                     }
                 }
                 _ => {}
+            }
+        }
+        for image in &row.attachments {
+            if let Some(id) = image.tool_call_id.as_deref() {
+                let at_call = *by_id.entry(id).or_insert_with(|| {
+                    let index = calls.len();
+                    calls.push(Call {
+                        name: None,
+                        label: String::new(),
+                        status: None,
+                        duration_ms: None,
+                        edit: None,
+                        output: None,
+                        images: Vec::new(),
+                    });
+                    index
+                });
+                calls[at_call].images.push((at, image));
             }
         }
     }

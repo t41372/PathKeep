@@ -35,6 +35,22 @@ pub(super) enum Mode {
     Reparse(i64),
 }
 
+struct DecodedStream<R> {
+    reader: R,
+    digest: Option<sha2::Sha256>,
+}
+
+impl<R: io::Read> io::Read for DecodedStream<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        use sha2::Digest;
+        let n = self.reader.read(bytes)?;
+        if let Some(hash) = &mut self.digest {
+            hash.update(&bytes[..n]);
+        }
+        Ok(n)
+    }
+}
+
 /// Shared framing, parser and EOF semantics for speculative and retained input.
 /// The caller owns reference/gap sinks and distinguishes their failures.
 pub(super) fn scan(
@@ -59,16 +75,61 @@ pub(super) fn scan(
         &job,
         crate::read_model::ReadPhase::Framing,
     )?;
-    let mut input = BufReader::with_capacity(64 * 1024, decoded);
-    let report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
+    use sha2::Digest;
+    let stream = DecodedStream {
+        reader: decoded,
+        digest: (harness == crate::Harness::Codex).then(sha2::Sha256::new),
+    };
+    let mut input = BufReader::with_capacity(64 * 1024, stream);
+    let mut report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
     // An encrypted body is kept as it is; nothing in it is read or framed.
     let max_frame = if report.unknown_suffix.is_none() && report.identified_gap().is_none() {
         io::copy(&mut input, &mut io::sink())?;
-        Some(input.get_ref().max_frame_bytes)
+        let stream = input.into_inner();
+        report.decoded_digest = stream.digest.map(|hash| hex::encode(hash.finalize()));
+        Some(stream.reader.max_frame_bytes)
     } else {
         None
     };
     Ok(Scan { report, max_frame })
+}
+
+pub(super) fn parser_version(
+    harness: crate::Harness,
+    record: u64,
+    decoded: u64,
+    supplement: Option<&str>,
+) -> String {
+    let parser = match harness {
+        crate::Harness::Antigravity => 9,
+        crate::Harness::ClaudeCode | crate::Harness::Codex => 8,
+        _ if crate::adapters::interpretation::supported(harness) => 7,
+        _ => 4,
+    };
+    let mut generation = format!("agent-history-parser/{parser}");
+    if let Some(digest) = supplement {
+        generation.push('/');
+        generation.push_str(digest);
+    }
+    format!("{generation}:record={record}:decoded={decoded}")
+}
+
+/// Catalogue content changes are processed by capture. On open the saved digest
+/// identifies that supplement without reading any catalogue or body again.
+pub(super) fn current_publication(
+    harness: crate::Harness,
+    stored: &str,
+    record: u64,
+    decoded: u64,
+) -> bool {
+    if super::unreadable::published_version(stored) {
+        return true;
+    }
+    let supplement = (harness == crate::Harness::Antigravity)
+        .then(|| stored.split(':').next()?.rsplit('/').next())
+        .flatten()
+        .filter(|digest| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+    stored == parser_version(harness, record, decoded, supplement)
 }
 
 pub(super) fn prepare(
@@ -100,23 +161,14 @@ pub(super) fn prepare(
     }
     // Revisit cached pre-contract reports even when the raw digest is unchanged.
     let framed = crate::adapters::interpretation::supported(source.harness);
-    let parser = match source.harness {
-        crate::Harness::Antigravity => 9,
-        crate::Harness::ClaudeCode | crate::Harness::Codex => 8,
-        _ if framed => 7,
-        _ => 4,
-    };
-    let mut parser_version = format!(
-        "agent-history-parser/{parser}:record={}:decoded={}",
-        options.max_record_bytes, options.max_decoded_bytes,
+    let supplement =
+        super::antigravity::supplement(archive, source, &artifact.relative_path, options)?;
+    let parser_version = parser_version(
+        source.harness,
+        options.max_record_bytes as u64,
+        options.max_decoded_bytes,
+        supplement.as_ref().map(|(_, digest)| digest.as_str()),
     );
-    let supplement = super::antigravity::supplement(
-        archive,
-        source,
-        &artifact.relative_path,
-        options,
-        &mut parser_version,
-    )?;
     let cached = if force {
         None
     } else {
@@ -158,6 +210,7 @@ pub(super) fn prepare(
     let parsed = if let Some(prepared) = prepared {
         Ok(*prepared)
     } else {
+        let _decoder = if force { Some(archive.jobs.enter_scan(&options.cancel)?) } else { None };
         let raw =
             RetainedInput { reader: evidence.open(archive, None)?, error: read_error.clone() };
         scan(
@@ -204,7 +257,10 @@ pub(super) fn prepare(
             return Ok(Preparation::Unreadable(None));
         }
     };
-    crate::adapters::antigravity::catalogue::enrich(&mut report, supplement.as_ref());
+    crate::adapters::antigravity::catalogue::enrich(
+        &mut report,
+        supplement.as_ref().map(|(metadata, _)| metadata),
+    );
     if report.identified_gap().is_some() {
         archive.save_versioned_parse_report(revision, &parser_version, &report)?;
         if let Some(attempt) = &attempt {

@@ -46,13 +46,18 @@ impl OwnerService {
             let _ownership = &operation_lock;
             let _request = activity.begin();
             let ping = request.method == "ping";
-            let scheduled = request.method == "backup"
-                && request.params == serde_json::json!({ "dueOnly": true });
+            let scheduled = (request.method == "backup"
+                && request.params == serde_json::json!({ "dueOnly": true }))
+            .then(chrono::Utc::now);
             let session = app.state::<SessionState>();
             let result =
                 vault_worker::owner_requests::dispatch_with_session(request, progress, &session);
-            if scheduled {
-                crate::desktop_integration::scheduled_backup_finished(&app, result.as_ref().err());
+            if let Some(started) = scheduled {
+                crate::desktop_integration::scheduled_backup_finished(
+                    &app,
+                    started,
+                    result.as_ref().err(),
+                );
             }
             let mut result = result?;
             if ping {

@@ -717,3 +717,230 @@ fn browsing_tasks_page_survives_agent_off_and_pages_terminal_runs() {
     assert_eq!(next["items"][0]["operation"], "backup");
     assert!(next["items"][0]["runRef"].as_str().unwrap().ends_with("/501"));
 }
+
+#[test]
+fn undo_uses_decoded_novelty_and_whole_imported_families() {
+    use agent_history::{Archive, Harness, SourceRoot, capture::BackupOptions};
+    use std::{fs, io::Write};
+    use vault_core::migration::conversations::{imports, undo};
+    let f = Fixture::new(true);
+    let codex = f.temp.path().join("codex");
+    let claude = f.temp.path().join("claude");
+    let plain = native::codex_rollout(
+        &codex,
+        "now",
+        "codec",
+        &[native::codex_meta("codec", "/project"), native::codex_user("before")],
+    );
+    let mut children = Vec::new();
+    for family in ["child-continued", "untouched"] {
+        native::claude_main(
+            &claude,
+            family,
+            &[native::claude_user(family, "u", None, "/project", "hello")],
+        );
+        children.push(native::claude_subagent(
+            &claude,
+            family,
+            &format!("agent-{family}.jsonl"),
+            &format!("helper-{family}"),
+            "/project",
+            "help",
+        ));
+    }
+    let roots = [
+        SourceRoot { harness: Harness::Codex, root: codex },
+        SourceRoot { harness: Harness::ClaudeCode, root: claude },
+    ];
+    let options = BackupOptions { read_git: false, ..Default::default() };
+    f.vault().agent_history().unwrap().backup(&roots, &options).unwrap();
+    let bundle = f.temp.path().join("families.pathkeep");
+    let password = "family export passphrase";
+    vault_worker::export_app_data(f.vault(), bundle.clone(), password).unwrap();
+    let dest = f.temp.path().join("destination");
+    fs::create_dir(&dest).unwrap();
+    unsafe {
+        std::env::set_var("CHB_PROJECT_ROOT", &dest);
+    }
+    let session = vault_worker::VaultSession::default();
+    let paths = vault_core::project_paths_with_root(&dest);
+    let lease = session.begin_maintenance().unwrap();
+    let (_, installed) = vault_worker::apply_import(
+        &paths,
+        None,
+        session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(password.into()),
+        },
+    )
+    .unwrap();
+    session
+        .install_archive(
+            installed,
+            Some(password.into()),
+            vault_worker::KeychainAfterInstall::AsSaved,
+        )
+        .unwrap();
+    drop(lease);
+    let vault = session.vault().unwrap();
+    let history = vault.agent_history().unwrap();
+    let batch = imports(&vault).unwrap().remove(0);
+    assert_eq!(batch["eligible"], 3);
+    let capture = || {
+        let run = history.backup(&roots, &options).unwrap().run_id;
+        vault.store().read(vault_store::Db::AgentHistoryEvidence,move |s|s.query_one(
+            "SELECT count(*) FROM ah_run_conversations WHERE run_id=?1 AND outcome='updated-root'",[run],|r|Ok(r.get::<i64>(0)?))).unwrap()
+    };
+    let bytes = fs::read(&plain).unwrap();
+    let compressed = plain.with_extension("jsonl.zst");
+    fs::write(&compressed, zstd::encode_all(&bytes[..], 3).unwrap()).unwrap();
+    fs::remove_file(&plain).unwrap();
+    assert_eq!(capture(), 0, "compression alone updated the conversation");
+    fs::write(&plain, bytes).unwrap();
+    fs::remove_file(compressed).unwrap();
+    assert_eq!(capture(), 0);
+    assert_eq!(imports(&vault).unwrap()[0]["eligible"], 3);
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&plain).unwrap(),
+        "{}",
+        native::codex_user("continued")
+    )
+    .unwrap();
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&children[0]).unwrap(),
+        "{}",
+        native::claude_reply("child-continued", "next", "u", "/project", "continued child")
+    )
+    .unwrap();
+    assert_eq!(capture(), 1);
+    assert_eq!(imports(&vault).unwrap()[0]["eligible"], 1, "a continued child protects its parent");
+    let before = history.list_sessions(&Default::default()).unwrap().items;
+    let answer = undo(&vault, batch["id"].as_str().unwrap().into()).unwrap();
+    assert_eq!(answer["moved"], 1);
+    let safety = Archive::open(
+        std::path::Path::new(answer["copyPath"].as_str().unwrap()),
+        password.as_bytes(),
+    )
+    .unwrap();
+    for member in before {
+        let belongs = member.native_id.contains("untouched");
+        assert_eq!(safety.session(&member.id).is_ok(), belongs, "copy: {}", member.native_id);
+        assert_eq!(
+            history.session(&member.id).unwrap().trashed,
+            belongs,
+            "trash: {}",
+            member.native_id
+        );
+    }
+}
+
+#[test]
+fn reopened_and_moved_archives_publish_retained_heads_without_receipts() {
+    use agent_history::{Harness, SourceRoot, capture::BackupOptions};
+    use std::{fs, io::Write, sync::Arc};
+    use vault_store::Db;
+    let f = Fixture::new(true);
+    let vault = f.vault();
+    let history = vault.agent_history().unwrap();
+    let roots = ["newer", "cached"]
+        .map(|name| SourceRoot { harness: Harness::Pi, root: f.temp.path().join(name) });
+    let file = fixtures::pi(&roots[0].root, "/project", "newer", "original");
+    history.backup(&roots[..1], &Default::default()).unwrap();
+    let id = history.list_sessions(&Default::default()).unwrap().items[0].id.clone();
+    history.mark_conversation(&id, &from_value(json!({"starred":true})).unwrap(), true).unwrap();
+    writeln!(
+        fs::OpenOptions::new().append(true).open(file).unwrap(),
+        "{}",
+        fixtures::pi_message("new", None, "user", "retainednewerneedle")
+    )
+    .unwrap();
+    fixtures::pi(&roots[1].root, "/project", "cached", "retainedcachedneedle");
+    for (i, source) in roots.iter().enumerate() {
+        let cancel = vault_store::CancelToken::new();
+        let stop = cancel.clone();
+        let options = BackupOptions {
+            cancel,
+            progress: Some(Arc::new(move |p| {
+                if p.phase == if i == 0 { "raw_committed" } else { "projection_staged" } {
+                    stop.cancel();
+                }
+            })),
+            ..Default::default()
+        };
+        assert!(history.backup(std::slice::from_ref(source), &options).is_err());
+        fs::remove_dir_all(&source.root).unwrap();
+    }
+    let stats = |v: &vault_core::Vault| {
+        v.store().read(Db::AgentHistoryEvidence,|s|s.query_one(
+        "SELECT count(*),max(CASE WHEN status='complete' THEN finished_at END) FROM ah_backup_runs",(),
+        |r|Ok((r.get::<i64>(0)?,r.get::<Option<i64>>(1)?)))).unwrap()
+    };
+    let before = stats(vault);
+    let reports=vault.store().read(Db::AgentHistoryEvidence,|s|s.query_one(
+        "SELECT count(*) FROM ah_parse_reports p JOIN ah_sources s ON s.latest_revision_id=p.revision_id WHERE s.relative_path LIKE '%cached%'",
+        (),|r|Ok(r.get::<i64>(0)?))).unwrap();
+    assert_eq!(reports, 1, "a cached parse and staged projection exist without a publication");
+    let bundle = f.temp.path().join("before-open.pathkeep");
+    let password = "retained archive passphrase";
+    vault_worker::export_app_data(vault, bundle.clone(), password).unwrap();
+    drop(history);
+    f.session.close_vault().unwrap();
+    let current = f.session.background_vault().unwrap();
+    let archive = current.agent_history().unwrap();
+    let producer = archive.reserve_backup(Default::default()).expect("real backup has priority");
+    drop(producer);
+    let assert_searchable = |vault: &vault_core::Vault| {
+        let history = vault.agent_history().unwrap();
+        for text in ["retainednewerneedle", "retainedcachedneedle"] {
+            assert!(
+                history
+                    .search(&agent_history::SearchQuery {
+                        text: text.into(),
+                        harness: None,
+                        project_path: None,
+                        limit: 5
+                    })
+                    .unwrap()
+                    .total
+                    > 0,
+                "missing {text}"
+            );
+        }
+        assert!(history.session(&id).unwrap().starred);
+        assert_eq!(stats(vault), before, "maintenance changed backup history");
+    };
+    f.session.wait_for_open_work();
+    assert_searchable(&current);
+
+    let dest = f.temp.path().join("installed");
+    fs::create_dir(&dest).unwrap();
+    unsafe {
+        std::env::set_var("CHB_PROJECT_ROOT", &dest);
+    }
+    let session = vault_worker::VaultSession::default();
+    let paths = vault_core::project_paths_with_root(&dest);
+    let lease = session.begin_maintenance().unwrap();
+    let (_, installed) = vault_worker::apply_import(
+        &paths,
+        None,
+        session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(password.into()),
+        },
+    )
+    .unwrap();
+    session
+        .install_archive(
+            installed,
+            Some(password.into()),
+            vault_worker::KeychainAfterInstall::AsSaved,
+        )
+        .unwrap();
+    drop(lease);
+    session.wait_for_open_work();
+    assert_searchable(&session.vault().unwrap());
+}

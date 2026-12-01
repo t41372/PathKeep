@@ -328,3 +328,5 @@ ambiguous. Capture must revalidate containment after discovery to close file rac
 Only macOS format observation was performed for this research. No harness was
 launched, no native record was modified, and no tests/builds were run. Windows,
 Linux, cloud export completeness and native resume remain unverified here.
+
+Windows packages Claude_pzs8sxrjxfjjc and AnthropicPBC.Claude_fnn82j28hfe8t keep Cowork bodies under Packages/<family>/LocalCache/Roaming/Claude. Discovery offers these alongside the roaming Desktop directory and CLI home.

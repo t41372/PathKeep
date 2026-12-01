@@ -59,6 +59,7 @@ fn check(case: Case<'_>) {
         let mut attempts: Vec<_> = case
             .last_wake
             .map(|started| ScheduledBackupAttempt {
+                kind_results: vec![],
                 id: "newest-wake".into(),
                 started_at: started.into(),
                 finished_at: None,

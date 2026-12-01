@@ -191,6 +191,17 @@ pub fn inventory_root_bound(
             row.reason = Some("root-unreadable")
         } else if issue.code.contains("depth") {
             row.reason = Some("source-depth-limit")
+        } else if issue.code == "codex-source-layout-unrecognized" {
+            row.reason.get_or_insert("codex-source-layout-unrecognized");
+        } else if source.harness == Harness::Pi
+            && issue.code == "symlink_skipped"
+            && issue.path.as_deref().is_some_and(|path| {
+                ["sessions", "agent/sessions"]
+                    .iter()
+                    .any(|child| Path::new(path) == source.root.join(child))
+            })
+        {
+            row.reason.get_or_insert("symlink-skipped");
         } else if issue.code.contains("utf8") {
             row.reason = Some("unsupported-format")
         }
@@ -227,5 +238,78 @@ fn classify(counts: &mut InventoryCounts, source: &SourceRoot, file: &crate::Art
             counts.top_level_files += 1
         }
         _ => counts.ambiguous_files += 1,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod layout_tests {
+    use super::*;
+    use crate::{
+        Archive, Harness, SourceRoot,
+        capture::{BackupOptions, preview},
+    };
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn selected_codex_trees_and_pi_links_match_the_reviewed_inventory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+        for (case, files, reason) in [
+            ("active/sessions", 1, None),
+            ("old/archived_sessions", 1, None),
+            ("empty-home", 0, None),
+            ("config-only", 0, None),
+            ("auth-only", 0, None),
+            ("log-only", 0, None),
+            ("empty/sessions", 0, None),
+            ("state-only", 1, None),
+            ("unrelated", 0, Some("codex-source-layout-unrecognized")),
+            ("linked/.pi/agent", 0, Some("symlink-skipped")),
+        ] {
+            let root = tmp.path().join(case);
+            fs::create_dir_all(&root).unwrap();
+            let harness = if case.starts_with("linked") { Harness::Pi } else { Harness::Codex };
+            if matches!(case, "active/sessions" | "old/archived_sessions") {
+                fs::create_dir(root.join("2026")).unwrap();
+                fs::write(root.join("2026/rollout-selected.jsonl"),format!("{}\n",serde_json::json!({"type":"session_meta","payload":{"id":case,"cwd":"/work"}}))).unwrap();
+                fs::write(root.join("ignore.txt"), b"outside the rollout filter").unwrap();
+                fs::write(root.join("config.toml"), b"also outside the rollout filter").unwrap();
+            } else if matches!(case, "config-only" | "auth-only") {
+                let name = if case == "config-only" { "config.toml" } else { "auth.json" };
+                fs::write(root.join(name), b"outside the capture grant").unwrap();
+            } else if case == "log-only" {
+                fs::create_dir(root.join("log")).unwrap();
+                fs::write(root.join("log/private.jsonl"), b"outside the capture grant").unwrap();
+            } else if case == "state-only" {
+                rusqlite::Connection::open(root.join("state_5.sqlite"))
+                    .unwrap()
+                    .execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY)")
+                    .unwrap();
+            } else if case == "unrelated" {
+                fs::write(root.join("unrelated.jsonl"), b"outside known layouts").unwrap();
+            } else if harness == Harness::Pi {
+                symlink(tmp.path().join("active/sessions"), root.join("sessions")).unwrap();
+                fs::write(root.join("should-not-be-collected.jsonl"), b"{}").unwrap();
+            }
+            let source = SourceRoot { harness, root };
+            let selection = std::slice::from_ref(&source);
+            let row = inventory_root(&source, &Default::default(), |_| {}).unwrap();
+            let plan = preview(selection).unwrap();
+            assert_eq!(row.counts.files, files, "desktop preview for {case}");
+            assert_eq!(plan.total_files, files, "plan for {case}");
+            assert_eq!(row.reason, reason, "desktop reason for {case}");
+            let report = archive.backup(selection, &BackupOptions::default()).unwrap();
+            assert_eq!(report.captured, files, "backup for {case}");
+            if let Some(reason) = reason {
+                let code = if reason == "symlink-skipped" { "symlink_skipped" } else { reason };
+                assert!(plan.issues.iter().any(|i| i.code == code), "{case}");
+                assert!(report.issues.iter().any(|i| i.code == code), "{case}");
+                if case == "unrelated" {
+                    assert_eq!(report.status, "partial");
+                }
+            } else {
+                assert!(plan.issues.is_empty(), "{case}: {:?}", plan.issues);
+            }
+        }
     }
 }

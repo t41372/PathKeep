@@ -370,6 +370,7 @@ pub(super) fn windows_schedule_status(
                 .warnings
                 .push("Installed Task Scheduler XML no longer matches the current PathKeep schedule plan.".to_string());
             status.issues.push(ScheduleIssue {
+                kind: None,
                 code: "windows-task-mismatch".to_string(),
                 severity: "warning".to_string(),
                 title_key: "schedule.issueTaskMismatchTitle".to_string(),
@@ -409,6 +410,7 @@ pub(super) fn windows_schedule_status(
         plan.label, outcome.status_description
     ));
     status.issues.push(ScheduleIssue {
+        kind: None,
         code: if access_denied {
             "windows-task-access-denied"
         } else {

@@ -194,3 +194,64 @@ mod tests {
         assert!(batch.flush().is_err());
     }
 }
+
+#[test]
+fn bindings_follow_only_new_proven_appends() {
+    use super::*;
+    use crate::{Harness, SourceRoot, capture::BackupOptions};
+    use serde_json::json;
+    use std::{fs, io::Read};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("pi");
+    fs::create_dir_all(root.join("sessions")).unwrap();
+    let source = SourceRoot { harness: Harness::Pi, root: root.clone() };
+    let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+    let file = root.join("sessions/chat.jsonl");
+    let target = root.join("out.txt");
+    let head = json!({"type":"session","version":3,"id":"chat"});
+    let output = json!({"type":"message","id":"out","message":{"role":"bashExecution","command":"cmd",
+        "output":"short","truncated":true,"fullOutputPath":target}});
+    let original = format!("{head}\n{output}\n");
+    fs::write(&file, &original).unwrap();
+    fs::write(&target, b"first").unwrap();
+    let backup = || {
+        archive.backup(std::slice::from_ref(&source), &BackupOptions::default()).unwrap();
+        archive.list_sessions(&Default::default()).unwrap().items.remove(0).revision_id
+    };
+    let bindings = |r: i64| {
+        archive.store.read(Db::AgentHistoryEvidence,move|s|s.query(
+      "SELECT target_revision,observed_at FROM ah_reference_bindings WHERE parent_revision=?1 ORDER BY id DESC",[r],
+      |r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?)))).unwrap()
+    };
+    let read = |id| {
+        let mut bytes = Vec::new();
+        archive.raw_reader(id).unwrap().read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let first = backup();
+    let initial = bindings(first);
+    assert_eq!(initial.len(), 1);
+    fs::remove_file(&target).unwrap();
+    let mut text = original.clone();
+    let mut heads = vec![first];
+    for id in ["a", "b"] {
+        let turn = json!({"type":"message","id":id,"message":{"role":"user","content":id}});
+        text.push_str(&format!("{turn}\n"));
+        fs::write(&file, &text).unwrap();
+        let rev = backup();
+        assert_eq!(bindings(rev), initial, "append must keep the original observation");
+        assert_eq!(read(bindings(rev)[0].0), b"first");
+        heads.push(rev);
+    }
+    fs::write(&target, b"later").unwrap();
+    let last = backup();
+    let direct = bindings(last);
+    assert_eq!(direct.len(), 2);
+    assert_eq!(read(direct[0].0), b"later");
+    fs::remove_file(&target).unwrap();
+    fs::write(&file, original).unwrap();
+    assert_eq!(backup(), first);
+    fs::write(&file, &text).unwrap();
+    assert_eq!(backup(), last);
+    assert_eq!(bindings(last), direct);
+}

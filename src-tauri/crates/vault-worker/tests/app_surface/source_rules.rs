@@ -331,3 +331,65 @@ fn agent_only_schedule_saves_the_reviewed_source_and_observes_its_own_due_clock(
         "kind-paused"
     );
 }
+
+#[test]
+fn an_agent_partial_stays_partial_in_the_scheduled_attempt() {
+    let f = Fixture::new(true);
+    grant(&f);
+    let mut cfg = load_config(&f.paths()).unwrap();
+    cfg.capture_policy.browsing = KindState::Off;
+    save_config(&ControlGate::acquire(&f.paths()), &cfg).unwrap();
+    let root = f.temp.path().join("chosen-pi");
+    let rows = [
+        json!({"type":"session","id":"scheduled","version":3,"cwd":"/project"}),
+        json!({"type":"message","id":"call","message":{"role":"bashExecution",
+            "command":"example","output":"short","truncated":true,
+            "fullOutputPath":root.join("missing-output.log")}}),
+    ];
+    write(&root.join("sessions/test.jsonl"), format!("{}\n{}\n", rows[0], rows[1]).as_bytes());
+    let session = f.session.clone();
+    let _owner = vault_owner_ipc::Server::start(f.temp.path(), move |call, progress| {
+        vault_worker::owner_requests::dispatch_with_session(call, progress, &session)
+    })
+    .unwrap();
+    let client = vault_owner_ipc::Client::new(f.temp.path());
+    let reply = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(
+            client
+                .request(vault_owner_ipc::Request::new("backup", json!({"dueOnly":true})), |_| {}),
+        )
+        .unwrap();
+    assert_eq!(reply["agentHistory"]["result"], "partial");
+    let ledger = vault_core::load_schedule_attempt_ledger(&f.paths(), 1.0, None).unwrap();
+    let attempt = to_value(&ledger.attempts[0]).unwrap();
+    assert_eq!(attempt["outcome"], "partial");
+    assert_eq!(attempt["kindResults"][1]["runRef"], reply["agentHistory"]["runRef"]);
+    assert_eq!(attempt["kindResults"][1]["savedOrConfirmed"], true);
+}
+
+#[test]
+fn a_scheduled_browsing_error_keeps_its_admitted_run_reference() {
+    let f = Fixture::new(true);
+    let mut config = load_config(&f.paths()).unwrap();
+    config.selected_profile_ids.clear();
+    save_config(&ControlGate::acquire(&f.paths()), &config).unwrap();
+    let session = f.session.clone();
+    let _owner = vault_owner_ipc::Server::start(f.temp.path(), move |call, p| {
+        vault_worker::owner_requests::dispatch_with_session(call, p, &session)
+    })
+    .unwrap();
+    let client = vault_owner_ipc::Client::new(f.temp.path());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(
+            client
+                .request(vault_owner_ipc::Request::new("backup", json!({"dueOnly":true})), |_| {}),
+        )
+        .unwrap_err();
+    let reference=f.vault().store().read(vault_store::Db::Archive,|tx|tx.query_one(
+        "SELECT 'browsing:'||a.value||'/'||r.id FROM runs r JOIN archive_meta a ON a.name='runOrigin'
+         WHERE r.trigger='schedule' AND r.status='failed'",(),|r|Ok(r.get::<String>(0)?))).unwrap();
+    let ledger = vault_core::load_schedule_attempt_ledger(&f.paths(), 1.0, None).unwrap();
+    assert_eq!(ledger.attempts[0].kind_results[0].run_ref.as_deref(), Some(reference.as_str()));
+}

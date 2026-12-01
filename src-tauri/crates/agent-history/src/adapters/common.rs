@@ -330,7 +330,7 @@ pub(super) fn walk_selected(
                    ty: cap_primitives::fs::FileType,
                    emit: &mut dyn FnMut(PathBuf) -> Result<()>,
                    issues: &mut Vec<Diagnostic>|
-     -> Result<Option<crate::capture::discovery::Entries>> {
+     -> Result<Option<crate::capture::discovery::Entries<'_>>> {
         if ty.is_symlink() {
             path_issue(issues, path, "symlink_skipped", None);
             return Ok(None);

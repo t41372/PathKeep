@@ -21,6 +21,7 @@ impl Diagnostic {
             | "source_not_directory"
             | "source-directory-unreadable"
             | "source-entry-unreadable"
+            | "codex-source-layout-unrecognized"
             | "codex-source-enumeration-failed"
             | "codex-source-not-directory"
             | "codex-source-unavailable"
@@ -49,7 +50,10 @@ impl Diagnostic {
             | "pi-local-output-limit"
             | "capture_warnings_omitted" => true,
             "attachment_not_retained" => {
-                matches!(self.detail.as_deref(), Some("missing" | "authority_unavailable"))
+                matches!(
+                    self.detail.as_deref(),
+                    Some("missing" | "authority_unavailable" | "damaged")
+                )
             }
             _ => false,
         }
@@ -88,9 +92,30 @@ pub struct CaptureOutcome {
     pub note_count: u64,
     pub new_note_count: u64,
     pub warnings: Vec<SaveWarning>,
+    pub deferred_count: u64,
+    pub deferred: Vec<DeferredItem>,
+}
+
+/// The reference subject stays redacted even if its native target is an absolute path.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeferredItem {
+    pub code: &'static str,
+    pub subject: &'static str,
+    pub path: Option<String>,
+    pub root_id: String,
+    pub tool: Harness,
+    pub earlier_copy_kept: bool,
 }
 
 impl CaptureOutcome {
+    pub(super) fn defer(&mut self, item: DeferredItem) {
+        self.deferred_count += 1;
+        if self.deferred.len() < crate::adapters::common::DIAGNOSTIC_SAMPLES {
+            self.deferred.push(item);
+        }
+    }
+
     pub(super) fn warning(&mut self, issue: &Diagnostic, scope: Option<(&str, Harness)>) {
         let count = if issue.omission() {
             issue.detail.as_deref().and_then(|n| n.parse().ok()).unwrap_or(1)
@@ -138,7 +163,7 @@ pub(super) struct RootOutcome {
     changed_root: bool,
     unreadable: bool,
     unknown: bool,
-    changing: bool,
+    pub(super) changing: bool,
 }
 impl RootOutcome {
     pub fn include(&mut self, issues: &[Diagnostic]) {

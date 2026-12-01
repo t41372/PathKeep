@@ -21,6 +21,7 @@ pub(super) fn capture_metadata(
             continue;
         }
         let Some(discovery) = &plan.discovery else { continue };
+        let root_key = plan::root_identity(source)?;
         let files = std::mem::take(&mut plan.files);
         for planned_file in files {
             let file = &planned_file.artifact;
@@ -35,24 +36,37 @@ pub(super) fn capture_metadata(
                 notify_phase(options, "file_found", Some(source.harness));
                 let id = source_identity(source, file)?;
                 let previous = std::mem::take(&mut report.issues);
-                let captured =
-                    capture_raw(archive, &id, source, file, options, report, None, None)?;
+                // The catalogue is read before any body, so a file still being written
+                // gets its second attempt here; a second change leaves it for next time.
+                let input = || writer::Input::Discovered(None);
+                let mut captured =
+                    capture_raw(archive, &id, source, file, options, report, input(), false)?;
+                if matches!(captured, raw::Raw::Changing) {
+                    captured =
+                        capture_raw(archive, &id, source, file, options, report, input(), true)?;
+                }
                 let diagnostics = std::mem::replace(&mut report.issues, previous);
                 plan.state.include(&diagnostics);
-                if let Some(c) = captured {
-                    if !c.unchanged && catalogue::is_catalogue(&file.relative_path) {
-                        *archive
-                            .antigravity_catalogues
-                            .lock()
-                            .map_err(|_| Error::Integrity("catalogue lock".into()))? = None;
+                match captured {
+                    raw::Raw::Changing => {
+                        plan.state.changing = true;
+                        retry::defer_file(archive, report, source, &root_key, &id, file)?;
                     }
-                    archive.set_coverage(&id, c.complete)?;
+                    raw::Raw::Unavailable(_) => {}
+                    raw::Raw::Saved(c) => {
+                        if !c.unchanged && catalogue::is_catalogue(&file.relative_path) {
+                            *archive
+                                .antigravity_catalogues
+                                .lock()
+                                .map_err(|_| Error::Integrity("catalogue lock".into()))? = None;
+                        }
+                        archive.set_coverage(&id, c.complete)?;
+                    }
                 }
-                let key = plan::root_identity(source)?;
                 record_diagnostics(
                     archive,
                     source,
-                    &key,
+                    &root_key,
                     Some(&file.relative_path),
                     report,
                     diagnostics,
@@ -90,8 +104,7 @@ pub(super) fn supplement(
     source: &SourceRoot,
     path: &str,
     options: &BackupOptions,
-    parser: &mut String,
-) -> Result<Option<SessionMetadata>> {
+) -> Result<Option<(SessionMetadata, String)>> {
     if source.harness != crate::Harness::Antigravity {
         return Ok(None);
     }
@@ -99,6 +112,5 @@ pub(super) fn supplement(
     let job = JobControl { cancel: options.cancel.clone(), ..Default::default() };
     let metadata = catalogue::supplemental(archive, &source.root.to_string_lossy(), id, ext, &job)?;
     let digest = hex::encode(Sha256::digest(serde_json::to_vec(&metadata)?));
-    *parser = parser.replacen(":record=", &format!("/{digest}:record="), 1);
-    Ok(Some(metadata))
+    Ok(Some((metadata, digest)))
 }

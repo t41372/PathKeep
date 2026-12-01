@@ -40,7 +40,7 @@ use vault_core::{
     },
     list_history, load_audit_run_detail, load_dashboard_snapshot,
     preview_derived_intelligence_clear, preview_import_batch, repair_health_issues,
-    restore_import_batch, revert_import_batch, run_backup_with_progress,
+    restore_import_batch, revert_import_batch,
 };
 
 use std::collections::HashMap;
@@ -306,6 +306,7 @@ pub fn run_browsing_backup(
             BrowsingTrigger::Shared
         },
         report_progress,
+        |_, _| {},
     )
 }
 
@@ -315,6 +316,7 @@ pub(crate) fn run_scheduled_backup_with_progress(
     paths: &vault_core::ProjectPaths,
     database_key: Option<&str>,
     progress: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[vault_core::BackupProfileSummary]),
 ) -> Result<vault_core::BackupReport> {
     let latest = crate::context::load_background_backup_config(paths)?;
     run_backup_with_loaded_config(
@@ -324,6 +326,7 @@ pub(crate) fn run_scheduled_backup_with_progress(
         database_key,
         BrowsingTrigger::Scheduled,
         progress,
+        receipt,
     )
 }
 
@@ -340,7 +343,8 @@ fn run_backup_with_loaded_config<F>(
     config: &vault_core::AppConfig,
     session_database_key: Option<&str>,
     trigger: BrowsingTrigger,
-    mut report_progress: F,
+    report_progress: F,
+    receipt: impl FnOnce(i64, &[vault_core::BackupProfileSummary]),
 ) -> Result<vault_core::BackupReport>
 where
     F: FnMut(BackupProgressEvent),
@@ -357,13 +361,13 @@ where
     }
     let wake_interval = (trigger == BrowsingTrigger::Scheduled)
         .then(|| vault_platform::ScheduleParameters::from(config).wake_interval(None));
-    let mut report = run_backup_with_progress(
+    let mut report = vault_core::archive::run_backup_with_receipt(
         &vault.with_config(config.clone()),
         wake_interval,
+        &Default::default(),
         || vault_platform::discover_browser_profiles(Some(vault)),
-        |event| {
-            report_progress(event);
-        },
+        report_progress,
+        receipt,
     )?;
     // The run record holds the warnings up to here; what the follow-ups add is saved at the end.
     let recorded = report.warning_details.len();

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::{fs, path::PathBuf};
 use vault_layout::{ArtifactId, Db};
 
-pub(super) fn publish(vault: &Vault, id: &str) -> Result<PathBuf> {
+pub(super) fn publish(vault: &Vault, members: &[String]) -> Result<PathBuf> {
     crate::storage_volume::require_snapshot_volume(vault.paths())?;
     let stage = maintenance::staging_root(vault.paths())?;
     let work = crate::project_paths_with_root(&stage.path().join("work"));
@@ -20,12 +20,12 @@ pub(super) fn publish(vault: &Vault, id: &str) -> Result<PathBuf> {
     empty.close()?;
     let role = Db::AgentHistoryEvidence;
     let derived = key.map(|k| *k.derive(vault_layout::database_spec(role).key).expose_bytes());
-    let selected = id.to_owned();
+    let selected = members.to_vec();
     vault.store().pause()?.with_staged_input(
         role,
         work.app_root.join(vault_layout::database_path(role)),
         derived,
-        move |s| agent_history::archive::move_import::copy_eligible(s, &selected),
+        move |s| agent_history::archive::move_import::copy_members(s, &selected),
     )?;
     let verified = Vault::open_staged(work.clone(), config, key)?;
     verified.verify_conversion_source(&Default::default())?;

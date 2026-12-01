@@ -230,3 +230,103 @@ fn attachment_symlinks_cannot_borrow_another_files_authority() {
         Resolution::Unresolved(_)
     ));
 }
+
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_references_open_from_their_canonical_grants() {
+    use crate::{
+        Archive, Harness, SourceRoot,
+        capture::{BackupOptions, directory_handle, directory_identity},
+    };
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let codex = root.join("Codex");
+    let pi = root.join("Pi");
+    let extra = root.join("Approved");
+    for path in
+        [codex.join("sessions"), pi.join("sessions"), extra.clone(), root.join("Approved-other")]
+    {
+        fs::create_dir_all(path).unwrap();
+    }
+    let ordinary =
+        |path: &Path| dunce::simplified(path).to_str().unwrap().to_uppercase().replace('\\', "/");
+    let png = codex.join("image.png");
+    let output = extra.join("out.txt");
+    fs::write(&png, b"image").unwrap();
+    fs::write(&output, b"output").unwrap();
+    fs::write(root.join("Approved-other/out.txt"), b"outside").unwrap();
+    let selected = |harness, root| SourceRoot { harness, root };
+    let roots = [
+        selected(Harness::Codex, codex.clone()),
+        selected(Harness::Pi, pi.clone()),
+        selected(Harness::Pi, extra.clone()),
+    ];
+    let codex_target = ordinary(&png);
+    let pi_target = ordinary(&output);
+    let records = [
+        (
+            codex.join("sessions/rollout-chat.jsonl"),
+            json!({"type":"session_meta","payload":{"id":"codex","cwd":"C:/project"}}),
+            json!({"type":"event_msg","payload":{"type":"image_generation_end","status":"completed","call_id":"call","saved_path":codex_target}}),
+        ),
+        (
+            pi.join("sessions/chat.jsonl"),
+            json!({"type":"session","version":3,"id":"pi","cwd":"C:/project"}),
+            json!({"type":"message","id":"shell","message":{"role":"bashExecution","command":"cmd","truncated":true,"fullOutputPath":pi_target}}),
+        ),
+    ];
+    for (path, head, record) in records {
+        fs::write(path, format!("{head}\n{record}\n")).unwrap();
+    }
+    let junction = extra.join("linked");
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(dunce::simplified(&junction))
+            .arg(dunce::simplified(&root.join("Approved-other")))
+            .status()
+            .unwrap()
+            .success()
+    );
+    for target in [
+        ordinary(&root.join("Approved-other/out.txt")),
+        ordinary(&junction.join("out.txt")),
+        r"\\server\share\out.txt".into(),
+    ] {
+        assert!(matches!(
+            resolve(&roots[1], &roots, &reference("tool-output", &target)).unwrap(),
+            Resolution::Unresolved(_)
+        ));
+    }
+    let grants = roots
+        .iter()
+        .map(|s| (s.root.clone(), directory_identity(&directory_handle(&s.root).unwrap()).unwrap()))
+        .collect();
+    let archive = Archive::create_unencrypted(&root.join("archive")).unwrap();
+    archive
+        .backup(&roots, &BackupOptions { approved_directories: Some(grants), ..Default::default() })
+        .unwrap();
+    fs::remove_file(png).unwrap();
+    fs::remove_file(output).unwrap();
+    for (session, kind, target, expected) in [
+        ("codex", "attachment", codex_target, b"image".as_slice()),
+        ("pi", "tool-output", pi_target, b"output".as_slice()),
+    ] {
+        let item = archive
+            .list_sessions(&Default::default())
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|s| s.native_id == session)
+            .unwrap();
+        let header = archive.chat_header(&item.id).unwrap();
+        let key = crate::archive::reference_key(&reference(kind, &target)).unwrap();
+        let query =
+            serde_json::from_value(json!({"id":item.id,"publication":header["publication"],
+            "sourceId":item.source_id,"ordinal":1,"key":key,"offset":0,"limit":128}))
+            .unwrap();
+        let bytes = archive.chat_attachment(&query, &Default::default()).unwrap();
+        assert_eq!(serde_json::from_value::<Vec<u8>>(bytes["bytes"].clone()).unwrap(), expected);
+    }
+}

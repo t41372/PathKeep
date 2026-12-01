@@ -245,6 +245,18 @@ impl Archive {
                 && previous != selected
             {
                 super::retention::share_prefix(tx, previous, selected)?;
+                if existing.is_none() {
+                    tx.execute(
+                        "INSERT INTO ah_reference_bindings(parent_revision,reference_key,target_revision,observed_at)
+                         SELECT ?2,b.reference_key,b.target_revision,b.observed_at
+                         FROM ah_reference_bindings b
+                         JOIN (SELECT max(id) AS id FROM ah_reference_bindings
+                               WHERE parent_revision=?1 GROUP BY reference_key) latest ON latest.id=b.id
+                         WHERE NOT EXISTS (SELECT 1 FROM ah_reference_bindings direct
+                               WHERE direct.parent_revision=?2 AND direct.reference_key=b.reference_key)",
+                        params![previous,selected],
+                    )?;
+                }
             }
             // Only this newly sealed manifest was read through EOF above. Reusing an
             // existing revision never promotes its proof or expires another manifest.

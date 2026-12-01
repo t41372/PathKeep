@@ -265,7 +265,7 @@ impl Producer {
                 "batchId":intent.task,"taskId":intent.task,"runRef":detail["runRef"],
                 "kind":"agent-history","trigger":intent.trigger,"result":detail["result"],
                 "summary":detail["summary"],"reasonCodes":reasons,
-                "noteCount":detail["noteCount"],"newNoteCount":detail["newNoteCount"],"formatNotices":row.format_notices
+                "deferredCount":detail["deferredCount"],"noteCount":detail["noteCount"],"newNoteCount":detail["newNoteCount"],"formatNotices":row.format_notices
             }),
         );
     }

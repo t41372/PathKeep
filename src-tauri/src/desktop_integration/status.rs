@@ -14,7 +14,9 @@
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+use vault_core::{DataKind, KindState};
 
 use super::copy::StatusLine;
 use crate::{command_error::CommandError, worker_bridge};
@@ -43,6 +45,7 @@ pub(crate) struct BackupFinished {
     pub(crate) source: BackupSource,
     pub(crate) report: Option<vault_core::BackupReport>,
     pub(crate) error: Option<CommandError>,
+    pub(crate) scheduled_attention_kinds: Vec<vault_core::DataKind>,
 }
 
 /// Whether the archive exists and could be read the last time we looked.
@@ -54,30 +57,71 @@ pub(crate) enum ArchiveReadiness {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Attention {
+    kind: Option<DataKind>,
+    at: DateTime<Utc>,
+    partial: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BackupStatus {
     running: usize,
-    last_success_at: Option<DateTime<Utc>>,
-    last_failure_at: Option<DateTime<Utc>>,
-    last_failure_partial: bool,
+    successes: BTreeMap<DataKind, DateTime<Utc>>,
+    disabled: BTreeSet<DataKind>,
+    local_failures: BTreeMap<Option<DataKind>, Attention>,
+    scheduled_attention: Vec<Attention>,
     archive: ArchiveReadiness,
 }
 
 impl BackupStatus {
+    fn latest_success(&self) -> Option<DateTime<Utc>> {
+        self.successes
+            .iter()
+            .filter(|(kind, _)| !self.disabled.contains(*kind))
+            .map(|(_, at)| *at)
+            .max()
+    }
+
+    fn unresolved(&self, issue: &Attention) -> bool {
+        match issue.kind {
+            Some(kind) => {
+                !self.disabled.contains(&kind)
+                    && self.successes.get(&kind).is_none_or(|at| *at < issue.at)
+            }
+            None => self.latest_success().is_none_or(|at| at < issue.at),
+        }
+    }
+
     pub(crate) fn line(&self) -> StatusLine {
         if self.running > 0 {
             return StatusLine::BackingUp;
         }
-        match (self.last_success_at, self.last_failure_at) {
-            (success, Some(failure)) if success.is_none_or(|success| failure > success) => {
-                if self.last_failure_partial { StatusLine::Partial } else { StatusLine::Failed }
-            }
-            (Some(success), _) => StatusLine::BackedUp(success),
-            (None, _) => match self.archive {
-                ArchiveReadiness::NotSetUp => StatusLine::NotSetUp,
-                ArchiveReadiness::Ready => StatusLine::NeverBackedUp,
-                ArchiveReadiness::Unknown => StatusLine::Unknown,
-            },
+        let mut pending = [None, Some(DataKind::Browsing), Some(DataKind::AgentHistory)]
+            .into_iter()
+            .filter_map(|kind| {
+                self.scheduled_attention
+                    .iter()
+                    .filter(|issue| issue.kind == kind)
+                    .chain(self.local_failures.get(&kind))
+                    .max_by_key(|issue| issue.at)
+                    .filter(|issue| self.unresolved(issue))
+            })
+            .peekable();
+        if pending.peek().is_some() {
+            return if pending.all(|issue| issue.partial) {
+                StatusLine::Partial
+            } else {
+                StatusLine::Failed
+            };
+        }
+        if let Some(at) = self.latest_success() {
+            return StatusLine::BackedUp(at);
+        }
+        match self.archive {
+            ArchiveReadiness::NotSetUp => StatusLine::NotSetUp,
+            ArchiveReadiness::Ready => StatusLine::NeverBackedUp,
+            ArchiveReadiness::Unknown => StatusLine::Unknown,
         }
     }
 
@@ -90,47 +134,57 @@ impl BackupStatus {
         self.running += 1;
     }
 
-    pub(crate) fn finished(&mut self, succeeded: bool, at: DateTime<Utc>) {
+    fn finished(&mut self, status: &str, at: DateTime<Utc>) {
         self.running = self.running.saturating_sub(1);
-        self.last_failure_partial = false;
-        if succeeded {
-            self.record_success(at);
+        if status == "success" {
+            self.record_success(DataKind::Browsing, at);
             self.archive = ArchiveReadiness::Ready;
-        } else {
-            self.last_failure_at = Some(at);
+        } else if status != "skipped" {
+            self.record_incomplete(Attention {
+                kind: Some(DataKind::Browsing),
+                at,
+                partial: status == "partial",
+            });
         }
     }
 
-    /// A due-only run that found nothing due.
-    pub(crate) fn skipped(&mut self) {
-        self.running = self.running.saturating_sub(1);
+    fn record_success(&mut self, kind: DataKind, at: DateTime<Utc>) {
+        let latest = self.successes.entry(kind).or_insert(at);
+        *latest = (*latest).max(at);
     }
 
-    /// Keeps the newest success from any source.
-    pub(crate) fn record_success(&mut self, at: DateTime<Utc>) {
-        if self.last_success_at.is_none_or(|current| at > current) {
-            self.last_success_at = Some(at);
+    fn record_incomplete(&mut self, issue: Attention) {
+        let latest = self.local_failures.entry(issue.kind).or_insert(issue);
+        if issue.at >= latest.at {
+            *latest = issue;
         }
     }
 
-    /// Keeps the newest backup that ended without saving everything, from any source.
-    fn record_incomplete(&mut self, at: DateTime<Utc>, partial: bool) {
-        if self.last_failure_at.is_none_or(|current| at > current) {
-            self.last_failure_at = Some(at);
-            self.last_failure_partial = partial;
-        }
+    pub(super) fn apply_policy(&mut self, policy: &vault_core::CapturePolicy) {
+        self.disabled = [DataKind::Browsing, DataKind::AgentHistory]
+            .into_iter()
+            .filter(|&kind| policy.state(kind) == KindState::Off)
+            .collect();
     }
 
-    /// Takes in what [`read_backup_status_from_disk`] found.
     pub(crate) fn apply(&mut self, disk: DiskStatus) {
         if let Some(archive) = disk.archive {
             self.set_archive(archive);
         }
-        for at in disk.successes {
-            self.record_success(at);
+        if let Some(policy) = disk.policy {
+            self.apply_policy(&policy);
         }
-        if let Some((at, partial)) = disk.incomplete {
-            self.record_incomplete(at, partial);
+        if let Some(attention) = disk.scheduled_attention {
+            self.scheduled_attention = attention;
+        }
+        for (kind, at) in disk.successes {
+            self.record_success(kind, at);
+        }
+        if let Some(issue) = disk.owner_failure {
+            self.record_incomplete(issue);
+        }
+        if let Some(issue) = disk.browsing_failure {
+            self.record_incomplete(issue);
         }
     }
 
@@ -147,20 +201,11 @@ impl BackupStatus {
 #[derive(Debug, Default)]
 pub(crate) struct DiskStatus {
     archive: Option<ArchiveReadiness>,
-    successes: Vec<DateTime<Utc>>,
-    /// The newest backup that ended without saving everything: when, and whether it saved part
-    /// (`partial`) rather than nothing (`failed`).
-    incomplete: Option<(DateTime<Utc>, bool)>,
-}
-
-impl DiskStatus {
-    fn incomplete(&mut self, at: Option<&str>, partial: bool) {
-        if let Some(at) = at.and_then(parse_time)
-            && self.incomplete.is_none_or(|(current, _)| at > current)
-        {
-            self.incomplete = Some((at, partial));
-        }
-    }
+    successes: Vec<(DataKind, DateTime<Utc>)>,
+    browsing_failure: Option<Attention>,
+    scheduled_attention: Option<Vec<Attention>>,
+    owner_failure: Option<Attention>,
+    policy: Option<vault_core::CapturePolicy>,
 }
 
 /// Reads the archive's backups and the scheduled-backup ledger. Blocking I/O; call it off the
@@ -168,31 +213,53 @@ impl DiskStatus {
 pub(crate) fn read_backup_status_from_disk(
     vault: Option<&vault_core::Vault>,
     include_archive: bool,
+    request_error: Option<(DateTime<Utc>, &str)>,
 ) -> DiskStatus {
-    let mut disk = DiskStatus::default();
+    let mut disk = DiskStatus {
+        owner_failure: request_error.map(|_| Attention {
+            kind: None,
+            at: Utc::now(),
+            partial: false,
+        }),
+        ..Default::default()
+    };
     let Ok(paths) = vault_core::project_paths() else {
         return disk;
     };
     let Ok(config) = vault_core::load_config(&paths) else {
         return disk;
     };
-    if include_archive {
-        match vault.map(vault_core::archive_status).transpose().map(|status| {
+    let browsing = vault.filter(|_| config.capture_policy.browsing != KindState::Off);
+    if include_archive || vault.is_some() {
+        match browsing.map(vault_core::archive_status).transpose().map(|status| {
             status.unwrap_or_else(|| vault_core::archive_availability(&paths, &config))
         }) {
             Ok(status) if !status.initialized => disk.archive = Some(ArchiveReadiness::NotSetUp),
-            Ok(status) if status.unlocked => {
+            Ok(status) if vault.is_some() => {
                 disk.archive = Some(ArchiveReadiness::Ready);
-                disk.successes
-                    .extend(status.last_successful_backup_at.as_deref().and_then(parse_time));
-                if let Some(Ok(Some((at, outcome)))) = vault.map(vault_core::last_finished_backup)
+                if let Some(at) = status.last_successful_backup_at.as_deref().and_then(parse_time) {
+                    disk.successes.push((DataKind::Browsing, at));
+                }
+                if let Some(Ok(Some((at, outcome)))) =
+                    browsing.map(vault_core::last_finished_backup)
                     && outcome != "success"
+                    && let Some(at) = parse_time(&at)
                 {
-                    disk.incomplete(Some(&at), outcome == "partial");
+                    disk.browsing_failure = Some(Attention {
+                        kind: Some(DataKind::Browsing),
+                        at,
+                        partial: outcome == "partial",
+                    });
                 }
             }
             _ => disk.archive = Some(ArchiveReadiness::Unknown),
         }
+    }
+    if config.capture_policy.agent_history != KindState::Off
+        && let Some(vault) = vault
+        && let Ok(Some(at)) = vault_worker::data_kinds::backups::due_anchor(vault)
+    {
+        disk.successes.push((DataKind::AgentHistory, at));
     }
     // No wake time changes what is read here.
     if let Ok(ledger) = vault_core::load_schedule_attempt_ledger(
@@ -200,18 +267,48 @@ pub(crate) fn read_backup_status_from_disk(
         config.schedule_check_interval_hours as f64,
         None,
     ) {
-        disk.successes.extend(ledger.last_success_at.as_deref().and_then(parse_time));
-        use vault_core::ScheduledBackupAttemptOutcome::{Failed, Partial, Success};
-        // Newest first; a check that found nothing due is not a backup.
-        if let Some(latest) = ledger
-            .attempts
-            .iter()
-            .find(|attempt| matches!(attempt.outcome, Success | Partial | Failed))
-            && latest.outcome != Success
+        if ledger.last_success_by_kind.is_empty()
+            && let Some(at) = ledger.last_success_at.as_deref().and_then(parse_time)
         {
-            disk.incomplete(latest.finished_at.as_deref(), latest.outcome == Partial);
+            disk.successes.push((DataKind::Browsing, at));
+        }
+        disk.successes.extend(
+            ledger
+                .last_success_by_kind
+                .iter()
+                .filter_map(|(&kind, at)| Some((kind, parse_time(at)?))),
+        );
+        disk.scheduled_attention = Some(
+            ledger
+                .health_issues
+                .iter()
+                .filter_map(|issue| {
+                    let partial = match issue.code.as_str() {
+                        "latest-attempt-incomplete" => true,
+                        "latest-attempt-failed" | "worker-interrupted" => false,
+                        _ => return None,
+                    };
+                    let id = issue.related_attempt_id.as_ref()?;
+                    let attempt = ledger.attempts.iter().find(|a| &a.id == id)?;
+                    let at =
+                        parse_time(attempt.finished_at.as_deref().unwrap_or(&attempt.started_at))?;
+                    Some(Attention { kind: issue.kind, at, partial })
+                })
+                .collect(),
+        );
+        // A finalised kind already owns its error. Keep the unscoped menu
+        // failure only for a request whose terminal evidence could not be written.
+        if let Some((started, message)) = request_error
+            && ledger.attempts.iter().any(|attempt| {
+                attempt.finished_at.is_some()
+                    && attempt.detail.as_deref() == Some(message)
+                    && parse_time(&attempt.started_at).is_some_and(|at| at >= started)
+            })
+        {
+            disk.owner_failure = None;
         }
     }
+    disk.policy = Some(config.capture_policy);
     disk
 }
 
@@ -224,17 +321,22 @@ fn parse_time(value: &str) -> Option<DateTime<Utc>> {
 /// can precede even the ledger write, so show it directly in the menu.
 pub(crate) fn scheduled_backup_finished<R: Runtime>(
     app: &AppHandle<R>,
+    started: DateTime<Utc>,
     error: Option<&vault_owner_ipc::RpcError>,
 ) {
-    if error.is_some() {
-        super::update_status(app, |status| status.record_incomplete(Utc::now(), false));
-    } else {
-        super::refresh_status_from_disk(app);
-    }
+    super::refresh_status_from_disk(app, error.map(|err| (started, err.message.as_str())));
     let _ = app.emit(
         BACKUP_FINISHED_EVENT,
         BackupFinished {
             source: BackupSource::Schedule,
+            scheduled_attention_kinds: super::with_state(app, |s| {
+                s.status
+                    .scheduled_attention
+                    .iter()
+                    .filter(|a| s.status.unresolved(a))
+                    .filter_map(|a| a.kind)
+                    .collect()
+            }),
             report: None,
             error: error.map(|e| CommandError::classified(e.message.clone())),
         },
@@ -260,20 +362,24 @@ pub(crate) fn run_backup<R: Runtime>(
     let result = worker_bridge::run_backup_now_impl(due_only, kind_specific, &session, |event| {
         let _ = app.emit(BACKUP_PROGRESS_EVENT, &event);
     });
-    super::update_status(app, |status| match &result {
-        Ok(report) if report.due_skipped => status.skipped(),
-        Ok(report) if report.run.as_ref().is_some_and(|run| run.status == "partial") => {
-            status.finished(false, Utc::now());
-            status.last_failure_partial = true;
-        }
-        Ok(report) => status
-            .finished(report.run.as_ref().is_some_and(|run| run.status == "success"), Utc::now()),
-        Err(_) => status.finished(false, Utc::now()),
-    });
+    let outcome = match &result {
+        Ok(report) if report.due_skipped => "skipped",
+        Ok(report) => report.run.as_ref().map_or("failed", |run| run.status.as_str()),
+        Err(_) => "failed",
+    };
+    let finished_at = result
+        .as_ref()
+        .ok()
+        .and_then(|r| r.run.as_ref())
+        .and_then(|run| run.finished_at.as_deref())
+        .and_then(parse_time)
+        .unwrap_or_else(Utc::now);
+    super::update_status(app, |status| status.finished(outcome, finished_at));
     let _ = app.emit(
         BACKUP_FINISHED_EVENT,
         BackupFinished {
             source,
+            scheduled_attention_kinds: vec![],
             report: result.as_ref().ok().cloned(),
             error: result.as_ref().err().cloned(),
         },
@@ -293,9 +399,31 @@ mod tests {
     use crate::test_support::{PROJECT_ROOT_OVERRIDE_ENV, lock_env};
     use vault_core::ScheduledBackupAttemptOutcome::{Partial, Success};
 
+    #[test]
+    fn tray_attention_uses_the_enabled_kinds_own_success_time() {
+        let mut status = BackupStatus::default();
+        let failed = parse_time("2026-12-01T01:00:00Z").unwrap();
+        let later = parse_time("2026-12-01T02:00:00Z").unwrap();
+        status.scheduled_attention.push(Attention {
+            kind: Some(DataKind::AgentHistory),
+            at: failed,
+            partial: true,
+        });
+        status.finished("success", later);
+        assert_eq!(status.line(), StatusLine::Partial);
+        let mut policy =
+            vault_core::CapturePolicy { agent_history: KindState::Off, ..Default::default() };
+        status.apply_policy(&policy);
+        assert_eq!(status.line(), StatusLine::BackedUp(later));
+        policy.agent_history = KindState::On;
+        status.apply_policy(&policy);
+        status.record_success(DataKind::AgentHistory, later);
+        assert_eq!(status.line(), StatusLine::BackedUp(later));
+    }
+
     fn after_restart(vault: &vault_core::Vault) -> StatusLine {
         let mut status = BackupStatus::default();
-        status.apply(read_backup_status_from_disk(Some(vault), true));
+        status.apply(read_backup_status_from_disk(Some(vault), true, None));
         status.line()
     }
 

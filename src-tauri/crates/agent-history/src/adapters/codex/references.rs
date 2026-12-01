@@ -6,16 +6,13 @@ use serde_json::Value;
 
 impl ParseState<'_> {
     pub(super) fn media(&mut self, value: &Value, ordinal: u64) {
-        let Some(parts) = value.as_array() else { return };
-        for part in parts {
-            match part["type"].as_str() {
-                Some("local_image" | "local_audio") => self.local_reference(part, "path"),
-                Some("input_image" | "image" | "input_audio" | "audio") => {
-                    self.remote_media(part, ordinal);
-                }
-                _ => {}
+        crate::adapters::media::codex(value, |part, _, _| match part["type"].as_str() {
+            Some("local_image" | "local_audio") => self.local_reference(part, "path"),
+            Some("input_image" | "image" | "input_audio" | "audio") => {
+                self.remote_media(part, ordinal);
             }
-        }
+            _ => {}
+        });
     }
 
     pub(super) fn remote_media(&mut self, part: &Value, ordinal: u64) {

@@ -168,6 +168,17 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - Settings 的 independent support inspections（schedule / keyring / security）失敗時，必須在 Settings 本身留下可見 failure + retry，不能用 `null` status 偽裝成沒有問題。
 - Schedule 的 Verify surface 必須直接列出 install state、detected files、typed issues、verification checks、latest audit artifact 與最近一次 apply / remove / repair 結果，避免 verify 只剩一段模糊狀態字串或 raw backend English warning。
 - 2026-10 介面：Backup → 自動備份卡有每小時 / 每 6 小時 / 每天 / 自訂 / 關。選任何間隔、關閉、重新安裝或移除舊版工作都先開對話框：安裝類顯示 `preview_schedule`（帶 `dueAfterHours`，不寫 config）產生的完整 plist / XML / systemd 檔與存放位置，關閉類列出會移除的檔案；按下確認才存間隔並 `apply_schedule` 剛才顯示的那份 plan。關閉不改存下的間隔。「詳情」sheet 是 Verify：檢查項（後端 `schedule.verify*` key 的在地化文字）、問題（`schedule.issue*`）、找到的檔案、最近一次變更（`lastAction`，讀最新的 `audit/scheduler/*.json`，含寫入 / 移除的檔案與記錄檔路徑；舊記錄沒有結果欄位時顯示「沒有記錄結果」）、最近的自動執行、手動步驟（`schedule.manual*`，檔案與指令都可複製）。Linux 卡片直接顯示手動步驟，選間隔只存設定。
+- 每次排程都等它啟動的兩種備份結束，詳情保留各自的結果與收據。有資料存好或確認過，也有沒存到的資料時，這次排程記為部分完成。
+- Agent 備份會另列兩次讀取時都在變動的檔案。只存在這類延後項目時，排程仍可成功完成。
+- 來源消失時，已存的對話仍可閱讀。只有在原目錄中確認找不到該檔案，才把它標為已移除。
+- 在 Windows 上只核准 Claude CLI 時，這次備份只讀它的資料夾。商店版 Desktop 裡的本機對話可以另選。
+- Windows 備份會把工具記下的普通磁碟機路徑與核准目錄逐段比對，並從該目錄開啟附件。
+- 確認對話只在末尾新增內容時，新版本沿用舊版本已存的附件。
+- 復原搬入以整個對話家族計數。執行時重新確認成員，安全副本和垃圾桶包含同一批可復原的對話。
+- 背景重新解析只使用已存的對話和附件。不會增加備份紀錄或改變上次成功時間。
+- 對話匯出的 HTML 會從存檔讀取工具結果裡的圖片，並連同工具步驟一起保存。
+- DeepSeek 物件名稱和實際內容不符時，原始檔仍保留為證據。只有核對過的版本能作為對話附件。
+- 直接選取 Codex 的現用或封存歷史目錄時，預覽和執行採用相同的歷史檔篩選條件。
 - App 的「開機啟動」（autostart）和備份排程是兩件分開的事。排程靠 `pathkeep-worker`，app 沒開也會跑；開機啟動只是讓 app 本身在登入時出現在選單列，見下方「開機啟動與選單列圖示」。
 - 2026-04-29 scheduled-backup state-machine truth：如果 macOS 存在 known pre-rename LaunchAgent（`dev.codex.pathkeep.backup` 或 `dev.codex.browser-history-backup.backup`），status 必須顯示 typed `legacy-launch-agent` issue 並把 UI 映射到 `INSTALLED_WARN`，讓使用者選擇一鍵修復或手動修復；不得把它顯示成 canonical installed，也不得因 canonical `com.yi-ting.pathkeep.backup` 缺失而直接顯示普通 `NOT_INSTALLED`。
 - 2026-04-29 live repair follow-up：macOS canonical `com.yi-ting.pathkeep.backup` 如果仍 loaded 但 plist 已缺失，status 必須顯示 typed `macos-plist-missing-loaded` error 並映射到 `INSTALLED_ERROR`，提供 reinstall / remove / diagnostics，不得把 loaded-but-uneditable scheduler 當成普通未安裝。macOS remove / repair 必須用 `launchctl bootout gui/$UID/<label>` service target，才能移除沒有 plist 檔但仍留在 launchd 內的 canonical 或 known legacy jobs。
@@ -180,7 +191,7 @@ Settings → General 的兩個開關。
   - macOS：PathKeep 自己寫 `~/Library/LaunchAgents/com.yi-ting.pathkeep.login.plist`，內容是 `/usr/bin/open -g -a PathKeep.app --args --launched-at-login`。不用 `tauri-plugin-autostart` 的 LaunchAgent，因為它讓 launchd 直接執行 app 內的 GUI binary，macOS 26 會以 Launch Constraint Violation 殺掉（排程備份之前修過同一個問題）。不呼叫 `launchctl`，下次登入才生效。App 搬家後，下次啟動會把 plist 改指到新位置。
   - Windows / Linux：`tauri-plugin-autostart`（登錄檔 `Run` 值 / XDG autostart `.desktop`），同樣帶 `--launched-at-login`。
 - **選單列圖示**：macOS 選單列 / Windows、Linux 系統匣。偏好存在 `AppConfig.menuBarIcon`（預設關），下次啟動照設定還原。選單：備份狀態（不可點）、立即備份、搜尋歷史…、打開 PathKeep、分隔線、結束 PathKeep。文字跟隨 `preferredLanguage`；「跟隨系統」時讀 OS 語言（與前端 `detectSystemLanguage` 同規則）。
-  - 狀態行：備份中… / N 分鐘前已備份 / 備份未完成 / 備份失敗 / 還沒有備份過 / 尚未設定 / 暫時無法讀取備份狀態。來源是 app 內的備份（視窗或選單觸發，走同一條路徑）、啟動時讀 archive 的 runs（到 archive 打開為止），以及 owner 每次完成排程檢查時讀取的排程備份 ledger（每 5 分鐘也會再核對）。後兩者都取最後一次成功和最新一次沒存完整的備份，所以重開之後、或排程備份之後，「未完成」「失敗」跟視窗裡剛備份完一樣會顯示；比它新的成功蓋過它。相對時間每分鐘重畫，不做 I/O。
+  - 狀態行：備份中… / N 分鐘前已備份 / 備份未完成 / 備份失敗 / 還沒有備份過 / 尚未設定 / 暫時無法讀取備份狀態。來源是 app 內的備份（視窗或選單觸發，走同一條路徑）、啟動時讀 archive 的 runs（到 archive 打開為止），以及 owner 每次完成排程檢查時讀取的排程備份 ledger（每 5 分鐘也會再核對）。後兩者都取最後一次成功和最新一次沒存完整的備份，所以重開之後、或排程備份之後，「未完成」「失敗」跟視窗裡剛備份完一樣會顯示；同一類型後來手動或排程備份成功，就會清除先前的排程警告。已關閉的類型不計入選單列狀態。相對時間每分鐘重畫，不做 I/O。
   - 「搜尋歷史…」打開視窗並送出 `pathkeep://open-command-palette`，由前端打開 ⌘K。
   - 視窗、選單列與排程的備份結束都送出 `pathkeep://backup-finished`（`{ source: "app" | "menu-bar" | "schedule", report?, error? }`）。選單列手動備份後視窗會顯示結果；排程檢查後靜默更新備份狀態與歷史紀錄，包含檢查時還沒到期的情況。
   - Linux 需要 libappindicator 與面板上的 StatusNotifier host（GNOME 預設沒有）；缺任一個時 `menuBarIconSupported` 為 false。

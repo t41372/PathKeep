@@ -82,6 +82,9 @@ impl Adapter for CodexAdapter {
                 return Ok(());
             }
         };
+        let mut populated = false;
+        let mut recognized = false;
+        let mut home_marker = false;
         for entry in entries {
             cancel.visited_entry()?;
             let entry = match entry {
@@ -91,6 +94,7 @@ impl Adapter for CodexAdapter {
                     continue;
                 }
             };
+            populated = true;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             let kind = match name {
@@ -98,40 +102,35 @@ impl Adapter for CodexAdapter {
                 "attachments" | "generated_images" => ArtifactKind::Attachment,
                 "history.jsonl" | "session_index.jsonl" => ArtifactKind::Metadata,
                 _ if is_database_name(name) => ArtifactKind::Sqlite,
+                "config.toml" | "auth.json" | "log" => {
+                    if entry.file_type().is_ok_and(|kind| {
+                        if name == "log" { kind.is_dir() } else { kind.is_file() }
+                    }) {
+                        home_marker = true;
+                    }
+                    continue;
+                }
                 _ => continue,
             };
-            let mut path_issues = Vec::new();
-            common::walk_files_cancellable(
-                cancel,
-                &entry.path(),
-                &mut |path| {
-                    if kind == ArtifactKind::Transcript && !is_rollout(&path) {
-                        cancel.unknown_file();
-                        return Ok(());
-                    }
-                    let Some(relative) =
-                        path.strip_prefix(&source.root).ok().and_then(Path::to_str)
-                    else {
-                        discovery_issue(&mut path_issues, "codex-source-path-unrepresentable");
-                        return Ok(());
-                    };
-                    emit(Artifact {
-                        relative_path: Path::new(relative)
-                            .components()
-                            .map(|component| component.as_os_str().to_str().unwrap_or_default())
-                            .collect::<Vec<_>>()
-                            .join("/"),
-                        path,
-                        kind,
-                        project_hint: None,
-                        generation: None,
-                        current: true,
-                    })
-                },
-                issues,
-            )?;
-            for issue in path_issues {
-                common::push_diagnostic(issues, issue);
+            recognized = true;
+            walk_location(cancel, source, &entry.path(), kind, emit, issues)?;
+        }
+        if !recognized {
+            if source
+                .root
+                .file_name()
+                .is_some_and(|name| name == "sessions" || name == "archived_sessions")
+            {
+                walk_location(
+                    cancel,
+                    source,
+                    &source.root,
+                    ArtifactKind::Transcript,
+                    emit,
+                    issues,
+                )?;
+            } else if populated && !home_marker {
+                discovery_issue(issues, "codex-source-layout-unrecognized");
             }
         }
         Ok(())
@@ -178,6 +177,7 @@ impl Adapter for CodexAdapter {
             session.updated_at = state.latest_timestamp.or(session.created_at);
         }
         Ok(ParseReport {
+            decoded_digest: None,
             session: state.session,
             event_count: stats.emitted_records,
             unread_records: stats.unread_records,
@@ -188,6 +188,48 @@ impl Adapter for CodexAdapter {
             complete: stats.complete && state.complete,
         })
     }
+}
+
+fn walk_location(
+    cancel: &crate::capture::Discovery,
+    source: &SourceRoot,
+    path: &Path,
+    kind: ArtifactKind,
+    emit: &mut dyn FnMut(Artifact) -> crate::Result<()>,
+    issues: &mut Vec<Diagnostic>,
+) -> crate::Result<()> {
+    let mut path_issues = Vec::new();
+    common::walk_files_cancellable(
+        cancel,
+        path,
+        &mut |path| {
+            if kind == ArtifactKind::Transcript && !is_rollout(&path) {
+                cancel.unknown_file();
+                return Ok(());
+            }
+            let Some(relative) = path.strip_prefix(&source.root).ok().and_then(Path::to_str) else {
+                discovery_issue(&mut path_issues, "codex-source-path-unrepresentable");
+                return Ok(());
+            };
+            emit(Artifact {
+                relative_path: Path::new(relative)
+                    .components()
+                    .map(|component| component.as_os_str().to_str().unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                path,
+                kind,
+                project_hint: None,
+                generation: None,
+                current: true,
+            })
+        },
+        issues,
+    )?;
+    for issue in path_issues {
+        common::push_diagnostic(issues, issue);
+    }
+    Ok(())
 }
 
 pub(crate) fn is_database_name(name: &str) -> bool {
@@ -265,13 +307,11 @@ impl<'a> ParseState<'a> {
         }
         match record["type"].as_str() {
             Some("response_item") => {
-                self.media(&payload["content"], ordinal);
-                self.media(&payload["output"], ordinal);
+                self.media(record, ordinal);
             }
             Some("event_msg") if payload["type"] == "item_completed" => {
                 let item = &payload["item"];
-                self.media(&item["content"], ordinal);
-                self.media(&item["output"], ordinal);
+                self.media(record, ordinal);
                 match item["type"].as_str() {
                     Some("ImageView") => self.local_reference(item, "path"),
                     Some("ImageGeneration") => self.local_reference(item, "saved_path"),

@@ -83,7 +83,9 @@ pub use self::at_rest::{
 pub use self::backup::run_backup;
 #[cfg(test)]
 pub(crate) use self::backup::run_backup_profiles;
-pub use self::backup::{run_backup_with_control, run_backup_with_progress};
+pub use self::backup::{
+    run_backup_with_control, run_backup_with_progress, run_backup_with_receipt,
+};
 pub(crate) use self::history::cap_enrichment_excerpt;
 use self::read_models::{decode_profile_scope, file_size};
 pub(crate) use self::run_support::current_timezone_name;

@@ -34,6 +34,9 @@ pub(super) fn source(vault: &Vault, run: i64, root: String, row: &mut Value) -> 
             |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)?)),
         )
     })?;
+    let (deferred, groups): (Vec<_>, Vec<_>) =
+        groups.into_iter().partition(|(code, _, _)| code == "source_changed_during_capture");
+    row["deferredCount"] = json!(deferred.iter().map(|(_, n, _)| n).sum::<i64>().to_string());
     row["noteCount"] = json!(groups.iter().map(|(_, n, _)| n).sum::<i64>().to_string());
     row["newNoteCount"] = json!(groups.iter().map(|(_, _, n)| n).sum::<i64>().to_string());
     row["notes"]=json!(groups.into_iter().map(|(code,n,new)|json!({"code":code,"count":n.to_string(),"newCount":new.to_string()})).collect::<Vec<_>>());

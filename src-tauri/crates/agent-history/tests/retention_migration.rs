@@ -171,7 +171,8 @@ fn move_and_import_undo_carry_proofs_with_the_bound_revision() {
         .unwrap();
     pause
         .with_staged_input(E, undo.join(evidence), None, |s| {
-            move_import::copy_eligible(s, "fixture-import")
+            let members=s.query("SELECT conversation_id FROM ah_import_conversations WHERE import_id='fixture-import'",(),|r|Ok(r.get::<String>(0)?))?;
+            move_import::copy_members(s, &members)
         })
         .unwrap();
     drop(pause);

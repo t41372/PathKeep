@@ -218,9 +218,11 @@ export interface ArchiveRun {
   summary: AgentRunSummary | LedgerRunSummary
   /** Data the user chose that was not saved (conversation runs since notes). */
   warningCount: WireCount
+  /** Items still changing after the root-end retry. */
+  deferredCount?: WireCount | null
   /**
    * Conversation runs: conditions of saved files (empty, a damaged line, a
-   * format not read yet, written while read). They never make a run fail.
+   * format not read yet, incomplete final record). They never make a run fail.
    * Absent on runs recorded before notes were counted.
    */
   noteCount?: WireCount | null
@@ -233,7 +235,17 @@ export interface ArchiveRun {
   batchId?: string
 }
 
-/** Something a run could not save: a source problem, a file it could not read, a failed write. */
+/** A reference exposes its subject and retained-binding status without its native target. */
+export interface DeferredCapture {
+  code: 'source_changed_during_capture'
+  subject: 'file' | 'attachment' | 'lineage'
+  earlierCopyKept: boolean
+  rootId: string
+  tool: AgentToolId
+  path: string | null
+}
+
+/** A failure to save selected data. */
 export interface RunWarning {
   code: string
   path: string | null
@@ -294,6 +306,7 @@ export interface RunRoot {
 }
 
 export interface RunTool {
+  deferredCount: WireCount
   tool: AgentToolId
   availability: SourceAvailability
   /** How many of its folders ended each way. */
@@ -303,6 +316,7 @@ export interface RunTool {
 
 /** One run in full. Warnings and folders come a page at a time (`nextCursor` → `detailCursor`). */
 export interface ArchiveRunDetail extends ArchiveRun {
+  deferred?: DeferredCapture[]
   warnings?: RunWarning[]
   /** Conversation runs: the notes, a page at a time with the warnings. */
   notes?: RunNote[]
@@ -310,7 +324,10 @@ export interface ArchiveRunDetail extends ArchiveRun {
   readGit?: boolean
   roots?: RunRoot[]
   perTool?: RunTool[]
-  coverage?: { state: string; reasons: string[] }
+  coverage?: {
+    state: string
+    reasons: ('capture-deferred' | 'capture-notes' | (string & {}))[]
+  }
   nextCursor?: string
   /**
    * The run's task with its actions and current token, for a conversation
@@ -361,7 +378,9 @@ export interface AgentSource {
   lastRun?: string
   /** Why the last run could not read it, or not all of it. */
   reason?: string
-  /** Notes from its last run; absent before notes were counted. */
+  /** Items deferred by this folder’s last run. */
+  deferredCount?: WireCount | null
+  /** Reading notes from the last run. */
   noteCount?: WireCount
   newNoteCount?: WireCount
   notes?: SourceNoteGroup[]
@@ -472,6 +491,7 @@ export interface KindBackupFinishedEvent {
   summary: AgentRunSummary
   /** What was not saved; empty when only notes were left. */
   reasonCodes: string[]
+  deferredCount?: WireCount | null
   noteCount?: WireCount | null
   newNoteCount?: WireCount | null
   formatNotices?: FormatNotice[]

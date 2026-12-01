@@ -173,8 +173,9 @@ impl VaultSession {
             eprintln!("PathKeep could not prepare retained conversations: {error:#}");
         }
         crate::data_kinds::backups::observe_availability(self, &archive.vault);
+        let installed = archive.vault.clone();
         let paths = archive.vault.paths().clone();
-        let old = {
+        let (old, new_owner) = {
             let mut state = self.inner.0.lock().expect("session state");
             state.password = password.map(Zeroizing::new);
             state.data_key = archive.data_key.map(Arc::new);
@@ -182,13 +183,16 @@ impl VaultSession {
                 .vault
                 .as_ref()
                 .is_some_and(|old| Arc::ptr_eq(old.store(), archive.vault.store()));
-            state.vault.replace(archive.vault).filter(|_| !same_owner)
+            (state.vault.replace(archive.vault).filter(|_| !same_owner), !same_owner)
         };
         if let Some(old) = old {
             crate::data_kinds::delivery::revoke(&old.paths().app_root);
             old.close()?;
         }
         crate::data_kinds::backups::notify_browsing_tasks(&self.conversations, &paths);
+        if new_owner {
+            self.start_open_work(installed, false);
+        }
         keyring_result.map_err(|error| KeychainNotUpdated(error).into())
     }
 
@@ -478,23 +482,42 @@ impl VaultSession {
         // In the background: a release with a newer public suffix list splits the pages written
         // before it into sites again, and whole-site stars follow them; Insights' recent ranges
         // kept on another day are built for today. Nothing is read or built when both are current.
-        let opened = vault.clone();
+        self.start_open_work(vault.clone(), true);
+        Ok(vault)
+    }
+
+    fn start_open_work(&self, opened: Vault, warm_browsing: bool) {
         let started =
             std::thread::Builder::new().name("pathkeep-on-open".into()).spawn(move || {
-                if let Err(error) = vault_core::archive::sites::resplit_if_list_changed(&opened) {
+                if warm_browsing
+                    && let Err(error) = vault_core::archive::sites::resplit_if_list_changed(&opened)
+                {
                     eprintln!("PathKeep could not split pages into sites again: {error:#}");
                 }
-                if let Err(error) =
-                    vault_core::intelligence::warm_recent_overviews_if_stale(&opened)
+                if warm_browsing
+                    && let Err(error) =
+                        vault_core::intelligence::warm_recent_overviews_if_stale(&opened)
                 {
                     eprintln!("PathKeep could not prepare Insights' recent ranges: {error:#}");
+                }
+                let maintain = || -> agent_history::Result<()> {
+                    if opened.conversation_availability().is_ok()
+                        && opened.has_saved_transcripts()?
+                    {
+                        opened.agent_history()?.maintain_retained_heads()?;
+                    }
+                    Ok(())
+                };
+                if let Err(error) = maintain()
+                    && !matches!(error, agent_history::Error::Cancelled)
+                {
+                    log::warn!("Retained conversation maintenance: {error}");
                 }
             });
         match started {
             Ok(work) => self.inner.0.lock().expect("session state").open_work = Some(work),
             Err(error) => eprintln!("PathKeep could not start its work on open: {error}"),
         }
-        Ok(vault)
     }
     /// Waits for the work the last open started in the background. It writes to the archive
     /// shortly after the open returns (on a new archive it records the public suffix list it

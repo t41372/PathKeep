@@ -125,6 +125,7 @@ impl Adapter for DeepseekAdapter {
             state.issue("deepseek-header-invalid", None);
         }
         Ok(ParseReport {
+            decoded_digest: None,
             session: state.session,
             event_count: stats.emitted_records,
             unread_records: stats.unread_records,

@@ -9,7 +9,6 @@ use crate::adapters::state::{StateFormat, StateLines};
 use crate::archive::{
     CaptureChunks, Payload, RevisionInfo, SLICE_BYTES as CHUNK_BYTES, SliceCodec,
 };
-const SOURCE_ATTEMPTS: usize = 3;
 
 /// Source failure preserves earlier versions; destination failure aborts the run.
 pub(super) enum CaptureFailure {
@@ -77,15 +76,9 @@ pub(super) fn capture(
         codec: SliceCodec::for_path(&artifact.relative_path),
     };
     if let Some(prepared) = ahead
-        && let Some(captured) = file.try_prepared(prepared)?
+        && archive.latest_revision(source_id).map_err(CaptureFailure::Destination)?.is_none()
     {
-        return Ok(captured);
-    }
-    for _ in 1..SOURCE_ATTEMPTS {
-        match file.inspect_and_capture() {
-            Err(Source(Error::SourceChanged(_))) => continue,
-            result => return result,
-        }
+        return file.copy_and_commit(prepared.snapshot, prepared.payloads, prepared.parsed);
     }
     file.inspect_and_capture()
 }
@@ -105,22 +98,6 @@ struct NativeCapture<'a> {
 type CaptureResult<T> = std::result::Result<T, CaptureFailure>;
 
 impl NativeCapture<'_> {
-    fn try_prepared(
-        &self,
-        prepared: super::preparation::PreparedFile,
-    ) -> CaptureResult<Option<Captured>> {
-        use CaptureFailure::{Destination, Source};
-        // A reference may have introduced a raw head after the inventory.
-        if self.archive.latest_revision(self.source_id).map_err(Destination)?.is_some() {
-            return Ok(None);
-        }
-        match self.copy_and_commit(prepared.snapshot, prepared.payloads, prepared.parsed) {
-            Ok(captured) => Ok(Some(captured)),
-            Err(Source(Error::SourceChanged(_))) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
     fn inspect_and_capture(&self) -> CaptureResult<Captured> {
         use CaptureFailure::{Destination, Source};
         let inspected = self
@@ -162,6 +139,10 @@ impl NativeCapture<'_> {
     ) -> CaptureResult<Captured> {
         use CaptureFailure::{Destination, Source};
         self.archive.set_coverage(self.source_id, false).map_err(Destination)?;
+        #[cfg(test)]
+        if let Some(observe) = &self.options.after_inspection {
+            observe(&self.artifact.path);
+        }
         let copy = |out: &mut dyn Write| {
             self.archive.source_files.copy_bound(
                 &self.artifact.path,

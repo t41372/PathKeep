@@ -1,0 +1,182 @@
+//! Retry a moving physical file once at the end of its root, including the
+//! references waiting for it. Publication and file verification stay with their owners.
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Retries {
+    pub waiting: BTreeMap<String, Retry>,
+    pub finished: BTreeMap<String, Target>,
+}
+
+pub(super) struct Retry {
+    pub source: SourceRoot,
+    pub artifact: Artifact,
+    pub discovered: bool,
+    pub bindings: Vec<Binding>,
+}
+
+pub(super) struct Binding {
+    pub owner: String,
+    pub owner_path: String,
+    pub parent: i64,
+    pub reference: crate::Reference,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Saved(i64),
+    Changing,
+    Unavailable(&'static str),
+}
+impl From<&raw::Raw> for Target {
+    fn from(raw: &raw::Raw) -> Self {
+        match raw {
+            raw::Raw::Saved(file) => Self::Saved(file.revision_id),
+            raw::Raw::Changing => Self::Changing,
+            raw::Raw::Unavailable(reason) => Self::Unavailable(reason),
+        }
+    }
+}
+
+impl Retries {
+    pub fn queue(&mut self, id: String, source: &SourceRoot, file: &Artifact) -> &mut Retry {
+        self.waiting.entry(id).or_insert_with(|| Retry {
+            source: source.clone(),
+            artifact: file.clone(),
+            discovered: false,
+            bindings: Vec::new(),
+        })
+    }
+}
+
+impl RootCapture<'_> {
+    pub(super) fn drain_retries(
+        &mut self,
+        discovery: &Discovery,
+        pending: &mut publication::Pending,
+    ) -> Result<()> {
+        let archive = self.archive;
+        let options = self.options;
+        while let Some((id, task)) = self.retries.waiting.pop_first() {
+            check_cancel(options)?;
+            if !discovery.still_selected() {
+                break;
+            }
+            let earlier = std::mem::take(&mut self.report.issues);
+            let file = &task.artifact;
+            let raw = if options.validate_root(&task.source.root).is_err() {
+                issue(&mut self.report.issues, "root_changed", task.source.root.to_str());
+                raw::Raw::Unavailable("authority_unavailable")
+            } else {
+                let input = if task.discovered {
+                    writer::Input::Discovered(None)
+                } else {
+                    writer::Input::Reference
+                };
+                self.capture_raw(&id, &task.source, file, input, true)?
+            };
+            if !task.discovered
+                && file.kind != ArtifactKind::Transcript
+                && let raw::Raw::Saved(saved) = &raw
+            {
+                archive.set_coverage(&id, saved.complete)?;
+            }
+            let target = Target::from(&raw);
+            self.retries.finished.insert(id.clone(), target);
+            if matches!(target, Target::Changing) {
+                self.outcome.changing = true;
+            }
+            if task.discovered {
+                match raw {
+                    raw::Raw::Saved(saved) => {
+                        let role =
+                            archive.cowork_audit_role(&task.source, file, self.report.run_id)?;
+                        if let Some(event) =
+                            self.publish_artifact(&task.source, file, &id, role, saved)?
+                        {
+                            notify_phase(options, event, Some(task.source.harness));
+                        }
+                    }
+                    raw::Raw::Changing => {
+                        defer_file(archive, self.report, self.declaring, &self.root_id, &id, file)?;
+                    }
+                    raw::Raw::Unavailable(_) => {}
+                }
+            }
+            let mut raw_issues = std::mem::replace(&mut self.report.issues, earlier);
+            if task.discovered {
+                self.record_issues(Some(&file.relative_path), std::mem::take(&mut raw_issues))?;
+            }
+            for binding in task.bindings {
+                let earlier = std::mem::replace(&mut self.report.issues, raw_issues.clone());
+                let changed = self.finish_reference(
+                    self.declaring,
+                    binding.parent,
+                    &binding.reference,
+                    target,
+                )?;
+                let issues = std::mem::replace(&mut self.report.issues, earlier);
+                self.record_issues(Some(&binding.owner_path), issues)?;
+                if changed
+                    && let Some(projection) = archive.current_projection_id(&binding.owner)?
+                {
+                    archive.refresh_attachment_counter(&binding.owner, projection)?;
+                }
+            }
+            pending.finish(task.source.harness, &id);
+            pending.publish(archive, options)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn defer_file(
+    archive: &Archive,
+    report: &mut BackupReport,
+    source: &SourceRoot,
+    root: &str,
+    id: &str,
+    file: &Artifact,
+) -> Result<()> {
+    let kept = archive.latest_revision(id)?.is_some_and(|r| r.bytes_retained);
+    defer(archive, report, source, root, id, "file", Some(file.relative_path.clone()), kept)
+}
+
+pub(super) fn defer(
+    archive: &Archive,
+    report: &mut BackupReport,
+    source: &SourceRoot,
+    root: &str,
+    key: &str,
+    subject: &'static str,
+    path: Option<String>,
+    kept: bool,
+) -> Result<()> {
+    let item = diagnostics::DeferredItem {
+        code: "source_changed_during_capture",
+        subject,
+        path: path.clone(),
+        tool: source.harness,
+        root_id: root.into(),
+        earlier_copy_kept: kept,
+    };
+    let detail = serde_json::json!({"subject":subject,"earlierCopyKept":kept});
+    let issue = Diagnostic {
+        code: item.code.into(),
+        path,
+        ordinal: None,
+        detail: Some(detail.to_string()),
+    };
+    let (added, _) = archive.record_capture_notes(
+        report.run_id,
+        root,
+        source.harness,
+        Some(key),
+        vec![issue],
+    )?;
+    if added > 0 {
+        report.capture_outcome.as_mut().expect("backup outcome").defer(item);
+    }
+    Ok(())
+}

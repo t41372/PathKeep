@@ -19,6 +19,8 @@ struct State {
     scanning: bool,
     // Backup and reparse share one producer slot.
     capture: Option<CancelToken>,
+    maintaining: bool,
+    waiting_producers: usize,
     readers: Vec<Arc<CancelToken>>,
 }
 
@@ -163,6 +165,14 @@ impl Jobs {
         let mut state = self.state.lock().unwrap();
         state.check_admission()?;
         if let Some(token) = capture {
+            if state.maintaining {
+                state.capture.as_ref().expect("maintenance producer").cancel();
+                state.waiting_producers += 1;
+                state = self.idle.wait_while(state, |s| s.maintaining).unwrap();
+                state.waiting_producers -= 1;
+                self.idle.notify_all();
+                state.check_admission()?;
+            }
             if state.capture.is_some() {
                 return Err(crate::Error::InvalidInput(
                     "another backup already owns this archive".into(),
@@ -172,6 +182,25 @@ impl Jobs {
         }
         state.active += 1;
         Ok(Job { jobs: self.clone(), capture: capture.is_some(), reader: None })
+    }
+
+    pub(crate) fn maintenance_batch(self: &Arc<Self>, cancel: &CancelToken) -> Result<Job> {
+        let mut state = self
+            .idle
+            .wait_while(self.state.lock().unwrap(), |state| {
+                !state.closed
+                    && (state.pauses != 0
+                        || state.capture.is_some()
+                        || state.waiting_producers != 0)
+            })
+            .unwrap();
+        if state.closed {
+            return Err(crate::Error::Cancelled);
+        }
+        state.capture = Some(cancel.clone());
+        state.maintaining = true;
+        state.active += 1;
+        Ok(Job { jobs: self.clone(), capture: true, reader: None })
     }
 
     pub(crate) fn stopping(&self) -> bool {
@@ -244,6 +273,8 @@ impl Drop for Job {
         }
         if self.capture {
             state.capture = None;
+            state.maintaining = false;
+            self.jobs.idle.notify_all();
         }
         if state.active == 0 {
             self.jobs.idle.notify_all();
@@ -261,6 +292,7 @@ impl Drop for ArchivePause {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
         state.pauses -= 1;
+        self.0.idle.notify_all();
         let work = self.0.take_idle_job(&mut state);
         drop(state);
         Jobs::run_idle_job(work);

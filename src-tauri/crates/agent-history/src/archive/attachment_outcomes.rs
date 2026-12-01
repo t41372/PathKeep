@@ -26,12 +26,12 @@ impl Archive {
         &self,
         revision: i64,
         reference: &Reference,
-        reason: Option<&str>,
+        observed: Option<&str>,
+        available_reason: Option<&str>,
     ) -> Result<bool> {
         let key = reference_key(reference)?;
-        let reason = reason.map(str::to_owned);
         let saved_key = key.clone();
-        let saved_reason = reason.clone();
+        let saved_reason = observed.map(str::to_owned);
         self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
             let previous = tx
                 .query_one(
@@ -55,6 +55,16 @@ impl Archive {
             }
             Ok(())
         })?;
+        self.cache_reference_reason(revision, key, available_reason)
+    }
+
+    pub(crate) fn cache_reference_reason(
+        &self,
+        revision: i64,
+        key: String,
+        reason: Option<&str>,
+    ) -> Result<bool> {
+        let reason = reason.map(str::to_owned);
         Ok(self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
             let previous = tx
                 .query_one(

@@ -144,3 +144,45 @@ fn two_new_pi_files_with_different_names_publish_a_single_membership() {
     let clock = archive.chat_view_token().unwrap();
     assert_eq!(clock.split_once(':').unwrap().0, "1");
 }
+
+#[cfg(unix)]
+#[test]
+fn missing_transcript_is_independent_of_unreadable_siblings() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("claude");
+    let source = SourceRoot { harness: Harness::ClaudeCode, root: root.clone() };
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    for project in ["linked", "denied", "removed"] {
+        let project_dir = root.join("projects").join(project);
+        fs::create_dir_all(&project_dir).unwrap();
+        let row = json!({"sessionId":project,"type":"user","uuid":"turn","message":{"role":"user","content":project}});
+        fs::write(project_dir.join(format!("{project}.jsonl")), format!("{row}\n")).unwrap();
+    }
+    let settings = BackupOptions { read_git: false, ..Default::default() };
+    let backup = || archive.backup(std::slice::from_ref(&source), &settings).unwrap();
+    backup();
+    symlink(dir.path().join("unselected"), root.join("projects/linked/link")).unwrap();
+    let locked = root.join("projects/denied");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::remove_file(root.join("projects/removed/removed.jsonl")).unwrap();
+    let report = backup();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    for code in ["symlink_skipped", "source_unavailable"] {
+        assert!(report.issues.iter().any(|d| d.code == code), "{:?}", report.issues);
+    }
+    let absent = || {
+        archive.store.read(Db::AgentHistoryEvidence,|s|s.query(
+        "SELECT relative_path FROM ah_sources WHERE kind='transcript' AND missing_since IS NOT NULL ORDER BY id",
+        (),|r|Ok(r.get::<String>(0)?))).unwrap()
+    };
+    assert_eq!(absent(), ["projects/removed/removed.jsonl"]);
+    let pinned = directory_identity(&directory_handle(&root).unwrap()).unwrap();
+    fs::rename(&root, dir.path().join("old")).unwrap();
+    fs::create_dir(&root).unwrap();
+    let reviewed =
+        BackupOptions { approved_directories: Some([(root, pinned)].into()), ..settings };
+    let replaced = archive.backup(&[source], &reviewed).unwrap();
+    assert!(replaced.issues.iter().any(|d| d.code == "root_changed"));
+    assert_eq!(absent(), ["projects/removed/removed.jsonl"]);
+}

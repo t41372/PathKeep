@@ -20,14 +20,15 @@ use crate::{
     ProjectPaths,
     durable_io::atomic_durable_write,
     models::{
-        ScheduledBackupAttempt, ScheduledBackupAttemptOutcome, ScheduledBackupAttemptPhase,
-        ScheduledBackupHealthIssue,
+        DataKind, ScheduledBackupAttempt, ScheduledBackupAttemptOutcome,
+        ScheduledBackupAttemptPhase, ScheduledBackupHealthIssue, ScheduledKindResult,
     },
     utils::now_rfc3339,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -51,6 +52,7 @@ static ATTEMPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub struct ScheduleAttemptLedgerSnapshot {
     pub attempts: Vec<ScheduledBackupAttempt>,
     pub last_success_at: Option<String>,
+    pub last_success_by_kind: BTreeMap<DataKind, String>,
     pub health_issues: Vec<ScheduledBackupHealthIssue>,
 }
 
@@ -83,6 +85,7 @@ impl ScheduleAttemptRecorder {
                 reason_code: None,
                 detail: None,
                 run_id: None,
+                kind_results: vec![],
             },
         };
         recorder.persist()?;
@@ -128,6 +131,41 @@ impl ScheduleAttemptRecorder {
             .context("persisting latest scheduled-backup success")?;
         }
         Ok(())
+    }
+
+    /// Finalizes the wake after every job it owns has reported its work.
+    pub fn finish_kinds(
+        &mut self,
+        results: Vec<ScheduledKindResult>,
+        detail: Option<&str>,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        use ScheduledBackupAttemptOutcome::*;
+        let saved = results.iter().any(|r| r.saved_or_confirmed);
+        let missed = results.iter().any(|r| r.missed);
+        let has = |outcome| results.iter().any(|r| r.outcome == outcome);
+        let outcome = if missed {
+            if saved {
+                Partial
+            } else if has(Failed) || has(Partial) {
+                Failed
+            } else {
+                Interrupted
+            }
+        } else if has(Success) {
+            Success
+        } else if has(Deferred) {
+            Deferred
+        } else {
+            Skipped
+        };
+        let reason = results
+            .iter()
+            .find(|r| r.outcome == outcome)
+            .and_then(|r| r.reason_code.clone())
+            .or_else(|| results.iter().find(|r| r.missed).and_then(|r| r.reason_code.clone()));
+        self.attempt.kind_results = results;
+        self.finish(outcome, reason.as_deref(), detail, run_id)
     }
 
     fn persist(&self) -> Result<()> {
@@ -214,11 +252,34 @@ pub fn load_schedule_attempt_ledger(
     );
 
     derive_health_issues(&attempts, &detected_at, &mut health_issues);
-    Ok(ScheduleAttemptLedgerSnapshot { attempts, last_success_at, health_issues })
+    let mut last_success_by_kind = BTreeMap::new();
+    for attempt in &attempts {
+        if let Some(finished) = &attempt.finished_at {
+            for kind in &attempt.kind_results {
+                if kind.outcome == ScheduledBackupAttemptOutcome::Success {
+                    last_success_by_kind
+                        .entry(kind.kind)
+                        .and_modify(|at: &mut String| {
+                            if finished > at {
+                                *at = finished.clone();
+                            }
+                        })
+                        .or_insert_with(|| finished.clone());
+                }
+            }
+        }
+    }
+    Ok(ScheduleAttemptLedgerSnapshot {
+        attempts,
+        last_success_at,
+        last_success_by_kind,
+        health_issues,
+    })
 }
 
 fn unreadable_issue(detected_at: &str, evidence: String) -> ScheduledBackupHealthIssue {
     ScheduledBackupHealthIssue {
+        kind: None,
         code: "attempt-ledger-unreadable".to_string(),
         severity: "error".to_string(),
         detected_at: detected_at.to_string(),
@@ -246,37 +307,51 @@ fn derive_health_issues(
     detected_at: &str,
     issues: &mut Vec<ScheduledBackupHealthIssue>,
 ) {
-    let Some(latest) = latest_backup_result(attempts) else {
-        return;
-    };
-    if latest.outcome == ScheduledBackupAttemptOutcome::Partial {
-        issues.push(ScheduledBackupHealthIssue {
-            code: "latest-attempt-incomplete".into(),
-            severity: "warning".into(),
-            detected_at: detected_at.into(),
-            related_attempt_id: Some(latest.id.clone()),
-            evidence: Vec::new(),
-        });
+    if let Some(latest) = latest_backup_result(attempts)
+        && latest.kind_results.is_empty()
+    {
+        push_health_issue(latest, None, latest.outcome, detected_at, issues);
     }
-    if latest.outcome == ScheduledBackupAttemptOutcome::Failed {
-        issues.push(ScheduledBackupHealthIssue {
-            code: "latest-attempt-failed".to_string(),
-            severity: "error".to_string(),
-            detected_at: detected_at.to_string(),
-            related_attempt_id: Some(latest.id.clone()),
-            evidence: latest.detail.clone().into_iter().collect(),
-        });
+    for kind in [DataKind::Browsing, DataKind::AgentHistory] {
+        if let Some((attempt, result)) = attempts.iter().find_map(|attempt| {
+            attempt
+                .kind_results
+                .iter()
+                .find(|r| r.kind == kind && meaningful(r.outcome))
+                .map(|r| (attempt, r))
+        }) {
+            push_health_issue(attempt, Some(kind), result.outcome, detected_at, issues);
+        }
     }
+}
 
-    if latest.outcome == ScheduledBackupAttemptOutcome::Interrupted {
-        issues.push(ScheduledBackupHealthIssue {
-            code: "worker-interrupted".to_string(),
-            severity: "error".to_string(),
-            detected_at: detected_at.to_string(),
-            related_attempt_id: Some(latest.id.clone()),
-            evidence: vec![latest.started_at.clone()],
-        });
-    }
+fn meaningful(outcome: ScheduledBackupAttemptOutcome) -> bool {
+    use ScheduledBackupAttemptOutcome::*;
+    matches!(outcome, Success | Partial | Failed | Interrupted)
+}
+
+fn push_health_issue(
+    attempt: &ScheduledBackupAttempt,
+    kind: Option<DataKind>,
+    outcome: ScheduledBackupAttemptOutcome,
+    detected_at: &str,
+    issues: &mut Vec<ScheduledBackupHealthIssue>,
+) {
+    use ScheduledBackupAttemptOutcome::*;
+    let (code, severity, evidence) = match outcome {
+        Partial => ("latest-attempt-incomplete", "warning", vec![]),
+        Failed => ("latest-attempt-failed", "error", attempt.detail.clone().into_iter().collect()),
+        Interrupted => ("worker-interrupted", "error", vec![attempt.started_at.clone()]),
+        _ => return,
+    };
+    issues.push(ScheduledBackupHealthIssue {
+        kind,
+        code: code.into(),
+        severity: severity.into(),
+        detected_at: detected_at.into(),
+        related_attempt_id: Some(attempt.id.clone()),
+        evidence,
+    });
 }
 
 /// Whether the scheduler has had its chance since the computer last woke or started. Nothing
@@ -320,6 +395,7 @@ pub fn overdue_issue(
     };
     (now.signed_duration_since(since) > Duration::minutes(check_minutes.saturating_mul(3))).then(
         || ScheduledBackupHealthIssue {
+            kind: None,
             code: "scheduled-backup-overdue".to_string(),
             severity: "warning".to_string(),
             detected_at: now.to_rfc3339(),
@@ -390,9 +466,35 @@ fn prune_attempt_files(directory: &Path, retain: usize) -> Result<()> {
             paths.push(path);
         }
     }
-    paths.sort();
     let remove_count = paths.len().saturating_sub(retain);
-    for path in paths.into_iter().take(remove_count) {
+    if remove_count == 0 {
+        return Ok(());
+    }
+    paths.sort();
+    // Protect each kind's last result and success before filling the remaining
+    // space with recent wakes. A long series of skips must preserve both.
+    let mut latest = BTreeSet::new();
+    let mut successes = BTreeSet::new();
+    let mut candidates = Vec::new();
+    for path in paths.into_iter().rev() {
+        let mut keep = false;
+        if let Ok(bytes) = fs::read(&path)
+            && let Ok(attempt) = serde_json::from_slice::<ScheduledBackupAttempt>(&bytes)
+        {
+            for r in attempt.kind_results {
+                if meaningful(r.outcome) {
+                    keep |= latest.insert(r.kind);
+                }
+                if r.outcome == ScheduledBackupAttemptOutcome::Success {
+                    keep |= successes.insert(r.kind);
+                }
+            }
+        }
+        if !keep {
+            candidates.push(path);
+        }
+    }
+    for path in candidates.into_iter().rev().take(remove_count) {
         vault_fs::remove_file(&path)
             .with_context(|| format!("pruning old schedule attempt {}", path.display()))?;
     }
@@ -458,6 +560,40 @@ mod tests {
     //! returns after a success. Each must hold both before and after the first scheduled success.
     use super::*;
     use crate::project_paths_with_root;
+
+    #[test]
+    fn kind_health_survives_another_kinds_success_and_pruning() {
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = project_paths_with_root(root.path());
+        let directory = attempt_directory(&paths);
+        fs::create_dir_all(&directory).unwrap();
+        for (id, kind, outcome) in [(1, "browsing", "partial"), (2, "agent-history", "success")] {
+            let at = format!("2026-11-20T0{id}:00:00Z");
+            let record = json!({"id": id.to_string(), "startedAt": at, "finishedAt": at,
+            "phase": "finished", "outcome": outcome, "kindResults": [{
+                "kind": kind, "outcome": outcome, "savedOrConfirmed": true,
+                "missed": outcome == "partial", "reasonCode": null, "runRef": null
+            }]});
+            fs::write(directory.join(format!("attempt-{id:039}.json")), record.to_string())
+                .unwrap();
+        }
+        let check = || {
+            let ledger = load_schedule_attempt_ledger(&paths, 1.0, None).unwrap();
+            let issue = ledger
+                .health_issues
+                .iter()
+                .find(|i| i.code == "latest-attempt-incomplete")
+                .expect("Agent success must leave browsing attention active");
+            assert_eq!(serde_json::to_value(issue).unwrap()["kind"], "browsing");
+        };
+        check();
+        for _ in 0..MAX_RETAINED_ATTEMPTS {
+            record_attempt(&paths, ScheduledBackupAttemptOutcome::Skipped);
+        }
+        check();
+    }
 
     fn record_attempt(paths: &ProjectPaths, outcome: ScheduledBackupAttemptOutcome) -> String {
         let mut recorder = ScheduleAttemptRecorder::begin(paths).unwrap();
@@ -628,6 +764,7 @@ mod tests {
         let at =
             |timestamp: &str| DateTime::parse_from_rfc3339(timestamp).unwrap().with_timezone(&Utc);
         let attempt = |started_at: &str, outcome| ScheduledBackupAttempt {
+            kind_results: vec![],
             id: started_at.to_string(),
             started_at: started_at.to_string(),
             finished_at: (outcome != ScheduledBackupAttemptOutcome::Running)

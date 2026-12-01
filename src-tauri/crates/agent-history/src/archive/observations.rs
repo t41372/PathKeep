@@ -115,8 +115,10 @@ impl Archive {
                             }
                             self.observe_source(run, &id, false)?;
                         }
-                        Ok(_) => self.observe_source(run, &id, true)?,
-                        Err(_) => {}
+                        Ok(metadata) if metadata.is_file() => {
+                            self.observe_source(run, &id, true)?
+                        }
+                        _ => {}
                     }
                 }
                 after = id;

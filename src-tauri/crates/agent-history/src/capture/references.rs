@@ -89,9 +89,9 @@ pub(super) fn resolve(
         let relative = if canonical_root.is_file() {
             Path::new(canonical.file_name().unwrap_or_default())
         } else {
-            match canonical.strip_prefix(&canonical_root) {
-                Ok(relative) => relative,
-                Err(_) => continue,
+            match super::files::grant_suffix(&canonical, &canonical_root) {
+                Some(relative) => relative,
+                None => continue,
             }
         };
         if sensitive(relative) {
@@ -221,11 +221,10 @@ fn network_or_device_path(value: &str) -> bool {
 }
 
 fn within_root(candidate: &Path, declared: &Path, canonical: &Path, is_file: bool) -> bool {
-    if is_file {
-        candidate == declared || candidate == canonical
-    } else {
-        candidate.starts_with(declared) || candidate.starts_with(canonical)
-    }
+    [declared, canonical].into_iter().any(|root| {
+        super::files::grant_suffix(candidate, root)
+            .is_some_and(|suffix| !is_file || suffix.as_os_str().is_empty())
+    })
 }
 
 #[cfg(not(windows))]

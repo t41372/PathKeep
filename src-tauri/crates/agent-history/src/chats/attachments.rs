@@ -22,24 +22,31 @@ pub struct AttachmentQuery {
 
 pub(crate) struct InlineAttachment<'a> {
     key: String,
+    tool_call_id: Option<&'a str>,
     data: &'a str,
     mime: Option<&'a str>,
 }
 #[derive(Default, Debug, PartialEq, Clone, serde::Serialize, Deserialize)]
 pub(crate) struct Descriptor {
+    pub(crate) tool_call_id: Option<String>,
     key: String,
     mime: Option<String>,
     bytes: u64,
 }
 impl Descriptor {
     pub(crate) fn wire(&self) -> Value {
-        json!({"kind":"attachment","availability":"inline","key":self.key,"mimeType":self.mime,"bytes":self.bytes})
+        let mut chip = json!({"kind":"attachment","availability":"inline","key":self.key,"mimeType":self.mime,"bytes":self.bytes});
+        if let Some(id) = &self.tool_call_id {
+            chip["toolCallId"] = json!(id);
+        }
+        chip
     }
 }
 impl InlineAttachment<'_> {
     pub(crate) fn typed(&self) -> Descriptor {
         Descriptor {
             key: self.key.clone(),
+            tool_call_id: self.tool_call_id.map(str::to_owned),
             mime: self.mime.map(str::to_owned),
             bytes: self.size() as u64,
         }
@@ -68,31 +75,31 @@ fn image_data(block: &Value) -> Option<(&str, Option<&str>)> {
     Some((data, media_type))
 }
 
-pub(crate) fn inline(v: &Value, sqlite_transcript: bool) -> Vec<InlineAttachment<'_>> {
-    let mut images = vec![];
-    for pointer in [
-        "/message/content",
-        "/payload/content",
-        "/data/message/content",
-        "/data/content",
-        "/content",
-    ] {
-        if let Some(blocks) = v.pointer(pointer).and_then(Value::as_array) {
-            for b in blocks {
-                if !(matches!(b["type"].as_str(), Some("image" | "input_image"))
-                    || sqlite_transcript && crate::read_model::parts::media_block(b))
-                {
-                    continue;
-                }
-                let Some((data, mime)) = image_data(b) else { continue };
-                images.push(InlineAttachment {
-                    key: format!("inline-{}", images.len()),
-                    data,
-                    mime,
-                });
-            }
+pub(crate) fn inline<'a>(
+    harness: &str,
+    record: &'a Value,
+    sqlite_transcript: bool,
+) -> Vec<InlineAttachment<'a>> {
+    let mut images = Vec::new();
+    let (mut top, mut nested) = (0, 0);
+    crate::adapters::media::visit(harness, record, |block, is_nested, tool_call_id| {
+        if !(matches!(block["type"].as_str(), Some("image" | "input_image"))
+            || is_nested && block["type"] == "output_image"
+            || sqlite_transcript && crate::read_model::parts::media_block(block))
+        {
+            return;
         }
-    }
+        let Some((data, mime)) = image_data(block) else { return };
+        let (prefix, index) =
+            if is_nested { ("inline-nested", &mut nested) } else { ("inline", &mut top) };
+        images.push(InlineAttachment {
+            key: format!("{prefix}-{index}"),
+            tool_call_id,
+            data,
+            mime,
+        });
+        *index += 1;
+    });
     images
 }
 impl Archive {
@@ -110,7 +117,7 @@ impl Archive {
         let key = q.key.clone();
         let (total, bytes) = if key.starts_with("inline-") {
             let (parsed, sqlite_transcript) = self.attachment_record(&version, q.ordinal, job)?;
-            let image = inline(&parsed, sqlite_transcript)
+            let image = inline(&self.source(&q.source_id)?.harness, &parsed, sqlite_transcript)
                 .into_iter()
                 .find(|img| img.key == key)
                 .ok_or_else(|| Error::NotFound("inline image".into()))?;
@@ -150,5 +157,108 @@ impl Archive {
         self.screen_head(&q.id, Some(&q.publication))?;
         let end = q.offset.saturating_add(bytes.len() as u64);
         Ok(json!({"bytes":bytes,"totalBytes":total,"next":(end<total).then_some(end)}))
+    }
+}
+
+#[cfg(test)]
+mod nested_tests {
+    use super::*;
+    use crate::{Harness, SourceRoot};
+    use std::fs;
+
+    #[test]
+    fn result_images_keep_their_bytes_keys_and_html_calls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+        let gif = |n: u8| [b"GIF89a".as_slice(), &[n]].concat();
+        let data = |n| STANDARD.encode(gif(n));
+        let image = |n| json!({"type":"image","source":{"type":"base64","media_type":"image/gif","data":data(n)}});
+        let claude = tmp.path().join("Claude");
+        let codex = tmp.path().join("Codex");
+        let chat = claude.join("projects/one/chat.jsonl");
+        let rollout = codex.join("sessions/rollout-codex.jsonl");
+        let logs = [
+            (
+                &chat,
+                vec![
+                    json!({"type":"user","sessionId":"chat","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"output_image","data":data(4)},image(0)]}}),
+                    json!({"type":"assistant","sessionId":"chat","uuid":"a","parentUuid":"u","message":{"role":"assistant","content":[
+                    {"type":"tool_use","id":"one","name":"ViewFirst","input":{}},{"type":"tool_use","id":"two","name":"ViewSecond","input":{}}]}}),
+                    json!({"type":"user","sessionId":"chat","uuid":"r","parentUuid":"a","message":{"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"two","content":[image(2)]},{"type":"tool_result","tool_use_id":"one","content":[image(1)]}]}}),
+                ],
+            ),
+            (
+                &rollout,
+                vec![
+                    json!({"type":"session_meta","payload":{"id":"codex","cwd":"/project"}}),
+                    json!({"type":"response_item","payload":{"type":"function_call","call_id":"cx","name":"ViewCodex","arguments":"{}"}}),
+                    json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"cx","output":[
+                    {"type":"output_image","image_url":format!("data:image/gif;base64,{}",data(3))}]}}),
+                ],
+            ),
+        ];
+        for (path, records) in logs {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, records.into_iter().map(|r| format!("{r}\n")).collect::<String>())
+                .unwrap();
+        }
+        archive
+            .backup(
+                &[
+                    SourceRoot { harness: Harness::ClaudeCode, root: claude },
+                    SourceRoot { harness: Harness::Codex, root: codex },
+                ],
+                &Default::default(),
+            )
+            .unwrap();
+        for item in archive.list_sessions(&Default::default()).unwrap().items {
+            let h = archive.chat_header(&item.id).unwrap();
+            let cases = if item.harness == Harness::Codex {
+                vec![(2, "inline-nested-0", 3, "ViewCodex")]
+            } else {
+                vec![
+                    (0, "inline-0", 0, ""),
+                    (2, "inline-nested-0", 2, "ViewSecond"),
+                    (2, "inline-nested-1", 1, "ViewFirst"),
+                ]
+            };
+            let mut html = Vec::new();
+            archive
+                .export_conversation(
+                    &serde_json::from_value(json!({"id":item.id,"format":"html","locale":"en"}))
+                        .unwrap(),
+                    &mut html,
+                    false,
+                    true,
+                )
+                .unwrap();
+            let html = String::from_utf8(html).unwrap();
+            for (ordinal, key, n, name) in cases {
+                let q = serde_json::from_value(
+                    json!({"id":item.id,"publication":h["publication"],"sourceId":item.source_id,
+                    "ordinal":ordinal,"key":key,"offset":0,"limit":32}),
+                )
+                .unwrap();
+                let bytes = archive
+                    .chat_attachment(&q, &Default::default())
+                    .unwrap_or_else(|e| panic!("{key}: {e}"));
+                assert_eq!(
+                    serde_json::from_value::<Vec<u8>>(bytes["bytes"].clone()).unwrap(),
+                    gif(n)
+                );
+                let src = format!("data:image/gif;base64,{}", data(n));
+                assert!(html.contains(&src), "{key} absent from export");
+                if !name.is_empty() {
+                    let call = html
+                        .split("<li><details class=\"call\">")
+                        .skip(1)
+                        .map(|s| s.split("</li>").next().unwrap())
+                        .find(|s| s.contains(name))
+                        .unwrap_or_else(|| panic!("missing call {name}"));
+                    assert!(call.contains(&src), "image {n} belongs inside {name}");
+                }
+            }
+        }
     }
 }

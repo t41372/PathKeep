@@ -34,7 +34,7 @@ impl Page<'_> {
             !special && self.show_thinking && row.parts.iter().any(|p| p.kind == "thinking");
         let calls = if special { Vec::new() } else { model::calls(std::slice::from_ref(row)) };
         let cards = self.sent_by(row);
-        let attached = !row.attachments.is_empty();
+        let attached = row.attachments.iter().any(|chip| chip.tool_call_id.is_none());
         let drawn = special
             || thinking
             || attached
@@ -325,11 +325,13 @@ impl Page<'_> {
     /// The row's attachments in a strip of `class`: `chips` on the sender's
     /// side, `chips start` on the left.
     pub(super) fn attachments(&mut self, row: &Row, class: &str) -> Result<()> {
-        if row.attachments.is_empty() {
+        let mut chips =
+            row.attachments.iter().filter(|chip| chip.tool_call_id.is_none()).peekable();
+        if chips.peek().is_none() {
             return Ok(());
         }
         self.put(&format!("<div class=\"{class}\">\n"))?;
-        for chip in &row.attachments {
+        for chip in chips {
             self.attachment(row, chip)?;
         }
         self.put("</div>\n")
@@ -338,7 +340,7 @@ impl Page<'_> {
     /// An image as a thumbnail, another file as a chip that saves it, and
     /// one PathKeep doesn't have as a dashed chip that says why. What PathKeep
     /// has is embedded, so the file stays whole on its own.
-    fn attachment(&mut self, row: &Row, chip: &Attachment) -> Result<()> {
+    pub(super) fn attachment(&mut self, row: &Row, chip: &Attachment) -> Result<()> {
         let w = self.words;
         let declared = chip.mime_type.as_deref().or(chip.kind.as_deref()).unwrap_or("");
         let image = declared.starts_with("image");

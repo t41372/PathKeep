@@ -149,42 +149,78 @@ pub(super) fn combine(
     Ok(Combined { batch_id: id, incoming: Some(donor) })
 }
 
-// A conversation can have several source files. Count its receipt row once if any
-// source identifies it as a root. Undo and its safety copy still need the child rows.
-const IMPORTED_ROOTS: &str = "SELECT c.import_id, c.eligible FROM ah_import_conversations c
-    WHERE EXISTS (SELECT 1 FROM ah_source_conversations s
-                  WHERE s.conversation_id = c.conversation_id AND s.is_child = 0)";
-
-/// Lists only imports that introduced a root, even after its browsing safety copy is freed.
-pub fn imports(vault: &Vault) -> Result<Vec<serde_json::Value>> {
-    vault.recheck_root()?;
-    Ok(vault.store().read(E, |s| {
-        s.query(
-            &format!(
-                "SELECT i.id, i.imported_at, i.previous_copy, count(*), sum(r.eligible)
-                 FROM ah_move_imports i JOIN ({IMPORTED_ROOTS}) r ON r.import_id = i.id
-                 GROUP BY i.id ORDER BY i.imported_at DESC"
-            ),
-            (),
-            |r| {
-                Ok(serde_json::json!({
-                    "id": r.get::<String>(0)?,
-                    "importedAt": r.get::<String>(1)?,
-                    "previousCopy": r.get::<Option<String>>(2)?,
-                    "added": r.get::<i64>(3)?,
-                    "eligible": r.get::<i64>(4)?,
-                }))
-            },
-        )
-    })?)
+struct Families {
+    added: usize,
+    eligible: usize,
+    members: Vec<String>,
 }
 
-fn eligible_roots(s: &vault_store::Session<'_>, id: &str) -> vault_store::Result<i64> {
-    s.query_one(
-        &format!("SELECT count(*) FROM ({IMPORTED_ROOTS}) WHERE import_id = ?1 AND eligible = 1"),
-        [id],
-        |r| Ok(r.get::<i64>(0)?),
-    )
+/// Check current parent links against the receipt. Forks have their own root.
+fn families(vault: &Vault, import: &str) -> Result<Families> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let import = import.to_owned();
+    let receipt =
+        vault.store().read(E, move |s| {
+            s.query(
+        "SELECT i.conversation_id,i.eligible,EXISTS (SELECT 1 FROM ah_source_conversations c
+            WHERE c.conversation_id=i.conversation_id AND c.is_child=0)
+         FROM ah_import_conversations i WHERE i.import_id=?1 ORDER BY i.conversation_id",[import],
+        |r|Ok((r.get::<String>(0)?,r.get::<i64>(1)? != 0,r.get::<i64>(2)? != 0)))
+        })?;
+    let mut roots = Vec::new();
+    let mut allowed = BTreeSet::new();
+    let mut selection = Families { added: 0, eligible: 0, members: Vec::new() };
+    for (id, eligible, root) in receipt {
+        if root {
+            selection.added += 1;
+            if eligible {
+                roots.push(id.clone());
+            }
+        }
+        if eligible {
+            allowed.insert(id);
+        }
+    }
+    for page in roots.chunks(128) {
+        let ids = serde_json::to_string(page)?;
+        let rows=vault.store().read(R,move|s|s.query(
+            "WITH RECURSIVE family(root,member) AS (
+               SELECT h.conversation,h.conversation FROM json_each(?1) i JOIN ah_reader_head h
+                  ON h.conversation=i.value WHERE h.parent IS NULL
+               UNION SELECT f.root,h.conversation FROM family f JOIN ah_reader_head h ON h.parent=f.member
+             ) SELECT root,member FROM family",[ids],|r|Ok((r.get::<String>(0)?,r.get::<String>(1)?))))?;
+        let mut families = BTreeMap::<String, Vec<String>>::new();
+        for (root, member) in rows {
+            families.entry(root).or_default().push(member);
+        }
+        for members in families.into_values() {
+            if members.iter().all(|id| allowed.contains(id)) {
+                selection.eligible += 1;
+                selection.members.extend(members);
+            }
+        }
+    }
+    Ok(selection)
+}
+
+/// Lists the count of imported roots and how many whole families can still be undone.
+pub fn imports(vault: &Vault) -> Result<Vec<serde_json::Value>> {
+    vault.recheck_root()?;
+    let batches =
+        vault.store().read(E, |s| {
+            s.query(
+        "SELECT id, imported_at, previous_copy FROM ah_move_imports ORDER BY imported_at DESC",(),
+        |r|Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<Option<String>>(2)?)))
+        })?;
+    let mut result = Vec::new();
+    for (id, at, previous) in batches {
+        let family = families(vault, &id)?;
+        if family.added > 0 {
+            result.push(serde_json::json!({"id":id,"importedAt":at,"previousCopy":previous,
+                "added":family.added,"eligible":family.eligible}));
+        }
+    }
+    Ok(result)
 }
 
 /// Keep a safety copy before moving the still-eligible conversations into Trash. A single
@@ -194,20 +230,19 @@ pub fn undo(vault: &Vault, id: String) -> Result<serde_json::Value> {
     let _operation = crate::archive::ArchiveOpGate::acquire(vault.paths());
     let archive = vault.agent_history()?;
     let _producers = vault.pause_conversations();
-    let selected = id.clone();
-    let eligible = vault.store().read(E, move |s| eligible_roots(s, &selected))?;
-    if eligible == 0 {
+    let selection = families(vault, &id)?;
+    let count = selection.eligible;
+    if count == 0 {
         return Ok(serde_json::json!({"moved":0,"copyPath":null}));
     }
-    let copy = super::undo_copy::publish(vault, &id)?;
-    let count = vault.store().write(E, Priority::Interactive, move |s| {
-        let n = eligible_roots(s, &id)?;
-        if n == 0 { return Ok(0); }
+    let members = serde_json::to_string(&selection.members)?;
+    let copy = super::undo_copy::publish(vault, &selection.members)?;
+    vault.store().write(E, Priority::Interactive, move |s| {
         s.execute("UPDATE ah_state_generation SET generation=generation+1 WHERE id=1", ())?;
-        s.execute("INSERT INTO ah_user_state(conversation_id,trashed_at) SELECT conversation_id,?2 FROM ah_import_conversations WHERE import_id=?1 AND eligible=1 ON CONFLICT(conversation_id) DO UPDATE SET trashed_at=coalesce(ah_user_state.trashed_at,excluded.trashed_at)",vault_store::params![id.clone(),chrono::Utc::now().timestamp_millis()])?;
-        s.execute("INSERT OR REPLACE INTO ah_user_state_pending SELECT conversation_id,(SELECT generation FROM ah_state_generation WHERE id=1) FROM ah_import_conversations WHERE import_id=?1 AND eligible=1", [id.as_str()])?;
-        s.execute("UPDATE ah_import_conversations SET eligible=0 WHERE import_id=?1", [id])?;
-        Ok(n)
+        s.execute("INSERT INTO ah_user_state(conversation_id,trashed_at) SELECT value,?2 FROM json_each(?1) WHERE true ON CONFLICT(conversation_id) DO UPDATE SET trashed_at=coalesce(ah_user_state.trashed_at,excluded.trashed_at)",vault_store::params![members.as_str(),chrono::Utc::now().timestamp_millis()])?;
+        s.execute("INSERT OR REPLACE INTO ah_user_state_pending SELECT value,(SELECT generation FROM ah_state_generation WHERE id=1) FROM json_each(?1)", [members.as_str()])?;
+        s.execute("UPDATE ah_import_conversations SET eligible=0 WHERE import_id=?1 AND conversation_id IN (SELECT value FROM json_each(?2))",vault_store::params![id,members])?;
+        Ok(())
     })?;
     archive.refresh_import_marks()?;
     Ok(serde_json::json!({"moved":count,"copyPath":copy}))

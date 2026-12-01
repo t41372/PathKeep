@@ -16,6 +16,24 @@
  * - Prefer additive, explicit fields over ambiguous catch-all objects so the trust surface stays auditable.
  */
 
+import type { DataKindId } from '../backend-client/data-kinds'
+
+/** Scheduled completions use the same event as window and menu backups. */
+declare module '../ipc/desktop-events' {
+  interface BackupFinishedEvent {
+    scheduledAttentionKinds: DataKindId[]
+  }
+}
+
+export interface ScheduledKindResult {
+  kind: DataKindId
+  outcome: ScheduledBackupAttempt['outcome']
+  savedOrConfirmed: boolean
+  missed: boolean
+  reasonCode: 'already-running' | 'kind-unavailable' | (string & {}) | null
+  runRef: string | null
+}
+
 /**
  * Defines the typed shape for schedule generated file.
  *
@@ -73,6 +91,7 @@ export interface ScheduleManualStep {
  * sees the problem, consequence, and available repair path in their language.
  */
 export interface ScheduleIssue {
+  kind?: DataKindId | null
   code: string
   severity: 'warning' | 'error' | 'info'
   titleKey: string
@@ -123,6 +142,7 @@ export interface ScheduleLastAction {
  * so failures before a canonical run exists are never mistaken for inactivity.
  */
 export interface ScheduledBackupAttempt {
+  kindResults: ScheduledKindResult[]
   id: string
   startedAt: string
   finishedAt?: string | null
@@ -183,6 +203,7 @@ export interface ScheduleStatus {
   wakeIntervalSeconds?: number | null
   /** Last successful native scheduled run; manual backups never populate it. */
   lastScheduledSuccessAt?: string | null
+  lastScheduledSuccessByKind?: Partial<Record<DataKindId, string>>
   /** Bounded newest-first native worker attempt history. */
   recentAttempts?: ScheduledBackupAttempt[]
   /**

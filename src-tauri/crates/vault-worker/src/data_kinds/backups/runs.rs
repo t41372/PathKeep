@@ -120,7 +120,7 @@ impl Record {
         let mut row = json!({"runRef":format!("agent-history:{}",self.public),"scope":"agent-history","operation":"backup","trigger":self.trigger,
             "result":result_name(&self.status),"startedAt":self.started,"summary":summary,"warningCount":warnings.to_string()});
         if let Some(outcome) = self.report.get("captureOutcome") {
-            for field in ["warningCount", "noteCount", "newNoteCount"] {
+            for field in ["warningCount", "noteCount", "newNoteCount", "deferredCount"] {
                 row[field] = json!(outcome[field].as_u64().map(|v| v.to_string()));
             }
         }
@@ -128,13 +128,16 @@ impl Record {
             && matches!(self.status.as_str(), "running" | "interrupted" | "failed")
         {
             let id = self.id;
-            let (seen, fresh) = vault.store().read(Db::AgentHistoryEvidence, move |s| {
+            let (seen, fresh, deferred) = vault.store().read(Db::AgentHistoryEvidence, move |s| {
                 s.query_one(
-                    "SELECT SUM(seen),SUM(fresh) FROM ah_run_note_counts WHERE run_id=?1",
+                    "SELECT SUM(CASE WHEN code<>'source_changed_during_capture' THEN seen ELSE 0 END),
+                            SUM(CASE WHEN code<>'source_changed_during_capture' THEN fresh ELSE 0 END),
+                            SUM(CASE WHEN code='source_changed_during_capture' THEN seen ELSE 0 END) FROM ah_run_note_counts WHERE run_id=?1",
                     [id],
-                    |r| Ok((r.get::<Option<i64>>(0)?, r.get::<Option<i64>>(1)?)),
+                    |r| Ok((r.get::<Option<i64>>(0)?, r.get::<Option<i64>>(1)?,r.get::<Option<i64>>(2)?)),
                 )
             })?;
+            row["deferredCount"] = json!(deferred.map(|n| n.to_string()));
             if let (Some(seen), Some(fresh)) = (seen, fresh) {
                 row["noteCount"] = json!(seen.to_string());
                 row["newNoteCount"] = json!(fresh.to_string());
@@ -313,10 +316,22 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
         let notes = super::notes::detail(&vault, record.id, cursor.note_id)?;
         more |= notes.len() > 50;
         let mut items = Vec::new();
-        for (id, note) in notes.into_iter().take(50) {
+        let mut deferred = Vec::new();
+        for (id, mut note) in notes.into_iter().take(50) {
             cursor.note_id = id;
-            items.push(note);
+            if note["code"] == "source_changed_during_capture" {
+                let detail: Value =
+                    serde_json::from_str(note["detail"].as_str().ok_or(Refusal::Unavailable)?)?;
+                note.as_object_mut().unwrap().remove("detail");
+                note.as_object_mut().unwrap().remove("isNew");
+                note["subject"] = detail["subject"].clone();
+                note["earlierCopyKept"] = detail["earlierCopyKept"].clone();
+                deferred.push(note);
+            } else {
+                items.push(note);
+            }
         }
+        row["deferred"] = json!(deferred);
         row["notes"] = json!(items);
         if let Some(scope) = record.scope {
             row["readGit"] = json!(scope.read_git);
@@ -355,7 +370,10 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
                     _ => "partial",
                 };
                 let outcomes = states.iter().cloned().collect::<std::collections::BTreeMap<_, _>>();
-                per_tool.push(json!({"tool":tool,"availability":availability,"rootOutcomes":outcomes,"counts":totals(&vault,run,None,Some(tool))?}));
+                let deferred = vault.store().read(Db::AgentHistoryEvidence, move |s|s.query_one(
+                    "SELECT coalesce(sum(seen),0) FROM ah_run_note_counts WHERE run_id=?1 AND tool=?2 AND code='source_changed_during_capture'",
+                    params![run,tool.harness().as_str()],|r|Ok(r.get::<i64>(0)?)))?;
+                per_tool.push(json!({"deferredCount":deferred.to_string(),"tool":tool,"availability":availability,"rootOutcomes":outcomes,"counts":totals(&vault,run,None,Some(tool))?}));
             }
             row["perTool"] = json!(per_tool);
         }
@@ -363,6 +381,13 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
             row["nextCursor"] = json!(serde_json::to_string(&cursor)?);
         }
         row["coverage"] = match record.status.as_str() {
+            "complete" if row["deferredCount"].as_str().is_some_and(|v| v != "0") => {
+                let mut reasons = vec!["capture-deferred"];
+                if row["noteCount"].as_str().is_some_and(|v| v != "0") {
+                    reasons.push("capture-notes");
+                }
+                json!({"state":"partial","reasons":reasons})
+            }
             "complete" if row["noteCount"].as_str().is_some_and(|v| v != "0") => {
                 json!({"state":"partial","reasons":["capture-notes"]})
             }

@@ -16,7 +16,9 @@
 //! - These DTOs stay small and cloneable. Large file contents only appear in
 //!   preview artifacts that the user explicitly reviews.
 
+use super::DataKind;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Durable result of one native-scheduler worker invocation.
 ///
@@ -33,6 +35,20 @@ pub struct ScheduledBackupAttempt {
     pub reason_code: Option<String>,
     pub detail: Option<String>,
     pub run_id: Option<i64>,
+    #[serde(default)]
+    pub kind_results: Vec<ScheduledKindResult>,
+}
+
+/// Work owned by one kind during this scheduler invocation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledKindResult {
+    pub kind: DataKind,
+    pub outcome: ScheduledBackupAttemptOutcome,
+    pub saved_or_confirmed: bool,
+    pub missed: bool,
+    pub reason_code: Option<String>,
+    pub run_ref: Option<String>,
 }
 
 /// Stable outcome taxonomy for scheduled-backup attempts.
@@ -63,6 +79,7 @@ pub enum ScheduledBackupAttemptPhase {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledBackupHealthIssue {
+    pub kind: Option<DataKind>,
     pub code: String,
     pub severity: String,
     pub detected_at: String,
@@ -119,6 +136,7 @@ pub struct ScheduleManualStep {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleIssue {
+    pub kind: Option<DataKind>,
     pub code: String,
     pub severity: String,
     pub title_key: String,
@@ -190,6 +208,8 @@ pub struct ScheduleStatus {
     #[serde(default)]
     pub recent_attempts: Vec<ScheduledBackupAttempt>,
     pub last_scheduled_success_at: Option<String>,
+    #[serde(default)]
+    pub last_scheduled_success_by_kind: BTreeMap<DataKind, String>,
 }
 
 /// Result payload for schedule apply/remove actions.

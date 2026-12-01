@@ -43,7 +43,7 @@ impl Adapter for PiAdapter {
         first_digest: &str,
         first: &Value,
     ) -> super::identity::ConversationKey {
-        // SessionManager writes the header once; appends and root copies keep it.
+        // Appends and exact copies preserve the header. Pi can rewrite a legacy header on resume.
         let native = if session.native_id.is_empty() && first["type"] == "session" {
             first["id"].as_str().unwrap_or_default().to_owned()
         } else {
@@ -86,9 +86,13 @@ impl Adapter for PiAdapter {
         }
         let nested = source.root.join("agent/sessions");
         let direct = source.root.join("sessions");
-        let root = if cancel.metadata(&nested).is_ok_and(|m| m.is_dir()) {
+        // Let the no-follow walker report a linked sessions directory in its own right.
+        let sessions_entry = |p: &std::path::Path| {
+            cancel.metadata(p).is_ok_and(|m| m.is_dir() || m.file_type().is_symlink())
+        };
+        let root = if sessions_entry(&nested) {
             nested
-        } else if cancel.metadata(&direct).is_ok_and(|m| m.is_dir()) {
+        } else if sessions_entry(&direct) {
             direct
         } else {
             if source.root.ends_with(".pi/agent") {
@@ -153,6 +157,7 @@ impl Adapter for PiAdapter {
             common::push_diagnostic(&mut state.diagnostics, issue);
         }
         Ok(ParseReport {
+            decoded_digest: None,
             session: state.session,
             event_count: stats.emitted_records,
             unread_records: stats.unread_records,

@@ -152,6 +152,7 @@ pub fn schedule_status(
         );
     }
     status.last_scheduled_success_at = ledger.last_success_at;
+    status.last_scheduled_success_by_kind = ledger.last_success_by_kind;
     status.recent_attempts = ledger.attempts;
     status.issues.extend(ledger.health_issues.into_iter().map(schedule_attempt_issue));
     Ok(status)
@@ -186,6 +187,7 @@ fn schedule_attempt_issue(issue: vault_core::ScheduledBackupHealthIssue) -> Sche
         ),
     };
     ScheduleIssue {
+        kind: issue.kind,
         code: issue.code,
         severity: issue.severity,
         title_key: title_key.to_string(),

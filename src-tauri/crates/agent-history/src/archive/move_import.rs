@@ -89,11 +89,13 @@ impl super::Archive {
 
 /// Copy exactly the eligible conversations and their retained revision/attachment closure.
 /// The live evidence connection only reads its main schema. Every write targets the private pair.
-pub fn copy_eligible(s: &Session<'_>, id: &str) -> Result<()> {
+pub fn copy_members(s: &Session<'_>, members: &[String]) -> Result<()> {
+    let members = serde_json::to_string(members)
+        .map_err(|err| vault_store::Error::Operation(Box::new(err)))?;
     let statements = |script: &str| -> Result<()> {
         for sql in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             if sql.contains("?1") {
-                s.execute(sql, [id])?;
+                s.execute(sql, [members.as_str()])?;
             } else {
                 s.execute(sql, ())?;
             }

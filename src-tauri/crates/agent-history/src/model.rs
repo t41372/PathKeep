@@ -198,6 +198,9 @@ impl Default for ParseContext {
 /// Describes interpretation coverage separately from successful raw capture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParseReport {
+    /// Content identity of a Codex stream whose decoder reached a verified EOF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoded_digest: Option<String>,
     pub session: Option<SessionMetadata>,
     pub event_count: u64,
     #[serde(default)]
@@ -237,6 +240,7 @@ impl Default for ParseReport {
     fn default() -> Self {
         Self {
             session: None,
+            decoded_digest: None,
             event_count: 0,
             unread_records: 0,
             physical_records: None,

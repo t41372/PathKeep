@@ -222,6 +222,8 @@ export interface AgentSourcesPatch {
 
 /** Why a folder could not be read, or was read only in part. */
 export type RootReason =
+  | 'codex-source-layout-unrecognized'
+  | 'symlink-skipped'
   | 'root-missing'
   | 'root-unreadable'
   | 'root-changed'

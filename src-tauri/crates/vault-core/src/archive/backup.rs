@@ -62,6 +62,19 @@ pub fn run_backup_with_control(
     discover: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
     progress: impl FnMut(BackupProgressEvent),
 ) -> Result<BackupReport> {
+    run_backup_with_receipt(vault, scheduled_wake_interval, cancel, discover, progress, |_, _| {})
+}
+
+/// The scheduler records the canonical run and its committed profiles even if
+/// the backup or a later follow-up fails. Setup errors have no admitted run.
+pub fn run_backup_with_receipt(
+    vault: &Vault,
+    scheduled_wake_interval: Option<Duration>,
+    cancel: &CancelToken,
+    discover: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
+    progress: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[BackupProfileSummary]),
+) -> Result<BackupReport> {
     execute(
         vault,
         scheduled_wake_interval,
@@ -69,6 +82,7 @@ pub fn run_backup_with_control(
         || discover().map_err(classify_browser_access_error),
         false,
         progress,
+        receipt,
     )
 }
 
@@ -91,6 +105,7 @@ pub(crate) fn run_backup_profiles(
         },
         true,
         progress,
+        |_, _| {},
     )
 }
 
@@ -101,6 +116,7 @@ fn execute(
     profiles: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
     all_profiles: bool,
     mut report: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[BackupProfileSummary]),
 ) -> Result<BackupReport> {
     let _backup = vault.begin_backup()?;
     anyhow::ensure!(vault.store().is_open(), "archive-uninitialized: archive has been closed");
@@ -275,6 +291,7 @@ fn execute(
         );
         super::backup_manifest::finish(vault, run_id, summaries.clone(), warnings.clone(), hashes)
     })();
+    receipt(run_id, &summaries);
     if let Err(error) = &result {
         write_runs::end_failed(
             vault,

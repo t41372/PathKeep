@@ -37,6 +37,7 @@ pub(super) fn budgets(
         max_record_bytes: record,
         max_decoded_bytes: decoded,
         cancel: options.cancel.clone(),
+        progress: options.progress.clone(),
         read_git: false,
         ..Default::default()
     })
@@ -131,8 +132,6 @@ impl Archive {
                     self.stage_unpublished_membership(&source.id)?;
                     continue;
                 }
-                // A committed raw head can be newer than the last published
-                // revision. Read the latter while pinning the actual raw head.
                 let id = source.id.clone();
                 let published = self.store.read(Db::AgentHistoryEvidence, move |s| {
                     s.query_one(
@@ -142,13 +141,25 @@ impl Archive {
                     )
                     .optional()
                 })?;
-                let revision = published.or(source.latest_revision_id).unwrap();
-                let result = self.reinterpret(&source.id, options, Some(revision));
-                if Some(revision) != source.latest_revision_id {
-                    self.set_coverage(&source.id, false)?;
-                }
-                match result {
-                    Err(Error::Unsupported(_) | Error::LimitExceeded(_)) if salvage => {}
+                let head = source.latest_revision_id.expect("retained transcript head");
+                let fallback = published.filter(|rev| *rev != head);
+                let interpret = |revision, preserve_previous| {
+                    self.reinterpret(
+                        &source.id,
+                        options,
+                        super::reparse::Mode::Rebuild { revision, preserve_previous },
+                    )
+                };
+                let mut revision = head;
+                match interpret(head, fallback.is_some()) {
+                    Err(error)
+                        if super::reparse::native_limitation(&error) && fallback.is_some() =>
+                    {
+                        revision = fallback.unwrap();
+                        interpret(revision, false)?;
+                        self.set_coverage(&source.id, false)?;
+                    }
+                    Err(error) if salvage && super::reparse::native_limitation(&error) => {}
                     result => {
                         result?;
                     }

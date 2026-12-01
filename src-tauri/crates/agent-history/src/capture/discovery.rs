@@ -16,6 +16,7 @@ use vault_store::CancelToken;
 #[derive(Default)]
 pub struct Discovery<'a> {
     pub(super) progress: Option<&'a dyn Fn() -> crate::Result<()>>,
+    pub(super) root_enumeration_failed: std::cell::Cell<bool>,
     folders: std::cell::Cell<u64>,
     unknown: std::cell::Cell<u64>,
     cancel: CancelToken,
@@ -76,20 +77,33 @@ impl Discovery<'_> {
     pub(super) fn inventory_counts(&self) -> (u64, u64) {
         (self.folders.get(), self.unknown.get())
     }
-    pub(crate) fn read_dir(&self, path: &Path) -> io::Result<Entries> {
+    pub(crate) fn read_dir(&self, path: &Path) -> io::Result<Entries<'_>> {
         let entries = self.reread_dir(path)?;
         if self.root.as_ref().is_some_and(|(root, _)| path != root) {
             self.folders.set(self.folders.get() + 1);
         }
         Ok(entries)
     }
-    pub(crate) fn reread_dir(&self, path: &Path) -> io::Result<Entries> {
-        let opened = if let Some((root, pinned)) = &self.root {
-            Self::descendant(pinned, path.strip_prefix(root).map_err(io::Error::other)?)?
-        } else {
-            directory_handle(path)?.as_file().try_clone()?
+    pub(crate) fn reread_dir(&self, path: &Path) -> io::Result<Entries<'_>> {
+        let root_failure = self
+            .root
+            .as_ref()
+            .filter(|(root, _)| root == path)
+            .map(|_| &self.root_enumeration_failed);
+        let read = || {
+            let opened = if let Some((root, pinned)) = &self.root {
+                Self::descendant(pinned, path.strip_prefix(root).map_err(io::Error::other)?)?
+            } else {
+                directory_handle(path)?.as_file().try_clone()?
+            };
+            cap::read_base_dir(&opened)
         };
-        Ok(Entries { parent: path.to_owned(), reader: cap::read_base_dir(&opened)? })
+        let reader = read().inspect_err(|_| {
+            if let Some(failed) = root_failure {
+                failed.set(true);
+            }
+        })?;
+        Ok(Entries { parent: path.to_owned(), reader, root_failure })
     }
 }
 
@@ -110,11 +124,12 @@ impl Entry {
         self.inner.file_type()
     }
 }
-pub(crate) struct Entries {
+pub(crate) struct Entries<'a> {
+    root_failure: Option<&'a std::cell::Cell<bool>>,
     parent: PathBuf,
     reader: cap::ReadDir,
 }
-impl Iterator for Entries {
+impl Iterator for Entries<'_> {
     type Item = io::Result<Entry>;
     fn next(&mut self) -> Option<Self::Item> {
         // Omit Git administration before a classifier can stat, count or descend into it.
@@ -123,7 +138,13 @@ impl Iterator for Entries {
             .by_ref()
             .find(|entry| !entry.as_ref().is_ok_and(|e| e.file_name().eq_ignore_ascii_case(".git")))
             .map(|entry| {
-                entry.map(|inner| Entry { path: self.parent.join(inner.file_name()), inner })
+                entry
+                    .inspect_err(|_| {
+                        if let Some(failed) = self.root_failure {
+                            failed.set(true);
+                        }
+                    })
+                    .map(|inner| Entry { path: self.parent.join(inner.file_name()), inner })
             })
     }
 }

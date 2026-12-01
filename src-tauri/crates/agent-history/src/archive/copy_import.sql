@@ -1,10 +1,10 @@
 CREATE TABLE incoming.copy_revisions(id INTEGER PRIMARY KEY);
 INSERT INTO incoming.copy_revisions(id)
 WITH RECURSIVE wanted(id) AS (
-    SELECT r.id FROM main.ah_import_conversations i
-    JOIN main.ah_source_conversations c ON c.conversation_id=i.conversation_id
+    SELECT r.id FROM json_each(?1) i
+    JOIN main.ah_source_conversations c ON c.conversation_id=i.value
     JOIN main.ah_revisions r ON r.source_id=c.source_id
-    WHERE i.import_id=?1 AND i.eligible=1 AND r.state='complete'
+    WHERE r.state='complete'
     UNION
     SELECT b.target_revision FROM main.ah_reference_bindings b JOIN wanted w ON w.id=b.parent_revision
     UNION

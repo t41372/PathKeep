@@ -12,6 +12,7 @@ pub mod common;
 pub mod deepseek;
 pub mod identity;
 pub mod interpretation;
+pub(crate) mod media;
 pub mod pi;
 pub mod session_json;
 pub mod sqlite_transcript;

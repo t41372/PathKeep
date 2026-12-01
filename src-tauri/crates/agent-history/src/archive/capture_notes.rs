@@ -38,10 +38,15 @@ impl Archive {
                     params![root.as_str(), subject, note.code.as_str(), qualifier],
                     |row| Ok((row.get::<i64>(0)?, row.get::<i64>(1)?)),
                 )?;
+                let display_path = if note.code == "source_changed_during_capture" {
+                    note.path.as_deref()
+                } else {
+                    note.path.as_deref().or(file.as_deref())
+                };
                 let inserted = tx.execute(
                     "INSERT OR IGNORE INTO ah_run_notes(run_id,note_id,path,ordinal,detail)
                      VALUES(?1,?2,?3,?4,?5)",
-                    params![run, id, note.path.as_deref().or(file.as_deref()),
+                    params![run, id, display_path,
                         note.ordinal.map(|n| n.to_string()), note.detail.as_deref()],
                 )?;
                 if inserted == 0 {

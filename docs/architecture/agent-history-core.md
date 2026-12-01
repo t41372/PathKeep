@@ -41,6 +41,28 @@ that is stored with the evidence and survives reparsing, rebuilding the index, a
 moved file and a second root. Each adapter states its own identity rule beside
 the reason for it.
 
+A scheduled request joins its own Agent producer after browsing releases its locks. Each kind records its outcome, saved or confirmed work, omissions, reason and run reference in the attempt JSON.
+
+Capture queues a changed source until the end of its root. Its one retry uses a fresh inspection and the approved directory identity. Dependent references wait for the same verified bytes.
+
+The absence pass examines unseen paths beneath the same admitted directory after enumeration. Only a missing entry on a pinned metadata lookup establishes absence.
+
+On Windows, discovery also probes the Claude and Anthropic package families under LocalAppData. Each existing Desktop data directory receives its own ordinary directory grant.
+
+Windows grant matching treats ordinary and verbatim drive prefixes alike and compares path components by ordinal case-insensitive name. The saved canonical root still supplies its identity and anchors the open.
+
+When a genuinely new revision has a verified prefix predecessor, the sealing transaction copies the latest binding for each reference key with its target revision and original observation time.
+
+Codex reports carry the SHA-256 of the decoded stream only after verified EOF. Membership checks the raw digest and, for Codex, its decoded alias before recording them together. A novel digest protects an imported conversation from undo even when maintenance or an unchanged recapture first publishes a previously committed head.
+
+Open-time maintenance scans retained heads by harness and source ID in batches of 128. Each batch checks the published reader membership and current parser, then keeps the producer lease through reconciliation and search synchronization. A backup preempts the batch. The same archive resumes after a temporary pause. A published unreadable generation at the retained head is current. For a head the parser cannot publish, the reader store remembers the revision and parser limits tried until the head or parser changes.
+
+Publication and attachment reads use the same ordered native media slots. Top-level images retain their inline-N keys. Newly supported slots have a separate inline-nested-N sequence and carry their producing tool call when applicable.
+
+DeepSeek object references are verified against the sealed revision digest before a binding is created. A damaged observation can coexist with a readable earlier binding.
+
+Codex accepts a tool home with only config.toml, auth.json or its log directory, as well as either named history subtree. Pi presents a linked sessions child to the no-follow walker before considering a fallback root.
+
 ## Preservation contract
 
 - Preserve every captured byte, including unknown event types, malformed records,

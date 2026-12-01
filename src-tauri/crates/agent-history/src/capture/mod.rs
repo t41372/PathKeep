@@ -8,6 +8,8 @@ use crate::debug_delay;
 pub use index_pause::IndexPause;
 mod antigravity;
 mod defaults;
+#[cfg(test)]
+mod deferred_tests;
 pub(crate) use defaults::ToolsHome;
 mod diagnostics;
 use diagnostics::RootOutcome;
@@ -46,7 +48,11 @@ mod rebuild;
 mod reference_capture;
 pub(crate) mod references;
 mod reparse;
+mod retained_heads;
+mod retry;
 mod unreadable;
+#[cfg(any(windows, test))]
+mod windows_paths;
 mod writer;
 
 pub use defaults::{default_sources, known_sources};
@@ -60,8 +66,13 @@ use serde::Serialize;
 use std::sync::Arc;
 use vault_store::CancelToken;
 
+#[cfg(test)]
+type InspectionObserver = Arc<dyn Fn(&std::path::Path) + Send + Sync>;
+
 /// Explicit budgets and cancellation keep a single enormous transcript bounded.
 pub struct BackupOptions {
+    #[cfg(test)]
+    pub(crate) after_inspection: Option<InspectionObserver>,
     pub index_pause: Arc<IndexPause>,
     pub max_record_bytes: usize,
     pub read_git: bool,
@@ -76,6 +87,8 @@ pub struct BackupOptions {
 impl Default for BackupOptions {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            after_inspection: None,
             index_pause: Default::default(),
             read_git: true,
             approved_directories: None,
@@ -352,6 +365,19 @@ fn capture_sources(
     Ok(())
 }
 
+/// The declaring root owns the retry queue and its diagnostics. A reference can
+/// use another approved root to read its target while still reporting here.
+struct RootCapture<'a> {
+    archive: &'a Archive,
+    declaring: &'a SourceRoot,
+    root_id: String,
+    declared_roots: &'a [SourceRoot],
+    options: &'a BackupOptions,
+    report: &'a mut BackupReport,
+    retries: retry::Retries,
+    outcome: RootOutcome,
+}
+
 fn capture_root(
     archive: &Archive,
     source: &SourceRoot,
@@ -361,9 +387,17 @@ fn capture_root(
     report: &mut BackupReport,
     pending: &mut publication::Pending,
 ) -> Result<()> {
-    let root_key = plan::root_identity(source)?;
-    let publication::Inventory { discovery, files, mut issues, complete, tickets, mut state } =
-        plan;
+    let publication::Inventory { discovery, files, mut issues, complete, tickets, state } = plan;
+    let mut capture = RootCapture {
+        archive,
+        declaring: source,
+        root_id: plan::root_identity(source)?,
+        declared_roots,
+        options,
+        report,
+        retries: retry::Retries::default(),
+        outcome: state,
+    };
     if let Some(discovery) = discovery {
         let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
         preparation::with_lanes(archive, source, &files, options, |lanes| {
@@ -377,32 +411,18 @@ fn capture_root(
                     issue(&mut issues, "root_changed", source.root.to_str());
                     break;
                 }
-                let earlier = std::mem::take(&mut report.issues);
-                let processed = process_artifact(
-                    archive,
-                    source,
-                    &mut artifact,
-                    declared_roots,
-                    options,
-                    report,
-                    prepared,
-                );
-                let file_issues = std::mem::replace(&mut report.issues, earlier);
-                state.include(&file_issues);
+                let earlier = std::mem::take(&mut capture.report.issues);
+                let processed = capture.process_artifact(&mut artifact, prepared);
+                let file_issues = std::mem::replace(&mut capture.report.issues, earlier);
                 let receipt = processed?;
-                record_diagnostics(
-                    archive,
-                    source,
-                    &root_key,
-                    Some(&artifact.relative_path),
-                    report,
-                    file_issues,
-                )?;
+                capture.record_issues(Some(&artifact.relative_path), file_issues)?;
                 if !discovery.still_selected() {
                     issue(&mut issues, "root_changed", source.root.to_str());
                     break;
                 }
-                if let Ok(id) = source_identity(source, &artifact) {
+                if let Ok(id) = source_identity(source, &artifact)
+                    && !capture.retries.waiting.contains_key(&id)
+                {
                     pending.finish(source.harness, &id);
                 }
                 pending.publish(archive, options)?;
@@ -414,20 +434,26 @@ fn capture_root(
             Ok(())
         })?;
         check_cancel(options)?;
+        capture.drain_retries(&discovery, pending)?;
         if !complete {
             issue(&mut issues, "source_discovery_failed", source.root.to_str());
         }
-        if options.validate_root(&source.root).is_err() {
-            issue(&mut issues, "root_changed", source.root.to_str());
-        }
-        if issues.is_empty() && !archive.observe_missing(report.run_id, source, &discovery)? {
+        check_cancel(options)?;
+        let same_root = discovery.still_selected() && options.validate_root(&source.root).is_ok();
+        if !same_root
+            || (complete && !archive.observe_missing(capture.report.run_id, source, &discovery)?)
+        {
             issue(&mut issues, "root_changed", source.root.to_str());
         }
     }
-    archive.set_coverage(&root_key, issues.is_empty())?;
-    state.include(&issues);
-    record_diagnostics(archive, source, &root_key, None, report, issues)?;
-    archive.root_outcome(report.run_id, &root_key, source, state.state())?;
+    archive.set_coverage(&capture.root_id, issues.is_empty())?;
+    capture.record_issues(None, issues)?;
+    archive.root_outcome(
+        capture.report.run_id,
+        &capture.root_id,
+        source,
+        capture.outcome.state(),
+    )?;
     for id in tickets {
         pending.finish(source.harness, &id);
     }
@@ -468,190 +494,241 @@ fn record_diagnostics(
     Ok(())
 }
 
-fn process_artifact(
-    archive: &Archive,
-    source: &SourceRoot,
-    artifact: &mut Artifact,
-    roots: &[SourceRoot],
-    options: &BackupOptions,
-    report: &mut BackupReport,
-    prepared: Option<preparation::PreparedFile>,
-) -> Result<Option<&'static str>> {
-    check_cancel(options)?;
-    let source_id = match source_identity(source, artifact) {
-        Ok(identity) => identity,
-        Err(_) => {
-            issue(&mut report.issues, "source_path_unrepresentable", artifact.path.to_str());
+impl RootCapture<'_> {
+    fn record_issues(&mut self, file: Option<&str>, issues: Vec<Diagnostic>) -> Result<()> {
+        self.outcome.include(&issues);
+        record_diagnostics(self.archive, self.declaring, &self.root_id, file, self.report, issues)
+    }
+
+    fn capture_raw(
+        &mut self,
+        id: &str,
+        source: &SourceRoot,
+        artifact: &Artifact,
+        input: writer::Input,
+        retry: bool,
+    ) -> Result<raw::Raw> {
+        capture_raw(self.archive, id, source, artifact, self.options, self.report, input, retry)
+    }
+
+    fn process_artifact(
+        &mut self,
+        artifact: &mut Artifact,
+        prepared: Option<preparation::PreparedFile>,
+    ) -> Result<Option<&'static str>> {
+        let source = self.declaring;
+        check_cancel(self.options)?;
+        let source_id = match source_identity(source, artifact) {
+            Ok(identity) => identity,
+            Err(_) => {
+                issue(
+                    &mut self.report.issues,
+                    "source_path_unrepresentable",
+                    artifact.path.to_str(),
+                );
+                return Ok(None);
+            }
+        };
+        let audit_role = self.archive.cowork_audit_role(source, artifact, self.report.run_id)?;
+        if let Some(role) = audit_role {
+            artifact.kind = role;
+        }
+        if let Some(task) = self.retries.waiting.get_mut(&source_id) {
+            task.discovered = true;
+            task.artifact = artifact.clone();
             return Ok(None);
         }
-    };
-    let audit_role = archive.cowork_audit_role(source, artifact, report.run_id)?;
-    if let Some(role) = audit_role {
-        artifact.kind = role;
+        match self.capture_raw(
+            &source_id,
+            source,
+            artifact,
+            writer::Input::Discovered(prepared),
+            false,
+        )? {
+            raw::Raw::Saved(captured) => {
+                self.publish_artifact(source, artifact, &source_id, audit_role, captured)
+            }
+            raw::Raw::Changing => {
+                self.retries.queue(source_id, source, artifact).discovered = true;
+                Ok(None)
+            }
+            raw::Raw::Unavailable(_) => Ok(None),
+        }
     }
-    let Some(mut captured) =
-        capture_raw(archive, &source_id, source, artifact, options, report, None, prepared)?
-    else {
-        return Ok(None);
-    };
-    if audit_role == Some(ArtifactKind::Metadata) {
-        let id = source_id.clone();
-        archive.store.write(
-            vault_store::Db::AgentHistoryEvidence,
-            vault_store::Priority::Batch,
-            move |s| {
-                s.execute("UPDATE ah_sources SET kind='metadata' WHERE id=?1", [id.as_str()])?;
-                Ok(())
-            },
-        )?;
-    }
-    if artifact.kind != ArtifactKind::Transcript
-        || !adapter(source.harness).publishes_transcript(&artifact.relative_path)
-        || (!artifact.current && !adapter(source.harness).current_source_only())
-    {
-        archive.retire_source_view(&source_id, false)?;
-        archive.set_coverage(&source_id, captured.complete)?;
-        return Ok(None);
-    }
-    if captured.byte_len == 0 && adapter(source.harness).needs_first_line_end() {
-        issue(&mut report.issues, "empty_transcript", Some(&artifact.relative_path));
-        archive.set_coverage(&source_id, false)?;
-        return Ok(None);
-    }
-    let parsed = captured.parsed.take();
-    let prepared = match projection::prepare(
-        archive,
-        source,
-        artifact,
-        &source_id,
-        captured.input(),
-        options,
-        &mut report.issues,
-        projection::Mode::Capture(parsed),
-    )? {
-        projection::Preparation::Ready(prepared) => prepared,
-        projection::Preparation::Writing => {
-            archive.file_problem(report.run_id, &source_id, "unstable")?;
+
+    fn publish_artifact(
+        &mut self,
+        source: &SourceRoot,
+        artifact: &Artifact,
+        source_id: &str,
+        audit_role: Option<ArtifactKind>,
+        mut captured: writer::Captured,
+    ) -> Result<Option<&'static str>> {
+        let archive = self.archive;
+        let options = self.options;
+        if audit_role == Some(ArtifactKind::Metadata) {
+            let id = source_id.to_owned();
+            archive.store.write(
+                vault_store::Db::AgentHistoryEvidence,
+                vault_store::Priority::Batch,
+                move |s| {
+                    s.execute("UPDATE ah_sources SET kind='metadata' WHERE id=?1", [id.as_str()])?;
+                    Ok(())
+                },
+            )?;
+        }
+        if artifact.kind != ArtifactKind::Transcript
+            || !adapter(source.harness).publishes_transcript(&artifact.relative_path)
+            || (!artifact.current && !adapter(source.harness).current_source_only())
+        {
+            archive.retire_source_view(source_id, false)?;
+            archive.set_coverage(source_id, captured.complete)?;
             return Ok(None);
         }
-        projection::Preparation::Unreadable(parsed) => {
-            let identified = unreadable::publish(
+        if captured.byte_len == 0 && adapter(source.harness).needs_first_line_end() {
+            issue(&mut self.report.issues, "empty_transcript", Some(&artifact.relative_path));
+            archive.set_coverage(source_id, false)?;
+            return Ok(None);
+        }
+        let parsed = captured.parsed.take();
+        let prepared = match projection::prepare(
+            archive,
+            source,
+            artifact,
+            source_id,
+            captured.input(),
+            options,
+            &mut self.report.issues,
+            projection::Mode::Capture(parsed),
+        )? {
+            projection::Preparation::Ready(prepared) => prepared,
+            projection::Preparation::Writing => {
+                archive.file_problem(self.report.run_id, source_id, "unstable")?;
+                return Ok(None);
+            }
+            projection::Preparation::Unreadable(parsed) => {
+                let identified = unreadable::publish(
+                    archive,
+                    source_id,
+                    captured.revision_id,
+                    captured.revision_id,
+                    options,
+                    parsed.as_deref(),
+                )?;
+                if unreadable::record_notes(
+                    &mut self.report.issues,
+                    parsed,
+                    &artifact.relative_path,
+                    identified,
+                ) {
+                    archive.file_problem(self.report.run_id, source_id, "unknownFormat")?;
+                }
+                if identified && source.harness == crate::Harness::Antigravity
+                    || !identified
+                        && archive.retire_unidentified_revision(source_id, captured.revision_id)?
+                {
+                    archive.observe_membership(
+                        Some(self.report.run_id),
+                        source_id,
+                        captured.revision_id,
+                        false,
+                        None,
+                        &options.cancel,
+                    )?;
+                }
+                archive.unreadable_coverage(source_id, captured.revision_id)?;
+                return Ok(None);
+            }
+        };
+        for diagnostic in &prepared.report.diagnostics {
+            if diagnostic.detail.as_deref() != Some("remote") {
+                common::push_diagnostic(&mut self.report.issues, diagnostic.clone());
+            }
+        }
+        if prepared.report.session.as_ref().is_some_and(|session| session.native_id.is_empty())
+            && unreadable::publish(
                 archive,
-                &source_id,
+                source_id,
                 captured.revision_id,
                 captured.revision_id,
                 options,
-                parsed.as_deref(),
-            )?;
-            if unreadable::record_notes(
-                &mut report.issues,
-                parsed,
-                &artifact.relative_path,
-                identified,
-            ) {
-                archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
-            }
-            if identified && source.harness == crate::Harness::Antigravity
-                || !identified
-                    && archive.retire_unidentified_revision(&source_id, captured.revision_id)?
-            {
-                archive.observe_membership(
-                    Some(report.run_id),
-                    &source_id,
-                    captured.revision_id,
-                    false,
-                    None,
-                    &options.cancel,
-                )?;
-            }
-            archive.unreadable_coverage(&source_id, captured.revision_id)?;
+                None,
+            )?
+        {
+            archive.unreadable_coverage(source_id, captured.revision_id)?;
             return Ok(None);
         }
-    };
-    for diagnostic in &prepared.report.diagnostics {
-        if diagnostic.detail.as_deref() != Some("remote") {
-            common::push_diagnostic(&mut report.issues, diagnostic.clone());
+        if prepared.report.diagnostics.iter().any(|d| {
+            d.code.contains("unsupported")
+                || matches!(
+                    d.code.as_str(),
+                    "session_metadata_unavailable" | "deepseek-format-limited"
+                )
+        }) {
+            archive.file_problem(self.report.run_id, source_id, "unknownFormat")?;
         }
-    }
-    if prepared.report.session.as_ref().is_some_and(|session| session.native_id.is_empty())
-        && unreadable::publish(
-            archive,
-            &source_id,
-            captured.revision_id,
-            captured.revision_id,
-            options,
-            None,
-        )?
-    {
-        archive.unreadable_coverage(&source_id, captured.revision_id)?;
-        return Ok(None);
-    }
-    if prepared.report.diagnostics.iter().any(|d| {
-        d.code.contains("unsupported")
-            || matches!(d.code.as_str(), "session_metadata_unavailable" | "deepseek-format-limited")
-    }) {
-        archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
-    }
-    let prior = archive.published_identity(&source_id)?;
-    let complete = prepared.report.complete;
-    let mut reference_changes = false;
-    if !complete && prepared.report.diagnostics.is_empty() {
-        issue(&mut report.issues, "source_interpretation_partial", Some(&artifact.relative_path));
-    }
-    for reference in &prepared.report.references {
-        check_cancel(options)?;
-        reference_changes |= reference_capture::capture_reference(
-            archive,
-            source,
-            roots,
-            captured.revision_id,
-            reference,
-            options,
-            report,
-        )?;
-    }
-    {
-        let metadata = prepared.report.session.as_ref().expect("prepared metadata");
-        if let Some((attempt, reader)) = &prepared.attempt {
-            progress(options, source.harness, "projection_staged", &source_id, &captured);
+        let prior = archive.published_identity(source_id)?;
+        let complete = prepared.report.complete;
+        let mut reference_changes = false;
+        if !complete && prepared.report.diagnostics.is_empty() {
+            issue(
+                &mut self.report.issues,
+                "source_interpretation_partial",
+                Some(&artifact.relative_path),
+            );
+        }
+        for reference in &prepared.report.references {
             check_cancel(options)?;
-            archive.publish_staged(
-                attempt,
-                metadata,
-                prepared.report.complete,
-                complete,
-                *reader,
-                &crate::read_model::JobControl {
-                    cancel: options.cancel.clone(),
-                    max_decoded_bytes: options.max_decoded_bytes,
-                    ..Default::default()
-                },
-                captured.input(),
+            reference_changes |= self.capture_reference(
+                source,
+                captured.revision_id,
+                reference,
+                (source_id, &artifact.relative_path),
             )?;
-            progress(options, source.harness, "projection_published", &source_id, &captured);
-        } else if let Some(projection_id) = archive.current_projection_id(&source_id)? {
-            archive.update_projection_coverage(
-                &source_id,
-                projection_id,
-                prepared.report.complete,
-                complete,
-            )?;
-            if reference_changes {
-                archive.refresh_attachment_counter(&source_id, projection_id)?;
+        }
+        {
+            let metadata = prepared.report.session.as_ref().expect("prepared metadata");
+            if let Some((attempt, reader)) = &prepared.attempt {
+                progress(options, source.harness, "projection_staged", source_id, &captured);
+                check_cancel(options)?;
+                archive.publish_staged(
+                    attempt,
+                    metadata,
+                    prepared.report.complete,
+                    complete,
+                    *reader,
+                    &crate::read_model::JobControl {
+                        cancel: options.cancel.clone(),
+                        max_decoded_bytes: options.max_decoded_bytes,
+                        ..Default::default()
+                    },
+                    captured.input(),
+                )?;
+                progress(options, source.harness, "projection_published", source_id, &captured);
+            } else if let Some(projection_id) = archive.current_projection_id(source_id)? {
+                archive.update_projection_coverage(
+                    source_id,
+                    projection_id,
+                    prepared.report.complete,
+                    complete,
+                )?;
+                if reference_changes {
+                    archive.refresh_attachment_counter(source_id, projection_id)?;
+                }
             }
         }
+        if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
+            return archive.observe_membership(
+                Some(self.report.run_id),
+                source_id,
+                captured.revision_id,
+                !captured.unchanged,
+                prior,
+                &options.cancel,
+            );
+        }
+        Ok(None)
     }
-    if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
-        return archive.observe_membership(
-            Some(report.run_id),
-            &source_id,
-            captured.revision_id,
-            !captured.unchanged,
-            prior,
-            &options.cancel,
-        );
-    }
-    Ok(None)
 }
 
 pub(super) fn check_cancel(options: &BackupOptions) -> Result<()> {

@@ -102,6 +102,16 @@ fn sources_under(
         );
     }
     append(&mut sources, Harness::ClaudeCode, &desktop_base.join("Claude"), include_missing);
+    #[cfg(any(windows, test))]
+    if let Some(local) = tool_setting("LOCALAPPDATA") {
+        let packages = local.join("Packages");
+        for family in ["Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t"] {
+            let path = packages.join(family).join("LocalCache/Roaming/Claude");
+            if path.is_dir() {
+                append(&mut sources, Harness::ClaudeCode, &path, false);
+            }
+        }
+    }
     sources
 }
 
@@ -157,6 +167,13 @@ mod tests {
         let home = temp.path().join("home");
         let desktop = temp.path().join("application-data");
         let tool_dirs = temp.path().join("native-settings");
+        #[cfg(windows)]
+        let packages = tool_dirs.join("LOCALAPPDATA/Packages");
+        #[cfg(windows)]
+        for family in ["Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t"] {
+            std::fs::create_dir_all(packages.join(family).join("LocalCache/Roaming/Claude"))
+                .unwrap();
+        }
         let roots = sources_under(&home, &desktop, true, |variable| Some(tool_dirs.join(variable)));
         let expected = [
             (Harness::ClaudeCode, tool_dirs.join("CLAUDE_CONFIG_DIR")),
@@ -165,7 +182,18 @@ mod tests {
             (Harness::Pi, tool_dirs.join("PI_CODING_AGENT_DIR")),
             (Harness::Pi, tool_dirs.join("PI_CODING_AGENT_SESSION_DIR")),
             (Harness::Deepseek, tool_dirs.join("DSH_HOME")),
+            (Harness::Antigravity, home.join(".gemini/antigravity")),
+            (Harness::Antigravity, home.join(".gemini/antigravity-cli")),
+            (Harness::Antigravity, home.join(".gemini/antigravity-ide")),
+            (Harness::Antigravity, home.join(".gemini/antigravity-backup")),
             (Harness::ClaudeCode, desktop.join("Claude")),
+            #[cfg(windows)]
+            (Harness::ClaudeCode, packages.join("Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude")),
+            #[cfg(windows)]
+            (
+                Harness::ClaudeCode,
+                packages.join("AnthropicPBC.Claude_fnn82j28hfe8t/LocalCache/Roaming/Claude"),
+            ),
         ];
         assert_eq!(roots.into_iter().map(|r| (r.harness, r.root)).collect::<Vec<_>>(), expected);
         let defaults = sources_under(&home, &desktop, true, |_| None);
@@ -176,8 +204,75 @@ mod tests {
                 home.join(".codex"),
                 home.join(".pi/agent"),
                 home.join(".dsh"),
+                home.join(".gemini/antigravity"),
+                home.join(".gemini/antigravity-cli"),
+                home.join(".gemini/antigravity-ide"),
+                home.join(".gemini/antigravity-backup"),
                 desktop.join("Claude"),
             ]
         );
+    }
+
+    #[test]
+    fn packaged_claude_bodies_need_their_own_grant() {
+        use crate::{
+            Archive,
+            capture::{BackupOptions, directory_handle, directory_identity, preview},
+        };
+        use std::fs;
+        for pfn in ["AnthropicPBC.Claude_fnn82j28hfe8t", "Claude_pzs8sxrjxfjjc"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let local = tmp.path().join("Local");
+            let roaming = tmp.path().join("Roaming");
+            let cli = home.join(".claude");
+            let package = local.join("Packages").join(pfn).join("LocalCache/Roaming/Claude");
+            let transcript = cli.join("projects/project/cli.jsonl");
+            let body = package.join("local-agent-mode-sessions/account/org/local_task/audit.jsonl");
+            for (path, record) in [
+                (
+                    &transcript,
+                    serde_json::json!({"type":"user","uuid":"u","sessionId":"cli","message":{"role":"user","content":"cli"}}),
+                ),
+                (
+                    &body,
+                    serde_json::json!({"type":"assistant","session_id":"cowork","uuid":"a","message":{"role":"assistant","content":"packaged"},"_audit_timestamp":"2026-11-11T00:00:01Z"}),
+                ),
+            ] {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, format!("{record}\n")).unwrap();
+            }
+            let roots = sources_under(&home, &roaming, false, |key| {
+                (key == "LOCALAPPDATA").then(|| local.clone())
+            });
+            let plan = preview(&roots).unwrap();
+            assert_eq!(plan.sources.len(), 2, "{pfn}: {:?}", plan.sources);
+            let archive = Archive::create_unencrypted(&tmp.path().join("archive")).unwrap();
+            for (selected, expected) in [(&cli, 1), (&package, 2)] {
+                let source = roots.iter().find(|r| &r.root == selected).unwrap();
+                let path = source.root.canonicalize().unwrap();
+                let grant = directory_identity(&directory_handle(&path).unwrap()).unwrap();
+                archive
+                    .backup(
+                        std::slice::from_ref(source),
+                        &BackupOptions {
+                            approved_directories: Some([(path, grant)].into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let count = archive
+                    .store
+                    .read(vault_store::Db::AgentHistoryEvidence, |s| {
+                        s.query_one(
+                            "SELECT count(*) FROM ah_sources WHERE latest_revision_id IS NOT NULL",
+                            (),
+                            |r| Ok(r.get::<i64>(0)?),
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(count, expected);
+            }
+        }
     }
 }

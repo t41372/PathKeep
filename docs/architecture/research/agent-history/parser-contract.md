@@ -152,3 +152,5 @@ The ignored census runs the same adapter interpretation on a selected tree of tr
 PATHKEEP_FORMAT_CENSUS_ROOT="$PWD/crates/agent-history/tests/fixtures/format-catalogue" \
   cargo test -p agent-history --test format_census census_of_a_real_folder -- --ignored --nocapture
 ```
+
+Claude tool_result content is visited in block order. Codex response output and completed-item content and output use the same traversal as native reference collection. Renderer 13 retains the owning call in image descriptors.

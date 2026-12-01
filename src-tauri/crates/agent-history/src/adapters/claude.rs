@@ -185,6 +185,7 @@ impl Adapter for ClaudeAdapter {
             );
         }
         Ok(ParseReport {
+            decoded_digest: None,
             session,
             event_count: stats.emitted_records,
             unread_records: stats.unread_records,

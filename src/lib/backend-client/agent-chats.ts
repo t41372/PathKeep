@@ -341,6 +341,8 @@ export type ChatOperation =
   | { kind: 'thinking'; durationMs: number }
 
 export interface ChatAttachment {
+  /** Native tool call that produced an inline result image. */
+  toolCallId?: string | null
   sourceId: string
   ordinal: number
   key: string
@@ -350,7 +352,8 @@ export interface ChatAttachment {
   kind?: string | null
   mimeType?: string | null
   bytes?: number | null
-  reason?: string | null
+  /** damaged means the DeepSeek object bytes did not match its native SHA-256 name. */
+  reason?: 'damaged' | (string & {}) | null
 }
 
 export interface ChatNotice {

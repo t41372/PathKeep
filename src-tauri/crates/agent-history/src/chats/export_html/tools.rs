@@ -162,6 +162,9 @@ impl Page<'_> {
             }
             None => self.output(rows, call, whole)?,
         }
+        for &(row, image) in &call.images {
+            self.attachment(&rows[row], image)?;
+        }
         self.put("</div></details></li>\n")
     }
 

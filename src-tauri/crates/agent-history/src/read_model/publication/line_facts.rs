@@ -235,8 +235,15 @@ impl Archive {
                     self.store.read(super::DB, move |s| unread_in_range(s, &v, lo, lo + count))?;
                 input.visit(self, lo..lo + count, None, false, &job.cancel, |row| {
                     let n = row.entry.locator.ordinal.0 as i64;
-                    let prompt =
-                        if child { row.obs.assignment.as_deref() } else { row.prompt.as_deref() };
+                    let result_images = !row.obs.images.is_empty()
+                        && row.obs.images.iter().all(|i| i.tool_call_id.is_some());
+                    let prompt = if result_images {
+                        None
+                    } else if child {
+                        row.obs.assignment.as_deref()
+                    } else {
+                        row.prompt.as_deref()
+                    };
                     let reduced = parser.reduce(
                         n,
                         &row.entry.kind,

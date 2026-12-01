@@ -1,0 +1,208 @@
+//! Change real source bytes between their digest and their ordered copy.
+use super::*;
+use serde_json::json;
+use std::{fs, io::Write, sync::Mutex};
+
+/// Run details read the note ledger independently of the terminal report.
+fn assert_stored_deferrals(archive: &Archive, report: &BackupReport) {
+    let run = report.run_id;
+    let rows = archive
+        .store
+        .read(vault_store::Db::AgentHistoryEvidence, move |tx| {
+            tx.query(
+                "SELECT o.path, o.detail FROM ah_run_notes o
+             JOIN ah_capture_notes n ON n.id = o.note_id
+             WHERE o.run_id = ?1 AND n.code = 'source_changed_during_capture'",
+                [run],
+                |row| Ok((row.get::<Option<String>>(0)?, row.get::<String>(1)?)),
+            )
+        })
+        .unwrap();
+    let mut stored: Vec<_> = rows
+        .into_iter()
+        .map(|(path, text)| {
+            let detail: serde_json::Value = serde_json::from_str(&text).unwrap();
+            (
+                path,
+                detail["subject"].as_str().unwrap().to_owned(),
+                detail["earlierCopyKept"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let outcome = report.capture_outcome.as_ref().unwrap();
+    let mut expected: Vec<_> = outcome
+        .deferred
+        .iter()
+        .map(|item| (item.path.clone(), item.subject.to_owned(), item.earlier_copy_kept))
+        .collect();
+    stored.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(stored, expected);
+}
+
+#[test]
+fn changing_files_and_references_get_one_root_end_attempt() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("pi");
+    let sessions = root.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let source = SourceRoot { harness: crate::Harness::Pi, root: root.clone() };
+    let archive = Archive::create_unencrypted(&temp.path().join("archive")).unwrap();
+    let seeds = |label: &str| {
+        let output = root.join(format!("output-{label}"));
+        let parent = root.join(format!("parent-{label}"));
+        fs::write(&output, b"original output").unwrap();
+        fs::write(&parent, format!("{}\n", json!({"type":"session","version":3,"id":label})))
+            .unwrap();
+        let head = json!({"type":"session","version":3,"id":format!("refs-{label}"),"parentSession":parent});
+        let result = json!({"type":"message","id":"s","message":{"role":"bashExecution","command":"cmd",
+            "output":"short","truncated":true,"fullOutputPath":output}});
+        fs::write(sessions.join(format!("refs-{label}.jsonl")), format!("{head}\n{result}\n"))
+            .unwrap();
+    };
+    let transcript = |name: &str, message: &str| {
+        let header = json!({"type":"session","version":3,"id":name});
+        let turn = json!({"type":"message","id":"u","message":{"role":"user","content":message}});
+        fs::write(sessions.join(format!("{name}.jsonl")), format!("{header}\n{turn}\n")).unwrap();
+    };
+    seeds("kept");
+    transcript("c-kept", "before");
+    archive.backup(std::slice::from_ref(&source), &Default::default()).unwrap();
+    seeds("new");
+    transcript("a-settles", "live");
+    transcript("b-new", "live");
+    transcript("c-kept", "after");
+    for name in ["parent-kept", "output-kept"] {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(name))
+            .unwrap()
+            .write_all(b"\n")
+            .unwrap();
+    }
+    let copies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = copies.clone();
+    let options = BackupOptions {
+        read_git: false,
+        after_inspection: Some(Arc::new(move |path| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.starts_with("refs-") {
+                return;
+            }
+            let mut seen = seen.lock().unwrap();
+            if name != "a-settles.jsonl" || !seen.iter().any(|v| v == name) {
+                fs::OpenOptions::new().append(true).open(path).unwrap().write_all(b"\n").unwrap();
+            }
+            seen.push(name.into());
+        })),
+        ..Default::default()
+    };
+    let report = archive.backup(&[source], &options).unwrap();
+    assert_stored_deferrals(&archive, &report);
+    let seen = copies.lock().unwrap();
+    for name in [
+        "a-settles.jsonl",
+        "b-new.jsonl",
+        "c-kept.jsonl",
+        "output-kept",
+        "parent-kept",
+        "output-new",
+        "parent-new",
+    ] {
+        assert_eq!(seen.iter().filter(|n| n.as_str() == name).count(), 2, "{name}: {seen:?}");
+    }
+    let last_first = seen
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .iter()
+        .map(|name| seen.iter().position(|n| n == *name).unwrap())
+        .max()
+        .unwrap();
+    assert!(seen.iter().rposition(|n| n == "a-settles.jsonl").unwrap() > last_first);
+    let outcome = serde_json::to_value(report.capture_outcome.unwrap()).unwrap();
+    assert_eq!(report.status, "complete");
+    assert_eq!(outcome["warningCount"], 0);
+    assert_eq!(outcome["deferredCount"], 6);
+    let deferred = outcome["deferred"].as_array().unwrap();
+    for subject in ["file", "attachment", "lineage"] {
+        let mut copies = deferred
+            .iter()
+            .filter(|d| d["subject"] == subject)
+            .map(|d| d["earlierCopyKept"].as_bool().unwrap())
+            .collect::<Vec<_>>();
+        copies.sort();
+        assert_eq!(copies, [false, true], "{subject}");
+    }
+    let run = report.run_id;
+    let visited = archive
+        .store
+        .read(vault_store::Db::AgentHistoryEvidence, move |s| {
+            s.query_one(
+                "SELECT SUM(quantity) FROM ah_run_totals WHERE run_id=?1 AND metric='filesVisited'",
+                [run],
+                |r| Ok(r.get::<i64>(0)?),
+            )
+        })
+        .unwrap();
+    assert_eq!(visited, 9);
+}
+
+#[test]
+fn a_catalogue_still_changing_on_its_second_read_is_deferred() {
+    use std::{
+        fs::OpenOptions,
+        io::Write,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let source = SourceRoot {
+        harness: crate::Harness::Antigravity,
+        root: directory.path().join("antigravity"),
+    };
+    fs::create_dir(&source.root).unwrap();
+    let archive = Archive::create_unencrypted(&directory.path().join("archive")).unwrap();
+    let known = "agyhub_summaries_proto.pb";
+    let fresh = "jetbox_summaries_proto.pb";
+    let map = hex::decode(include_str!("../../tests/fixtures/antigravity/summary-map.hex").trim())
+        .unwrap();
+    fs::write(source.root.join(known), &map).unwrap();
+    archive.backup(std::slice::from_ref(&source), &Default::default()).unwrap();
+    fs::write(source.root.join(fresh), &map).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(source.root.join(known))
+        .unwrap()
+        .write_all(&[0x18, 1])
+        .unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let attempts = reads.clone();
+    let options = BackupOptions {
+        after_inspection: Some(Arc::new(move |path| {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            OpenOptions::new().append(true).open(path).unwrap().write_all(&[0x18, 1]).unwrap();
+        })),
+        ..Default::default()
+    };
+    let report = archive.backup(&[source], &options).unwrap();
+    assert_stored_deferrals(&archive, &report);
+    assert_eq!(reads.load(Ordering::Relaxed), 4);
+    let outcome = report.capture_outcome.unwrap();
+    assert_eq!(outcome.deferred_count, 2);
+    for (name, kept) in [(known, true), (fresh, false)] {
+        let item = outcome.deferred.iter().find(|item| item.path.as_deref() == Some(name)).unwrap();
+        assert_eq!(item.earlier_copy_kept, kept);
+        assert_eq!(item.subject, "file");
+    }
+    let run = report.run_id;
+    let state = archive
+        .store
+        .read(vault_store::Db::AgentHistoryEvidence, move |s| {
+            s.query_one("SELECT state FROM ah_run_roots WHERE run_id=?1", [run], |r| {
+                Ok(r.get::<String>(0)?)
+            })
+        })
+        .unwrap();
+    assert_eq!(state, "changing");
+    assert_eq!(report.status, "complete");
+    assert_eq!((outcome.warning_count, outcome.note_count), (0, 0));
+}

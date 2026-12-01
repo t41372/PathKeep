@@ -248,3 +248,5 @@ Pi discovery 接受 `.pi`、agent 目錄、sessions 目錄或明確 JSONL 根目
 Pi references 依 kind／target 去重，上限 4,096 個、單 target 64 KiB、合計 target 4 MiB；超限只減少 reference projection，原始 record 仍交付並明確 partial。Count limit 不能取代 byte limit：若每個 path 接近 record budget，光 4,096 個就會耗盡記憶體。這個失敗方式已先寫測試，再修正實作，並同步給共用 helper。
 
 本節記錄程式契約；最終執行結果、實際平台、14.4M 與 E2E artifacts 見 [驗證紀錄](validation/README.md)，不以 rustfmt 或讀碼代替驗證。
+
+The objects and file-objects trees name content by SHA-256. Rechecking the unchanged transcript can therefore detect a replaced native object independently of its length. Offline interpretation reads the retained binding and updates the reader cache.

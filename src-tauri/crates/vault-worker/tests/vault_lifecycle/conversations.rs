@@ -401,3 +401,108 @@ mod repair;
 
 #[path = "conversations/review.rs"]
 mod review;
+
+#[test]
+fn a_cancelled_local_append_protects_the_import_on_retry_and_reopen() {
+    use std::io::Write;
+    use vault_core::migration::conversations::{imports, undo};
+    use vault_store::{CancelToken, Db};
+    let fixture = Fixture::new(false);
+    let roots = ["retried", "reopened"].map(|name| SourceRoot {
+        harness: agent_history::Harness::Pi,
+        root: fixture.sandbox.path().join(name),
+    });
+    let files = roots.each_ref().map(|root| {
+        let name = root.root.file_name().unwrap().to_str().unwrap();
+        fixtures::pi(&root.root, "/project", name, "imported")
+    });
+    let donor = fixture.vault();
+    donor.agent_history().unwrap().backup(&roots, &Default::default()).unwrap();
+    let bundle = fixture.sandbox.path().join("original.pathkeep");
+    vault_worker::export_app_data(&donor, bundle.clone(), EXPORT_PASSWORD).unwrap();
+    let target = fixture.sandbox.path().join("destination");
+    fs::create_dir(&target).unwrap();
+    unsafe {
+        std::env::set_var("CHB_PROJECT_ROOT", &target);
+    }
+    let paths = vault_core::project_paths_with_root(&target);
+    let session = vault_worker::VaultSession::default();
+    let lease = session.begin_maintenance().unwrap();
+    let (_, installed) = vault_worker::apply_import(
+        &paths,
+        None,
+        session.owner(),
+        bundle,
+        vault_core::ApplyImportOptions {
+            confirm_overwrite: true,
+            source_archive_key: Some(EXPORT_PASSWORD.into()),
+        },
+    )
+    .unwrap();
+    session
+        .install_archive(
+            installed,
+            Some(EXPORT_PASSWORD.into()),
+            vault_worker::KeychainAfterInstall::AsSaved,
+        )
+        .unwrap();
+    drop(lease);
+    session.wait_for_open_work();
+    let vault = session.vault().unwrap();
+    let batch = imports(&vault).unwrap().remove(0);
+    assert_eq!(batch["eligible"], 2);
+    let archive = vault.agent_history().unwrap();
+    for (source, file) in roots.iter().zip(files) {
+        writeln!(
+            fs::OpenOptions::new().append(true).open(file).unwrap(),
+            "{}",
+            fixtures::pi_message("continued", None, "user", "locally continued")
+        )
+        .unwrap();
+        let cancel = CancelToken::new();
+        let stop = cancel.clone();
+        let interrupted = archive.backup(
+            std::slice::from_ref(source),
+            &BackupOptions {
+                cancel,
+                progress: Some(Arc::new(move |p| {
+                    if p.phase == "raw_committed" {
+                        stop.cancel();
+                    }
+                })),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(interrupted, Err(agent_history::Error::Cancelled)));
+    }
+    let behind = |v: &Vault| {
+        v.store().read(Db::AgentHistoryEvidence,|s|s.query_one(
+        "SELECT count(*) FROM ah_source_conversations c JOIN ah_sources s ON s.id=c.source_id WHERE c.revision_id<>s.latest_revision_id",(),|r|Ok(r.get::<i64>(0)?))).unwrap()
+    };
+    assert_eq!(behind(&vault), 2);
+    let retried = archive.backup(&roots[..1], &Default::default()).unwrap();
+    assert_eq!(retried.unchanged, 1);
+    assert_eq!(behind(&vault), 1);
+    drop(archive);
+    session.close_vault().unwrap();
+    let opened = session
+        .open_password(
+            paths.clone(),
+            vault_core::load_config(&paths).unwrap(),
+            EXPORT_PASSWORD.into(),
+        )
+        .unwrap();
+    session.wait_for_open_work();
+    assert_eq!(behind(&opened), 0);
+    let eligible = imports(&opened).unwrap()[0]["eligible"].clone();
+    let result = undo(&opened, batch["id"].as_str().unwrap().into()).unwrap();
+    assert_eq!(
+        (eligible, result["moved"].clone()),
+        (0.into(), 0.into()),
+        "a continued import is protected on both paths"
+    );
+    assert_eq!(
+        opened.agent_history().unwrap().list_sessions(&Default::default()).unwrap().items.len(),
+        2
+    );
+}

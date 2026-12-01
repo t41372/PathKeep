@@ -45,7 +45,7 @@ mod window;
 use std::{sync::Mutex, time::Duration};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Listener, Manager, Runtime};
 use vault_core::AppConfig;
 
 use crate::{command_error::CommandError, session::SessionState};
@@ -183,7 +183,17 @@ pub(crate) fn setup<R: Runtime>(
     background: bool,
 ) {
     let language = menu_language(config);
-    with_state(app, |state| state.language = language);
+    with_state(app, |state| {
+        state.language = language;
+        state.status.apply_policy(&config.capture_policy);
+    });
+    for event in [vault_worker::data_kinds::POLICY_EVENT, "pathkeep://kind-backup-finished"] {
+        let handle = app.clone();
+        app.listen(event, move |_| {
+            let handle = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || refresh_status_from_disk(&handle, None));
+        });
+    }
     #[cfg(target_os = "macos")]
     app_menu::install(app, language);
     let shown = (background || config.menu_bar_icon)
@@ -201,14 +211,14 @@ pub(crate) fn setup<R: Runtime>(
 
     let app = app.clone();
     std::thread::spawn(move || {
-        refresh_status_from_disk(&app);
+        refresh_status_from_disk(&app, None);
         for tick in 1u32.. {
             std::thread::sleep(RELABEL_INTERVAL);
             if !icon_shown(&app) {
                 continue;
             }
             if tick % LEDGER_EVERY_N_RELABELS == 0 {
-                refresh_status_from_disk(&app);
+                refresh_status_from_disk(&app, None);
             } else {
                 with_state(&app, |state| state.render());
             }
@@ -218,14 +228,16 @@ pub(crate) fn setup<R: Runtime>(
 
 /// Reads backup status from disk into the menu. Blocking; not on the main thread.
 ///
-/// The archive is only opened while its state is not yet known to be ready
-/// (first launch before onboarding, or locked); after that the ledger and
-/// in-app backups keep the status current.
-fn refresh_status_from_disk<R: Runtime>(app: &AppHandle<R>) {
+/// A live owner supplies the completion times of manual backups as well as scheduled
+/// ones. The attempt ledger also remains available while the archive is locked.
+fn refresh_status_from_disk<R: Runtime>(
+    app: &AppHandle<R>,
+    request_error: Option<(chrono::DateTime<chrono::Utc>, &str)>,
+) {
     let include_archive =
         with_state(app, |state| state.status.archive() != ArchiveReadiness::Ready);
     let vault = app.try_state::<SessionState>().and_then(|session| session.current_vault());
-    let disk = read_backup_status_from_disk(vault.as_ref(), include_archive);
+    let disk = read_backup_status_from_disk(vault.as_ref(), include_archive, request_error);
     update_status(app, |status| status.apply(disk));
 }
 
@@ -242,6 +254,7 @@ pub(crate) fn config_saved<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
     }
     let language = menu_language(config);
     let changed = with_state(app, |state| {
+        state.status.apply_policy(&config.capture_policy);
         let changed = state.language != language;
         state.language = language;
         state.render();

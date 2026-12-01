@@ -117,3 +117,15 @@ capture/reparse crash tests 與新多 slice/open-reader/reassignment tests；這
 本機 100k debug CLI 量測首次備份 16.488 秒、未變更重跑 1.194 秒、峰值 331.16 MiB。曾實際取樣到 joined event query 的反覆排序；修改前的 query-plan regression 失敗，直接 composite seek 後通過，才重做全量驗證。沒有以「查詢用了 index」代替「沒有 sorter」的證據。
 
 Modal 的 scalar CPU／memory 參數只是 reservation，不能當硬上限。第一個嘗試缺 GNU time 而退出，第二個在發現可 burst 後停止；成功的一輪以 API tuple 設定 CPU `(4,4)`、memory `(8192,8192)`，guest 確認 4 CPUs／affinity 4。只有合成資料上雲，三個 sandbox 全部停止，沒有保存新 cache snapshot，沒有改已安裝 skill 或 repo Modal config。詳細生命週期與兩次前置失敗均保留，沒有將它們記為完整驗收。
+
+Schedule pruning keeps the latest meaningful attempt and the latest full success for each kind within the 64-file limit. An invocation that encounters an existing Agent job records a deferral and leaves its receipt with its original request.
+
+A deferred reference records whether its parent revision has a retained binding. Run detail pages share a cursor for file conditions and return deferrals separately from reading notes.
+
+Per-entry errors retain their own diagnostics. An inaccessible subtree leaves presence unknown there while readable siblings can still establish a removal.
+
+Relative suffixes are derived during component comparison. The pinned directory, descendant reparse checks and the final file-identity check still govern each read.
+
+An import receipt identifies individual conversations. Undo follows current parent links for each imported root while producers are paused. A fork starts its own family. Both the safety copy and Trash consume the resulting member set.
+
+Cold reconstruction tries the newest retained revision first. A native interpretation limitation can leave the previous readable revision in service, with incomplete coverage. Cancellation or a storage or integrity failure propagates to the caller.

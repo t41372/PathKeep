@@ -188,19 +188,34 @@ pub(super) fn record_identity(
     tx.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,is_child,revision_id) VALUES(?1,?2,?3,?4)
         ON CONFLICT(source_id) DO UPDATE SET conversation_id=excluded.conversation_id,is_child=excluded.is_child,revision_id=excluded.revision_id",
         params![source,id,i64::from(child),revision])?;
-    let novel_digest = tx.execute(
-        "INSERT OR IGNORE INTO ah_conversation_digests(conversation_id,digest)
-        SELECT ?1,digest FROM ah_revisions WHERE id=?2",
-        params![id, revision],
-    )? > 0;
-    let Some(run) = run else { return Ok(None) };
-    classify_file(tx, run, source)?;
-    if changed && novel_digest {
+    let (raw, decoded) = tx.query_one(
+        "SELECT r.digest, CASE WHEN src.harness = 'codex' THEN (
+             SELECT json_extract(p.report_json, '$.decoded_digest') FROM ah_parse_reports p
+             WHERE p.revision_id = r.id AND json_type(p.report_json, '$.decoded_digest') = 'text'
+             LIMIT 1
+         ) END
+         FROM ah_revisions r JOIN ah_sources src ON src.id = r.source_id
+         WHERE r.id = ?1",
+        [revision],
+        |row| Ok((row.get::<String>(0)?, row.get::<Option<String>>(1)?)),
+    )?;
+    let decoded = decoded.as_deref().unwrap_or(&raw);
+    let novel_digest = tx.query_one(
+        "SELECT NOT EXISTS(SELECT 1 FROM ah_conversation_digests
+            WHERE conversation_id=?1 AND digest IN (?2,?3))",
+        params![id, raw.as_str(), decoded],
+        |r| Ok(r.get::<i64>(0)? != 0),
+    )?;
+    tx.execute("INSERT OR IGNORE INTO ah_conversation_digests(conversation_id,digest) VALUES(?1,?2),(?1,?3)",
+        params![id,raw.as_str(),decoded])?;
+    if novel_digest {
         tx.execute(
             "UPDATE ah_import_conversations SET eligible=0 WHERE conversation_id=?1 AND eligible=1",
             [id],
         )?;
     }
+    let Some(run) = run else { return Ok(None) };
+    classify_file(tx, run, source)?;
     let (outcome, metric) = match (known, changed && novel_digest, child) {
         (false, _, true) => ("new-child", "newChildren"),
         (false, _, false) => ("new-root", "newRoots"),

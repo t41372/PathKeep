@@ -224,6 +224,17 @@ pub fn ensure_source_path(path: &Path, root: &Path) -> Result<PathBuf> {
     Ok(authorize(path, root)?.path)
 }
 
+pub(super) fn grant_suffix<'a>(candidate: &'a Path, grant: &Path) -> Option<&'a Path> {
+    #[cfg(windows)]
+    {
+        super::windows_paths::suffix(candidate, grant)
+    }
+    #[cfg(not(windows))]
+    {
+        candidate.strip_prefix(grant).ok()
+    }
+}
+
 fn authorize(path: &Path, root: &Path) -> Result<AuthorizedPath> {
     let selected = absolute(root)?;
     let candidate = absolute(path)?;
@@ -248,13 +259,16 @@ fn authorize(path: &Path, root: &Path) -> Result<AuthorizedPath> {
     } else {
         canonical_root.clone()
     };
-    if selected_file && candidate != selected && candidate != selected_canonical {
+    if selected_file
+        && ![&selected, &selected_canonical].into_iter().any(|grant| {
+            grant_suffix(&candidate, grant).is_some_and(|suffix| suffix.as_os_str().is_empty())
+        })
+    {
         return Err(Error::InvalidInput("a file source authorizes only the selected file".into()));
     }
-    let relative = candidate
-        .strip_prefix(anchor)
-        .or_else(|_| candidate.strip_prefix(&canonical_root))
-        .map_err(|_| Error::InvalidInput("source path is outside the selected root".into()))?;
+    let relative = grant_suffix(&candidate, anchor)
+        .or_else(|| grant_suffix(&candidate, &canonical_root))
+        .ok_or_else(|| Error::InvalidInput("source path is outside the selected root".into()))?;
     if relative.as_os_str().is_empty() {
         return Err(Error::InvalidInput("source path must name a regular file".into()));
     }
@@ -284,7 +298,7 @@ fn authorize(path: &Path, root: &Path) -> Result<AuthorizedPath> {
         return Err(changed("selected root changed while validating its path"));
     }
     let canonical_path = fs::canonicalize(&resolved)?;
-    if !canonical_path.starts_with(&canonical_root) {
+    if grant_suffix(&canonical_path, &canonical_root).is_none() {
         return Err(Error::InvalidInput("source path escaped its approved root".into()));
     }
     Ok(AuthorizedPath {
@@ -408,10 +422,8 @@ fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<F
         if super::directory_identity(&root)? != expected {
             return Err(changed("approved directory was replaced"));
         }
-        let relative = authorized
-            .path
-            .strip_prefix(&authorized.root)
-            .map_err(|_| Error::InvalidInput("source escaped the approved directory".into()))?;
+        let relative = grant_suffix(&authorized.path, &authorized.root)
+            .ok_or_else(|| Error::InvalidInput("source escaped the approved directory".into()))?;
         let mut options = cap_primitives::fs::OpenOptions::new();
         options.read(true);
         #[cfg(windows)]

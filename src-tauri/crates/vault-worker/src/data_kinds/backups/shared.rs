@@ -3,7 +3,8 @@
 use super::*;
 use chrono::{DateTime, Utc};
 
-pub(crate) fn due_anchor(vault: &Vault) -> Result<Option<DateTime<Utc>>> {
+/// The latest completed Agent backup anchors its schedule and clears older tray attention.
+pub fn due_anchor(vault: &Vault) -> Result<Option<DateTime<Utc>>> {
     Ok(vault
         .store()
         .read(Db::AgentHistoryEvidence, |tx| {
@@ -41,7 +42,14 @@ impl SharedRun {
             Self::Answer(answer) => Ok(answer),
             Self::Capturing { vault, task, handle } => {
                 handle.join().map_err(|_| anyhow::anyhow!("conversation-backup-worker-stopped"))?;
-                runs::record(&vault, &task)?.row(&vault)
+                let record = runs::record(&vault, &task)?;
+                let mut row = record.row(&vault)?;
+                if let Some(reason) =
+                    record.report["error_code"].as_str().or(record.stop_reason.as_deref())
+                {
+                    row["reason"] = json!(reason);
+                }
+                Ok(row)
             }
         }
     }

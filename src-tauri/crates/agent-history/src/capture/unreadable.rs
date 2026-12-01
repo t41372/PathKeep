@@ -3,6 +3,12 @@
 use super::BackupOptions;
 use crate::{Archive, Diagnostic, ParseReport, Result, adapters::common};
 
+const PARSER: &str = "agent-history-unreadable/1";
+
+pub(super) fn published_version(version: &str) -> bool {
+    version == PARSER || version.strip_prefix(PARSER).is_some_and(|suffix| suffix.starts_with('/'))
+}
+
 pub(super) fn publish(
     archive: &Archive,
     source_id: &str,
@@ -15,7 +21,7 @@ pub(super) fn publish(
     archive.publish_generation_gap(
         source_id,
         revision,
-        "agent-history-unreadable/1",
+        PARSER,
         report.and_then(ParseReport::identified_gap),
         expected_head,
         &crate::read_model::JobControl { cancel: options.cancel.clone(), ..Default::default() },

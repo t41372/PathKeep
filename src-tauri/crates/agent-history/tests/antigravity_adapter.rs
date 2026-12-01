@@ -241,3 +241,32 @@ mod isolation;
 mod owned_files;
 #[path = "antigravity_adapter/parent.rs"]
 mod parent;
+
+#[test]
+fn reopening_preserves_current_antigravity_publications() {
+    let tmp = tempdir().unwrap();
+    let source =
+        SourceRoot { harness: Harness::Antigravity, root: tmp.path().join("antigravity-cli") };
+    body(&source.root, MAIN, include_str!("fixtures/antigravity/coordinator.sql"));
+    write(&source.root, &format!("conversations/{LEGACY}.pb"), b"synthetic ciphertext");
+    let map = hex::decode(include_str!("fixtures/antigravity/summary-map.hex").trim()).unwrap();
+    write(&source.root, "agyhub_summaries_proto.pb", &map);
+    let folder = tmp.path().join("archive");
+    let archive = Archive::create_unencrypted(&folder).unwrap();
+    archive.backup(&[source], &Default::default()).unwrap();
+    let before = archive.list_sessions(&Default::default()).unwrap().items;
+    assert_eq!(before.len(), 2);
+    drop(archive);
+    for _ in 0..2 {
+        let reopened = Archive::open(&folder, b"").unwrap();
+        reopened.maintain_retained_heads().unwrap();
+        for old in &before {
+            assert_eq!(
+                reopened.session(&old.id).unwrap().projection_id,
+                old.projection_id,
+                "reopening republished {}",
+                old.native_id
+            );
+        }
+    }
+}

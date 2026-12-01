@@ -1,6 +1,7 @@
 //! Owner admission for a reviewed first save and subsequent manual conversation
 //! backups. The device control grants scope. The evidence role owns run history.
 mod browsing_runs;
+pub(crate) use browsing_runs::origin as browsing_run_origin;
 mod browsing_tasks;
 #[cfg(test)]
 mod crash_tests;
@@ -13,7 +14,7 @@ mod runs;
 mod shared;
 mod tasks;
 pub use runs::{GetRun, ListRuns, get_run, list_runs};
-pub(crate) use shared::due_anchor;
+pub use shared::due_anchor;
 pub use shared::{SharedRun, start_shared};
 pub(crate) use tasks::cancel_active;
 pub use tasks::{Control, ListTasks, control, task_summary, tasks};

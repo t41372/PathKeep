@@ -15,27 +15,26 @@ pub(super) struct Inventory {
 
 pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<Inventory> {
     let mut discovery_issues = Vec::new();
-    let pin = match options.directory(&source.root)? {
-        Some(expected) => match directory_handle(&source.root) {
-            Ok(handle) if directory_identity(&handle).is_ok_and(|now| now == expected) => {
-                Some((source.root.clone(), Arc::new(handle)))
-            }
-            _ => {
-                issue(&mut discovery_issues, "root_changed", source.root.to_str());
-                return Ok(Inventory {
-                    discovery: None,
-                    files: vec![],
-                    issues: discovery_issues,
-                    complete: false,
-                    state: RootOutcome::default(),
-                    tickets: vec![],
-                });
-            }
-        },
-        None => None,
+    let expected = options.directory(&source.root)?;
+    let is_directory = expected.is_some() || source.root.is_dir();
+    let handle = is_directory.then(|| directory_handle(&source.root).ok()).flatten();
+    let same_grant = expected.is_none_or(|id| {
+        handle.as_ref().is_some_and(|h| directory_identity(h).is_ok_and(|now| now == id))
+    });
+    let pinned = handle.is_some();
+    let discovery =
+        Discovery::new(&options.cancel, handle.map(|h| (source.root.clone(), Arc::new(h))));
+    let readable = if is_directory {
+        pinned && discovery.reread_dir(&source.root).is_ok()
+    } else {
+        files::root_readable(&source.root)
     };
-    if !files::root_readable(&source.root) {
-        issue(&mut discovery_issues, "root_unreadable", source.root.to_str());
+    if !same_grant || !readable {
+        issue(
+            &mut discovery_issues,
+            if same_grant { "root_unreadable" } else { "root_changed" },
+            source.root.to_str(),
+        );
         return Ok(Inventory {
             discovery: None,
             files: vec![],
@@ -45,8 +44,6 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
             tickets: vec![],
         });
     }
-    let discovery = Discovery::new(&options.cancel, pin);
-
     let mut files = Vec::new();
     let discovered = adapter(source.harness).discover_cancellable(
         &discovery,
@@ -58,11 +55,12 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
         &mut discovery_issues,
     );
     check_cancel(options)?;
+    let complete = discovered.is_ok() && !discovery.root_enumeration_failed.get();
     Ok(Inventory {
         discovery: Some(discovery),
         files,
         issues: discovery_issues,
-        complete: discovered.is_ok(),
+        complete,
         state: RootOutcome::default(),
         tickets: vec![],
     })
