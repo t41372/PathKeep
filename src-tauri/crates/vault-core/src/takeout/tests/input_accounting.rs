@@ -111,3 +111,38 @@ fn takeout_accounting_agrees_across_files_batch_and_run() {
     assert!(failed.is_err());
     saved_totals();
 }
+
+/// Twins (one page at one instant) are numbered by counting within the current instant, which
+/// holds only for a file listed newest first, as every real export checked is. A file in any
+/// other order must say that twins may have merged; a newest-first file must not, and keeps both.
+#[test]
+fn takeout_says_when_a_file_is_not_newest_first() {
+    let note = |report: &TakeoutInspection| {
+        report.note_details.iter().filter(|n| n.code == "takeout-out-of-order").count()
+    };
+    let import = |json: &str| {
+        let v = crate::Vault::open_temp().unwrap();
+        let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("Chrome")).unwrap();
+        fs::write(dir.path().join("Chrome/History.json"), json).unwrap();
+        let request =
+            |dry_run| TakeoutRequest { source_path: dir.path().display().to_string(), dry_run };
+        let preview = import_takeout(&v, &request(true)).unwrap();
+        let report = import_takeout(&v, &request(false)).unwrap();
+        let visits: i64 =
+            Probe::new(&v).query_row("SELECT COUNT(*) FROM visits", (), |r| Ok(r.get(0)?)).unwrap();
+        (note(&preview), note(&report), visits)
+    };
+    let newest_first = r#"{"Browser History":[
+        {"url":"https://order.test/b","time_usec":3000000},
+        {"url":"https://order.test/a","time_usec":2000000},
+        {"url":"https://order.test/a","time_usec":2000000},
+        {"url":"https://order.test/c","time_usec":1000000}]}"#;
+    assert_eq!(import(newest_first), (0, 0, 4), "in order: no note, and the twins are two visits");
+    let oldest_first = r#"{"Browser History":[
+        {"url":"https://order.test/c","time_usec":1000000},
+        {"url":"https://order.test/a","time_usec":2000000},
+        {"url":"https://order.test/b","time_usec":3000000}]}"#;
+    let (previewed, imported, _) = import(oldest_first);
+    assert_eq!((previewed, imported), (1, 1), "preview and import both say it");
+}

@@ -139,6 +139,9 @@ pub struct TakeoutPayloadStreamReport {
     pub skipped_missing_visit_time: usize,
     pub skipped_missing_url: usize,
     pub withheld_data: bool,
+    /// The file isn't listed newest first, so same-instant twins may have merged.
+    #[serde(default)]
+    pub out_of_order: bool,
     pub earliest_visit_iso: Option<String>,
     pub latest_visit_iso: Option<String>,
 }
@@ -152,6 +155,9 @@ pub struct TakeoutPayloadReport {
     pub skipped_missing_visit_time: usize,
     pub skipped_missing_url: usize,
     pub withheld_data: bool,
+    /// The file isn't listed newest first, so same-instant twins may have merged.
+    #[serde(default)]
+    pub out_of_order: bool,
 }
 
 /// Parses one recognized Takeout payload into a full in-memory parser report.
@@ -191,6 +197,7 @@ pub fn parse_payload(
         skipped_missing_visit_time: streamed.skipped_missing_visit_time,
         skipped_missing_url: streamed.skipped_missing_url,
         withheld_data: streamed.withheld_data,
+        out_of_order: streamed.out_of_order,
     })
 }
 

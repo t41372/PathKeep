@@ -58,15 +58,19 @@ export function writeTakeoutFolder() {
   writeFileSync(
     path.join(root, 'Chrome', 'BrowserHistory.json'),
     JSON.stringify({
+      // Newest first, as Google writes it; another order gets a note that
+      // same-instant visits may have merged.
       'Browser History': [
-        ...takeoutVisits().map((visit) => ({
-          favicon_url: '',
-          page_transition: 'LINK',
-          title: visit.title,
-          url: visit.url,
-          client_id: 'e2e-takeout-client',
-          time_usec: visit.at * 1000,
-        })),
+        ...[...takeoutVisits()]
+          .sort((a, b) => b.at - a.at)
+          .map((visit) => ({
+            favicon_url: '',
+            page_transition: 'LINK',
+            title: visit.title,
+            url: visit.url,
+            client_id: 'e2e-takeout-client',
+            time_usec: visit.at * 1000,
+          })),
         // No time, so it is not a visit PathKeep can place. It carries the
         // title prefix: if it were imported, the search would count it.
         {
@@ -281,14 +285,17 @@ export function zipPageCount() {
 export function writeTakeoutZip() {
   const visits = zipVisits()
   const history = {
-    'Browser History': visits.map((visit) => ({
-      favicon_url: '',
-      page_transition: 'LINK',
-      title: visit.title,
-      url: visit.url,
-      client_id: 'e2e-zip-client',
-      time_usec: visit.at * 1000,
-    })),
+    // Newest first, as Google writes it.
+    'Browser History': [...visits]
+      .sort((a, b) => b.at - a.at)
+      .map((visit) => ({
+        favicon_url: '',
+        page_transition: 'LINK',
+        title: visit.title,
+        url: visit.url,
+        client_id: 'e2e-zip-client',
+        time_usec: visit.at * 1000,
+      })),
   }
   const activity = [...visits]
     .sort((a, b) => b.at - a.at)
@@ -350,11 +357,12 @@ export function writeContinuedFolder() {
   const folder = path.join(fixture().root, 'takeout-continued')
   mkdirSync(path.join(folder, 'Chrome'), { recursive: true })
   const start = fixture().now - 400 * DAY_MS
+  // Newest first, as Google writes it.
   const records = Array.from({ length: continuedVisitCount() }, (_, n) => ({
     url: `https://continued.example/page-${n % 2_000}`,
     title: `Continued page ${n % 2_000}`,
     time_usec: (start + n * 60_000) * 1_000,
-  }))
+  })).reverse()
   writeFileSync(
     path.join(folder, 'Chrome', 'BrowserHistory.json'),
     JSON.stringify({ 'Browser History': records }),

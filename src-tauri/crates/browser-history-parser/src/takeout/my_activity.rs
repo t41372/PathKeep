@@ -102,6 +102,8 @@ fn page_address(address: &str) -> String {
 /// Tells apart records of the same page at the same instant, by how many came before in the
 /// file. The export lists newest first, so they are next to each other: only the current
 /// instant's pages are remembered, and the count does not depend on where in the file they are.
+/// A file that isn't newest first gets the `takeout-out-of-order` warning, because twins that
+/// aren't adjacent would get the same key and count as one visit.
 #[derive(Debug, Default)]
 pub(super) struct SameInstant {
     time_micros: i64,

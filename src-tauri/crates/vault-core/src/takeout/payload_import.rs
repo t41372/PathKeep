@@ -135,6 +135,7 @@ pub(super) fn import_supported_payload_with_progress<'a>(
             missing_url,
             report.skipped_missing_visit_time,
             report.withheld_data,
+            report.out_of_order,
         ),
         earliest_visit_iso: report.earliest_visit_iso.clone(),
         latest_visit_iso: report.latest_visit_iso.clone(),

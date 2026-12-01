@@ -167,6 +167,10 @@ struct BrowserHistoryAccumulator<'a> {
     skipped_missing_visit_time: usize,
     skipped_missing_url: usize,
     withheld_data: bool,
+    /// The previous record's time, to notice an export that isn't listed newest first:
+    /// `SameInstant` tells same-instant twins apart only when they are next to each other.
+    previous_visit_micros: Option<i64>,
+    out_of_order: bool,
     skipped_without_page: usize,
     skipped_other_products: usize,
     earliest_visit_micros: Option<i64>,
@@ -202,6 +206,8 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             skipped_missing_visit_time: 0,
             skipped_missing_url: 0,
             withheld_data: false,
+            previous_visit_micros: None,
+            out_of_order: false,
             skipped_without_page: 0,
             skipped_other_products: 0,
             earliest_visit_micros: None,
@@ -234,6 +240,13 @@ impl<'a> BrowserHistoryAccumulator<'a> {
         match outcome {
             BrowserRecordOutcome::Parsed(record) => {
                 self.record_count += 1;
+                if self
+                    .previous_visit_micros
+                    .is_some_and(|previous| record.visit_time_micros > previous)
+                {
+                    self.out_of_order = true;
+                }
+                self.previous_visit_micros = Some(record.visit_time_micros);
                 self.earliest_visit_micros =
                     Some(self.earliest_visit_micros.map_or(record.visit_time_micros, |current| {
                         current.min(record.visit_time_micros)
@@ -331,6 +344,15 @@ impl<'a> BrowserHistoryAccumulator<'a> {
                 message: "Google withheld encrypted browsing history from this export.".into(),
             });
         }
+        if self.out_of_order {
+            warnings.push(ParserWarning {
+                code: "takeout-out-of-order".into(),
+                message: "This file is not listed newest first, so records of one page at the \
+                          same instant that are not next to each other may have been counted \
+                          as one visit."
+                    .into(),
+            });
+        }
         let table = self.format.table();
         Ok(TakeoutPayloadStreamReport {
             kind: self.kind.to_string(),
@@ -386,6 +408,7 @@ impl<'a> BrowserHistoryAccumulator<'a> {
             skipped_missing_visit_time: self.skipped_missing_visit_time,
             skipped_missing_url: self.skipped_missing_url,
             withheld_data: self.withheld_data,
+            out_of_order: self.out_of_order,
             earliest_visit_iso: self.earliest_visit_micros.map(chrome_time_to_rfc3339),
             latest_visit_iso: self.latest_visit_micros.map(chrome_time_to_rfc3339),
         })

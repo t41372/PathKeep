@@ -86,6 +86,7 @@ pub(super) fn inspect_with_control(
                     payload.skipped_missing_url,
                     payload.skipped_missing_visit_time,
                     payload.withheld_data,
+                    payload.out_of_order,
                 );
                 inspection.candidate_items += payload.candidate_items;
                 let mut preview_range = PreviewRangeSummary {
@@ -135,6 +136,7 @@ pub(super) fn payload_file_report(
     missing_url: usize,
     missing_time: usize,
     withheld: bool,
+    out_of_order: bool,
 ) -> TakeoutFileReport {
     let skipped = missing_url > 0 || missing_time > 0 || withheld;
     let status = if skipped { "previewed-with-skips" } else { "previewed" };
@@ -148,6 +150,9 @@ pub(super) fn payload_file_report(
     }
     if withheld {
         report.reason_code = Some("takeout-data-withheld".into());
+    } else if out_of_order {
+        // A withheld file has no records to be out of order.
+        report.reason_code = Some("takeout-out-of-order".into());
     }
     report
 }
@@ -176,6 +181,19 @@ pub(super) fn record_payload_report(inspection: &mut TakeoutInspection, file: Ta
             TakeoutNote::new(
                 "takeout-data-withheld",
                 format!("Google withheld encrypted browsing history from {}.", file.path),
+            )
+            .with_source(&file.path),
+        );
+    }
+    if file.reason_code.as_deref() == Some("takeout-out-of-order") {
+        inspection.push_note(
+            TakeoutNote::new(
+                "takeout-out-of-order",
+                format!(
+                    "{} is not listed newest first, so records of one page at the same instant \
+                     that are not next to each other may have been counted as one visit.",
+                    file.path
+                ),
             )
             .with_source(&file.path),
         );
@@ -257,6 +275,7 @@ fn preview_payload_stream(
         skipped_missing_visit_time: report.skipped_missing_visit_time,
         skipped_missing_url: report.skipped_missing_url,
         withheld_data: report.withheld_data,
+        out_of_order: report.out_of_order,
         earliest_visit_iso: report.earliest_visit_iso,
         latest_visit_iso: report.latest_visit_iso,
     })
@@ -270,6 +289,7 @@ struct PreviewPayload {
     skipped_missing_visit_time: usize,
     skipped_missing_url: usize,
     withheld_data: bool,
+    out_of_order: bool,
     earliest_visit_iso: Option<String>,
     latest_visit_iso: Option<String>,
 }

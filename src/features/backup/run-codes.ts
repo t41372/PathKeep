@@ -50,6 +50,8 @@ export const WARNINGS = {
   'skipped-missing-url': {},
   // Google left the history out of the export: no count, said once.
   'takeout-data-withheld': {},
+  // A file not listed newest first: same-instant visits may have merged. Said per file.
+  'takeout-out-of-order': {},
   'browser-skipped-missing-url-row': {},
   // The message names the file; the diagnostic only has the parser's error.
   'parse-failed': { evidence: 'message' },

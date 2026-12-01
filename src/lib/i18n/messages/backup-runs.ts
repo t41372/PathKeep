@@ -83,6 +83,8 @@ export const backupRuns = defineMessages({
         'Skipped {count} entries in the import file because they have no web address.',
       'takeout-data-withheld':
         'Google left your Chrome history out of this export because it’s encrypted with your sync passphrase. Takeout can’t include it while sync encryption is on. The history in the browser on your computer isn’t affected.',
+      'takeout-out-of-order':
+        'This export file isn’t listed newest first, as Google’s exports normally are. Visits to one page at the very same moment that aren’t next to each other in the file may have been saved as one.',
       'browser-skipped-missing-url-row_one':
         'Skipped {count} visit in the import file because its address is missing.',
       'browser-skipped-missing-url-row_other':
@@ -199,6 +201,8 @@ export const backupRuns = defineMessages({
         '跳过了导入文件中的 {count} 条记录，因为它们没有网址。',
       'takeout-data-withheld':
         'Google 没有把你的 Chrome 历史记录放进这份导出，因为它用你的同步密码加密了。开着同步加密时，Takeout 无法导出它。你电脑上浏览器里的历史记录不受影响。',
+      'takeout-out-of-order':
+        '这个导出文件不是按从新到旧排列的（Google 的导出通常是）。同一个网页在同一时刻的几次访问，如果在文件里没有挨在一起，可能被存成了一次。',
       'browser-skipped-missing-url-row_one':
         '跳过了导入文件中的 {count} 次访问，因为缺少网址。',
       'browser-skipped-missing-url-row_other':
@@ -313,6 +317,8 @@ export const backupRuns = defineMessages({
         '略過了匯入檔案中的 {count} 筆記錄，因為它們沒有網址。',
       'takeout-data-withheld':
         'Google 沒有把你的 Chrome 瀏覽紀錄放進這份匯出，因為它用你的同步通關密語加密了。同步加密開著時，Takeout 無法匯出它。你電腦上瀏覽器裡的瀏覽紀錄不受影響。',
+      'takeout-out-of-order':
+        '這個匯出檔不是由新到舊排列的（Google 的匯出通常是）。同一個網頁在同一時刻的幾次造訪，如果在檔案裡沒有相鄰，可能被存成了一次。',
       'browser-skipped-missing-url-row_one':
         '略過了匯入檔案中的 {count} 次造訪，因為缺少網址。',
       'browser-skipped-missing-url-row_other':
