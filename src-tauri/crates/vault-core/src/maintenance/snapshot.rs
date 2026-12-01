@@ -300,7 +300,7 @@ pub(crate) fn hash_file(path: &Path, role: vault_store::ArchiveFileRole) -> Resu
         }
         hash.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 /// Verifies and builds the replacement before closing the original owner.

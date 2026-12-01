@@ -23,7 +23,10 @@ hkdf = "0.12.4"
 # Part of the Tantivy repository; named directly only for its `StableDeref` trait, which
 # `OwnedBytes::new` requires and Tantivy does not re-export.
 ownedbytes = "0.9.0"
-sha2.workspace = true
+# hkdf 0.12 is built on sha2 0.10. This crate hashes only a few dozen bytes at a time (key
+# derivation, file identities), so the 0.10 software SHA-256 costs nothing here; archive
+# content goes through the workspace sha2, which uses the CPU's SHA instructions.
+sha2 = "0.10.9"
 tantivy = { version = "0.27.0", default-features = false }
 thiserror.workspace = true
 turso_core = "=0.8.3"

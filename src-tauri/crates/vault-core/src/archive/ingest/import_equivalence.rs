@@ -319,7 +319,11 @@ fn digests(dump: &[(&'static str, Vec<String>)]) {
             hash.update(row.as_bytes());
             hash.update(b"\n");
         }
-        println!("IMPORT_EQUIVALENCE {table} rows={} sha256={:x}", rows.len(), hash.finalize());
+        println!(
+            "IMPORT_EQUIVALENCE {table} rows={} sha256={}",
+            rows.len(),
+            hex::encode(hash.finalize())
+        );
     }
 }
 

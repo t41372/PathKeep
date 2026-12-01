@@ -83,7 +83,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "similar",
  "tantivy",
  "tar",
@@ -809,7 +809,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.18",
  "url",
@@ -8501,7 +8501,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "vault-core",
  "vault-crypto",
@@ -8545,7 +8545,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tar",
  "tempfile",
  "thiserror 2.0.18",
@@ -8606,10 +8606,11 @@ version = "0.1.0"
 name = "vault-owner-ipc"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "libc",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -8654,7 +8655,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tantivy",
  "tempfile",
  "thiserror 2.0.18",
@@ -8665,8 +8666,9 @@ dependencies = [
 name = "vault-store"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "log",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",

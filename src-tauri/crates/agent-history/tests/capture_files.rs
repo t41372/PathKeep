@@ -30,7 +30,7 @@ fn verified_copy_preserves_every_byte_without_changing_the_source() {
     let before = fs::metadata(&path).unwrap();
     let snapshot = inspect(&path, directory.path(), &|| false).unwrap();
     assert_eq!(snapshot.byte_len, bytes.len() as u64);
-    assert_eq!(snapshot.digest, format!("{:x}", Sha256::digest(&bytes)));
+    assert_eq!(snapshot.digest, hex::encode(Sha256::digest(&bytes)));
     let mut output = Vec::new();
     copy_verified(&path, directory.path(), &snapshot, &mut output, &|| false).unwrap();
     assert_eq!(output, bytes);

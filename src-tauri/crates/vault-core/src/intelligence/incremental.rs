@@ -313,7 +313,7 @@ fn override_digest(
     for (kind, target, value) in &rows {
         digest.update(format!("{kind}\u{1f}{target}\u{1f}{value}\u{1e}"));
     }
-    Ok(format!("{label}:{}:{:x}", rows.len(), digest.finalize()))
+    Ok(format!("{label}:{}:{}", rows.len(), hex::encode(digest.finalize())))
 }
 
 pub(super) fn load_site_dictionary_signature(connection: &Session<'_>) -> Result<String> {

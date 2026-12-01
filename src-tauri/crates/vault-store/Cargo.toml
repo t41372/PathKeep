@@ -11,6 +11,7 @@ description = "Thread-owned, synchronous Turso storage for PathKeep"
 test-page-accounting = []
 
 [dependencies]
+hex.workspace = true
 vault-fs = { path = "../vault-fs" }
 vault-layout = { path = "../vault-layout" }
 turso = { version = "=0.8.3", default-features = false }

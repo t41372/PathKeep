@@ -269,7 +269,7 @@ fn digest(
             break;
         }
     }
-    Ok(TableDigest { table: table.into(), rows: count, sha256: format!("{:x}", hash.finalize()) })
+    Ok(TableDigest { table: table.into(), rows: count, sha256: hex::encode(hash.finalize()) })
 }
 
 /// Feed a length-delimited SQL value and its storage class into a canonical digest.

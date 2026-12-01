@@ -37,7 +37,17 @@ mod tests {
 
 fn verify_blob(blob: &[u8], expected: &[u8], size: usize) -> io::Result<()> {
     let mut hash = Sha256::new();
-    let n = io::copy(&mut zstd::stream::Decoder::new(blob)?.take(size as u64 + 1), &mut hash)?;
+    let mut decoder = zstd::stream::Decoder::new(blob)?.take(size as u64 + 1);
+    let mut buffer = [0; 64 * 1024];
+    let mut n = 0u64;
+    loop {
+        let read = io::Read::read(&mut decoder, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+        n += read as u64;
+    }
     if n != size as u64 || &hash.finalize()[..] != expected {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "source slice digest mismatch"));
     }

@@ -83,6 +83,20 @@ impl Writer {
     }
 }
 
+/// Writes JSON straight into the hash; sha2's hasher is not an `io::Write` of its own.
+struct Feed<'a>(&'a mut Sha256);
+
+impl std::io::Write for Feed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn identity(row: &Value) -> Result<Option<Key>> {
     let p = &row["payload"];
     let outer = row["type"].as_str();
@@ -91,7 +105,7 @@ fn identity(row: &Value) -> Result<Option<Key>> {
         .then(|| p["item"]["type"].as_str())
         .flatten();
     let mut hash = Sha256::new();
-    serde_json::to_writer(&mut hash, &(outer, inner, item_kind))?;
+    serde_json::to_writer(Feed(&mut hash), &(outer, inner, item_kind))?;
     match (outer, inner) {
         (Some("event_msg"), Some("token_count")) => {
             let Some(total) = p.pointer("/info/total_token_usage").filter(|v| v.is_object()) else {
@@ -99,11 +113,11 @@ fn identity(row: &Value) -> Result<Option<Key>> {
             };
             let mut total = total.clone();
             total.sort_all_objects();
-            serde_json::to_writer(&mut hash, &total)?;
+            serde_json::to_writer(Feed(&mut hash), &total)?;
         }
         (Some("event_msg"), Some("task_started" | "task_complete" | "turn_aborted")) => {
             serde_json::to_writer(
-                &mut hash,
+                Feed(&mut hash),
                 &["turn_id", "started_at", "completed_at", "duration_ms"]
                     .map(|field| (p.get(field).is_some(), &p[field])),
             )?;
@@ -114,7 +128,7 @@ fn identity(row: &Value) -> Result<Option<Key>> {
                 .flatten()
                 .find_map(Value::as_str)
             {
-                serde_json::to_writer(&mut hash, &id)?;
+                serde_json::to_writer(Feed(&mut hash), &id)?;
             } else {
                 let mut payload = p.clone();
                 if let Some(obj) = payload.as_object_mut() {
@@ -125,7 +139,7 @@ fn identity(row: &Value) -> Result<Option<Key>> {
                     }
                 }
                 payload.sort_all_objects();
-                serde_json::to_writer(&mut hash, &payload)?;
+                serde_json::to_writer(Feed(&mut hash), &payload)?;
             }
         }
     }

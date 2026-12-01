@@ -398,7 +398,7 @@ fn read_prefix(
     if input.read(&mut buffer[..1])? != 0 {
         return Err(changed("source grew during capture"));
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(hex::encode(digest.finalize()))
 }
 
 fn validate_after(input: &File, path: &Path, root: &Path, before: &AuthorizedPath) -> Result<()> {

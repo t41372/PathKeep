@@ -70,7 +70,7 @@ fn sddl(sid: &str) -> String {
 }
 fn pipe_name(root: &Path, sid: &str) -> String {
     let hash = Sha256::digest(format!("{sid}\0{}", root.display()).as_bytes());
-    format!(r"\\.\pipe\PathKeep-{:x}", hash)
+    format!(r"\\.\pipe\PathKeep-{}", hex::encode(hash))
 }
 fn create_pipe(root: &Path, first: bool) -> io::Result<NamedPipeServer> {
     let sid = current_sid()?;

@@ -6,7 +6,7 @@ use std::{fs, process::Command};
 mod tree;
 const PRODUCT: &str = include_str!("../../../../tests/root_admission/fixtures/reader-floor.json");
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[test]

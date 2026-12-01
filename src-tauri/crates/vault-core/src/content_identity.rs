@@ -148,13 +148,27 @@ fn file(path: &Path, len: u64) -> io::Result<String> {
     Ok(format!("file:{}", hex(&whole.finalize())))
 }
 
+/// Copies into the hash; sha2's hasher is not an `io::Write` of its own.
+struct Feed<'a>(&'a mut Sha256);
+
+impl io::Write for Feed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The hash of `want` bytes from `start`. A file shorter than it was a moment ago is an error, not a
 /// shorter content.
 fn chunk(path: &Path, start: u64, want: u64) -> io::Result<[u8; 32]> {
     let mut file = fs::File::open(path)?;
     file.seek(io::SeekFrom::Start(start))?;
     let mut hasher = Sha256::new();
-    let read = io::copy(&mut file.take(want), &mut hasher)?;
+    let read = io::copy(&mut file.take(want), &mut Feed(&mut hasher))?;
     if read != want {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,

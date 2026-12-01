@@ -62,7 +62,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 # Hugging Face's reader for the static embedding model's `model.safetensors` (one f32 matrix).
 safetensors = "0.7.0"
-sha2 = "0.10.9"
+sha2 = "0.11.1"
 tempfile = "3.23.0"
 # HF tokenizer (Apache-2.0) for the static embedding model, with ONLY the pure-Rust `fancy-regex`
 # backend: no C `onig` build.

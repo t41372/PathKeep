@@ -24,5 +24,5 @@ pub fn instance_identifier(root: &std::path::Path) -> String {
     use sha2::{Digest, Sha256};
     let root = std::path::absolute(root).unwrap_or_else(|_| root.to_owned());
     let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    format!("com.yi-ting.pathkeep.p{:x}", digest)[..54].to_owned()
+    format!("com.yi-ting.pathkeep.p{}", hex::encode(digest))[..54].to_owned()
 }
