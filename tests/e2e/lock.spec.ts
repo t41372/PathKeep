@@ -66,6 +66,15 @@ test('the passcode from Settings locks and unlocks PathKeep', async ({
   await dialog.getByLabel('Hint (optional)').fill(HINT)
   await dialog.getByRole('button', { name: 'Save passcode' }).click()
   await expect(page.getByText('Passcode saved. App lock is on.')).toBeVisible()
+  // App lock stays on for every spec after this one. The app's own window is
+  // open beside this page and nobody touches it, so its idle timer would lock
+  // the app five minutes after each start, in the middle of whatever spec runs
+  // then.
+  await page.getByRole('combobox', { name: 'Auto-lock' }).click()
+  await page.getByRole('option', { name: '1 hour' }).click()
+  await expect(page.getByRole('combobox', { name: 'Auto-lock' })).toContainText(
+    '1 hour',
+  )
 
   await lock(page)
   const field = page.getByPlaceholder('Passcode')
