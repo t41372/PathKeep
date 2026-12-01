@@ -209,7 +209,24 @@ fn native_home_presence_and_one_complete_four_tool_preview() {
         preview::detect(from_value(json!({"kinds":["agent-history"]})).unwrap(), None).unwrap();
     let home = std::path::PathBuf::from(home);
     let roots = detected["sources"].as_array().unwrap();
-    let expected = [".claude", ".codex", ".pi/agent", ".dsh", "Claude"].map(|p| home.join(p));
+    // Every tool's folder in discovery order; only the four the fixture populated are found.
+    #[cfg(windows)]
+    let devin = "devin/cli";
+    #[cfg(not(windows))]
+    let devin = ".local/share/devin/cli";
+    let expected = [
+        ".claude",
+        ".codex",
+        ".pi/agent",
+        ".dsh",
+        devin,
+        ".gemini/antigravity",
+        ".gemini/antigravity-cli",
+        ".gemini/antigravity-ide",
+        ".gemini/antigravity-backup",
+        "Claude",
+    ]
+    .map(|p| home.join(p));
     assert_eq!(
         roots
             .iter()
