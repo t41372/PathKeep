@@ -914,6 +914,7 @@
 
 - [ ] **WORK-CI-TIME** — CI 跑得久，時間花在哪（2026-11-30 從 GitHub 的步驟時間與記錄量的）
   - 發布建置：每台 Mac 約 2 小時，整個預演要等它。背景工作程式先單獨編一次（Apple Silicon 44 分），app 再整個編一次（66 分）；兩次有 302 個 crate 都編了，什麼都沒共用。兩次的最後一段是我們自己的大 crate（`codegen-units = 1` 加 LTO），分別約 25 分和 43 分。讓兩次用同一組依賴（或一次編完），每台 Mac 大約可省 40 分；Windows（83 分）、Linux（27 分）也有同樣的重編。2026-11-30 修了：建背景工作程式時把 app 也選進去，讓 Cargo 用同一組依賴功能（`prepare-worker-sidecar.mjs`）；在 gate 上，之後的 app 建置只剩自己的 233 個單元，沒有重編共用的 crate（原本 464 個）。本機 `bun run desktop:build` 沒帶 `--target`，背景工作程式和 app 放在不同的建置資料夾，仍會各編一次。
+  - rc.5 之後（2026-11-30）：Mac 的重複編譯修了（app 那一步 398 → 209 個 crate），Linux、Windows 的 `--target` 也補了，等下一次預演驗證。同一種 Apple Silicon 機器快慢差很多（rc.5 的 Intel 工作每一段快 3.5–4 倍），比較要看編譯數，不看總時間。慢機器上剩下兩個執行檔各自最後約 30 分（最後幾個大 crate 加最佳化連結）；下一次預演打開 `cargo build --timings` 看具體是哪幾個 crate、哪個步驟，再決定：只對不影響效能的 crate 放寬 `codegen-units`、把 worker 併進同一個執行檔（一次連結；牽涉排程與簽章的路徑），或用較快的 GitHub 機器（要錢）。發布前不動。
   - Platform Native：Windows 約 2 小時，其中 vault-core 的單元測試 45 分（671 個）、`vault_lifecycle` 16 分，其餘是編譯和 release 版的 clippy。要先量每個測試在 Windows 上花多少，才知道是哪幾個慢、為什麼慢。macOS 約 73 分，E2E 的 46 分裡約 25 分是 13 個失敗各等滿 2 分鐘（原因同日修了：測試延遲按睡眠次數算）。Linux 約 18 分。
 
 - [ ] **WORK-AH-BACKUP-SPEED** — 第一次備份大量 Agent 對話太慢（2026-11-30，用戶真實資料約 12 GB，M5 Max，十分鐘約 1 GB）
