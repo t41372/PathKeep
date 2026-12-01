@@ -6,16 +6,16 @@ Devin CLI and the local agent in Devin Desktop use the same session database. On
 
 The bundled CLI in Devin Desktop 3.15.14 identifies itself as 3000.15.14. Its embedded migration SQL at bytes 154374534–154385972 covers Refinery migrations 1–21. The database uses 4 KiB pages and WAL. Both SQLite user version and application ID were zero. The exporter recognizes session tables by their schema and queries each native owner in physical rowid order.
 
-| Table | Ownership and use | Sample rows |
-|---|---|---:|
-| sessions | id, creation and activity Unix seconds, working directory, additional workspace directories, title, model and main-chain head | 12 |
-| message_nodes | session ID and node ID identify an occurrence. Parent node ID points into the same forest. chat_message and node metadata are JSON in TEXT cells | 10,466 |
-| tool_call_state | Session and call ID bind ACP invocation and completion data | 1,656 |
-| subagent_heads | Session and agent ID name a child chain head | 4 |
-| live_row_times | First presentation timestamp for a text, thought or tool row | 2,256 |
-| session_window_tools | Producer’s saved tool list for a compaction window | 3 |
-| prompt_history | Session-scoped prompt and shell history | 0 |
-| rendered_commits | Session-scoped sequenced HTML | 0 |
+| Table                | Ownership and use                                                                                                                                | Sample rows |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------: |
+| sessions             | id, creation and activity Unix seconds, working directory, additional workspace directories, title, model and main-chain head                    |          12 |
+| message_nodes        | session ID and node ID identify an occurrence. Parent node ID points into the same forest. chat_message and node metadata are JSON in TEXT cells |      10,466 |
+| tool_call_state      | Session and call ID bind ACP invocation and completion data                                                                                      |       1,656 |
+| subagent_heads       | Session and agent ID name a child chain head                                                                                                     |           4 |
+| live_row_times       | First presentation timestamp for a text, thought or tool row                                                                                     |       2,256 |
+| session_window_tools | Producer’s saved tool list for a compaction window                                                                                               |           3 |
+| prompt_history       | Session-scoped prompt and shell history                                                                                                          |           0 |
+| rendered_commits     | Session-scoped sequenced HTML                                                                                                                    |           0 |
 
 The copied store had 114 parentless nodes, 750 branching parents and 2,768 distinct scoped message IDs. Current main-chain walks reached 2,124 nodes. Four child heads in two sessions reached 69 more. All other occurrences remain in the member. The message ID correlates producer output. Node identity and the recorded head determine the displayed line. A replaced node can acquire a physical ordinal after its child. SQL creation times have second precision. Message timestamps also carry RFC 3339 UTC with fractional seconds.
 
@@ -43,11 +43,11 @@ The native resume operation accepts a session ID, but the session data carries n
 
 The 2026-12-01 review probe published 12 members and 10,466 node records from an APFS clone. Retained rows contained 114 roots, four subagent heads and 654 images. All eight history attachments were retained. The first capture stored 112,650,497 compressed payload bytes. Appending one synthetic assistant node and advancing its session's head in the largest copied member added 323,307 bytes. The idle run added zero. All three runs reported zero diagnostics.
 
-| Release backup on macOS | Census wall time | Source transaction | Whole backup | Peak RSS |
-|---|---:|---:|---:|---:|
-| Initial | 3,612.06 ms | 3,610.23 ms | 12,655.05 ms | 142.92 MiB |
-| One appended node | 2,100.71 ms | 2,099.71 ms | 10,119.89 ms | 117.41 MiB |
-| Unchanged | 6.18 ms | 0.00 ms | 30.13 ms | 26.34 MiB |
+| Release backup on macOS | Census wall time | Source transaction | Whole backup |   Peak RSS |
+| ----------------------- | ---------------: | -----------------: | -----------: | ---------: |
+| Initial                 |      3,612.06 ms |        3,610.23 ms | 12,655.05 ms | 142.92 MiB |
+| One appended node       |      2,100.71 ms |        2,099.71 ms | 10,119.89 ms | 117.41 MiB |
+| Unchanged               |          6.18 ms |            0.00 ms |     30.13 ms |  26.34 MiB |
 
 Each case ran in a fresh release process against the same private store. A separate writer kept the copied WAL open. Census time covers file marks and either staging all members or validating and replaying the receipt. The transaction timer starts immediately after SQLite begins its deferred transaction and ends when the source connection closes. Whole-backup time includes subsequent verification, publication, search and attachments. Peak RSS comes from the child's macOS `wait4` result and includes archive open. The initial process also streamed the retained evidence to check the counts. These are individual runs with normal filesystem caching.
 
