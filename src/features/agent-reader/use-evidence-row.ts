@@ -17,12 +17,15 @@ import {
 } from '@/lib/backend-client/agent-chats'
 import { queryKeys } from '@/lib/query'
 import { hasOmitted, rowKey } from './row-model'
+import { lineKey } from './use-windows'
 
 /** The conversation and line a transcript shows: rows are read from it. */
 export interface ReaderLine {
   id: string
   publication: string
-  /** A Pi leaf; `null` for the line the tool used last. */
+  /** A source other than the current one (an in-session subagent's); `null`: the current. */
+  branch: string | null
+  /** A leaf (Pi, Devin); `null` for the line the tool used last. */
   leaf: number | null
 }
 
@@ -39,7 +42,7 @@ export function useEvidenceRow(row: ChatRow, wanted: boolean) {
     queryKey: queryKeys.agentChatEvidenceRow(
       line?.id ?? '',
       line?.publication ?? '',
-      line?.leaf === null || line === null ? 'current' : `leaf:${line.leaf}`,
+      line === null ? 'current' : lineKey(line.branch, line.leaf),
       row.sourceId,
       row.ordinal,
     ),
@@ -53,6 +56,7 @@ export function useEvidenceRow(row: ChatRow, wanted: boolean) {
         const window = await agentChatsClient.window<ChatRow>({
           id: line.id,
           publication: line.publication,
+          ...(line.branch === null ? {} : { branch: line.branch }),
           ...(line.leaf === null ? {} : { leaf: line.leaf }),
           anchor: {
             kind: 'record',

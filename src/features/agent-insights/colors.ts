@@ -20,6 +20,7 @@ export const TOOL_COLOR: Record<AgentToolId, string> = {
   pi: 'var(--chart-3)',
   deepseek: 'var(--chart-5)',
   antigravity: 'var(--chart-4)',
+  devin: 'var(--chart-6)',
 }
 
 export const OTHER_COLOR = 'var(--chart-other)'

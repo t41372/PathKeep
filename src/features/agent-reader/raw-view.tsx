@@ -150,6 +150,7 @@ export function RawView({
     id,
     publication: header.publication,
     view: 'raw',
+    branch: null,
     leaf: null,
     knownTotal: header.physicalRecords,
     range,

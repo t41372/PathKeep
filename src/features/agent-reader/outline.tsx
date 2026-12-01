@@ -40,6 +40,7 @@ export function Outline({
     id,
     publication,
     view: 'prompts',
+    branch: null,
     leaf,
     knownTotal: promptCount,
     range,

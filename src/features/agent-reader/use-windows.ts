@@ -32,7 +32,9 @@ interface Options {
   id: string
   publication: string
   view: ChatView
-  /** A Pi leaf; `null` for the line the tool used last. */
+  /** A source other than the current one (an in-session subagent's); `null`: the current. */
+  branch: string | null
+  /** A leaf (Pi, Devin); `null` for the line the tool used last. */
   leaf: number | null
   /** The view's length before a window says (the header's counts). */
   knownTotal: number
@@ -42,20 +44,32 @@ interface Options {
   onStale: () => void
 }
 
-function lineKey(leaf: number | null) {
-  return leaf === null ? 'current' : `leaf:${leaf}`
+/** The length a window of this line (`lineKey`, a window key without its index) gave. */
+function answeredTotal(line: readonly unknown[]) {
+  for (const [, data] of queryClient.getQueriesData<ChatWindow<unknown>>({
+    queryKey: line,
+  }))
+    if (data) return data.total
+  return null
+}
+
+/** The part of a cache key that names a line: its source, if not the current one, and its end. */
+export function lineKey(branch: string | null, leaf: number | null) {
+  const end = leaf === null ? 'current' : `leaf:${leaf}`
+  return branch === null ? end : `source:${branch}|${end}`
 }
 
 export function useWindows<Row>({
   id,
   publication,
   view,
+  branch,
   leaf,
   knownTotal,
   range,
   onStale,
 }: Options) {
-  const line = lineKey(leaf)
+  const line = lineKey(branch, leaf)
   const keyOf = useCallback(
     (index: number) =>
       queryKeys.agentChatWindow(id, publication, view, line, index),
@@ -82,6 +96,7 @@ export function useWindows<Row>({
             id,
             publication,
             view,
+            ...(branch === null ? {} : { branch }),
             ...(leaf === null ? {} : { leaf }),
             anchor: { kind: 'rank', rank: index * WINDOW },
             limit: WINDOW,
@@ -104,8 +119,13 @@ export function useWindows<Row>({
   }, [stale, onStale])
 
   // The newest answer's length wins: a leaf's line is only known once read.
-  let total = knownTotal
+  // While none of the windows needed now is read (a jump far down), the
+  // length another window of this line already gave stands, not
+  // `knownTotal`: a publication never changes, so that length is exact, and
+  // the list keeps its height instead of shrinking under the scroll.
+  let total: number | null = null
   for (const result of results) if (result.data) total = result.data.total
+  total ??= answeredTotal(keyOf(0).slice(0, -1)) ?? knownTotal
 
   const rankState = useCallback(
     (rank: number): RankState<Row> => {

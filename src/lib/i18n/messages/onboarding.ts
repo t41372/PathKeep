@@ -135,7 +135,7 @@ export const onboarding = defineMessages({
           'Claude Code deletes conversations after 30 days by default (you can change that in its own settings). The first backup saves the {count} conversation files still there now.',
         nothing: {
           title: 'No sources found for Agent conversations',
-          body: 'PathKeep looks for the folders of Claude Code, Codex, Pi, DeepSeek Harness and Antigravity. Once one of them is installed and has been used, check again. Or go back and untick this kind for now; Home will ask you once one turns up.',
+          body: 'PathKeep looks for the folders of Claude Code, Codex, Pi, DeepSeek Harness, Antigravity and Devin. Once one of them is installed and has been used, check again. Or go back and untick this kind for now; Home will ask you once one turns up.',
         },
         checkAgain: 'Check again',
         counting: 'Counting files…',
@@ -476,7 +476,7 @@ export const onboarding = defineMessages({
           'Claude Code 默认 30 天后删掉旧对话（可以在它自己的设置里改）。第一次备份会把现在还在的 {count} 个对话文件先存下来。',
         nothing: {
           title: '找不到 Agent 对话的来源',
-          body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的文件夹。装好并使用过之后，再检查一次；或回上一步先不选这个类型，之后找到了，首页会问你。',
+          body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity、Devin 的文件夹。装好并使用过之后，再检查一次；或回上一步先不选这个类型，之后找到了，首页会问你。',
         },
         checkAgain: '重新检查',
         counting: '正在数文件…',
@@ -796,7 +796,7 @@ export const onboarding = defineMessages({
           'Claude Code 預設 30 天後刪掉舊對話（可以在它自己的設定裡改）。第一次備份會把現在還在的 {count} 個對話檔先存下來。',
         nothing: {
           title: '找不到 Agent 對話的來源',
-          body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的資料夾。裝好並使用過之後，再檢查一次；或回上一步先不選這個類型，之後找到了，首頁會問你。',
+          body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity、Devin 的資料夾。裝好並使用過之後，再檢查一次；或回上一步先不選這個類型，之後找到了，首頁會問你。',
         },
         checkAgain: '重新檢查',
         counting: '正在數檔案…',

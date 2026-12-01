@@ -415,7 +415,10 @@ export default defineConfig({
     // Antigravity turning up after the kind is on: it adds conversations
     // the specs before would count, and the archive is wiped after it.
     project('agent-antigravity', ['agent-antigravity.spec.ts'], 'repair'),
-    project('wipe', ['wipe.spec.ts'], 'agent-antigravity'),
+    // Devin turning up after the kind is on, the same way: its sessions add
+    // conversations too, and the archive is wiped after it.
+    project('agent-devin', ['agent-devin.spec.ts'], 'agent-antigravity'),
+    project('wipe', ['wipe.spec.ts'], 'agent-devin'),
     // Sets up a new archive in the empty data folder wipe leaves behind, and
     // deletes it again.
     project('empty', ['semantic-empty-archive.spec.ts'], 'wipe'),

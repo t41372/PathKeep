@@ -167,6 +167,8 @@ export const agentReader = defineMessages({
         'A subagent of this conversation, at a step the tool didn’t record',
       unplaced_other:
         'Subagents of this conversation, at steps the tool didn’t record',
+      inSession_one: 'A subagent that ran inside this conversation',
+      inSession_other: 'Subagents that ran inside this conversation',
       compaction:
         'The context was compacted here (about {tokens} tokens before)',
       compactionPlain: 'The context was compacted here',
@@ -224,6 +226,8 @@ export const agentReader = defineMessages({
       tokens: '{count} tokens',
       explain:
         'A subagent has its own record file; PathKeep keeps it under the step that called it and doesn’t list it on its own.',
+      explainInSession:
+        'This subagent ran inside the conversation and has no record file of its own. PathKeep shows it from the conversation’s saved records.',
       back: 'Back to {title}',
       close: 'Close',
     },
@@ -386,6 +390,8 @@ export const agentReader = defineMessages({
       subagentsTotal: '总工时 {duration}',
       unplaced_one: '这段对话的子代理，工具没记下是哪一步派出的',
       unplaced_other: '这段对话的子代理，工具没记下是哪一步派出的',
+      inSession_one: '在这段对话里运行的子代理',
+      inSession_other: '在这段对话里运行的子代理',
       compaction: '上下文在这里压缩了（压缩前约 {tokens} token）',
       compactionPlain: '上下文在这里压缩了',
       compactionBody:
@@ -437,6 +443,8 @@ export const agentReader = defineMessages({
       tokens: '{count} token',
       explain:
         '子代理有自己的记录文件；PathKeep 把它挂在调用它的那一步下面，不在列表里单独列出。',
+      explainInSession:
+        '这个子代理是在对话里面运行的，没有自己的记录文件。PathKeep 从这段对话存下的记录里显示它。',
       back: '回到 {title}',
       close: '关闭',
     },
@@ -599,6 +607,8 @@ export const agentReader = defineMessages({
       subagentsTotal: '總工時 {duration}',
       unplaced_one: '這段對話的子代理，工具沒記下是哪一步派出的',
       unplaced_other: '這段對話的子代理，工具沒記下是哪一步派出的',
+      inSession_one: '在這段對話裡執行的子代理',
+      inSession_other: '在這段對話裡執行的子代理',
       compaction: '上下文在這裡壓縮了（壓縮前約 {tokens} token）',
       compactionPlain: '上下文在這裡壓縮了',
       compactionBody:
@@ -650,6 +660,8 @@ export const agentReader = defineMessages({
       tokens: '{count} token',
       explain:
         '子代理有自己的紀錄檔；PathKeep 把它掛在呼叫它的那一步底下，不在列表裡單獨列出。',
+      explainInSession:
+        '這個子代理是在對話裡面執行的，沒有自己的紀錄檔。PathKeep 從這段對話存下的紀錄裡顯示它。',
       back: '回到 {title}',
       close: '關閉',
     },

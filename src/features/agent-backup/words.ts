@@ -138,6 +138,15 @@ export function isProblem(availability: SourceAvailability) {
  */
 export function warningKey(code: string, counted = true): MessageKey {
   if (code === 'root-missing') return 'agentTasks.warnings.missing'
+  // Devin keeps every conversation in one database: a database PathKeep
+  // can't read yet adds nothing new (unlike a file kept as it is), and
+  // conversations kept as folders aren't read. Before the generic
+  // `unsupported`, which says the file is saved as it is.
+  if (code === 'devin-unsupported-folder-store')
+    return 'agentTasks.warnings.devinFolders'
+  if (code.startsWith('devin-unsupported-'))
+    return 'agentTasks.warnings.devinDatabase'
+  if (code === 'invalid_session_id') return 'agentTasks.warnings.sessionSkipped'
   if (code === 'root-changed' || code === 'root_changed')
     return 'agentTasks.warnings.changed'
   if (code === 'destination-unavailable')
@@ -244,7 +253,7 @@ const NOTE_GROUPS: [RegExp, MessageKey][] = [
   ],
   [/unrecognized|unknown-required-event/, 'agentTasks.notes.unknownRecords'],
   [
-    /metadata|missing_native|missing_history_array|header|entry-identity/,
+    /metadata|missing_native|missing_history_array|header|entry-identity|^invalid_workspace_dirs$/,
     'agentTasks.notes.details',
   ],
   [

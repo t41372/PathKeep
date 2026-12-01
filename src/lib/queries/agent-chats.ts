@@ -1,7 +1,8 @@
 /**
  * Queries for the conversation list and the reader: list pages, counts,
  * one conversation's header, info panel,
- * subagents and prompt versions; the marks a person puts on a
+ * subagents (child conversations and the ones kept inside it) and prompt
+ * versions; the marks a person puts on a
  * conversation; and keeping all of them current.
  *
  * Responsibilities: one cached copy of each answer, read only while the
@@ -22,9 +23,12 @@ import {
 import { useCallback, useEffect } from 'react'
 import {
   agentChatsClient,
+  type ChatBranches,
+  type ChatChildCard,
   type ChatEditRequest,
   type ChatHeader,
   type ChatGroup,
+  type ChatInSessionSubagent,
   type ChatListPage,
   type ChatListQuery,
 } from '@/lib/backend-client/agent-chats'
@@ -121,8 +125,58 @@ export function useChatInfo(id: string, enabled: boolean) {
   })
 }
 
-/** A conversation's subagents (cards), every page of them. */
-export function useChatChildren(id: string, publication: string | undefined) {
+/** An in-session subagent with the publication its `target` is read in. */
+export interface InSessionSubagent extends ChatInSessionSubagent {
+  publication: string
+}
+
+/** A conversation's subagents, every page of both lists. */
+export interface ChatSubagents {
+  /** Subagents with conversations of their own (cards). */
+  children: ChatChildCard[]
+  /** Subagents the tool keeps inside this conversation (Devin). */
+  inSession: InSessionSubagent[]
+  /** Where the line the tool used last ends. */
+  latestLeaf: number | null
+}
+
+/**
+ * Where the next page of each list starts: its cursor, `undefined` from
+ * the start, `null` once that list is read to its end. Each answer carries
+ * both lists, and one with no cursor starts from the beginning again.
+ */
+interface SubagentCursors {
+  children?: string | null
+  inSession?: string | null
+}
+
+const FROM_THE_START: SubagentCursors = {}
+
+function subagentsOf(
+  data: InfiniteData<ChatBranches, SubagentCursors>,
+): ChatSubagents {
+  const children: ChatChildCard[] = []
+  const inSession: InSessionSubagent[] = []
+  data.pages.forEach((page, index) => {
+    const asked = data.pageParams[index]
+    // A list already read to its end came back from its start: not again.
+    if (asked?.children !== null) children.push(...page.children)
+    if (asked?.inSession !== null)
+      for (const subagent of page.inSessionSubagents ?? [])
+        inSession.push({ ...subagent, publication: page.publication })
+  })
+  return {
+    children,
+    inSession,
+    latestLeaf: data.pages[0]?.leaves.latestRecorded ?? null,
+  }
+}
+
+/**
+ * A conversation's subagents, every page of them: child conversations and
+ * in-session subagents, each list paged by its own cursor.
+ */
+export function useChatSubagents(id: string, publication: string | undefined) {
   const { readable } = useAgentKind()
   const query = useInfiniteQuery({
     queryKey: queryKeys.agentChatChildren(id, publication ?? ''),
@@ -131,10 +185,25 @@ export function useChatChildren(id: string, publication: string | undefined) {
         id,
         publication,
         limit: CHILDREN_PAGE,
-        ...(pageParam ? { childrenAfter: pageParam } : {}),
+        ...(pageParam.children ? { childrenAfter: pageParam.children } : {}),
+        ...(pageParam.inSession
+          ? { inSessionSubagentsAfter: pageParam.inSession }
+          : {}),
       }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.childrenAfter ?? undefined,
+    initialPageParam: FROM_THE_START,
+    getNextPageParam: (page, _pages, asked): SubagentCursors | undefined => {
+      const next = {
+        children: asked.children === null ? null : (page.childrenAfter ?? null),
+        inSession:
+          asked.inSession === null
+            ? null
+            : (page.inSessionSubagentsAfter ?? null),
+      }
+      return next.children === null && next.inSession === null
+        ? undefined
+        : next
+    },
+    select: subagentsOf,
     enabled: readable && publication !== undefined,
     staleTime: Infinity,
   })

@@ -64,7 +64,7 @@ export const enableAgent = defineMessages({
         '{count} other files in these folders aren’t ones PathKeep recognises, so they aren’t counted or saved.',
       nothingFound: {
         title: 'No Agent tool folders on this computer',
-        body: 'PathKeep looks for the folders of Claude Code, Codex, Pi, DeepSeek Harness and Antigravity. Once one of them is installed and has been used, check again.',
+        body: 'PathKeep looks for the folders of Claude Code, Codex, Pi, DeepSeek Harness, Antigravity and Devin. Once one of them is installed and has been used, check again.',
         lookedIn: 'Looked in:',
         checkAgain: 'Check again',
       },
@@ -84,6 +84,12 @@ export const enableAgent = defineMessages({
           'This folder has files, but they aren’t laid out the way Codex keeps its history, so nothing in it is backed up. Choose Codex’s own folder, or its sessions or archived_sessions folder.',
         linkSkipped:
           'Pi’s sessions folder here is a link, and PathKeep doesn’t follow links, so nothing in it is backed up. Choose the folder the link points to instead.',
+        devinUnsupported:
+          'Devin keeps its history here in a form PathKeep can’t read yet, so nothing from it is backed up.',
+        devinFolderStore:
+          'Some Devin sessions here are kept as folders, which PathKeep doesn’t back up yet. Sessions in Devin’s database are backed up.',
+        devinInvalidSession:
+          'A Devin session here has an ID PathKeep can’t read, so that session isn’t backed up. The others are.',
       },
       reasons: {
         busy: 'Another task is using the archive. Try again when it has finished.',
@@ -241,7 +247,7 @@ export const enableAgent = defineMessages({
         '这些文件夹里还有 {count} 个 PathKeep 认不出来的文件，不计入，也不保存。',
       nothingFound: {
         title: '这台电脑上没有找到 Agent 工具的文件夹',
-        body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的文件夹。装好并使用过之后，再检查一次。',
+        body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity、Devin 的文件夹。装好并使用过之后，再检查一次。',
         lookedIn: '找过这些位置：',
         checkAgain: '重新检查',
       },
@@ -256,6 +262,12 @@ export const enableAgent = defineMessages({
           '这个文件夹里有文件，但不是 Codex 存历史记录的样子，所以里面的东西都不会备份。请选 Codex 自己的文件夹，或者它的 sessions 或 archived_sessions 文件夹。',
         linkSkipped:
           '这里 Pi 的 sessions 文件夹是一个链接，PathKeep 不会跟着链接走，所以里面的东西都不会备份。请改选链接指向的那个文件夹。',
+        devinUnsupported:
+          'Devin 在这里保存记录的格式 PathKeep 还读不了，所以这里的东西都不会备份。',
+        devinFolderStore:
+          '这里有些 Devin 对话是以文件夹保存的，PathKeep 还不会备份这种。Devin 数据库里的对话会备份。',
+        devinInvalidSession:
+          '这里有一段 Devin 对话的 ID PathKeep 读不出来，所以那一段不会备份，其他的会。',
       },
       reasons: {
         busy: '另一项工作正在使用存档。等它做完再试一次。',
@@ -400,7 +412,7 @@ export const enableAgent = defineMessages({
         '這些資料夾裡還有 {count} 個 PathKeep 認不出來的檔案，不計入，也不保存。',
       nothingFound: {
         title: '這台電腦上沒有找到 Agent 工具的資料夾',
-        body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的資料夾。裝好並使用過之後，再檢查一次。',
+        body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity、Devin 的資料夾。裝好並使用過之後，再檢查一次。',
         lookedIn: '找過這些位置：',
         checkAgain: '重新檢查',
       },
@@ -415,6 +427,12 @@ export const enableAgent = defineMessages({
           '這個資料夾裡有檔案，但不是 Codex 存歷史紀錄的樣子，所以裡面的東西都不會備份。請選 Codex 自己的資料夾，或者它的 sessions 或 archived_sessions 資料夾。',
         linkSkipped:
           '這裡 Pi 的 sessions 資料夾是一個連結，PathKeep 不會跟著連結走，所以裡面的東西都不會備份。請改選連結指向的那個資料夾。',
+        devinUnsupported:
+          'Devin 在這裡保存紀錄的格式 PathKeep 還讀不了，所以這裡的東西都不會備份。',
+        devinFolderStore:
+          '這裡有些 Devin 對話是以資料夾保存的，PathKeep 還不會備份這種。Devin 資料庫裡的對話會備份。',
+        devinInvalidSession:
+          '這裡有一段 Devin 對話的 ID PathKeep 讀不出來，所以那一段不會備份，其他的會。',
       },
       reasons: {
         busy: '另一項工作正在用存檔。等它做完再試一次。',

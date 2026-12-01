@@ -8,7 +8,9 @@
  *
  * Responsibilities: the virtual list, which windows to read, how rows join
  * into runs of tool calls, the turn under the pointer, the prompt at the
- * top (for the outline), and scrolling to a rank on request. Not
+ * top (for the outline), and scrolling to a rank on request. Subagents with
+ * no step to stand under (the tool didn't record which sent them, or it
+ * keeps them inside the conversation) come after the last row. Not
  * responsible for: how a row looks (`row-view.tsx`).
  */
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -28,11 +30,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type { ChatChildCard, ChatRow } from '@/lib/backend-client/agent-chats'
 import { cn } from '@/lib/cn'
 import { useI18n, type Formatters } from '@/lib/i18n'
+import type { InSessionSubagent } from '@/lib/queries/agent-chats'
 import { useReaderPrefs } from './reader-prefs'
 import { COLUMN, isToolOnly, launchesOf, toolCalls, turnKey } from './row-model'
 import { RowView, type RowContext, type RunPlace } from './row-view'
 import { ReaderLineContext, type ReaderLine } from './use-evidence-row'
-import { SubagentCards } from './tool-group'
+import { InSessionCards, SubagentCards } from './tool-group'
 import { WINDOW, useWindows, type RankState } from './use-windows'
 
 const ESTIMATE = 96
@@ -123,33 +126,43 @@ function placeOf(
   return { kind: 'start', calls: toolCalls(rows), rows }
 }
 
+const NO_SUBAGENTS: InSessionSubagent[] = []
+
 export function Transcript({
   id,
   publication,
+  branch = null,
   leaf,
   knownTotal,
   subagents,
+  inSession = NO_SUBAGENTS,
   f,
   control,
   switchedPrompt,
   onPickVersion,
   onOpenChild,
+  onOpenInSession,
   onTopTurn,
   onStale,
   scrollRequest = null,
 }: {
   id: string
   publication: string
+  /** A source other than the current one (an in-session subagent's line). */
+  branch?: string | null
   leaf: number | null
   knownTotal: number
   /** This conversation's subagents (cards). */
   subagents: ChatChildCard[]
+  /** Subagents the tool keeps inside this conversation (Devin). */
+  inSession?: InSessionSubagent[]
   f: Formatters
   control: RefObject<TranscriptControl | null>
   /** The prompt whose earlier version is shown (`sourceId:ordinal`). */
   switchedPrompt: string | null
   onPickVersion: (leaf: number, promptKey: string) => void
   onOpenChild: (child: ChatChildCard) => void
+  onOpenInSession?: (subagent: InSessionSubagent) => void
   /** The turn number of the row at the top, for the outline. */
   onTopTurn?: (turn: number | null) => void
   onStale: () => void
@@ -164,13 +177,14 @@ export function Transcript({
     last: 0,
   })
   const readerLine = useMemo<ReaderLine>(
-    () => ({ id, publication, leaf }),
-    [id, publication, leaf],
+    () => ({ id, publication, branch, leaf }),
+    [id, publication, branch, leaf],
   )
   const { total, rankState } = useWindows<ChatRow>({
     id,
     publication,
     view: 'visible',
+    branch,
     leaf,
     knownTotal,
     range,
@@ -181,7 +195,9 @@ export function Transcript({
     [subagents],
   )
   const launches = useMemo(() => launchesOf(subagents), [subagents])
-  const count = total + (unplaced.length > 0 ? 1 : 0)
+  const shownInSession = onOpenInSession ? inSession : NO_SUBAGENTS
+  const count =
+    total + (unplaced.length > 0 || shownInSession.length > 0 ? 1 : 0)
 
   // eslint-disable-next-line react-hooks/incompatible-library -- the virtualizer is only read below
   const virtualizer = useVirtualizer({
@@ -308,11 +324,30 @@ export function Transcript({
             let turn: string | undefined
             if (item.index >= total) {
               body = (
-                <div className={cn(COLUMN, 'flex flex-col gap-2 pt-4 pb-8')}>
-                  <p className="text-[12px] text-muted-foreground">
-                    {t('agentReader.rows.unplaced', { count: unplaced.length })}
-                  </p>
-                  <SubagentCards cards={unplaced} onOpen={onOpenChild} />
+                <div className={cn(COLUMN, 'flex flex-col gap-4 pt-4 pb-8')}>
+                  {unplaced.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-[12px] text-muted-foreground">
+                        {t('agentReader.rows.unplaced', {
+                          count: unplaced.length,
+                        })}
+                      </p>
+                      <SubagentCards cards={unplaced} onOpen={onOpenChild} />
+                    </div>
+                  )}
+                  {onOpenInSession && shownInSession.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-[12px] text-muted-foreground">
+                        {t('agentReader.rows.inSession', {
+                          count: shownInSession.length,
+                        })}
+                      </p>
+                      <InSessionCards
+                        subagents={shownInSession}
+                        onOpen={onOpenInSession}
+                      />
+                    </div>
+                  )}
                 </div>
               )
             } else {

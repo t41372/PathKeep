@@ -24,7 +24,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToolIcon } from '@/features/data-kinds/tool-badge'
 import { folderLabel, inToolOrder, toolName } from '@/features/data-kinds/tools'
-import { rowNote } from '@/features/enable-agent/preview-model'
+import { rowNotes } from '@/features/enable-agent/preview-model'
 import type { AgentToolId } from '@/lib/backend-client/data-kinds'
 import { cn } from '@/lib/cn'
 import { useFormat, useI18n } from '@/lib/i18n'
@@ -200,7 +200,7 @@ function ToolRow({
           </span>
           {source.roots.map((root) => {
             const label = folderLabel(root.tool, root.path)
-            const note = rowNote(root)
+            const notes = rowNotes(root)
             return (
               <span key={root.rootId} className="flex flex-col gap-0.5">
                 {label && (
@@ -211,8 +211,9 @@ function ToolRow({
                 <span className="font-mono text-[11.5px] [overflow-wrap:anywhere] text-muted-foreground">
                   {root.path}
                 </span>
-                {note && (
+                {notes.map((note) => (
                   <span
+                    key={note}
                     className={cn(
                       'flex gap-1.5 text-xs leading-snug',
                       root.readable
@@ -226,7 +227,7 @@ function ToolRow({
                     />
                     {t(note)}
                   </span>
-                )}
+                ))}
               </span>
             )
           })}

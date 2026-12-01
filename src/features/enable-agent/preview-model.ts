@@ -43,10 +43,21 @@ export function isFound(row: RootInventory) {
  * or holds nothing PathKeep would back up although it has files: a Codex
  * folder in a layout PathKeep doesn't know, or a Pi folder whose `sessions`
  * is a link (PathKeep doesn't follow links; the person can choose the
- * folder it points to).
+ * folder it points to), or a Devin store PathKeep can't read yet. A Devin
+ * folder can have a second reason beside its database's (a leftover
+ * folder store); each reason is its own line.
  */
-export function rowNote(row: RootInventory): MessageKey | null {
-  const reason: RootReason | undefined = row.reason
+export function rowNotes(row: RootInventory): MessageKey[] {
+  const notes = [row.reason, ...(row.additionalReasons ?? [])].map((reason) =>
+    noteFor(row, reason),
+  )
+  return [...new Set(notes.filter((note) => note !== null))]
+}
+
+function noteFor(
+  row: RootInventory,
+  reason: RootReason | undefined,
+): MessageKey | null {
   if (!reason || reason === 'root-missing') return null
   if (reason === 'root-changed') return 'enableAgent.preview.rows.changed'
   if (reason === 'scope-denied') return 'enableAgent.preview.rows.scopeDenied'
@@ -62,6 +73,13 @@ export function rowNote(row: RootInventory): MessageKey | null {
       return 'enableAgent.preview.rows.layoutUnrecognized'
     case 'symlink-skipped':
       return 'enableAgent.preview.rows.linkSkipped'
+    case 'devin-unsupported-rollback-journal':
+    case 'devin-unsupported-linear-messages':
+      return 'enableAgent.preview.rows.devinUnsupported'
+    case 'devin-unsupported-folder-store':
+      return 'enableAgent.preview.rows.devinFolderStore'
+    case 'devin-invalid-session-id':
+      return 'enableAgent.preview.rows.devinInvalidSession'
   }
 }
 

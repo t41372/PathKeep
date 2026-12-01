@@ -60,6 +60,12 @@ export const agentTasks = defineMessages({
         'A folder or file couldn’t be read: no permission, or the disk isn’t connected.',
       changed:
         'The folder was replaced by a different one since it was approved, so it wasn’t read.',
+      devinDatabase:
+        'Devin keeps its history here in a form PathKeep can’t read yet, so nothing new from it was saved. What was saved before stays.',
+      devinFolders:
+        'Devin conversations kept as folders aren’t backed up yet; the ones in its database are.',
+      sessionSkipped:
+        'A Devin conversation’s ID couldn’t be read, so that conversation wasn’t saved.',
       format:
         'In a form PathKeep doesn’t read yet; saved as it is, to be read once it does.',
       writing: 'Being written while the backup ran; read next time.',
@@ -246,6 +252,11 @@ export const agentTasks = defineMessages({
       missing: '文件夹不在。',
       unreadable: '有个文件夹或文件读不到：没有权限，或者磁盘没有接上。',
       changed: '文件夹在同意之后被换成了另一个，所以没有读。',
+      devinDatabase:
+        'Devin 在这里保存记录的格式 PathKeep 还读不了，所以这次没有存下新内容。之前存下的都还在。',
+      devinFolders:
+        '以文件夹保存的 Devin 对话还不会备份；数据库里的对话会备份。',
+      sessionSkipped: '有一段 Devin 对话的 ID 读不出来，所以那一段没有存下。',
       format: '格式 PathKeep 还读不懂；照原样存下了，等读得懂再读。',
       writing: '备份时正在写入；下次再读。',
       damaged: '有一部分坏了或者被截断；照原样存下了，其余的都读了。',
@@ -409,6 +420,11 @@ export const agentTasks = defineMessages({
       missing: '資料夾不在。',
       unreadable: '有個資料夾或檔案讀不到：沒有權限，或者磁碟沒有接上。',
       changed: '資料夾在同意之後被換成了另一個，所以沒有讀。',
+      devinDatabase:
+        'Devin 在這裡保存紀錄的格式 PathKeep 還讀不了，所以這次沒有存下新內容。之前存下的都還在。',
+      devinFolders:
+        '以資料夾保存的 Devin 對話還不會備份；資料庫裡的對話會備份。',
+      sessionSkipped: '有一段 Devin 對話的 ID 讀不出來，所以那一段沒有存下。',
       format: '格式 PathKeep 還讀不懂；照原樣存下了，等讀得懂再讀。',
       writing: '備份時正在寫入；下次再讀。',
       damaged: '有一部分壞了或者被截斷；照原樣存下了，其餘的都讀了。',

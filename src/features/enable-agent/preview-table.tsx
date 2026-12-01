@@ -17,7 +17,7 @@ import { ToolBadge } from '@/features/data-kinds/tool-badge'
 import { folderLabel } from '@/features/data-kinds/tools'
 import {
   conversationFiles,
-  rowNote,
+  rowNotes,
   subagentFiles,
   wire,
 } from './preview-model'
@@ -47,7 +47,7 @@ function SkeletonRow() {
 function FolderRow({ row }: { row: RootInventory }) {
   const { t } = useI18n()
   const format = useFormat()
-  const note = rowNote(row)
+  const notes = rowNotes(row)
   const counted = row.readable && row.countBasis !== 'unavailable'
   const subagents = subagentFiles(row.counts)
   const label = folderLabel(row.tool, row.path)
@@ -66,8 +66,9 @@ function FolderRow({ row }: { row: RootInventory }) {
         <span className="font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground">
           {row.path}
         </span>
-        {note && (
+        {notes.map((note) => (
           <span
+            key={note}
             className={cn(
               'mt-1 flex gap-1.5 text-xs leading-snug',
               row.readable ? 'text-muted-foreground' : 'text-foreground',
@@ -79,7 +80,7 @@ function FolderRow({ row }: { row: RootInventory }) {
             />
             {t(note)}
           </span>
-        )}
+        ))}
       </td>
       <td className="text-right whitespace-nowrap tabular">
         {counted ? (

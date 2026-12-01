@@ -21,6 +21,7 @@ export const dataKinds = defineMessages({
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',
       antigravity: 'Antigravity',
+      devin: 'Devin',
     },
     folders: {
       claudeDesktop: 'Claude desktop app (local Cowork sessions)',
@@ -143,6 +144,7 @@ export const dataKinds = defineMessages({
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',
       antigravity: 'Antigravity',
+      devin: 'Devin',
     },
     folders: {
       claudeDesktop: 'Claude 桌面应用（本机的 Cowork 会话）',
@@ -259,6 +261,7 @@ export const dataKinds = defineMessages({
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',
       antigravity: 'Antigravity',
+      devin: 'Devin',
     },
     folders: {
       claudeDesktop: 'Claude 桌面應用程式（本機的 Cowork 工作階段）',

@@ -477,6 +477,19 @@ export interface ChatChildCard extends ChatSummary {
   model: string | null
 }
 
+/**
+ * A subagent the tool keeps inside the conversation that sent it (Devin):
+ * not a conversation of its own but a line of this one, ending at its last
+ * record. Read it with `window` at `target`, with the `publication` of the
+ * response that listed it.
+ */
+export interface ChatInSessionSubagent {
+  /** The tool's own name for it: the only name the tool records. */
+  agentId: string
+  /** `id` is this conversation; `branch` its source; `leaf` the line's end. */
+  target: { id: string; branch: string; leaf: number }
+}
+
 export interface ChatVersion {
   ordinal: number
   nativeId: string
@@ -490,6 +503,10 @@ export interface ChatBranches {
   sourcesAfter: string | null
   children: ChatChildCard[]
   childrenAfter: string | null
+  /** In-session subagents of the line asked for (`sourceId`, else the current one). */
+  inSessionSubagents: ChatInSessionSubagent[]
+  /** Their own cursor, apart from `childrenAfter`. */
+  inSessionSubagentsAfter: string | null
   versions: { count: number; items: ChatVersion[]; next: number | null } | null
   leaves: { ordinals: number[]; total: number; latestRecorded: number | null }
   leafNext: number | null
@@ -502,6 +519,7 @@ export interface ChatBranchesQuery {
   promptOrdinal?: number
   versionAfter?: number
   childrenAfter?: string
+  inSessionSubagentsAfter?: string
   limit?: number
   requestId?: string
 }

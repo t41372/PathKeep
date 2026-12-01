@@ -14,12 +14,13 @@ sources instead of being redrawn by hand.
 | `pi.svg`          | `https://pi.dev/logo-auto.svg`, the logo the Pi README links.                                                        |
 | `deepseek.png`    | `/Applications/DeepSeek Harness.app/Contents/Resources/icon.png` on the dev host, scaled to 128 px.                  |
 | `antigravity.png` | `/Applications/Antigravity.app/Contents/Resources/icon.icns` (Antigravity 2.36.0) on the dev host, scaled to 128 px. |
+| `devin.png`       | `Devin.app/Contents/Resources/Devin.icns` (Devin 3.15.14) on the dev host, scaled to 128 px.                         |
 
 ## Refresh Notes
 
 - Keep `src/features/data-kinds/tools.ts` aligned when a tool is added or
   removed; the tool ids are the backend's (`claude-code`, `codex`, `pi`,
-  `deepseek`, `antigravity`).
+  `deepseek`, `antigravity`, `devin`).
 - Prefer the icon the vendor ships with the tool itself (an app bundle or an
   official editor extension); otherwise use the vendor's site or repository.
 - Do not edit logo geometry in PathKeep. If a vendor changes its mark, replace

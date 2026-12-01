@@ -33,9 +33,10 @@ import { useI18n } from '@/lib/i18n'
 import { commandErrorCode } from '@/lib/ipc/command-error'
 import { queryClient, queryKeys } from '@/lib/query'
 import {
-  useChatChildren,
   useChatHeader,
   useChatInfo,
+  useChatSubagents,
+  type InSessionSubagent,
 } from '@/lib/queries/agent-chats'
 import { spacePath } from '@/lib/spaces'
 import { FindBar } from './find-bar'
@@ -48,9 +49,12 @@ import { ReaderPrefsContext, useLoadedReaderPrefs } from './reader-prefs'
 import { ReaderHeader } from './reader-header'
 import { RenameDialog } from './rename-dialog'
 import { ResumeMenu } from './resume-menu'
-import { SubagentSheet } from './subagent-sheet'
+import { SubagentSheet, type SheetEntry } from './subagent-sheet'
 import { Transcript, type TranscriptControl } from './transcript'
 import { useReaderFind } from './use-reader-find'
+
+const NO_CARDS: ChatChildCard[] = []
+const NO_IN_SESSION: InSessionSubagent[] = []
 
 function ReaderSkeleton() {
   const { t } = useI18n()
@@ -158,16 +162,33 @@ export function Reader({
   const [line, setLine] = useState<{ leaf: number; prompt: string } | null>(
     null,
   )
-  const [sheet, setSheet] = useState<ChatChildCard[]>([])
+  const [sheet, setSheet] = useState<SheetEntry[]>([])
   const [topTurn, setTopTurn] = useState<number | null>(null)
   const control = useRef<TranscriptControl | null>(null)
   const publication = header.data?.publication
-  const children = useChatChildren(id, publication)
-  const cards = useMemo(
-    () => children.data?.pages.flatMap((page) => page.children) ?? [],
-    [children.data],
+  const subagents = useChatSubagents(id, publication)
+  const cards = subagents.data?.children ?? NO_CARDS
+  const inSession = subagents.data?.inSession ?? NO_IN_SESSION
+  const latestLeaf = subagents.data?.latestLeaf ?? null
+  // An in-session subagent in the sheet follows the conversation to a newer
+  // publication: its line is looked up again by its name.
+  const shownSheet = useMemo(
+    () =>
+      sheet.map((entry): SheetEntry => {
+        if (entry.kind !== 'inSession') return entry
+        const fresh = inSession.find(
+          (subagent) => subagent.agentId === entry.subagent.agentId,
+        )
+        return fresh ? { kind: 'inSession', subagent: fresh } : entry
+      }),
+    [sheet, inSession],
   )
-  const latestLeaf = children.data?.pages[0]?.leaves.latestRecorded ?? null
+  // Find opens the subagents on an occurrence's path: child conversations.
+  const showFound = useCallback(
+    (stack: ChatChildCard[]) =>
+      setSheet(stack.map((child) => ({ kind: 'child', child }))),
+    [],
+  )
   // The tool's file, for "Show in Finder": read when the menu opens.
   const details = useChatInfo(id, menuOpen || info)
 
@@ -193,7 +214,7 @@ export function Reader({
     at,
     onStale: refreshHeader,
     onFind,
-    onSheet: setSheet,
+    onSheet: showFound,
     onLine: pickLine,
     onRaw: setRaw,
   })
@@ -310,13 +331,17 @@ export function Reader({
                   leaf={leaf}
                   knownTotal={data.visibleRecords}
                   subagents={cards}
+                  inSession={inSession}
                   f={f}
                   control={control}
                   switchedPrompt={line?.prompt ?? null}
                   onPickVersion={(next, prompt) => {
                     setLine(next === latestLeaf ? null : { leaf: next, prompt })
                   }}
-                  onOpenChild={(child) => setSheet([child])}
+                  onOpenChild={(child) => setSheet([{ kind: 'child', child }])}
+                  onOpenInSession={(subagent) =>
+                    setSheet([{ kind: 'inSession', subagent }])
+                  }
                   onTopTurn={setTopTurn}
                   onStale={refreshHeader}
                   scrollRequest={finder.rootScroll}
@@ -339,7 +364,7 @@ export function Reader({
             )}
           </div>
           <SubagentSheet
-            stack={sheet}
+            stack={shownSheet}
             f={f}
             onStack={setSheet}
             findBar={

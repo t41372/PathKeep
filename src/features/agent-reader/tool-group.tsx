@@ -3,7 +3,8 @@
  * step's calls fold into one line, "Used 3 tools · changed +12 −3 lines",
  * with a dot when some did not succeed; open, it lists each call, and a
  * call opens its diff or its output. A subagent is a card that opens its
- * own transcript; several sent off together fold into one line.
+ * own transcript; several sent off together fold into one line. A subagent
+ * kept inside the conversation (Devin) is a card too.
  */
 import {
   Bot,
@@ -27,6 +28,7 @@ import {
 import type { ChatChildCard } from '@/lib/backend-client/agent-chats'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
+import type { InSessionSubagent } from '@/lib/queries/agent-chats'
 import { useReveal } from './find-target'
 import { durationText } from './reader-words'
 import { callArgument, type ToolCall } from './row-model'
@@ -297,6 +299,49 @@ export function ToolGroup({
   )
 }
 
+/** A subagent's card: its name, its time when recorded, and a way in. */
+function CardButton({
+  title,
+  titlePart,
+  agentMs,
+  onClick,
+}: {
+  title: string
+  /** Find's token for the title, when find looks in it. */
+  titlePart?: string
+  agentMs: number | null
+  onClick: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full min-w-0 items-center gap-2.5 rounded-lg border bg-card/60 px-3 py-2 text-left transition-colors duration-150 hover:bg-card"
+    >
+      <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="shrink-0 text-[12px] text-muted-foreground">
+        {t('agentReader.rows.subagent')}
+      </span>
+      <span data-part={titlePart} className="truncate text-[13px] font-medium">
+        {title}
+      </span>
+      {agentMs !== null && (
+        <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular">
+          {durationText(t, agentMs)}
+        </span>
+      )}
+      <ChevronRight
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground',
+          agentMs === null && 'ml-auto',
+        )}
+        aria-hidden
+      />
+    </button>
+  )
+}
+
 function SubagentCard({
   child,
   onOpen,
@@ -306,34 +351,38 @@ function SubagentCard({
 }) {
   const { t } = useI18n()
   return (
-    <button
-      type="button"
+    <CardButton
+      title={child.title?.trim() || t('agentReader.untitled')}
+      titlePart={`title:${child.id}`}
+      agentMs={child.agentMs}
       onClick={() => onOpen(child)}
-      className="flex w-full min-w-0 items-center gap-2.5 rounded-lg border bg-card/60 px-3 py-2 text-left transition-colors duration-150 hover:bg-card"
-    >
-      <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="shrink-0 text-[12px] text-muted-foreground">
-        {t('agentReader.rows.subagent')}
-      </span>
-      <span
-        data-part={`title:${child.id}`}
-        className="truncate text-[13px] font-medium"
-      >
-        {child.title?.trim() || t('agentReader.untitled')}
-      </span>
-      {child.agentMs !== null && (
-        <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular">
-          {durationText(t, child.agentMs)}
-        </span>
-      )}
-      <ChevronRight
-        className={cn(
-          'size-4 shrink-0 text-muted-foreground',
-          child.agentMs === null && 'ml-auto',
-        )}
-        aria-hidden
-      />
-    </button>
+    />
+  )
+}
+
+/**
+ * Subagents the tool keeps inside this conversation (Devin). The tool
+ * records only their name, not a title, a time or the step that sent them,
+ * so a card shows the name alone.
+ */
+export function InSessionCards({
+  subagents,
+  onOpen,
+}: {
+  subagents: InSessionSubagent[]
+  onOpen: (subagent: InSessionSubagent) => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {subagents.map((subagent) => (
+        <CardButton
+          key={subagent.agentId}
+          title={subagent.agentId}
+          agentMs={null}
+          onClick={() => onOpen(subagent)}
+        />
+      ))}
+    </div>
   )
 }
 

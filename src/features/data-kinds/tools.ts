@@ -14,6 +14,7 @@ import claudeCodeIcon from '@/assets/harness-icons/claude-code.svg'
 import codexDarkIcon from '@/assets/harness-icons/codex-dark.svg'
 import codexIcon from '@/assets/harness-icons/codex.svg'
 import deepseekIcon from '@/assets/harness-icons/deepseek.png'
+import devinIcon from '@/assets/harness-icons/devin.png'
 import piIcon from '@/assets/harness-icons/pi.svg'
 import { AGENT_TOOLS, type AgentToolId } from '@/lib/backend-client/data-kinds'
 import type { MessageKey } from '@/lib/i18n'
@@ -35,6 +36,7 @@ export const toolLooks: Record<AgentToolId, ToolLook> = {
   pi: { name: 'dataKinds.tools.pi', icon: piIcon },
   deepseek: { name: 'dataKinds.tools.deepseek', icon: deepseekIcon },
   antigravity: { name: 'dataKinds.tools.antigravity', icon: antigravityIcon },
+  devin: { name: 'dataKinds.tools.devin', icon: devinIcon },
 }
 
 export function toolName(id: AgentToolId): MessageKey {
