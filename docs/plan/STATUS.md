@@ -91,6 +91,20 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
 - [x] 存檔的不變量測試（`WORK-ARCHIVE-INVARIANTS`）。 2026-11-27：照 BACKLOG 先做的那幾條都有了。存檔資料夾裡沒有不認得的檔案（`WORK-VAULT-STORE-ROLES` 做的）；使用者輸入的東西經過每種操作都還在，含刪除後什麼都不剩、打開 0.5.0 的存檔（`vault_lifecycle::support::person_entered`，Codex 寫，Claude 剪過；新加的表或設定欄位沒分類就失敗）。它抓到搬家檔匯入已有對話的存檔會丟掉專案的命名、分區與釘選，已修（Codex 寫）。加密模式下沒有明文那一條要等 `WORK-ENCRYPT-AT-REST-ALL`（用戶 2026-11-18：不在 v0.6.0）；其餘幾條留在 BACKLOG。Rust 測試 2026-11-27 在 Linux 上跑過（只跑相關的）；E2E 等全部做完後的完整檢查。
 - [x] `WORK-WIPE-UNDONE-NOTICE`、`WORK-FAT-DATA-FOLDER-NOTICE`、`WORK-FAT-TWO-NAMES-EXPORT-SWEEP`、`WORK-MOVE-FILE-APP-VERSION`、`WORK-WRITE-LOCK-WINDOWS`、`WORK-WIPE-WAITS-FOR-BACKUP`。 o16 Linux，2026-11-23：`WORK-WIPE-UNDONE-NOTICE`（`wipe-notice.spec`）與 `WORK-MOVE-FILE-APP-VERSION`（`import-keeps-conversations.spec`、`upgrade-v05.spec`）E2E 通過；`WORK-FAT-DATA-FOLDER-NOTICE` 只驗了不在 FAT 上時不出現；其餘三項沒有 E2E。 2026-11-27 核對：其餘也都做了，沒有自己畫面的用 Rust 測試證明。`WORK-WIPE-WAITS-FOR-BACKUP`：刪除等正在跑的備份做完（`vault_lifecycle::group5::a_wipe_waits_for_an_admitted_browser_backup`）；`WORK-FAT-TWO-NAMES-EXPORT-SWEEP`：匯出資料夾清暫存檔時，內容和旁邊某個檔案一樣的留著（`group5::export_cleanup_keeps_equal_sibling_bytes_even_under_another_filename`）；`WORK-FAT-DATA-FOLDER-NOTICE` 照建議只提醒不擋，偵測在真的 FAT32 與 exFAT 映像上驗過（`storage_volume`，要掛載磁碟，手動選跑）；`WORK-WRITE-LOCK-WINDOWS`：說明改成現況（`write_lock.rs`、`data-model.md`）。
 
+### 5b. 備份的深度審查與兩個新工具（用戶 2026-12-01）
+
+- [ ] **WORK-BACKUP-REVIEW-1201** — 跨平台備份的深度審查：瀏覽器與 Agent 對話，查錯誤假設、資料遺失、「說成功其實沒成功」。
+  - 審查由 Codex（GPT-6.2 Astra max，唯讀）做，查了瀏覽器原始碼與這台電腦的真實資料（只看結構與數量）。每一條由獨立的 Opus 讀者對過程式碼，Claude 判定，再和審查方討論三輪，定下長期最好的修法；過度設計的部分（給舊版存檔的後備、反向交接的對照表、跨區塊的暫存計數器等）在第三輪刪掉，審查方同意。
+  - 瀏覽器 14 項，要修 13 項（B07 只改文件）。最重的：Takeout 同一毫秒內同網址同標題的第二筆被當成重複丟掉（B01，真實匯出約 50 萬筆中 5 筆）；Linux 上 Flatpak 與原生 Chrome 同名設定檔共用一個鍵（B02）；新分頁開的連結在洞察裡算成直接輸入（B03，Claude 決定改算連結，洞察重建一次）。
+  - Agent 14 項，要修 11 項；AG-14 已隨加速修好，AG-04、AG-11 只記錄。最重的：Windows 上從 Microsoft Store 裝的 Claude 桌面版找不到（AG-02）；Windows 上路徑大小寫與 `\\?\` 前綴讓附件和另外核准的資料夾讀不到（AG-03）；檔案還在寫入時，通知卻說全部存好了（AG-01：維持「留到下次」的既有設計，只改說法並補一次重試）；排程同時備份兩種資料時，一種的警告被另一種的成功蓋掉，沒有視窗時 Agent 備份還可能被中途關掉（AG-13 與 B13）。
+  - 定案的修法在交接資料夾 `review-1201/{BROWSER-FIXES,AGENT-FIXES,TRIAGE}.md`。修正由 Codex 分兩條實作（瀏覽器在 gate 機器、Agent 在 codex 機器），每項先寫會紅的測試；UI 與三種語言的文字由 Claude 做；Claude 審查後才合併。
+- [ ] **WORK-AH-ANTIGRAVITY** — 備份與閱讀 Google Antigravity 的 Agent 對話（用戶同意用這台電腦的真實資料開發與測試）。
+  - App、IDE、CLI 三個資料夾與 IDE 的搬家副本，一段對話一個 cascade ID；本體是每段對話的 SQLite（步驟是 protobuf），從存檔裡保留的內容讀，工具資料夾刪掉也讀得到。真實資料：176 段、127 份可讀本體共 10,054 步、49 份工具自己加密的舊本體（只存原樣，顯示標題與日期並說明原因，不找金鑰）。
+  - Codex 寫後端；Opus 審查找到四個要擋的問題（一個壞檔讓整次備份所有工具都停、文字格式的步驟讓建頁失敗、私自略過 `node_modules` 等檔案、前端型別），修正中。Claude 做工具清單、圖示、三種語言的文字、加密的說明，以及 E2E（`agent-antigravity.spec.ts`：工具後來才出現、開啟要先看資料夾、備份、閱讀、加密那段的說明、刪掉資料夾後再備份照樣讀得到）。
+- [ ] **WORK-AH-DEVIN** — 備份與閱讀 Devin（CLI 與桌面版共用的本機對話庫）。
+  - 研究完成：`~/.local/share/devin/cli/sessions.db` 是唯一來源；桌面版的回放快取、雲端對話、舊的 Windsurf/Cascade（加密）不在範圍。每段對話一個來源，一次唯讀交易匯出；匯出時每張表結束就收一個區塊，真實的 16 次寫入新增的壓縮資料從 110.8 MB 降到 4.6 MB。資料庫檔與 WAL 都沒變就整個跳過。
+  - 等 Antigravity 的「從保留的 SQLite 內容讀對話」合併後才動工（Devin 用同一套）。
+
 ### 6. 其他分支留下、還沒做的，與 BACKLOG 其餘每一項
 
 2026-11-22 逐項分了類（95 項；分類表與每項的證據在交接資料夾 `merge-1118/group6-triage.md`）：正常使用會碰到、要修的 3 項，已經修好的 16 項，只記錄的 75 項，要用戶決定的 1 項。

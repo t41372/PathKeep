@@ -3351,3 +3351,16 @@ Move imports preserve local Agent conversations, saved text locators, site overr
 - 2026-11-30：候選分支的 Platform Native：Linux 過，macOS 的 E2E 停在 `semantic-progress`（250 過，後面 54 個因專案鏈沒跑）。從產物的 trace 查到原因：測試 13.9 秒時所有呼叫都回「已鎖定」，頁面是鎖定畫面，但 app 沒有重啟（採樣的程序五分鐘前就啟動了）。E2E 用瀏覽器頁面經 bridge 操作，app 自己的視窗開在旁邊沒人碰；`lock.spec` 開了 App Lock，自動上鎖用預設的 5 分鐘，那個視窗的閒置計時就在 app 每次啟動 5 分鐘後把共用的工作階段鎖上，碰到哪支測試就是哪支。這次是前面的 `semantic-index` 在慢的 Mac 上跑了 5.1 分。與今天的改動無關。`lock.spec` 開完 App Lock 後在設定裡把自動上鎖改成 1 小時；沒有測試依賴閒置上鎖。
 - 2026-11-30：rc.5 裝到 KDE 測試機：各高度的雙擊照樣最大化，邊上的按下照樣調整大小，正式版的記錄檔（`~/.local/share/pathkeep/logs/rust.log`）有每次按下的 `window edges` 判斷。給 Devin 的重驗在交接資料夾 `devin/retest-rc5-linux.md`。
 - 2026-11-30：Devin 重驗 `v0.6.0-rc.4` 的 Linux（`devin/retest-rc4-linux.md`）：按鈕、拖右邊、`Close` 都過；頂端那一條在離上緣 +14、+19 螢幕像素雙擊不會最大化，+21 會，+19 時游標是 `top_side`。KDE 測試機上照同樣的位置（視窗頂在 0 和 336）、Devin 的順序、快和慢的雙擊都重現不出來；那台讀游標名稱的方法（跟 Devin 的一樣）連 5 點的邊裡都只讀到 `default`，看不到 GDK 設的游標，不能拿來比。+19 的 `top_side` 是 20 像素寬的邊設的，rc.4 還有兩處可能：tao 掛在視窗本身的那個（`event_loop.rs`，處理網頁傳上去的事件），或事件落在 webview 以外的 GDK 視窗時 Tauri 的那個（原本的判斷只認 webview 自己那個 GDK 視窗）。現在視窗也掛上同一個判斷，位置從事件所在的 GDK 視窗一路換算到視窗本身，兩處都蓋到；按在 20 像素寬的邊上的每個左鍵都在記錄檔寫一行判斷結果，再失敗時看得出是哪一步（`resize_edges.rs`）。KDE 測試機上新版沒有退步：三顆按鈕、頂端 5 點的邊和右邊拖拉、視窗頂在 0 與 336 時各高度的快慢雙擊都對。根本原因在 Devin 那台沒能證實，要 Devin 用下一個預演版再驗。觸控沒有改：tao 和 Tauri 的觸控處理器仍用 20 像素的邊，記在 BACKLOG。
+
+## 2026-12-01 — Agent 備份加速合併；備份深度審查；Antigravity、Devin 開工
+
+- **加速合併**（`WORK-AH-BACKUP-SPEED`，Codex 寫，Claude 與一個 Opus 子代理審查）：
+  - 兩條預備通道在四核以上的電腦上先讀、先解析接下來的新 Claude Code 與 Codex 對話檔；它們什麼都不寫，協調者經由授權重讀檔案、比對雜湊後才寫，事件與發布也只由它做。取消會傳到通道與協調者的等待。
+  - 切片只在還沒存過時才壓縮，壓縮方式只由檔名決定一次。發布前的驗證仍讀到版本結尾。
+  - 登記、看到、造訪合成一個證據交易；閱讀頁面成批寫，算頁數之前寫完。
+  - 審查要求刪掉的：散在 11 個檔案的量測計數與兩個 Cargo feature、比對用的範例。審查要求補上的：取消在通道等掃描名額時也有效（先紅後綠的測試）、大檔追加不再整檔重壓（300 MB 對話追加 2.54 → 1.39 秒寫入）、兩條通道只在四核以上開。
+  - Linux 四核：2 GB 第一次備份 263 → 219 秒、沒變的 43 → 13 秒、300 MB 對話追加整次 40.8 → 25.5 秒；存檔的正規化內容與改之前一位元組不差。
+  - 每次 Agent 備份在 app 的記錄裡寫一行摘要（觸發方式、檔案數、讀了多少來源位元組、每個階段幾秒），沒有路徑或名稱。用戶 Mac 上約 1.7 MB/s 的真實備份與合成資料之間的落差還沒解釋，下次真實備份看這一行。
+  - 基準程式 `examples/backup_speed.rs` 留作維護中的工具；語料放在 `BACKUP_SPEED_BASE`（預設系統暫存資料夾），峰值記憶體只在 Linux 上報。
+- **備份深度審查**（`WORK-BACKUP-REVIEW-1201`）：Codex 唯讀審查瀏覽器 14 項、Agent 14 項，每項由獨立 Opus 讀者對過程式碼、Claude 判定，與審查方討論三輪定案。真實資料只看結構與數量：兩份 Takeout 的 `Browser History` 嚴格按 `time_usec` 遞減、沒有同一微秒的兩筆，所以同毫秒的修正不需要跨區塊計數；Takeout 的 typed URL 與 session 在同一個歷史檔裡，沒有獨立檔案；已安裝的 Claude 桌面版（7.37095.0）程式裡有兩個 Windows 套件名稱，兩個都要找。修正實作中，見 STATUS 5b。
+- **Antigravity、Devin**（`WORK-AH-ANTIGRAVITY`、`WORK-AH-DEVIN`）：研究完成，Antigravity 後端第一版寫好、審查後修正中，前端、文字與 E2E 由 Claude 做；Devin 等 Antigravity 的 SQLite 對話讀取合併後動工。
