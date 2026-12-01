@@ -913,5 +913,10 @@
 - Rejoin after a downgrade cannot recover data already lost to an earlier faulty migration. Independent backups remain the recovery source.
 
 - [ ] **WORK-CI-TIME** — CI 跑得久，時間花在哪（2026-11-30 從 GitHub 的步驟時間與記錄量的）
-  - 發布建置：每台 Mac 約 2 小時，整個預演要等它。背景工作程式先單獨編一次（Apple Silicon 44 分），app 再整個編一次（66 分）；兩次有 302 個 crate 都編了，什麼都沒共用。兩次的最後一段是我們自己的大 crate（`codegen-units = 1` 加 LTO），分別約 25 分和 43 分。讓兩次用同一組依賴（或一次編完），每台 Mac 大約可省 40 分；Windows（83 分）、Linux（27 分）也有同樣的重編。
+  - 發布建置：每台 Mac 約 2 小時，整個預演要等它。背景工作程式先單獨編一次（Apple Silicon 44 分），app 再整個編一次（66 分）；兩次有 302 個 crate 都編了，什麼都沒共用。兩次的最後一段是我們自己的大 crate（`codegen-units = 1` 加 LTO），分別約 25 分和 43 分。讓兩次用同一組依賴（或一次編完），每台 Mac 大約可省 40 分；Windows（83 分）、Linux（27 分）也有同樣的重編。2026-11-30 修了：建背景工作程式時把 app 也選進去，讓 Cargo 用同一組依賴功能（`prepare-worker-sidecar.mjs`）；在 gate 上，之後的 app 建置只剩自己的 233 個單元，沒有重編共用的 crate（原本 464 個）。本機 `bun run desktop:build` 沒帶 `--target`，背景工作程式和 app 放在不同的建置資料夾，仍會各編一次。
   - Platform Native：Windows 約 2 小時，其中 vault-core 的單元測試 45 分（671 個）、`vault_lifecycle` 16 分，其餘是編譯和 release 版的 clippy。要先量每個測試在 Windows 上花多少，才知道是哪幾個慢、為什麼慢。macOS 約 73 分，E2E 的 46 分裡約 25 分是 13 個失敗各等滿 2 分鐘（原因同日修了：測試延遲按睡眠次數算）。Linux 約 18 分。
+
+- [ ] **WORK-AH-BACKUP-SPEED** — 第一次備份大量 Agent 對話太慢（2026-11-30，用戶真實資料約 12 GB，M5 Max，十分鐘約 1 GB）
+  - 剖析（dev 版 `app-1130` 備份中取樣 15 秒，用同一份程式碼保留符號的建置對上函式名稱；證據在交接資料夾 `evidence/slow-agent-backup-2026-11-30/`）：備份執行緒 42% 在算 SHA-256、40% 在等寫入執行緒、其餘是讀檔、zstd、解析；兩個寫入執行緒 78–88% 閒著；整個程序 0.2–0.8 個核心。
+  - SHA-256 那一份同日修了（改用 sha2 0.11，Apple Silicon 上用 CPU 的 SHA 指令；之前是純軟體）。同一段內容仍被算好幾次：讀來源、每個區塊、每個版本，以及每次從加密存檔讀回來（解析一次、建頁面一次、取對話鍵一次）。
+  - 還沒做的：每個檔案十來次各自等寫入執行緒回覆的小交易（寫區塊、覆蓋範圍、開始與提交版本、成員、發布、摘要），可以合成少數幾次；剛寫進去的內容再從加密存檔讀回來解析和建頁面，可以在擷取時一次做完；整個備份只用一條執行緒，讀檔、算雜湊、壓縮可以多檔並行，寫入仍由一條寫入執行緒排隊。
