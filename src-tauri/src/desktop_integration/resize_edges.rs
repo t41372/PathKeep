@@ -22,13 +22,21 @@
 //! double press on the title strip inside Tauri's band started a resize, and the double click
 //! the page had just seen didn't maximize the window.
 //!
+//! tao, under Tauri, connects the same band, at the same width, to the window itself
+//! (`event_loop.rs` in tao): it decides an event the page passes on to the window. The window
+//! gets the same handler as the webview, so neither band is wider than 5 units. On Devin's
+//! Kubuntu at 200% the pointer showed the resize cursor 19 screen pixels below the top with only
+//! the webview's handlers held back, and a double click there didn't maximize; it did not happen
+//! on the KDE test machine, whose synthetic pointer events may take another path.
+//!
 //! The band is Tauri's when the window is maximized or has a title bar: none, as before.
 //!
 //! Responsibilities: that band. Not responsible for: moving the window
 //! (`src/app/window-chrome/drag.ts`) or the buttons.
 //!
 //! Failure modes: a handler held back and never let go (each next event lets it go first); an
-//! event GTK sends to a window other than the webview's (left to Tauri, as before).
+//! event whose position can't be traced up to the window's own surface (left to Tauri and tao,
+//! as before).
 
 use std::{cell::Cell, rc::Rc};
 
@@ -51,12 +59,24 @@ pub(crate) fn attach<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
 }
 
 fn take_edges(webview: &webkit2gtk::WebView) {
+    let Some(window) = webview.toplevel().and_then(|top| top.downcast::<gtk::Window>().ok()) else {
+        return;
+    };
+    guard(webview.upcast_ref(), &window);
+    guard(window.upcast_ref(), &window);
+}
+
+/// Decides the band for the events `widget` gets: the webview, and the window for an event the
+/// page passed on. Both have handlers of the too-wide band connected to them (Tauri's on the
+/// webview, tao's on the window), so each gets the same decision first.
+fn guard(widget: &gtk::Widget, window: &gtk::Window) {
+    let window = window.downgrade();
     // The signal whose handlers are held back for the event in hand, until GTK is done with it.
     let held: Rc<Cell<Option<u32>>> = Rc::default();
     let after = held.clone();
-    webview.connect_event(move |webview, event| {
+    widget.connect_event(move |widget, event| {
         if let Some(signal) = held.take() {
-            hold(webview, signal, false);
+            hold(widget, signal, false);
         }
         let (pressed, signal) = match event.event_type() {
             gdk::EventType::ButtonPress
@@ -69,20 +89,14 @@ fn take_edges(webview: &webkit2gtk::WebView) {
             gdk::EventType::MotionNotify => (false, "motion-notify-event"),
             _ => return glib::Propagation::Proceed,
         };
-        let Some(window) = webview
-            .toplevel()
-            .and_then(|top| top.downcast::<gtk::Window>().ok())
-            .filter(|w| !w.is_decorated() && w.is_resizable() && !w.is_maximized())
+        let Some(window) =
+            window.upgrade().filter(|w| !w.is_decorated() && w.is_resizable() && !w.is_maximized())
         else {
             return glib::Propagation::Proceed;
         };
-        if event.window() != webview.window() {
-            return glib::Propagation::Proceed;
-        }
-        let (Some((x, y)), Some((root_x, root_y))) = (event.coords(), event.root_coords()) else {
-            return glib::Propagation::Proceed;
-        };
-        let Some((x, y)) = webview.translate_coordinates(&window, x as i32, y as i32) else {
+        let (Some((x, y)), Some((root_x, root_y))) =
+            (in_window(&window, event), event.root_coords())
+        else {
             return glib::Propagation::Proceed;
         };
         match edge(x, y, window.allocated_width(), window.allocated_height()) {
@@ -91,26 +105,45 @@ fn take_edges(webview: &webkit2gtk::WebView) {
                 glib::Propagation::Stop
             }
             Some(edge) => {
-                if let Some(own) = webview.window() {
+                if let Some(own) = event.window() {
                     own.set_cursor(gdk::Cursor::for_display(&own.display(), cursor(edge)).as_ref());
                 }
                 glib::Propagation::Stop
             }
             None => {
+                if !pressed && event.window() == window.window() {
+                    // Off the band on the window's own surface: what tao's handler did there.
+                    if let Some(own) = event.window() {
+                        own.set_cursor(None);
+                    }
+                }
                 if let Some(id) = SignalId::lookup(signal, gtk::Widget::static_type()) {
                     let id = id.into_glib();
-                    hold(webview, id, true);
+                    hold(widget, id, true);
                     held.set(Some(id));
                 }
                 glib::Propagation::Proceed
             }
         }
     });
-    webview.connect_event_after(move |webview, _| {
+    widget.connect_event_after(move |widget, _| {
         if let Some(signal) = after.take() {
-            hold(webview, signal, false);
+            hold(widget, signal, false);
         }
     });
+}
+
+/// Where `event` is in the window's own units: from the GDK window it arrived in, up through its
+/// parents to the window's.
+fn in_window(window: &gtk::Window, event: &gdk::Event) -> Option<(i32, i32)> {
+    let top = window.window()?;
+    let mut at = event.window()?;
+    let (mut x, mut y) = event.coords()?;
+    while at != top {
+        (x, y) = at.coords_to_parent(x, y);
+        at = at.parent()?;
+    }
+    Some((x as i32, y as i32))
 }
 
 /// The edge `(x, y)` is on, in the window's own units: within [`BAND`] of it and inside the
@@ -147,14 +180,16 @@ fn cursor(edge: gdk::WindowEdge) -> gdk::CursorType {
     }
 }
 
-/// Holds back (or lets go of) every handler connected to `signal` on the webview: Tauri's band,
-/// and for a left press wry's handler of the mouse's back and forward buttons, which ignores it.
-/// GTK's own handling of the event, which gives the page the press, is not a connected handler.
-fn hold(webview: &webkit2gtk::WebView, signal: u32, block: bool) {
-    let instance = webview.as_ptr() as *mut gobject_ffi::GObject;
+/// Holds back (or lets go of) every handler connected to `signal` on `widget`. On the webview:
+/// Tauri's band, and for a left press wry's handler of the mouse's back and forward buttons, which
+/// ignores it. On the window: tao's band, and tao's reports of the pointer and the buttons, which
+/// PathKeep doesn't use. GTK's own handling of the event, which gives the page the press, is not a
+/// connected handler.
+fn hold(widget: &gtk::Widget, signal: u32, block: bool) {
+    let instance = widget.as_ptr() as *mut gobject_ffi::GObject;
     let mask = gobject_ffi::G_SIGNAL_MATCH_ID;
     let (closure, func, data) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: `instance` is the live webview this handler was called for, and matching by signal
+    // SAFETY: `instance` is the live widget this handler was called for, and matching by signal
     // ID alone reads no closure, function or data pointer.
     unsafe {
         if block {
