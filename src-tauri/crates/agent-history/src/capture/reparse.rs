@@ -141,10 +141,10 @@ fn reparse(
         source,
         artifact,
         &raw.source_id,
-        raw.id,
+        raw.id.into(),
         options,
         &mut report.issues,
-        Some(expected_head),
+        projection::Mode::Reparse(expected_head),
     )? {
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => return Ok(()),
@@ -214,7 +214,7 @@ fn reparse(
                 max_decoded_bytes: options.max_decoded_bytes,
                 ..Default::default()
             },
-            expected_head,
+            expected_head.into(),
         )?;
         progress(options, "projection_published", raw);
     }

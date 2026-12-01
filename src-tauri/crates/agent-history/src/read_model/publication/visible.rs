@@ -18,11 +18,11 @@ pub(super) struct Builder {
     mask: [u8; 32],
     used: usize,
 }
-impl Default for Builder {
-    fn default() -> Self {
+impl Builder {
+    pub fn new(batch: &pages::PageBatch) -> Self {
         Self {
-            blocks: pages::Buffer::new(RANK, pages::META_BYTES),
-            nonempty: pages::Buffer::new(NONEMPTY, pages::META_BYTES),
+            blocks: batch.buffer(RANK, pages::META_BYTES),
+            nonempty: batch.buffer(NONEMPTY, pages::META_BYTES),
             counted: 0,
             before: 0,
             mask: [0; 32],

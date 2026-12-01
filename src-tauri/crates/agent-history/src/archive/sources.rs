@@ -17,6 +17,16 @@ impl Archive {
         source: &SourceRoot,
         artifact: &Artifact,
     ) -> Result<()> {
+        self.register_observation(source_id, source, artifact, None)
+    }
+
+    pub(crate) fn register_observation(
+        &self,
+        source_id: &str,
+        source: &SourceRoot,
+        artifact: &Artifact,
+        run: Option<i64>,
+    ) -> Result<()> {
         if source_id.is_empty() || source_id.len() > 256 {
             return Err(Error::InvalidInput("source identity must be 1..=256 bytes".into()));
         }
@@ -82,24 +92,40 @@ impl Archive {
             Some(known) if kind_rank(&known.kind) >= kind_rank(&desired.kind) => known.kind.clone(),
             _ => desired.kind,
         };
-        self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            tx.execute(
-                "INSERT INTO ah_sources(id, harness, root, relative_path, kind, observed_at,
+        let reappeared =
+            self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+                tx.execute(
+                    "INSERT INTO ah_sources(id, harness, root, relative_path, kind, observed_at,
                     retention) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET
                     kind=excluded.kind, retention=excluded.retention, harness=excluded.harness,
                     root=excluded.root,relative_path=excluded.relative_path",
-                params![
-                    desired.id,
-                    desired.harness,
-                    desired.root,
-                    desired.relative_path,
-                    selected_kind,
-                    desired.observed_at,
-                    selected_retention
-                ],
-            )?;
-            Ok(())
-        })?;
+                    params![
+                        desired.id.as_str(),
+                        desired.harness,
+                        desired.root,
+                        desired.relative_path,
+                        selected_kind,
+                        desired.observed_at,
+                        selected_retention
+                    ],
+                )?;
+                if let Some(run) = run {
+                    let changed = super::observations::observation(
+                        tx,
+                        run,
+                        &desired.id,
+                        true,
+                        desired.observed_at,
+                    )?;
+                    super::capture_facts::visit_file(tx, run, &desired.id)?;
+                    Ok(changed)
+                } else {
+                    Ok(false)
+                }
+            })?;
+        if reappeared {
+            self.refresh_presence_locked(source_id.to_owned())?;
+        }
         Ok(())
     }
 

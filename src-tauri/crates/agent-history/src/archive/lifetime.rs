@@ -294,6 +294,69 @@ mod admission_tests {
         time::{Duration, Instant},
     };
     #[test]
+    fn cancelling_capture_releases_preparation_lanes_waiting_for_a_scan() {
+        use crate::{Harness, SourceRoot, capture::BackupOptions, query::SourceQuery};
+
+        if !std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 4) {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let archive = Archive::create_unencrypted(&temp.path().join("archive")).unwrap();
+        let root = SourceRoot { harness: Harness::ClaudeCode, root: temp.path().join("claude") };
+        let project = root.root.join("projects/project");
+        std::fs::create_dir_all(&project).unwrap();
+        for id in ["one", "two"] {
+            let message = serde_json::json!({"type":"user","sessionId":id,"uuid":id,
+                "message":{"role":"user","content":"cancel while waiting"}});
+            std::fs::write(project.join(format!("{id}.jsonl")), format!("{message}\n")).unwrap();
+        }
+        let (found, first_file) = mpsc::channel();
+        let options = BackupOptions {
+            progress: Some(Arc::new(move |p| {
+                if p.phase == "file_found" {
+                    let _ = found.send(());
+                }
+            })),
+            ..Default::default()
+        };
+        let occupied = archive.jobs.enter_scan(&CancelToken::new()).unwrap();
+        std::thread::scope(|scope| {
+            let (done, stopped) = mpsc::channel();
+            let (a, source, settings) = (&archive, &root, &options);
+            let handle = scope.spawn(move || {
+                let result = a.backup(std::slice::from_ref(source), settings);
+                done.send(()).unwrap();
+                result
+            });
+            let announced = first_file.recv_timeout(Duration::from_secs(10)).is_ok();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while archive.jobs.state.lock().unwrap().queue.len() < 2 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let queued = archive.jobs.state.lock().unwrap().queue.len();
+            options.cancel.cancel();
+            let prompt = stopped.recv_timeout(Duration::from_secs(1)).is_ok();
+            // Release the slot even on the failing implementation, so the test can join.
+            drop(occupied);
+            let result = handle.join().unwrap();
+            assert!(announced, "coordinator must reach the first ordered file");
+            assert_eq!(queued, 2, "both fresh files must be waiting for the held scan slot");
+            assert!(prompt, "cancel waited for an unrelated scan to release its slot");
+            assert!(matches!(result, Err(crate::Error::Cancelled)));
+        });
+        assert!(archive.list_sources(&SourceQuery::default()).unwrap().items.is_empty());
+        let revisions = archive
+            .store
+            .read(vault_store::Db::AgentHistoryEvidence, |tx| {
+                tx.query_one("SELECT count(*) FROM ah_revisions", (), |r| Ok(r.get::<i64>(0)?))
+            })
+            .unwrap();
+        assert_eq!(revisions, 0, "cancellation left a staged or complete revision");
+        let report = archive.backup(&[root], &BackupOptions::default()).unwrap();
+        assert_eq!((report.status.as_str(), report.captured), ("complete", 2));
+    }
+
+    #[test]
     fn queued_scan_reserves_scan_slot_while_window_uses_spare_slot() {
         let t = tempfile::tempdir().unwrap();
         let a = Archive::create_unencrypted(t.path()).unwrap();

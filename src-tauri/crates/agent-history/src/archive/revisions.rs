@@ -91,23 +91,13 @@ impl Archive {
         self.register_source(source_id, source, artifact)?;
         let id = source_id.to_owned();
         let format = capture_format.to_owned();
-        let codec = if capture_format == "native"
-            && (artifact.relative_path.ends_with(".zst")
-                || artifact.relative_path.ends_with(".zstd"))
-        {
-            "native"
+        let codec = if capture_format == "native" {
+            super::SliceCodec::for_path(&artifact.relative_path)
         } else {
-            "zstd"
+            super::SliceCodec::Zstd
         };
-        let now = chrono::Utc::now().timestamp_millis();
         Ok(self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            tx.insert(
-                "
-                INSERT INTO ah_revisions(source_id, captured_at, state, capture_format, codec)
-                VALUES(?1, ?2, 'staged' , ?3, ?4)",
-                params![id, now, format, codec],
-            )?
-            .ok_or_else(|| integrity("revision insertion did not produce an identity"))
+            allocate(tx, &id, &format, codec)
         })?)
     }
 
@@ -139,53 +129,39 @@ impl Archive {
             return Err(Error::InvalidInput("invalid revision size or SHA-256 digest".into()));
         }
         let digest = digest.to_ascii_lowercase();
-        let expected = digest.clone();
         let info = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            let values = tx.query_one(
-                "
-                SELECT source_id, staged_byte_len, captured_at, capture_format, state,
-                next_ordinal FROM ah_revisions WHERE id=?1",
-                [revision],
-                |row| {
-                    Ok((
-                        row.get::<String>(0)?,
-                        row.get::<i64>(1)?,
-                        row.get::<i64>(2)?,
-                        row.get::<String>(3)?,
-                        row.get::<String>(4)?,
-                        row.get::<i64>(5)?,
-                    ))
-                },
-            )?;
-            if values.4 != "staged" || values.1 != byte_len as i64 {
-                return Err(integrity("revision size or state does not match its staged bytes"));
-            }
-            tx.execute("UPDATE ah_revisions SET state='sealing' WHERE id=?1", [revision])?;
-            Ok((
-                RevisionInfo {
-                    id: revision,
-                    source_id: values.0,
-                    digest: expected,
-                    byte_len,
-                    captured_at: values.2,
-                    capture_format: values.3,
-                    bytes_retained: true,
-                },
-                values.5,
-            ))
+            seal(tx, revision, digest, byte_len)
         })?;
-        let mut reader = RawReader::new(self, info.0.clone());
+        self.verify_and_commit(info, proof, complete, attempt, None)
+    }
+
+    pub(crate) fn verify_and_commit(
+        &self,
+        info: RevisionInfo,
+        proof: Option<crate::adapters::state::StateFormat>,
+        complete: bool,
+        attempt: Option<(i64, &vault_store::CancelToken)>,
+        mut verified: Option<&mut Vec<u8>>,
+    ) -> Result<RevisionOutcome> {
+        let revision = info.id;
+        let byte_len = info.byte_len;
+        let mut reader = RawReader::new(self, info.clone());
+        let digest = info.digest;
         let cancel = attempt.map(|(_, token)| token.clone()).unwrap_or_default();
         let run = attempt.map(|(id, _)| id);
         let mut buffer = [0; 64 * 1024];
         loop {
             cancel.check().map_err(|_| Error::Cancelled)?;
-            if io::Read::read(&mut reader, &mut buffer)? == 0 {
+            let n = io::Read::read(&mut reader, &mut buffer)?;
+            if n == 0 {
                 break;
             }
+            if let Some(bytes) = verified.as_deref_mut() {
+                bytes.extend_from_slice(&buffer[..n]);
+            }
         }
-        let source_id = info.0.source_id;
-        let format = info.0.capture_format;
+        let source_id = info.source_id;
+        let format = info.capture_format;
         let source = self.source(&source_id)?;
         let previous = self.latest_revision(&source_id)?;
         let unchanged = previous
@@ -366,6 +342,50 @@ impl Archive {
             }
         }
     }
+}
+
+pub(super) fn allocate(
+    tx: &vault_store::Session<'_>,
+    source: &str,
+    format: &str,
+    codec: super::SliceCodec,
+) -> vault_store::Result<i64> {
+    let sql = "INSERT INTO ah_revisions(source_id,captured_at,state,capture_format,codec)
+               VALUES(?1,?2,'staged',?3,?4)";
+    let now = chrono::Utc::now().timestamp_millis();
+    tx.insert(sql, params![source, now, format, codec.name()])?
+        .ok_or_else(|| integrity("missing staged revision identity"))
+}
+
+pub(super) fn seal(
+    tx: &vault_store::Session<'_>,
+    revision: i64,
+    digest: String,
+    byte_len: u64,
+) -> vault_store::Result<RevisionInfo> {
+    let updated = tx.execute(
+        "UPDATE ah_revisions SET state='sealing'
+         WHERE id=?1 AND state='staged' AND staged_byte_len=?2",
+        params![revision, byte_len as i64],
+    )?;
+    if updated != 1 {
+        return Err(integrity("revision size or state does not match its staged bytes"));
+    }
+    tx.query_one(
+        "SELECT source_id,captured_at,capture_format FROM ah_revisions WHERE id=?1",
+        [revision],
+        |r| {
+            Ok(RevisionInfo {
+                id: revision,
+                source_id: r.get(0)?,
+                captured_at: r.get(1)?,
+                capture_format: r.get(2)?,
+                digest: digest.clone(),
+                byte_len,
+                bytes_retained: true,
+            })
+        },
+    )
 }
 
 pub(super) fn abandon_unfinished_batch(tx: &vault_store::Session<'_>) -> vault_store::Result<u64> {

@@ -14,51 +14,65 @@ pub struct FolderObservation {
     pub git: Option<crate::capture::git::GitObservation>,
 }
 
+pub(super) fn observation(
+    tx: &vault_store::Session<'_>,
+    run: i64,
+    id: &str,
+    seen: bool,
+    now: i64,
+) -> vault_store::Result<bool> {
+    let missing =
+        tx.query_one("SELECT missing_since IS NOT NULL FROM ah_sources WHERE id=?1", [id], |r| {
+            Ok(r.get::<i64>(0)? != 0)
+        })?;
+    let added = tx.execute(
+        "
+                INSERT OR IGNORE INTO ah_source_observations(run_id, source_id, seen, observed_at)
+                VALUES(?1, ?2, ?3, ?4)",
+        params![run, id, i64::from(seen), now],
+    )?;
+    if !seen && added > 0 {
+        super::capture_facts::tally(tx, run, id, "filesAbsent", 1)?;
+    }
+    if seen {
+        tx.execute(
+            "
+                UPDATE ah_sources SET last_seen_at=?1, missing_since=NULL WHERE id=?2",
+            params![now, id],
+        )?;
+    } else {
+        tx.execute(
+            "
+                UPDATE ah_sources SET missing_since=coalesce(missing_since, ?1) WHERE id=?2",
+            params![now, id],
+        )?;
+    }
+    Ok(missing == seen)
+}
+
 impl Archive {
     pub(crate) fn observe_source(&self, run: i64, id: &str, seen: bool) -> Result<()> {
         let source = id.to_owned();
         let id = id.to_owned();
         let now = chrono::Utc::now().timestamp_millis();
         let changed = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            let missing = tx.query_one(
-                "SELECT missing_since IS NOT NULL FROM ah_sources WHERE id=?1",
-                [id.as_str()],
-                |r| Ok(r.get::<i64>(0)? != 0),
-            )?;
-            let added = tx.execute(
-                "
-                INSERT OR IGNORE INTO ah_source_observations(run_id, source_id, seen, observed_at)
-                VALUES(?1, ?2, ?3, ?4)",
-                params![run, id.clone(), i64::from(seen), now],
-            )?;
-            if !seen && added > 0 {
-                super::capture_facts::tally(tx, run, &id, "filesAbsent", 1)?;
-            }
-            if seen {
-                tx.execute(
-                    "
-                UPDATE ah_sources SET last_seen_at=?1, missing_since=NULL WHERE id=?2",
-                    params![now, id],
-                )?;
-            } else {
-                tx.execute(
-                    "
-                UPDATE ah_sources SET missing_since=coalesce(missing_since, ?1) WHERE id=?2",
-                    params![now, id],
-                )?;
-            }
-            Ok(missing == seen)
+            observation(tx, run, &id, seen, now)
         })?;
         if changed {
             let _gate = self
                 .publication_gate
                 .lock()
                 .map_err(|_| crate::Error::Integrity("publication lock".into()))?;
-            self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
-                crate::read_model::publication::refresh(tx, &source, None)
-            })?;
-            self.flush_reader_heads()?;
+            self.refresh_presence_locked(source)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn refresh_presence_locked(&self, source: String) -> Result<()> {
+        self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
+            crate::read_model::publication::refresh(tx, &source, None)
+        })?;
+        self.flush_reader_heads()?;
         Ok(())
     }
 

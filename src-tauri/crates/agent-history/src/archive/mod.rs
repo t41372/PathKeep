@@ -7,9 +7,10 @@
 //! browser vault and assistant runtime.
 mod attachment_counts;
 mod attachment_outcomes;
+mod capture_chunks;
 mod capture_facts;
 mod capture_notes;
-mod chunks;
+pub(crate) use capture_chunks::{CaptureChunks, Payload, SliceCodec};
 mod comparison;
 mod conversation;
 #[cfg(test)]
@@ -52,7 +53,7 @@ pub use projection::ProjectionAttempt;
 pub use reader::RawReader;
 pub(crate) use reader::{expired_read, verify_retained};
 pub use reports::BackupRun;
-pub(crate) use retained_input::RetainedInput;
+pub(crate) use retained_input::{RetainedInput, RevisionInput};
 pub use retention::SLICE_BYTES;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};
 pub use schema::{legacy_reader_steps, schema_steps};
@@ -81,6 +82,7 @@ pub struct Archive {
     pub(crate) search_path: PathBuf,
     pub(crate) search_key: Mutex<Option<Arc<vault_crypto::SubKey>>>,
     pub(crate) jobs: Arc<lifetime::Jobs>,
+    pub(crate) source_files: crate::capture::files::SourceFiles,
     pub(crate) root: PathBuf,
     pub(crate) search_switch: Mutex<()>,
     pub(crate) search_reads: std::sync::RwLock<()>,
@@ -192,6 +194,7 @@ impl Archive {
             search_path: resources.search_path,
             search_key: Mutex::new(resources.search_key.map(Arc::new)),
             jobs,
+            source_files: Default::default(),
             root,
             search_switch: Default::default(),
             search_reads: Default::default(),

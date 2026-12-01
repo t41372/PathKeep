@@ -1,0 +1,390 @@
+//! End-to-end capture timing on synthetic, directory-bound tool roots. The parent owns
+//! the temporary tree so a failed child leaves neither transcripts nor an archive.
+//! Owner admission, IPC delivery and optional semantic jobs are outside the timer.
+
+use agent_history::{
+    Archive, Harness, SourceRoot,
+    capture::{BackupOptions, directory_handle, directory_identity},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    fs::{File, OpenOptions},
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[allow(dead_code)]
+#[path = "../../tests/support/real_shape/text.rs"]
+mod text;
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const MB: u64 = 1_000_000;
+
+pub fn run() -> Result<()> {
+    if env::args().nth(1).as_deref() == Some("--child") {
+        return measure(&env::current_dir()?);
+    }
+    // A disk with room for the corpus and its archive (several GB by default).
+    let base = env::var_os("BACKUP_SPEED_BASE").map(PathBuf::from).unwrap_or_else(env::temp_dir);
+    fs::create_dir_all(&base)?;
+    let tmp = tempfile::Builder::new().prefix("backup-speed-").tempdir_in(&base)?;
+    let home = tmp.path().join("home");
+    fs::create_dir(&home)?;
+    let status = Command::new(env::current_exe()?)
+        .arg("--child")
+        .current_dir(tmp.path())
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("TMPDIR", tmp.path())
+        .status()?;
+    if !status.success() {
+        return Err(format!("capture benchmark exited with {status}").into());
+    }
+    Ok(())
+}
+
+// Interpolate the measured quantiles in log space. Scale the body to its byte
+// budget after reserving one outsized file. Small smoke runs still have ten per tool.
+fn targets(tool: Harness, mb: u64) -> Vec<u64> {
+    let (population, share, anchors, outlier): (_, _, &[(f64, f64)], _) = match tool {
+        Harness::ClaudeCode => (
+            8131.,
+            14.4,
+            &[
+                (0., 8.),
+                (0.5, 252.),
+                (0.9, 2700.),
+                (1. - 264. / 8131., 10_000.),
+                (0.99, 24_000.),
+                (1., 48_000.),
+            ][..],
+            300.,
+        ),
+        _ => (2665., 3.1, &[(0., 8.), (0.5, 244.), (0.9, 1600.), (1., 22_000.)][..], 45.),
+    };
+    let count = (population * mb as f64 / 17_500.).round().max(10.) as usize;
+    let budget = mb as f64 * MB as f64 * share / 17.5;
+    let largest = (outlier * MB as f64 * mb as f64 / 2000.)
+        .min(if tool == Harness::Codex { 109. } else { 526. } * MB as f64);
+    let mut sizes = Vec::new();
+    for rank in 0..count - 1 {
+        let q = rank as f64 / (count - 1) as f64;
+        let pair = anchors.windows(2).find(|p| q <= p[1].0).unwrap();
+        let ((lo, a), (hi, b)) = (pair[0], pair[1]);
+        sizes.push(a * (b / a).powf((q - lo) / (hi - lo)));
+    }
+    let scale = (budget - largest) / sizes.iter().sum::<f64>();
+    sizes.into_iter().map(|v| (v * scale) as u64).chain([largest as u64]).collect()
+}
+
+struct Session {
+    tool: Harness,
+    id: String,
+    path: PathBuf,
+    rng: text::Rng,
+    turn: usize,
+}
+
+impl Session {
+    fn new(root: &SourceRoot, index: usize) -> Self {
+        let mut rng = text::Rng::new(index as u64 * 2 + u64::from(root.harness == Harness::Codex));
+        let id = rng.uuid();
+        let relative = if root.harness == Harness::Codex {
+            format!("sessions/2026/11/10/rollout-2026-11-10T12-00-00-{id}.jsonl.zst")
+        } else {
+            format!("projects/-synthetic-project-{}/{id}.jsonl", index % 16)
+        };
+        Self { tool: root.harness, id, path: root.root.join(relative), rng, turn: 0 }
+    }
+
+    // Native envelopes follow the real_shape fixtures. Most bytes are command output.
+    fn turn(&mut self, out: &mut impl Write) -> io::Result<()> {
+        let stamp = chrono::DateTime::from_timestamp(1_794_312_000 + 43 * self.turn as i64, 0)
+            .expect("synthetic timestamp")
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let call = format!("call-{}", self.turn);
+        let prompt = self.rng.text(40, 240);
+        let reply = self.rng.text(80, 800);
+        let result = self.rng.text(1200, 16_000);
+        if self.tool == Harness::Codex {
+            if self.turn == 0 {
+                row(
+                    out,
+                    json!({"timestamp":stamp,"type":"session_meta","payload":{
+                    "id":self.id,"cwd":"/synthetic/backup-speed","timestamp":stamp,"source":"cli"}}),
+                )?;
+            }
+            for item in [
+                json!({"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}),
+                json!({"type":"function_call","name":"exec_command","call_id":call,"arguments":"{\"cmd\":\"cargo check\"}"}),
+                json!({"type":"function_call_output","call_id":call,"output":result}),
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":reply}]}),
+            ] {
+                row(out, json!({"type":"response_item","timestamp":stamp,"payload":item}))?;
+            }
+        } else {
+            let messages = [
+                ("user", json!(prompt)),
+                (
+                    "assistant",
+                    json!([{"type":"tool_use","id":call,"name":"Bash","input":{"command":"cargo check"}}]),
+                ),
+                ("user", json!([{"type":"tool_result","tool_use_id":call,"content":result}])),
+                ("assistant", json!([{"type":"text","text":reply}])),
+            ];
+            for (n, (role, content)) in messages.into_iter().enumerate() {
+                let seq = self.turn * 4 + n;
+                let mut value = json!({"type":role,"sessionId":self.id,"uuid":format!("{}-{seq}",self.id),
+                    "parentUuid":seq.checked_sub(1).map(|i| format!("{}-{i}",self.id)),
+                    "timestamp":stamp,"cwd":"/synthetic/backup-speed","message":{"role":role,"content":content}});
+                if n == 2 {
+                    value["toolUseResult"] =
+                        json!({"stdout":result,"stderr":"","interrupted":false});
+                }
+                row(out, value)?;
+            }
+        }
+        self.turn += 1;
+        Ok(())
+    }
+
+    fn create(&mut self, target: u64) -> Result<()> {
+        fs::create_dir_all(self.path.parent().unwrap())?;
+        let file = File::create_new(&self.path)?;
+        if self.tool == Harness::Codex {
+            let mut out = zstd::Encoder::new(file, 3)?;
+            // Flush blocks inside a single native frame to budget *compressed* bytes.
+            loop {
+                self.turn(&mut out)?;
+                out.flush()?;
+                if out.get_ref().metadata()?.len() >= target {
+                    break;
+                }
+            }
+            out.finish()?;
+        } else {
+            let mut out = BufWriter::new(file);
+            loop {
+                self.turn(&mut out)?;
+                if out.get_ref().metadata()?.len() + out.buffer().len() as u64 >= target {
+                    break;
+                }
+            }
+            out.flush()?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self) -> Result<()> {
+        let file = OpenOptions::new().append(true).open(&self.path)?;
+        if self.tool == Harness::Codex {
+            let mut out = zstd::Encoder::new(file, 3)?;
+            self.turn(&mut out)?;
+            out.finish()?;
+        } else {
+            let mut out = BufWriter::new(file);
+            self.turn(&mut out)?;
+            out.flush()?;
+        }
+        Ok(())
+    }
+}
+
+fn row(out: &mut impl Write, value: Value) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, &value)?;
+    out.write_all(b"\n")
+}
+
+// Only the append experiment needs per-file timing: the other 1,233
+// transcripts are unchanged and still contribute to whole-backup wall time.
+#[derive(Default)]
+struct AppendTiming {
+    file_start: Option<Instant>,
+    bytes: u64,
+    raw: Duration,
+    published: Duration,
+}
+impl AppendTiming {
+    fn observe(&mut self, p: &agent_history::capture::BackupProgress) {
+        match p.phase.as_str() {
+            "file_found" => self.file_start = Some(Instant::now()),
+            "raw_committed" => {
+                self.bytes = p.bytes;
+                self.raw = self.file_start.expect("found transcript").elapsed();
+            }
+            "updated-root" => self.published = self.file_start.expect("found transcript").elapsed(),
+            _ => {}
+        }
+    }
+}
+
+// Match Vault::storage_config and Vault::attach_conversations for the roles used
+// by capture. In particular, standalone archives omit the desktop pair seals.
+fn encrypted_archive(root: &Path) -> Result<Arc<Archive>> {
+    use agent_history::{AgentHistoryResources, schema_steps};
+    use vault_crypto::{Envelope, KdfParams, TempCryptIo};
+    use vault_layout::ArtifactId;
+    use vault_store::{Config, Db, Store};
+
+    fs::create_dir(root)?;
+    let (_, key) = Envelope::create(b"synthetic speed bench", KdfParams::RECOMMENDED)?;
+    let roles = [Db::AgentHistoryEvidence, Db::AgentHistoryReadModel];
+    let mut config = Config::new(root);
+    config.databases = vec![Db::Scratch, roles[0], roles[1]];
+    config.pair_seals = true;
+    for db in roles {
+        config.migrations.register(db, schema_steps(db));
+    }
+    config.keys =
+        Db::ALL.map(|db| Some(*key.derive(vault_layout::database_spec(db).key).expose_bytes()));
+    config.io = Some(TempCryptIo::new(&key).map_err(io::Error::other)?);
+    let index = ArtifactId::AgentHistorySearch;
+    let resources = AgentHistoryResources {
+        search_path: vault_layout::path(root, index),
+        search_key: Some(key.derive(vault_layout::spec(index).file_key.expect("search purpose"))),
+    };
+    let store = Arc::new(Store::open(config)?);
+    let archive = Arc::new(Archive::from_store_controlled(store, resources, &Default::default())?);
+    archive.enable_idle_reader_collection();
+    Ok(archive)
+}
+
+fn measure(base: &Path) -> Result<()> {
+    let mb = env::var("BACKUP_SPEED_MB").unwrap_or_else(|_| "2000".into()).parse::<u64>()?;
+    if !(1..=17_500).contains(&mb) {
+        return Err("BACKUP_SPEED_MB must be 1..17500".into());
+    }
+    let roots = [Harness::ClaudeCode, Harness::Codex]
+        .map(|harness| SourceRoot { harness, root: base.join(harness.as_str()) });
+    let mut files = Vec::new();
+    let mut largest_file = (0, 0);
+    let mut largest_bytes = 0;
+    for (tool, root) in roots.iter().enumerate() {
+        let mut group = Vec::new();
+        let mut sizes = Vec::new();
+        let targets = targets(root.harness, mb);
+        let targets_count = targets.len();
+        for (i, target) in targets.into_iter().enumerate() {
+            let target = if i + 1 == targets_count
+                && root.harness == Harness::ClaudeCode
+                && env::var_os("BACKUP_SPEED_LARGE").is_some()
+            {
+                526 * MB
+            } else {
+                target
+            };
+            let mut session = Session::new(root, i);
+            session.create(target)?;
+            let bytes = fs::metadata(&session.path)?.len();
+            if bytes > largest_bytes {
+                largest_bytes = bytes;
+                largest_file = (tool, i);
+            }
+            sizes.push(bytes);
+            group.push(session);
+        }
+        sizes.sort_unstable();
+        println!(
+            "{} files={} bytes={} p50={} p90={} p99={} max={} over_10MB={}",
+            root.harness.as_str(),
+            sizes.len(),
+            sizes.iter().sum::<u64>(),
+            sizes[sizes.len() / 2],
+            sizes[sizes.len() * 9 / 10],
+            sizes[sizes.len() * 99 / 100],
+            sizes.last().unwrap(),
+            sizes.iter().filter(|&&s| s > 10 * MB).count()
+        );
+        files.push(group);
+    }
+    let archive = encrypted_archive(&base.join("encrypted"))?;
+    let append_largest = env::var_os("BACKUP_SPEED_APPEND_LARGEST").is_some();
+    let stages: &[&str] = if append_largest {
+        &["first", "append-largest", "append-largest", "append-largest"]
+    } else {
+        &["first", "unchanged", "changed"]
+    };
+    for &stage in stages {
+        if stage == "append-largest" {
+            files[largest_file.0][largest_file.1].append()?;
+        }
+        if stage == "changed" {
+            for (root, group) in roots.iter().zip(&mut files) {
+                let original = group.len();
+                for i in 0..10 {
+                    group[i * original / 10].append()?;
+                    let mut new = Session::new(root, original + i);
+                    new.create(244_000)?;
+                    group.push(new);
+                }
+            }
+        }
+        let sizes = files
+            .iter()
+            .flatten()
+            .map(|s| fs::metadata(&s.path).map(|m| m.len()))
+            .collect::<io::Result<Vec<_>>>()?;
+        let timing = Arc::new(Mutex::new(AppendTiming::default()));
+        let observer = timing.clone();
+        let mut grants = BTreeMap::new();
+        for r in &roots {
+            grants.insert(r.root.clone(), directory_identity(&directory_handle(&r.root)?)?);
+        }
+        let lease = archive.reserve_backup(BackupOptions {
+            approved_directories: Some(grants),
+            progress: Some(Arc::new(move |p| {
+                if stage == "append-largest" {
+                    observer.lock().unwrap().observe(&p);
+                }
+            })),
+            ..Default::default()
+        })?;
+        let run = archive.start_backup_run()?;
+        // Linux resets VmHWM to current RSS; elsewhere peak memory is not reported. The
+        // archive and its warm caches stay open across all three calls, as in one session.
+        let _ = fs::write("/proc/self/clear_refs", "5");
+        println!("begin {stage} pid={}", std::process::id());
+        let start = Instant::now();
+        let report = lease.execute(run, &roots, vec![])?;
+        let wall = start.elapsed().as_secs_f64();
+        let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let rss = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap_or("VmHWM: n/a");
+        let source = sizes.iter().sum::<u64>();
+        println!(
+            "{stage} wall_s={wall:.3} source_bytes={source} MB/s={:.3} files/s={:.3} {rss} captured={} unchanged={} revision_bytes={} status={}",
+            source as f64 / MB as f64 / wall,
+            sizes.len() as f64 / wall,
+            report.captured,
+            report.unchanged,
+            report.bytes,
+            report.status
+        );
+        if stage == "append-largest" {
+            let time = timing.lock().unwrap();
+            println!(
+                "largest_bytes={} largest_file_s={:.3} largest_raw_s={:.3}",
+                time.bytes,
+                time.published.as_secs_f64(),
+                time.raw.as_secs_f64()
+            );
+        }
+        let expected = match stage {
+            "first" => sizes.len() as u64,
+            "changed" => 40,
+            "append-largest" => 1,
+            _ => 0,
+        };
+        if report.status != "complete"
+            || report.captured != expected
+            || report.unchanged != sizes.len() as u64 - expected
+        {
+            return Err(format!("unexpected capture outcome: {:?}", report.issues).into());
+        }
+    }
+    Ok(())
+}

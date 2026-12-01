@@ -6,7 +6,7 @@ use vault_store::{Db, params};
 
 pub(super) struct Inventory {
     pub discovery: Option<Discovery<'static>>,
-    pub files: Vec<Artifact>,
+    pub files: Vec<super::preparation::PlannedFile>,
     pub issues: Vec<Diagnostic>,
     pub complete: bool,
     pub tickets: Vec<String>,
@@ -49,7 +49,7 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
         &discovery,
         source,
         &mut |file| {
-            files.push(file);
+            files.push(super::preparation::PlannedFile { artifact: file, fresh: false });
             Ok(())
         },
         &mut discovery_issues,
@@ -67,14 +67,19 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
 // Claude's adapter binds identity to the owned layout. Other JSONL adapters
 // use the native header. A new file can be a copy under a different filename.
 // Read only a bounded header for scheduling; capture still verifies the whole file.
-fn native_name(root: &SourceRoot, file: &Artifact, options: &BackupOptions) -> Option<String> {
+fn native_name(
+    archive: &Archive,
+    root: &SourceRoot,
+    file: &Artifact,
+    options: &BackupOptions,
+) -> Option<String> {
     use std::io::{BufRead, Read};
     let tool = adapter(root.harness);
     let first = if root.harness == crate::Harness::ClaudeCode {
         serde_json::Value::Null
     } else {
         let directory = options.directory(&root.root).ok()?;
-        let handle = files::open_header(&file.path, &root.root, directory).ok()?;
+        let handle = archive.source_files.open_header(&file.path, &root.root, directory).ok()?;
         let input = common::decoded_reader(Box::new(handle), &file.relative_path).ok()?;
         let mut line = Vec::new();
         let limit = options.max_decoded_bytes.min(options.max_record_bytes as u64).min(64 * 1024);
@@ -141,13 +146,16 @@ impl Pending {
                     }
                 }
             }
-            for file in &inventory.files {
+            for planned in &mut inventory.files {
+                let file = &planned.artifact;
                 check_cancel(options)?;
                 if file.kind != ArtifactKind::Transcript {
                     continue;
                 }
                 let Ok(source) = source_identity(root, file) else { continue };
                 if !pending.sources.contains_key(&source) {
+                    planned.fresh = file.current
+                        && adapter(root.harness).publishes_transcript(&file.relative_path);
                     inventory.tickets.push(source.clone());
                     let name = if adapter(root.harness).needs_first_line_end() {
                         let _decoder = if root.harness == crate::Harness::ClaudeCode {
@@ -155,7 +163,7 @@ impl Pending {
                         } else {
                             Some(archive.jobs.enter_scan(&options.cancel)?)
                         };
-                        native_name(root, file, options).unwrap_or_default()
+                        native_name(archive, root, file, options).unwrap_or_default()
                     } else {
                         source.clone()
                     };

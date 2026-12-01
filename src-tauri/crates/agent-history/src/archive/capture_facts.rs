@@ -82,16 +82,15 @@ fn classify_file(tx: &Session<'_>, run: i64, source: &str) -> vault_store::Resul
     Ok(())
 }
 
-impl Archive {
-    pub(crate) fn visit_file(&self, run: i64, source: &str) -> Result<()> {
-        let source = source.to_owned();
-        self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move |tx|{
-            let added=tx.execute("INSERT OR IGNORE INTO ah_run_files(run_id,source_id,bytes,outcome) VALUES(?1,?2,0,'visited')",params![run,source.clone()])?;
-            if added>0{tally(tx,run,&source,"filesVisited",1)?;}
-            Ok(())
-        })?;
-        Ok(())
+pub(super) fn visit_file(tx: &Session<'_>, run: i64, source: &str) -> vault_store::Result<()> {
+    let added = tx.execute("INSERT OR IGNORE INTO ah_run_files(run_id,source_id,bytes,outcome) VALUES(?1,?2,0,'visited')", params![run,source])?;
+    if added > 0 {
+        tally(tx, run, source, "filesVisited", 1)?;
     }
+    Ok(())
+}
+
+impl Archive {
     pub(crate) fn file_problem(&self, run: i64, source: &str, metric: &str) -> Result<()> {
         let (source, metric) = (source.to_owned(), metric.to_owned());
         self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {

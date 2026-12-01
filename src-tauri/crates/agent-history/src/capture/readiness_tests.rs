@@ -33,7 +33,8 @@ fn first_record_gating_propagates_retained_integrity_failure() {
             Ok(())
         })
         .unwrap();
-    let result = readiness::first_record(&archive, &artifact, revision, &BackupOptions::default());
+    let result =
+        readiness::first_record(&archive, &artifact, revision.into(), &BackupOptions::default());
     match result {
         Err(error) => assert!(error.to_string().contains("unknown slice codec")),
         Ok(_) => panic!("retained corruption must not become a source limitation"),

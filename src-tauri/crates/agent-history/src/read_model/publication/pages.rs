@@ -11,7 +11,51 @@ pub(super) const META_BYTES: usize = 64 * 1024;
 pub(super) const TEXT_BYTES: usize = 256 * 1024;
 const MAX_LOGICAL_PAGE: usize = 192 * 1024 * 1024;
 
+/// A build owns its private encoded pages until a dependent read or a bounded flush.
+#[derive(Clone, Default)]
+pub(super) struct PageBatch(std::rc::Rc<std::cell::RefCell<PendingPages>>);
+
+#[derive(Default)]
+struct PendingPages {
+    bytes: usize,
+    pages: Vec<EncodedPiece>,
+}
+struct EncodedPiece {
+    family: i64,
+    first: i64,
+    part: i64,
+    len: i64,
+    hash: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl PageBatch {
+    pub fn buffer(&self, family: i64, limit: usize) -> Buffer {
+        Buffer { batch: Some(self.clone()), ..Buffer::new(family, limit) }
+    }
+    fn append(&self, a: &Archive, owner: &str, piece: EncodedPiece) -> Result<()> {
+        let charge = piece.data.len();
+        let mut pending = self.0.borrow_mut();
+        if pending.bytes + charge > 512 * 1024 || pending.pages.len() >= 32 {
+            drop(pending);
+            self.flush(a, owner)?;
+            pending = self.0.borrow_mut();
+        }
+        pending.bytes += charge;
+        pending.pages.push(piece);
+        Ok(())
+    }
+    pub fn flush(&self, a: &Archive, owner: &str) -> Result<()> {
+        let pending = std::mem::take(&mut *self.0.borrow_mut());
+        if !pending.pages.is_empty() {
+            write_pages(a, owner, pending.pages)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Buffer {
+    batch: Option<PageBatch>,
     family: i64,
     limit: usize,
     first: u64,
@@ -23,7 +67,7 @@ impl Buffer {
         self.first + self.count as u64
     }
     pub fn new(family: i64, limit: usize) -> Self {
-        Self { family, limit, first: 0, count: 0, bytes: Vec::new() }
+        Self { batch: None, family, limit, first: 0, count: 0, bytes: Vec::new() }
     }
     pub fn push<T: Serialize>(&mut self, a: &Archive, owner: &str, value: &T) -> Result<()> {
         let data = postcard::to_allocvec(value).map_err(invalid)?;
@@ -42,47 +86,50 @@ impl Buffer {
         if self.count == 0 {
             return Ok(());
         }
-        let mut pieces = Vec::new();
-        for raw in self.bytes.chunks(self.limit) {
-            pieces.push((
-                raw.len() as i64,
-                Sha256::digest(raw).to_vec(),
-                zstd::stream::encode_all(raw, 3)?,
-            ));
-        }
-        let owner = owner.to_string();
-        let family = self.family;
-        let first = self.first as i64;
-        a.store.write(DB, Priority::Batch, move |tx| {
-            super::build::require_staging(tx, &owner)?;
-            // A damaged compressed payload can survive under its original key.
-            // Repair that payload without rewriting healthy shared blobs.
-            let mut blobs = tx.prepare(
-                "INSERT INTO ah_reader_blob(hash,data) VALUES(?1,?2) ON CONFLICT(hash)
-                 DO UPDATE SET data=excluded.data WHERE ah_reader_blob.data<>excluded.data",
+        let batch = self.batch.clone().unwrap_or_default();
+        for (part, raw) in self.bytes.chunks(self.limit).enumerate() {
+            batch.append(
+                a,
+                owner,
+                EncodedPiece {
+                    family: self.family,
+                    first: self.first as i64,
+                    part: part as i64,
+                    len: raw.len() as i64,
+                    hash: Sha256::digest(raw).to_vec(),
+                    data: zstd::stream::encode_all(raw, 3)?,
+                },
             )?;
-            let mut insert =
-                tx.prepare("INSERT INTO ah_reader_page VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
-            for (part, (len, hash, data)) in pieces.into_iter().enumerate() {
-                let binding = binding(&owner, family, first, part as i64, len, &hash);
-                blobs.execute(params![hash.clone(), data])?;
-                insert.execute(params![
-                    owner.clone(),
-                    family,
-                    first,
-                    part as i64,
-                    len,
-                    hash,
-                    binding
-                ])?;
-            }
-            Ok(())
-        })?;
+        }
+        if self.batch.is_none() {
+            batch.flush(a, owner)?;
+        }
         self.first += self.count as u64;
         self.count = 0;
         self.bytes.clear();
         Ok(())
     }
+}
+
+fn write_pages(a: &Archive, owner: &str, pages: Vec<EncodedPiece>) -> Result<()> {
+    let owner = owner.to_string();
+    a.store.write(DB, Priority::Batch, move |tx| {
+        super::build::require_staging(tx, &owner)?;
+        // A damaged compressed payload can survive under its original key.
+        // Repair that payload without rewriting healthy shared blobs.
+        let mut blobs = tx.prepare(
+            "INSERT INTO ah_reader_blob(hash,data) VALUES(?1,?2) ON CONFLICT(hash)
+                 DO UPDATE SET data=excluded.data WHERE ah_reader_blob.data<>excluded.data",
+        )?;
+        let mut insert = tx.prepare("INSERT INTO ah_reader_page VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
+        for EncodedPiece { family, first, part, len, hash, data } in pages {
+            let binding = binding(&owner, family, first, part, len, &hash);
+            blobs.execute(params![hash.clone(), data])?;
+            insert.execute(params![owner.clone(), family, first, part, len, hash, binding])?;
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 pub(super) fn binding(

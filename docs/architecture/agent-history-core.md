@@ -100,12 +100,50 @@ then runs the same recovery as standalone open. The vault supplies the dedicated
 search directory and its derived subkey in encrypted mode. Opening or attaching
 does not discover sources. A failed attachment can be retried.
 
-Capture, reparse, search and exports run on their caller's blocking thread. A
-maintenance lease stops admission and drains active file users before freezing
+The desktop runs capture on a blocking coordinator. Reparse, search and export
+also use blocking callers. On machines with at least four available CPUs, a
+Claude or Codex root with at least two fresh transcripts gets two scoped
+preparation lanes. Each has one result slot and an 8 MiB input allowance. They
+inspect, hash, and prepare eligible slices and parses in memory. Workers write
+nothing. The coordinator takes results in discovery order, checks the selected
+directory, reopens the file under its grant and validates the copy against the
+inspection. A mismatch or an intervening raw head discards the preparation and
+starts the ordinary retry loop. Every write, event and publication belongs to
+the coordinator. Settled conversations become visible per file.
+
+Admission registers the source, records the sighting and tallies the visit in
+one evidence transaction. Up to two 4 MiB slices attach together. The first
+batch allocates the revision and the last freezes its manifest. Native zstd
+input retains its codec. A reusable hash is checked again in the writer
+transaction; if reclaimed, the producer supplies the missing encoded payload
+before retrying. Verification still reads the sealed manifest through EOF.
+The conservative coverage write precedes the evidence head switch; the source
+projection switch precedes the membership receipt.
+
+During verification the coordinator may keep up to 16 MiB of authenticated
+bytes for the newly committed transcript. Readiness, parsing, reader-page
+construction and identity can borrow this buffer for that exact revision.
+These reads bypass `RawReader` admission under the existing backup lease.
+Large files, an earlier duplicate selected at commit, and recovery use retained
+readers. A retained reader checks admission even for a buffered slice.
+
+A maintenance lease stops admission and drains active file users before freezing
 the store. Close permanently revokes them, releases the search key and closes
-the store. A retained raw reader checks admission even for a buffered slice.
-Callbacks must return for draining to complete. Use a cancellation token per
-capture or reparse. The owner can signal it during maintenance or shutdown.
+the store. A capture or reparse has its own cancellation token. The coordinator
+checks cancellation while waiting for a lane and signals the lanes' stop token,
+including waiters for the scan slot. Leaving the root cancels and joins both
+lanes. Pause applies to the lexical index update after those joins. Progress
+callbacks must return for draining to complete.
+
+When the worker receives a terminal result it logs one counts-only summary.
+It times discovery, capture, indexing and finishing before UI throttling.
+Overlapping native intervals show raw work or cached checks, projection, source
+publication, membership and work between files, including rollups until indexing. Source bytes count reads from native file
+handles, including headers, retries and lookahead. SQLite's internal pager I/O
+is outside this figure. Found counts announced root artifacts. Visited counts distinct admitted files,
+including references. Deferred counts visits without a captured or unchanged
+raw outcome. If an error also makes the receipt unavailable, the log uses the
+available progress counts and marks unknown counts with -1.
 
 Raw bytes are split into 4 MiB slices, compressed with zstd and addressed by the
 SHA-256 of their uncompressed bytes, inside the canonical database. Files the
@@ -154,6 +192,8 @@ bounded processing of a large conversation. Every E2E leaves a repeatable report
 
 ## Implementation and evidence
 
+The [backup speed measurements](research/agent-history/backup-speed.md) compare first capture, unchanged files and large appends.
+
 The [implementation notes](research/agent-history/implementation-notes.md) and
 [capability matrix](../features/agent-history.md) record the shipped API,
 supported formats, limits and remaining gaps. The [verification record](research/agent-history/validation/README.md)
@@ -174,8 +214,12 @@ The `agent_history::read_model` API streams at most 200 selected records per win
 Callers keep the locator and context together. Each row carries a bounded exact-byte page;
 a complete object also supplies native fields and typed text, reasoning, call-input and
 call-result parts. When an object's raw page continues, the reader interprets the complete framed object and returns bounded typed display parts alongside the raw continuation. A comma in place of an expected array element has its own ordinal and a zero-byte malformed span. A trailing comma produces a document diagnostic. An empty array has zero physical records.
-The scan and window callbacks run on the caller's blocking worker outside store transactions.
-Two workers per archive cover evidence, published pages and row assembly. At most one runs a background scan. Two maximum 64 MiB native decoder windows use 128 MiB before archive slice decoding, interpreted rows and storage-engine allocations, leaving headroom on the 8 GiB machine. Callers enter the decoder queue in arrival order and can cancel while the other workers are busy. A prepared version can publish while the scan slot is occupied. Maintenance signals their cancellation token before draining active reads. A callback waiting
+Private reader-page builders group encoded pieces by file, bounded by 512 KiB
+or 32 pieces per transaction. They flush before dependent lookup/navigation
+reads and before counting pieces and sealing the ready version. Selective
+display, lookup spill/merge and navigation keep their own write boundaries.
+Scan and window callbacks run outside store transactions. Two decoder permits
+per archive cover evidence, published pages and row assembly. At most one runs a background scan. Two maximum 64 MiB native decoder windows use 128 MiB before archive slice decoding, interpreted rows and storage-engine allocations, leaving headroom on the 8 GiB machine. Callers enter the decoder queue in arrival order and can cancel while the other workers are busy. A prepared version can publish while the scan slot is occupied. Maintenance signals their cancellation token before draining active reads. A callback waiting
 on downstream capacity must observe that token. A window uses its revision as of the start of the read. It can finish from authenticated bytes already fetched, or report expiry. Callers discard provisional rows on error.
 
 The [removal matrix](research/agent-history/read-model-removal.md) tracks the existing SQL,

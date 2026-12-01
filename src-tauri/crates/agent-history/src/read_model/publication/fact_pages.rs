@@ -64,10 +64,10 @@ pub(super) struct Writer {
 }
 
 impl Writer {
-    pub fn new(child: bool) -> Self {
+    pub fn new(child: bool, batch: &pages::PageBatch) -> Self {
         Self {
-            records: Buffer::new(FACTS, pages::META_BYTES),
-            checkpoints: Buffer::new(CHECKPOINTS, pages::META_BYTES),
+            records: batch.buffer(FACTS, pages::META_BYTES),
+            checkpoints: batch.buffer(CHECKPOINTS, pages::META_BYTES),
             previous: None,
             claude_rows: Default::default(),
             codex_fork: Default::default(),
@@ -224,10 +224,11 @@ impl Writer {
         self.records.flush(a, owner)?;
         self.checkpoints.flush(a, owner)?;
         let owner = owner.to_owned();
+        let counts = (self.records.len() as i64, self.checkpoints.len() as i64);
         a.store.write(DB, vault_store::Priority::Batch, move |tx| {
             tx.execute(
                 "UPDATE ah_reader_version SET fact_count=?2,checkpoint_count=?3 WHERE token=?1",
-                params![owner, self.records.len() as i64, self.checkpoints.len() as i64],
+                params![owner, counts.0, counts.1],
             )
         })?;
         Ok(())

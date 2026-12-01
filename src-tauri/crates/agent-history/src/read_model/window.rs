@@ -83,26 +83,24 @@ impl Archive {
         job: &JobControl,
         visit: &mut RecordVisitor<'_>,
     ) -> Result<ScanReport> {
-        self.scan_revision_with_frames(revision, context, job, visit, &mut |_| Ok(()))
+        self.scan_revision_with_frames(revision.into(), context, job, visit, &mut |_| Ok(()))
     }
     pub(super) fn scan_revision_with_frames(
         &self,
-        revision: i64,
+        evidence: crate::archive::RevisionInput<'_>,
         context: &ParseContext,
         job: &JobControl,
         visit: &mut RecordVisitor<'_>,
         frame: &mut dyn FnMut(TransportFrame) -> Result<()>,
     ) -> Result<ScanReport> {
         job.checkpoint(ReadPhase::Framing, 0)?;
-        let info = self.revision(revision)?;
+        let info = self.revision(evidence.id)?;
         let source = self.source(&info.source_id)?;
         let harness: Harness = source.harness.parse()?;
         let transport = Transport::from_path(&source.relative_path);
         let owner = Arc::new(LocatorOwner::new(&info, transport == Transport::Zstd));
-        let mut input = BufReader::with_capacity(
-            BUFFER,
-            EvidenceReader(self.raw_reader(revision)?.with_scan_control(job)),
-        );
+        let mut input =
+            BufReader::with_capacity(BUFFER, EvidenceReader(evidence.open(self, Some(job))?));
         let mut context = context.clone();
         context.relative_path.clone_from(&source.relative_path);
         framing::scan_with_frames(

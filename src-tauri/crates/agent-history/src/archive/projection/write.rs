@@ -56,7 +56,7 @@ impl Archive {
             combined_complete,
             super::ReaderStage::Ready,
             job,
-            attempt.revision_id,
+            attempt.revision_id.into(),
         )
     }
 
@@ -68,12 +68,14 @@ impl Archive {
         combined_complete: bool,
         reader: super::ReaderStage,
         job: &crate::read_model::JobControl,
-        expected_head: i64,
+        head: crate::archive::RevisionInput<'_>,
     ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
         validate_coverage(parser_complete, combined_complete)?;
         validate_metadata(metadata)?;
         job.cancel.check().map_err(|_| Error::Cancelled)?;
+
+        let expected_head = head.id;
         let counter = self.build_attachment_counter(attempt.id, attempt.revision_id)?;
         let snapshot = self.projection_generation()?;
         self.require_revision_source(&attempt.source_id, attempt.revision_id)?;
@@ -83,7 +85,11 @@ impl Archive {
                 "raw revision was superseded before projection publication".into(),
             ));
         }
-        let key = self.conversation_key(&attempt.source_id, attempt.revision_id, metadata)?;
+        let key = self.conversation_key(
+            &attempt.source_id,
+            head.for_revision(attempt.revision_id),
+            metadata,
+        )?;
         let conversation_id = key.id(source.harness.parse()?, &attempt.source_id);
         let native = crate::adapters::adapter(source.harness.parse()?);
         let rollout = native.physical_source_id(&source.relative_path);

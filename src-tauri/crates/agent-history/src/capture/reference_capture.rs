@@ -62,6 +62,7 @@ pub(super) fn capture_reference(
                 options,
                 report,
                 Some(&mut failure),
+                None,
             )?;
             if let Some(captured) = captured {
                 archive.bind_reference(parent_revision, reference, captured.revision_id)?;

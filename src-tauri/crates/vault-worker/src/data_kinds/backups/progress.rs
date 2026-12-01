@@ -47,6 +47,7 @@ struct ToolProgress<'a> {
 
 #[derive(Default)]
 pub(super) struct Progress {
+    timing: Option<PhaseTimes>,
     sum: Units,
     tools: BTreeMap<&'static str, Units>,
     last: Option<Instant>,
@@ -60,23 +61,28 @@ impl Progress {
         }
         let commit = p.phase == "raw_committed" && !self.first_commit;
         self.first_commit |= commit;
+        let display = match p.phase.as_str() {
+            "file_found" if self.first_commit => Some(("capture", "files", self.sum.files)),
+            "file_found" => Some(("discovery", "files", self.sum.found)),
+            "raw_committed" => Some(("capture", "bytes", self.sum.bytes)),
+            "new-root" | "updated-root" => {
+                Some(("capture", "conversations", self.sum.roots + self.sum.updated))
+            }
+            "new-child" => Some(("capture", "children", self.sum.children)),
+            "index" => Some(("index", "files", self.sum.files)),
+            "finishing" => Some(("finishing", "files", self.sum.files)),
+            _ => None,
+        };
+        if let Some(timing) = &mut self.timing {
+            timing.observe(&p.phase, display.map(|(phase, _, _)| phase));
+        }
+        let (phase, unit, done) = display?;
         if !commit
             && !matches!(p.phase.as_str(), "index" | "finishing")
             && self.last.is_some_and(|last| last.elapsed() < Duration::from_millis(100))
         {
             return None;
         }
-        let (phase, unit, done) = match p.phase.as_str() {
-            "file_found" if self.first_commit => ("capture", "files", self.sum.files),
-            "file_found" => ("discovery", "files", self.sum.found),
-            "raw_committed" => ("capture", "bytes", self.sum.bytes),
-            "new-root" | "updated-root" => {
-                ("capture", "conversations", self.sum.roots + self.sum.updated)
-            }
-            "new-child" => ("capture", "children", self.sum.children),
-            "index" | "finishing" => (p.phase.as_str(), "files", self.sum.files),
-            _ => return None,
-        };
         self.last = Some(Instant::now());
         let per_tool = self
             .tools
@@ -94,5 +100,102 @@ impl Progress {
         Some(
             json!({"phase":phase,"unit":unit,"done":done.to_string(),"total":null,"perTool":per_tool}),
         )
+    }
+}
+
+// Durations are time between native boundaries. A file with a cached revision
+// has no raw/staged/published transition, so its checks stay in raw_or_cached.
+struct PhaseTimes {
+    start: Instant,
+    since: Instant,
+    phase: &'static str,
+    detail: Option<&'static str>,
+    times: BTreeMap<&'static str, Duration>,
+}
+
+impl PhaseTimes {
+    fn account_until(&mut self, at: Instant) {
+        let elapsed = at.duration_since(self.since);
+        *self.times.entry(self.phase).or_default() += elapsed;
+        if let Some(detail) = self.detail {
+            *self.times.entry(detail).or_default() += elapsed;
+        }
+        self.since = at;
+    }
+    fn observe(&mut self, event: &str, display: Option<&'static str>) {
+        let detail = match event {
+            "file_found" => Some("raw_or_cached"),
+            "raw_committed" => Some("projection"),
+            "projection_staged" => Some("source_publication"),
+            "projection_published" => Some("membership"),
+            "new-root" | "updated-root" | "new-child" => Some("between_files"),
+            "index" | "finishing" => None,
+            _ => return,
+        };
+        let phase = display.unwrap_or(self.phase);
+        if phase != self.phase || detail != self.detail {
+            self.account_until(Instant::now());
+            self.phase = phase;
+            self.detail = detail;
+        }
+    }
+    fn seconds(&self, phase: &str) -> f64 {
+        self.times.get(phase).copied().unwrap_or_default().as_secs_f64()
+    }
+}
+
+impl Progress {
+    pub fn begin(&mut self) {
+        let now = Instant::now();
+        self.timing = Some(PhaseTimes {
+            start: now,
+            since: now,
+            phase: "discovery",
+            detail: None,
+            times: BTreeMap::new(),
+        });
+    }
+    pub fn log_summary(
+        &mut self,
+        trigger: &str,
+        end: Instant,
+        bytes: u64,
+        report: Option<&agent_history::capture::BackupReport>,
+        totals: Option<&Value>,
+    ) {
+        let mut timing = self.timing.take().expect("backup timer started");
+        timing.account_until(end);
+        let count = |key: &str| totals?.get(key)?.as_str()?.parse::<u64>().ok();
+        let captured =
+            count("filesCaptured").or_else(|| report.map(|r| r.captured)).unwrap_or(self.sum.files);
+        let unchanged = count("filesUnchanged").or_else(|| report.map(|r| r.unchanged));
+        let found = self.sum.found;
+        let visited = count("filesVisited");
+        // Discovery announces root artifacts. The receipt also accounts for references.
+        let deferred = visited
+            .zip(unchanged)
+            .map(|(seen, same)| seen.saturating_sub(captured.saturating_add(same)));
+        // A destination failure can also make the receipt unavailable.
+        let numeric = |n: Option<u64>| n.map_or(-1, i128::from);
+        let (visited, unchanged, deferred) =
+            (numeric(visited), numeric(unchanged), numeric(deferred));
+        let trigger = match trigger {
+            "manual" | "menu-bar" | "enable" | "scheduled" | "retry" => trigger,
+            _ => "other",
+        };
+        let seconds = |p| timing.seconds(p);
+        let wall = end.duration_since(timing.start).as_secs_f64();
+        let capture = seconds("capture");
+        log::info!(
+            target: "pathkeep::agent_backup",
+            "agent backup trigger={trigger} files_found={found} visited={visited} captured={captured} \
+             unchanged={unchanged} deferred={deferred} source_bytes_read={bytes} wall_s={wall:.3} \
+             discovery_s={:.3} capture_s={capture:.3} raw_or_cached_s={:.3} projection_s={:.3} \
+             source_publication_s={:.3} membership_s={:.3} between_files_s={:.3} \
+             index_s={:.3} finishing_s={:.3}",
+            seconds("discovery"), seconds("raw_or_cached"), seconds("projection"),
+            seconds("source_publication"), seconds("membership"), seconds("between_files"),
+            seconds("index"), seconds("finishing"),
+        );
     }
 }

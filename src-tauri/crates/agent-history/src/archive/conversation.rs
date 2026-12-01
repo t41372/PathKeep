@@ -16,12 +16,12 @@ impl Archive {
     pub(crate) fn conversation_key(
         &self,
         source_id: &str,
-        revision: i64,
+        input: super::RevisionInput<'_>,
         metadata: &SessionMetadata,
     ) -> Result<ConversationKey> {
         let source = self.source(source_id)?;
         let error = Rc::new(RefCell::new(None));
-        let raw = RetainedInput { reader: self.raw_reader(revision)?, error: error.clone() };
+        let raw = RetainedInput { reader: input.open(self, None)?, error: error.clone() };
         let first = common::decoded_reader(Box::new(raw), &source.relative_path)
             .and_then(|reader| first_record(reader));
         if let Some(error) = error.borrow_mut().take() {
@@ -32,7 +32,7 @@ impl Archive {
         // The normal capture path never publishes a failed decoder's interpretation.
         let (digest, first) = match first {
             Ok(first) => first,
-            Err(_) => first_record(Box::new(self.raw_reader(revision)?))?,
+            Err(_) => first_record(input.open(self, None)?)?,
         };
         let mut key = adapter(source.harness.parse()?).conversation_key(
             metadata,

@@ -163,18 +163,25 @@ pub(super) struct Builder {
     display: Buffer,
 }
 impl Builder {
-    pub fn new(source: crate::archive::SourceInfo, possible_display: bool) -> Result<Self> {
+    pub fn new(
+        source: crate::archive::SourceInfo,
+        possible_display: bool,
+        batch: &super::pages::PageBatch,
+    ) -> Result<Self> {
         Ok(Self {
             possible_display,
             supported: supported(source.harness.parse()?),
-            facts: super::fact_pages::Writer::new(source.relative_path.contains("/subagents/")),
+            facts: super::fact_pages::Writer::new(
+                source.relative_path.contains("/subagents/"),
+                batch,
+            ),
             source,
             classifier: Classifier::default(),
             pending: BTreeMap::new(),
             ready: BTreeMap::new(),
             settled: 0,
-            spans: Buffer::new(SPANS, TEXT_BYTES),
-            chunks: Buffer::new(CONTINUATION, TEXT_BYTES),
+            spans: batch.buffer(SPANS, TEXT_BYTES),
+            chunks: batch.buffer(CONTINUATION, TEXT_BYTES),
             display: Buffer::new(AUTHORED, TEXT_BYTES),
         })
     }

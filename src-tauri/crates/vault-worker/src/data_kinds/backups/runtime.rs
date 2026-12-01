@@ -60,6 +60,7 @@ pub(super) struct Active {
 }
 pub(super) struct Producer {
     lease: ReservedBackup,
+    progress: Arc<Mutex<super::progress::Progress>>,
     /// Keeps a run someone started on the quit prompt's list until the run ends.
     _quit_hold: Option<Running>,
     archive: Arc<Archive>,
@@ -80,7 +81,8 @@ impl Producer {
         let trigger = intent.trigger.clone();
         let notify = events.clone();
         let paths = vault.paths().clone();
-        let counters = Mutex::new(super::progress::Progress::default());
+        let progress = Arc::new(Mutex::new(super::progress::Progress::default()));
+        let counters = progress.clone();
         let index_pause = Arc::new(agent_history::capture::IndexPause::default());
         let options = BackupOptions {
             index_pause: index_pause.clone(),
@@ -129,7 +131,7 @@ impl Producer {
         // What a person started holds a quit until it ends; a scheduled run comes back by itself.
         let foreground =
             (intent.trigger != "scheduled").then(|| foreground_work::begin(ForegroundWork::Backup));
-        Ok(Self { lease, _quit_hold: foreground, archive, token, index_pause })
+        Ok(Self { lease, progress, _quit_hold: foreground, archive, token, index_pause })
     }
 
     pub fn launch(
@@ -182,7 +184,10 @@ impl Producer {
     }
     fn run(self, vault: Vault, owner: Arc<Runtime>, intent: Intent, run: i64, events: Events) {
         let mut final_write_failed = false;
-        if let Err(error) = self.capture(&vault, &intent, run) {
+        self.progress.lock().unwrap().begin();
+        let capture = self.capture(&vault, &intent, run);
+        let ended = std::time::Instant::now();
+        if let Err(error) = &capture {
             // The library finalizes attempts it enters. Failure before it enters
             // still has an admitted row. The conditional update preserves either.
             let status = if self.token.check().is_err() { "interrupted" } else { "failed" };
@@ -206,6 +211,13 @@ impl Producer {
             crate::data_kinds::semantic::update_if_needed(&vault, events.clone());
         }
         let summary = terminal.as_ref().ok().and_then(|record| record.row(&vault).ok());
+        self.progress.lock().unwrap().log_summary(
+            &intent.trigger,
+            ended,
+            self.lease.source_bytes_read(),
+            capture.as_ref().ok(),
+            summary.as_ref().map(|detail| &detail["summary"]),
+        );
         drop(self);
         {
             let mut active = owner.active.lock().unwrap();
@@ -258,7 +270,12 @@ impl Producer {
         );
     }
 
-    fn capture(&self, vault: &Vault, intent: &Intent, run: i64) -> Result<()> {
+    fn capture(
+        &self,
+        vault: &Vault,
+        intent: &Intent,
+        run: i64,
+    ) -> Result<agent_history::capture::BackupReport> {
         let mut sources = Vec::new();
         let mut issues = Vec::new();
         for root in &intent.scope.roots {
@@ -274,7 +291,6 @@ impl Producer {
                 sources.push(root.source());
             }
         }
-        self.lease.execute(run, &sources, issues)?;
-        Ok(())
+        Ok(self.lease.execute(run, &sources, issues)?)
     }
 }

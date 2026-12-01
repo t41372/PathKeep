@@ -1,8 +1,5 @@
 //! Builds private source pages from retained evidence. Visibility is owned by the head-switch transaction.
-use super::{
-    pages::{self, Buffer},
-    *,
-};
+use super::{pages, *};
 use crate::{
     Archive, ParseContext,
     archive::{ProjectionAttempt, projection::require_work},
@@ -90,11 +87,11 @@ impl Archive {
         attempt: &ProjectionAttempt,
         context: &ParseContext,
         job: &JobControl,
-        expected_head: i64,
+        head: crate::archive::RevisionInput<'_>,
         measured_frame: Option<u64>,
     ) -> Result<crate::archive::projection::ReaderStage> {
         use crate::archive::projection::ReaderStage;
-        match self.stage_reader_at_head(attempt, context, job, expected_head, measured_frame) {
+        match self.stage_reader_at_head(attempt, context, job, head, measured_frame) {
             Ok(()) => Ok(ReaderStage::Ready),
             Err(error) if can_defer_reader_work(&error) => {
                 eprintln!(
@@ -113,7 +110,7 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
     ) -> Result<()> {
-        self.stage_reader_at_head(attempt, context, job, attempt.revision_id, None)
+        self.stage_reader_at_head(attempt, context, job, attempt.revision_id.into(), None)
     }
 
     /// An offline rebuild can interpret the last published revision while
@@ -123,10 +120,11 @@ impl Archive {
         attempt: &ProjectionAttempt,
         context: &ParseContext,
         job: &JobControl,
-        expected_head: i64,
+        head: crate::archive::RevisionInput<'_>,
         measured_frame: Option<u64>,
     ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
+        let expected_head = head.id;
         let revision = self.revision(attempt.revision_id)?;
         let source = self.source(&attempt.source_id)?;
         if revision.source_id != source.id || source.latest_revision_id != Some(expected_head) {
@@ -190,6 +188,7 @@ impl Archive {
             context,
             job,
             measured_frame,
+            head.for_revision(attempt.revision_id),
         ) {
             Ok(built) => built,
             Err(error) => {
@@ -225,9 +224,11 @@ impl Archive {
         context: &ParseContext,
         job: &JobControl,
         measured_frame: Option<u64>,
+        evidence: crate::archive::RevisionInput<'_>,
     ) -> Result<(u64, u64, Option<String>)> {
-        let mut outline = Buffer::new(OUTLINE, pages::META_BYTES);
-        let mut visibility = visible::Builder::default();
+        let batch = pages::PageBatch::default();
+        let mut outline = batch.buffer(OUTLINE, pages::META_BYTES);
+        let mut visibility = visible::Builder::new(&batch);
         let mut lookup = super::lookup::SortedRuns::default();
         let unreadable = attempt.parser_version.starts_with("agent-history-unreadable/");
         let mut count = 0;
@@ -246,14 +247,15 @@ impl Archive {
         let mut authored = authored::Builder::new(
             self.source(&attempt.source_id)?,
             measured_frame.is_none_or(|n| n > REPLAY_LIMIT),
+            &batch,
         )?;
         let mut complete = true;
         if !unreadable {
-            let mut frames = Buffer::new(FRAMES, pages::META_BYTES);
+            let mut frames = batch.buffer(FRAMES, pages::META_BYTES);
             #[cfg(test)]
             let scan_start = std::time::Instant::now();
             let result = self.scan_revision_with_frames(
-                attempt.revision_id,
+                evidence,
                 context,
                 job,
                 &mut |locator, ctx, value| {
@@ -351,8 +353,10 @@ impl Archive {
                 params![blocks,visible,owner,nonempty,count as i64],
             )
         })?;
+        batch.flush(self, token)?;
         lookup.finish(self, token, job, pi, header, (last_entry, last_visible_orphan))?;
         let span_count = authored.finish(self, token, complete, max_frame > REPLAY_LIMIT, count)?;
+        batch.flush(self, token)?;
         let owner = token.to_owned();
         self.store.write(DB,Priority::Batch,move|tx|tx.execute("UPDATE ah_reader_version SET span_count=?2,pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",params![owner,span_count as i64]))?;
         Ok((count, max_frame, format_version))
@@ -531,8 +535,14 @@ impl Archive {
             require_staging(tx, &token)?;
             Ok(token)
         })?;
-        let (records, max_frame, format_version) =
-            self.build_reader_pages(&token, attempt, &context, &job, None)?;
+        let (records, max_frame, format_version) = self.build_reader_pages(
+            &token,
+            attempt,
+            &context,
+            &job,
+            None,
+            attempt.revision_id.into(),
+        )?;
         let attempt_id = attempt.id;
         let staged = token.clone();
         let prior_source = attempt.source_id.clone();

@@ -25,20 +25,71 @@ pub(super) struct Prepared {
     pub attempt: Option<(ProjectionAttempt, ReaderStage)>,
 }
 
+pub(super) struct Scan {
+    pub report: ParseReport,
+    max_frame: Option<u64>,
+}
+
+pub(super) enum Mode {
+    Capture(Option<Box<Scan>>),
+    Reparse(i64),
+}
+
+/// Shared framing, parser and EOF semantics for speculative and retained input.
+/// The caller owns reference/gap sinks and distinguishes their failures.
+pub(super) fn scan(
+    raw: impl io::Read,
+    harness: crate::Harness,
+    context: &ParseContext,
+    options: &BackupOptions,
+    decode_limit: u64,
+    emit: &mut dyn FnMut(crate::NativeEvent) -> Result<()>,
+    observe: &mut dyn FnMut(crate::adapters::interpretation::RecordInterpretation) -> Result<()>,
+) -> Result<Scan> {
+    let restart = Cell::new(None);
+    let job = crate::read_model::JobControl {
+        cancel: options.cancel.clone(),
+        max_decoded_bytes: decode_limit,
+        progress: None,
+    };
+    let decoded = crate::read_model::transport::Decoded::new(
+        Box::new(BufReader::new(raw)),
+        crate::read_model::Transport::from_path(&context.relative_path),
+        &restart,
+        &job,
+        crate::read_model::ReadPhase::Framing,
+    )?;
+    let mut input = BufReader::with_capacity(64 * 1024, decoded);
+    let report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
+    let max_frame = if report.unknown_suffix.is_none() {
+        io::copy(&mut input, &mut io::sink())?;
+        Some(input.get_ref().max_frame_bytes)
+    } else {
+        None
+    };
+    Ok(Scan { report, max_frame })
+}
+
 pub(super) fn prepare(
     archive: &Archive,
     source: &SourceRoot,
     artifact: &Artifact,
     source_id: &str,
-    revision: i64,
+    evidence: crate::archive::RevisionInput<'_>,
     options: &BackupOptions,
     issues: &mut Vec<Diagnostic>,
-    reparse_at_head: Option<i64>,
+    mode: Mode,
 ) -> Result<Preparation> {
+    let (reparse_at_head, prepared) = match mode {
+        Mode::Capture(parsed) => (None, parsed),
+        Mode::Reparse(head) => (Some(head), None),
+    };
+
+    let revision = evidence.id;
     let force = reparse_at_head.is_some();
     check_cancel(options)?;
     if adapter(source.harness).needs_first_line_end() {
-        match super::readiness::first_record(archive, artifact, revision, options)? {
+        match super::readiness::first_record(archive, artifact, evidence, options)? {
             super::readiness::Readiness::Whole | super::readiness::Readiness::Unreadable => {}
             super::readiness::Readiness::Writing => {
                 failure(issues, artifact, "first_record_in_progress");
@@ -85,51 +136,40 @@ pub(super) fn prepare(
         // was saved. Rebuild under a fresh generation without exposing staged rows.
         attempt = archive.prepare_projection(source_id, revision, &parser_version, true)?;
     }
-    let read_error = Rc::new(RefCell::new(None));
-    let raw = RetainedInput { reader: archive.raw_reader(revision)?, error: read_error.clone() };
-    let restart = Cell::new(None);
-    let job = crate::read_model::JobControl {
-        cancel: options.cancel.clone(),
-        max_decoded_bytes: options.max_decoded_bytes,
-        progress: None,
-    };
-    let decoded = crate::read_model::transport::Decoded::new(
-        Box::new(BufReader::new(raw)),
-        crate::read_model::Transport::from_path(&artifact.relative_path),
-        &restart,
-        &job,
-        crate::read_model::ReadPhase::Framing,
-    )?;
-    let mut input = BufReader::with_capacity(64 * 1024, decoded);
     let context = ParseContext {
         relative_path: artifact.relative_path.clone(),
         project_hint: artifact.project_hint.clone(),
         max_record_bytes: options.max_record_bytes,
     };
+    let read_error = Rc::new(RefCell::new(None));
     let mut refs = crate::archive::ReferenceBatch::new(archive, attempt.as_ref());
     let mut destination_error = None;
     let mut gaps = crate::archive::parse_gaps::UnreadBatch::new(archive, attempt.as_ref());
-    let mut parsed = adapter(source.harness).parse_with_records(
-        &mut input,
-        &context,
-        &mut |event| {
-            check_cancel(options)?;
-            if let Err(error) = refs.observe(event.ordinal, event.references) {
-                destination_error = Some(error);
-                return Err(Error::Integrity("reference destination write failed".into()));
-            }
-            Ok(())
-        },
-        &mut |row| {
-            check_cancel(options)?;
-            gaps.observe(&row)
-        },
-    );
-    if parsed.as_ref().is_ok_and(|r| r.unknown_suffix.is_none())
-        && let Err(error) = io::copy(&mut input, &mut io::sink())
-    {
-        parsed = Err(error.into());
-    }
+    let parsed = if let Some(prepared) = prepared {
+        Ok(*prepared)
+    } else {
+        let raw =
+            RetainedInput { reader: evidence.open(archive, None)?, error: read_error.clone() };
+        scan(
+            raw,
+            source.harness,
+            &context,
+            options,
+            options.max_decoded_bytes,
+            &mut |event| {
+                check_cancel(options)?;
+                if let Err(error) = refs.observe(event.ordinal, event.references) {
+                    destination_error = Some(error);
+                    return Err(Error::Integrity("reference destination write failed".into()));
+                }
+                Ok(())
+            },
+            &mut |row| {
+                check_cancel(options)?;
+                gaps.observe(&row)
+            },
+        )
+    };
     if let Some(error) = destination_error {
         return Err(error);
     }
@@ -137,8 +177,8 @@ pub(super) fn prepare(
         return Err(error.into());
     }
     check_cancel(options)?;
-    let mut report = match parsed {
-        Ok(report) => report,
+    let Scan { mut report, max_frame } = match parsed {
+        Ok(result) => result,
         Err(error) => {
             // The four framed adapters already returned native decode limits in
             // their reports. Any remaining failure came from the reader or sink.
@@ -164,7 +204,7 @@ pub(super) fn prepare(
         && report.diagnostics.iter().any(|d| d.ordinal == Some(0) && d.code == "record_too_large")
     {
         let mut metadata = crate::SessionMetadata::default();
-        let key = archive.conversation_key(source_id, revision, &metadata)?;
+        let key = archive.conversation_key(source_id, evidence, &metadata)?;
         if !key.native_id.is_empty() {
             metadata.native_id = key.native_id;
             report.session = Some(metadata);
@@ -194,13 +234,12 @@ pub(super) fn prepare(
         };
         // The parser already drained this decoder on a complete transport. Pass
         // its measured extent to the outline scan so ordinary builds skip display pages.
-        let max_frame = report.unknown_suffix.is_none().then_some(input.get_ref().max_frame_bytes);
         let reader = if let Some(head) = reparse_at_head {
             // Explicit reparse must report a failure to rebuild the requested source.
-            archive.stage_reader_at_head(&attempt, &context, &job, head, max_frame)?;
+            archive.stage_reader_at_head(&attempt, &context, &job, head.into(), max_frame)?;
             ReaderStage::Ready
         } else {
-            archive.stage_capture_reader(&attempt, &context, &job, revision, max_frame)?
+            archive.stage_capture_reader(&attempt, &context, &job, evidence, max_frame)?
         };
         Some((attempt, reader))
     } else {

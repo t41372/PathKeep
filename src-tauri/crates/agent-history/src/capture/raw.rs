@@ -11,16 +11,15 @@ pub(super) fn capture_raw(
     options: &BackupOptions,
     report: &mut BackupReport,
     reference: Option<&mut Option<String>>,
+    prepared: Option<super::preparation::PreparedFile>,
 ) -> Result<Option<writer::Captured>> {
-    archive.register_source(source_id, source, artifact)?;
-    archive.observe_source(report.run_id, source_id, true)?;
-    archive.visit_file(report.run_id, source_id)?;
-    let candidate = if reference.is_none() {
-        crate::adapters::state::StateFormat::candidate(source, artifact)
+    archive.register_observation(source_id, source, artifact, Some(report.run_id))?;
+    let input = if reference.is_some() {
+        writer::Input::Reference
     } else {
-        None
+        writer::Input::Discovered(prepared)
     };
-    match writer::capture(archive, source_id, source, artifact, options, report.run_id, candidate) {
+    match writer::capture(archive, source_id, source, artifact, options, report.run_id, input) {
         Ok(captured) => {
             if captured.unchanged {
                 report.unchanged = report.unchanged.saturating_add(1);

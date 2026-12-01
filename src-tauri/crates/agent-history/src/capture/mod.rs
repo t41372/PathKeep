@@ -35,6 +35,7 @@ pub mod files;
 pub(crate) mod git;
 mod observations;
 mod plan;
+mod preparation;
 mod projection;
 mod publication;
 mod readiness;
@@ -145,7 +146,12 @@ impl Archive {
     pub fn reserve_backup(self: &Arc<Self>, options: BackupOptions) -> Result<ReservedBackup> {
         options.validate()?;
         let job = self.jobs.enter(Some(&options.cancel))?;
-        Ok(ReservedBackup { archive: self.clone(), options, _job: job })
+        Ok(ReservedBackup {
+            archive: self.clone(),
+            options,
+            source_bytes_at_start: self.source_files.bytes_read(),
+            _job: job,
+        })
     }
 
     fn finish_reader_work<T>(&self, outcome: Result<T>, options: &BackupOptions) -> Result<T> {
@@ -222,10 +228,16 @@ impl Archive {
 pub struct ReservedBackup {
     archive: Arc<Archive>,
     options: BackupOptions,
+    source_bytes_at_start: u64,
     _job: crate::archive::lifetime::Job,
 }
 
 impl ReservedBackup {
+    /// Bytes returned by native source file handles while this producer owns the slot.
+    pub fn source_bytes_read(&self) -> u64 {
+        self.archive.source_files.bytes_read() - self.source_bytes_at_start
+    }
+
     /// The owner inserted this native run and its public receipt in one transaction.
     pub fn execute(
         &self,
@@ -357,40 +369,53 @@ fn capture_root(
     let publication::Inventory { discovery, files, mut issues, complete, tickets } = plan;
     if let Some(discovery) = discovery {
         let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
-        for mut artifact in files {
-            check_cancel(options)?;
-            notify_phase(options, "file_found", Some(source.harness));
-            debug_delay::wait(delay, &options.cancel)?;
-            if !discovery.still_selected() {
-                issue(&mut issues, "root_changed", source.root.to_str());
-                break;
+        preparation::with_lanes(archive, source, &files, options, |lanes| {
+            for (ordinal, file) in files.iter().enumerate() {
+                let mut artifact = file.artifact.clone();
+                check_cancel(options)?;
+                notify_phase(options, "file_found", Some(source.harness));
+                debug_delay::wait(delay, &options.cancel)?;
+                let prepared = lanes.take(ordinal)?;
+                if !discovery.still_selected() {
+                    issue(&mut issues, "root_changed", source.root.to_str());
+                    break;
+                }
+                let earlier = std::mem::take(&mut report.issues);
+                let processed = process_artifact(
+                    archive,
+                    source,
+                    &mut artifact,
+                    declared_roots,
+                    options,
+                    report,
+                    prepared,
+                );
+                let file_issues = std::mem::replace(&mut report.issues, earlier);
+                state.include(&file_issues);
+                let receipt = processed?;
+                record_diagnostics(
+                    archive,
+                    source,
+                    &root_key,
+                    Some(&artifact.relative_path),
+                    report,
+                    file_issues,
+                )?;
+                if !discovery.still_selected() {
+                    issue(&mut issues, "root_changed", source.root.to_str());
+                    break;
+                }
+                if let Ok(id) = source_identity(source, &artifact) {
+                    pending.finish(source.harness, &id);
+                }
+                pending.publish(archive, options)?;
+                if let Some(unit) = receipt {
+                    notify_phase(options, unit, Some(source.harness));
+                }
+                lanes.start(ordinal + 2)?;
             }
-            let earlier = std::mem::take(&mut report.issues);
-            let processed =
-                process_artifact(archive, source, &mut artifact, declared_roots, options, report);
-            let file_issues = std::mem::replace(&mut report.issues, earlier);
-            state.include(&file_issues);
-            let receipt = processed?;
-            record_diagnostics(
-                archive,
-                source,
-                &root_key,
-                Some(&artifact.relative_path),
-                report,
-                file_issues,
-            )?;
-            if !discovery.still_selected() {
-                issue(&mut issues, "root_changed", source.root.to_str());
-                break;
-            }
-            if let Ok(id) = source_identity(source, &artifact) {
-                pending.finish(source.harness, &id);
-            }
-            pending.publish(archive, options)?;
-            if let Some(unit) = receipt {
-                notify_phase(options, unit, Some(source.harness));
-            }
-        }
+            Ok(())
+        })?;
         check_cancel(options)?;
         if !complete {
             issue(&mut issues, "source_discovery_failed", source.root.to_str());
@@ -453,6 +478,7 @@ fn process_artifact(
     roots: &[SourceRoot],
     options: &BackupOptions,
     report: &mut BackupReport,
+    prepared: Option<preparation::PreparedFile>,
 ) -> Result<Option<&'static str>> {
     check_cancel(options)?;
     let source_id = match source_identity(source, artifact) {
@@ -466,7 +492,8 @@ fn process_artifact(
     if let Some(role) = audit_role {
         artifact.kind = role;
     }
-    let Some(captured) = capture_raw(archive, &source_id, source, artifact, options, report, None)?
+    let Some(mut captured) =
+        capture_raw(archive, &source_id, source, artifact, options, report, None, prepared)?
     else {
         return Ok(None);
     };
@@ -494,15 +521,16 @@ fn process_artifact(
         archive.set_coverage(&source_id, false)?;
         return Ok(None);
     }
+    let parsed = captured.parsed.take();
     let prepared = match projection::prepare(
         archive,
         source,
         artifact,
         &source_id,
-        captured.revision_id,
+        captured.input(),
         options,
         &mut report.issues,
-        None,
+        projection::Mode::Capture(parsed),
     )? {
         projection::Preparation::Ready(prepared) => prepared,
         projection::Preparation::Writing => {
@@ -598,7 +626,7 @@ fn process_artifact(
                     max_decoded_bytes: options.max_decoded_bytes,
                     ..Default::default()
                 },
-                captured.revision_id,
+                captured.input(),
             )?;
             progress(options, source.harness, "projection_published", &source_id, &captured);
         } else if let Some(projection_id) = archive.current_projection_id(&source_id)? {

@@ -73,9 +73,22 @@ impl Archive {
         if let Some(attempt) = self.prepare_projection(source_id, revision, parser, false)? {
             // The producer could not read this generation. Metadata comes only
             // from the adapter-proven prior group; no older events are copied.
-            let reader =
-                self.stage_capture_reader(&attempt, &Default::default(), job, expected_head, None)?;
-            self.publish_staged(&attempt, &metadata, false, false, reader, job, expected_head)?;
+            let reader = self.stage_capture_reader(
+                &attempt,
+                &Default::default(),
+                job,
+                expected_head.into(),
+                None,
+            )?;
+            self.publish_staged(
+                &attempt,
+                &metadata,
+                false,
+                false,
+                reader,
+                job,
+                expected_head.into(),
+            )?;
         }
         Ok(true)
     }

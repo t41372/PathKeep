@@ -18,11 +18,12 @@ pub(super) enum Readiness {
 pub(super) fn first_record(
     archive: &Archive,
     artifact: &Artifact,
-    revision: i64,
+    input: crate::archive::RevisionInput<'_>,
     options: &BackupOptions,
 ) -> Result<Readiness> {
+    let revision = input.id;
     let raw_error = Rc::new(RefCell::new(None));
-    let raw = RetainedInput { reader: archive.raw_reader(revision)?, error: raw_error.clone() };
+    let raw = RetainedInput { reader: input.open(archive, None)?, error: raw_error.clone() };
     let decoded = match common::decoded_reader(Box::new(raw), &artifact.relative_path) {
         Ok(reader) => reader,
         Err(_) => {

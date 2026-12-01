@@ -15,6 +15,7 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
     time::SystemTime,
 };
 
@@ -96,32 +97,8 @@ pub(crate) fn root_readable(path: &Path) -> bool {
 /// Hashes a regular file without trusting a timestamp/length freshness shortcut.
 /// Appends, replacement and truncation during the bounded read reject the result.
 pub fn inspect(path: &Path, root: &Path, cancel: &dyn Fn() -> bool) -> Result<FileSnapshot> {
-    inspect_bound(path, root, None, cancel)
+    SourceFiles::default().inspect_bound(path, root, None, cancel)
 }
-pub(super) fn inspect_bound(
-    path: &Path,
-    root: &Path,
-    expected: Option<&str>,
-    cancel: &dyn Fn() -> bool,
-) -> Result<FileSnapshot> {
-    cancelled(cancel)?;
-    let (authorized, mut input) = open_source(path, root, expected)?;
-    let digest = read_prefix(&mut input, authorized.mark.len, None, cancel)?;
-    validate_after(&input, path, root, &authorized)?;
-    cancelled(cancel)?;
-    Ok(FileSnapshot {
-        digest,
-        byte_len: authorized.mark.len,
-        path: authorized.path,
-        mark: authorized.mark,
-    })
-}
-
-/// Grant the capture planner a regular file handle under the reviewed directory.
-pub(super) fn open_header(path: &Path, root: &Path, directory: Option<&str>) -> Result<File> {
-    open_source(path, root, directory).map(|(_, file)| file)
-}
-
 /// Writes only an inspected version and verifies its digest before returning.
 /// On any error the output may contain provisional bytes; callers must discard
 /// their unpublished revision. Destination write errors remain ordinary I/O errors.
@@ -132,27 +109,113 @@ pub fn copy_verified(
     output: &mut dyn Write,
     cancel: &dyn Fn() -> bool,
 ) -> Result<()> {
-    copy_bound(path, root, expected, output, None, cancel)
+    SourceFiles::default().copy_bound(path, root, expected, output, None, cancel)
 }
-pub(super) fn copy_bound(
-    path: &Path,
-    root: &Path,
-    expected: &FileSnapshot,
-    output: &mut dyn Write,
-    directory: Option<&str>,
-    cancel: &dyn Fn() -> bool,
-) -> Result<()> {
-    cancelled(cancel)?;
-    let (authorized, mut input) = open_source(path, root, directory).map_err(changed_if_missing)?;
-    if authorized.path != expected.path || authorized.mark != expected.mark {
-        return Err(changed("file metadata or identity no longer matches inspection"));
+/// One source I/O domain per archive. The exclusive producer lease delimits the
+/// desktop log's byte total, including re-reads and discarded lane work.
+#[derive(Default)]
+pub(crate) struct SourceFiles(AtomicU64);
+
+pub(super) struct SourceReader<'a> {
+    file: File,
+    total: &'a AtomicU64,
+    read: u64,
+}
+impl Read for SourceReader<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(out)?;
+        self.read += n as u64;
+        Ok(n)
     }
-    let digest = read_prefix(&mut input, expected.byte_len, Some(output), cancel)?;
-    validate_after(&input, path, root, &authorized)?;
-    if digest != expected.digest {
-        return Err(changed("file contents no longer match inspection"));
+}
+impl Drop for SourceReader<'_> {
+    fn drop(&mut self) {
+        self.total.fetch_add(self.read, Relaxed);
     }
-    cancelled(cancel)
+}
+impl SourceFiles {
+    pub(super) fn bytes_read(&self) -> u64 {
+        self.0.load(Relaxed)
+    }
+    fn reader(&self, file: File) -> SourceReader<'_> {
+        SourceReader { file, total: &self.0, read: 0 }
+    }
+    pub(super) fn inspect_bound(
+        &self,
+        path: &Path,
+        root: &Path,
+        expected: Option<&str>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<FileSnapshot> {
+        self.inspect_buffered(path, root, expected, cancel, 0).map(|(snapshot, _)| snapshot)
+    }
+
+    /// The optional lookahead buffer is allocated only after the authorized open
+    /// establishes a bounded length. Larger files still get a streaming digest.
+    pub(super) fn inspect_buffered(
+        &self,
+        path: &Path,
+        root: &Path,
+        expected: Option<&str>,
+        cancel: &dyn Fn() -> bool,
+        limit: u64,
+    ) -> Result<(FileSnapshot, Option<Vec<u8>>)> {
+        cancelled(cancel)?;
+        let (authorized, file) = open_source(path, root, expected)?;
+        let mut input = self.reader(file);
+        let mut bytes = (limit > 0 && authorized.mark.len <= limit)
+            .then(|| Vec::with_capacity(authorized.mark.len as usize));
+        let digest = read_prefix(
+            &mut input,
+            authorized.mark.len,
+            bytes.as_mut().map(|v| v as &mut dyn Write),
+            cancel,
+        )?;
+        validate_after(&input.file, path, root, &authorized)?;
+        cancelled(cancel)?;
+        Ok((
+            FileSnapshot {
+                digest,
+                byte_len: authorized.mark.len,
+                path: authorized.path,
+                mark: authorized.mark,
+            },
+            bytes,
+        ))
+    }
+
+    /// Grant the capture planner a regular file handle under the reviewed directory.
+    pub(super) fn open_header(
+        &self,
+        path: &Path,
+        root: &Path,
+        directory: Option<&str>,
+    ) -> Result<SourceReader<'_>> {
+        open_source(path, root, directory).map(|(_, file)| self.reader(file))
+    }
+
+    pub(super) fn copy_bound(
+        &self,
+        path: &Path,
+        root: &Path,
+        expected: &FileSnapshot,
+        output: &mut dyn Write,
+        directory: Option<&str>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        cancelled(cancel)?;
+        let (authorized, file) = open_source(path, root, directory).map_err(changed_if_missing)?;
+        if authorized.path != expected.path || authorized.mark != expected.mark {
+            return Err(changed("file metadata or identity no longer matches inspection"));
+        }
+        let mut input = self.reader(file);
+        let digest = read_prefix(&mut input, expected.byte_len, Some(output), cancel)?;
+        validate_after(&input.file, path, root, &authorized)?;
+        if digest != expected.digest {
+            return Err(changed("file contents no longer match inspection"));
+        }
+        cancelled(cancel)
+    }
 }
 
 /// Establishes an approved canonical file path without following source symlinks.
@@ -373,7 +436,7 @@ fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<F
 }
 
 fn read_prefix(
-    input: &mut File,
+    input: &mut impl Read,
     byte_len: u64,
     mut output: Option<&mut dyn Write>,
     cancel: &dyn Fn() -> bool,
@@ -395,7 +458,8 @@ fn read_prefix(
         remaining -= read as u64;
     }
     cancelled(cancel)?;
-    if input.read(&mut buffer[..1])? != 0 {
+    let trailing = input.read(&mut buffer[..1])?;
+    if trailing != 0 {
         return Err(changed("source grew during capture"));
     }
     Ok(hex::encode(digest.finalize()))
