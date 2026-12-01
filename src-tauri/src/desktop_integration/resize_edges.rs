@@ -23,13 +23,16 @@
 //! the page had just seen didn't maximize the window.
 //!
 //! tao, under Tauri, connects the same band, at the same width, to the window itself
-//! (`event_loop.rs` in tao): it decides an event the page passes on to the window. The window
-//! gets the same handler as the webview, so neither band is wider than 5 units. On Devin's
-//! Kubuntu at 200% the pointer showed the resize cursor 19 screen pixels below the top with only
-//! the webview's handlers held back, and a double click there didn't maximize; it did not happen
-//! on the KDE test machine, whose synthetic pointer events may take another path.
+//! (`event_loop.rs` in tao): it decides an event the page passes on to the window. And an event
+//! can arrive in a GDK window other than the webview's own. The window gets the same handler as
+//! the webview, and the position is traced from wherever the event arrived, so neither band is
+//! wider than 5 units. On Devin's Kubuntu at 200%, with only the webview's own events decided,
+//! the pointer showed the resize cursor 19 screen pixels below the top and a double click there
+//! didn't maximize; the KDE test machine never showed it. Each left press inside the wide band is
+//! logged with what was decided, so a failure there can be traced.
 //!
-//! The band is Tauri's when the window is maximized or has a title bar: none, as before.
+//! The band is Tauri's when the window is maximized or has a title bar: none, as before. Touch
+//! is left to Tauri and tao, so a touch is still taken within 5 × the scale of an edge.
 //!
 //! Responsibilities: that band. Not responsible for: moving the window
 //! (`src/app/window-chrome/drag.ts`) or the buttons.
@@ -99,7 +102,19 @@ fn guard(widget: &gtk::Widget, window: &gtk::Window) {
         else {
             return glib::Propagation::Proceed;
         };
-        match edge(x, y, window.allocated_width(), window.allocated_height()) {
+        let (width, height) = (window.allocated_width(), window.allocated_height());
+        let decided = edge(x, y, width, height);
+        if pressed && in_wide_band(x, y, width, height, BAND * window.scale_factor()) {
+            // Where Tauri's and tao's band would have taken the press: a retest that still fails
+            // shows from these lines whether a press got here and what was decided.
+            let on = if widget.is::<gtk::Window>() { "window" } else { "webview" };
+            log::debug!(
+                "window edges: {:?} at {x},{y} of {width}x{height} on the {on}: {}",
+                event.event_type(),
+                decided.map_or("no resize".to_owned(), |e| format!("resize {e:?}")),
+            );
+        }
+        match decided {
             Some(edge) if pressed => {
                 window.begin_resize_drag(edge, 1, root_x as i32, root_y as i32, event.time());
                 glib::Propagation::Stop
@@ -165,6 +180,13 @@ fn edge(x: i32, y: i32, width: i32, height: i32) -> Option<gdk::WindowEdge> {
         (_, _, _, true) => gdk::WindowEdge::South,
         _ => return None,
     })
+}
+
+/// Within `wide` of an edge, inside the window: the band Tauri and tao would use.
+fn in_wide_band(x: i32, y: i32, width: i32, height: i32, wide: i32) -> bool {
+    (0..width).contains(&x)
+        && (0..height).contains(&y)
+        && (x < wide || y < wide || x >= width - wide || y >= height - wide)
 }
 
 fn cursor(edge: gdk::WindowEdge) -> gdk::CursorType {
