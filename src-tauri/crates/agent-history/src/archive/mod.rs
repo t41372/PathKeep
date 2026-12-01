@@ -28,6 +28,8 @@ pub mod move_import;
 mod observations;
 pub(crate) mod parse_gaps;
 pub(crate) mod projection;
+mod published_rename;
+pub(crate) use published_rename::PublishedRename;
 #[cfg(test)]
 mod read_concurrency_tests;
 mod reader;

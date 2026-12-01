@@ -117,6 +117,7 @@
 - [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
 - [ ] **WORK-AH-DEFERRAL-E2E** — 「檔案一直在變，留到下次」只有 Rust 測試證明。E2E 需要一個只在測試版本存在的延遲，放在 `writer.rs` 檢查檔案與複製之間（現有的測試延遲在檔案之間，測試寫入者只能和讀取賽跑）。DeepSeek 附件「存下的內容和名稱不符」同樣只有 Rust 測試：E2E 可在 wipe 之前加一個 v4 對話，附件放錯的位元組。
 - [ ] **WORK-BROWSER-REALDATA-CHECK** — 瀏覽器備份審查沒驗到這台電腦主要用的瀏覽器：macOS 擋下了 Chrome、Edge、Brave、Firefox 的資料夾與 Safari 的 `History.db`（Codex 與 Claude Code 的終端機都讀不到），真實資料只驗到 Atlas、Comet（8 個資料庫，6 個是空的）與 Takeout。要做時，用戶先給終端機完整磁碟取用權限；APFS 複製各瀏覽器的歷史資料庫，只看結構與數量，逐條驗證審查只靠原始碼推論的假設（Chrome 新分頁開啟的造訪與 opener、同一網址同一時間的造訪、編號斷號、Firefox 造訪類型、Safari 從 iCloud 同步來的造訪等）。用戶 2026-12-01：「先別管，之後再說吧」。
+- [ ] **WORK-AH-STOPPED-BACKUP-RENAME** — 備份在某個來源發布新識別碼後、整批成員關係寫入前被停止（或當掉），證據庫留在舊識別碼，要到下次開啟的背景維護才補上（只補「整組來源一起換到空著的識別碼」；拆分與合併等下次備份或重新解析）。補上之前：這段對話不能被它的搬入復原（偏向保留）；合併情況下，另一筆較早、指向同一識別碼的搬入紀錄仍可復原，會把合併後的對話移到垃圾桶（可救回，且先留安全副本）。可行方向：停止的備份仍把已發布來源所在的整組成員關係寫完，或在復原前先跑同一個補上步驟（GPT 做過一版在復原預覽裡模擬轉移的實作，因為和一般轉移重複而未收）。
 - [ ] **WORK-BROWSER-DIRECT-ARRIVAL-CORRECTION** — Browser Direct 匯入時，`ingest/mod.rs` 的 `name_openers_in` 丟掉「到達方式被更正」的旗標，只更正到達方式的匯入不會排洞察重建。
 - [ ] **WORK-AH-SQLITE-EVIDENCE-GROWTH** — 最大的對話資料庫新增一步後，重寫含 `steps` 結尾的 4 MiB 分片（壓縮後 728,428 bytes）與結尾紀錄（79 bytes），新增 728,507 bytes，約 728 KB；活躍對話每小時備份且變更量相近時，每次約增這麼多。評估縮小 SQLite 證據分片及依內容決定分片邊界（content-defined chunking）。
 

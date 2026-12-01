@@ -390,71 +390,96 @@ fn undo_keeps_a_copy_of_the_receiving_computers_own_marks() {
     imported_copy(false, true);
 }
 
-/// The retained file now parses to Y. Its evidence still has the membership
-/// and eligible import receipt written by the parser that called it X.
-fn seed_legacy_import(f: &Fixture) -> (agent_history::SourceRoot, String, String) {
-    use agent_history::{Harness, SourceRoot};
+struct ImportedRollout {
+    native: agent_history::SourceRoot,
+    source: String,
+    x: String,
+    y: String,
+}
+
+/// Codex rollouts can include inherited session_meta records. With a smaller
+/// record limit the first readable header is X. A later interpretation of the
+/// very same bytes reads the long first header and identifies Y.
+fn seed_legacy_import(f: &Fixture) -> ImportedRollout {
+    use agent_history::{Harness, SourceRoot, archive::move_import, capture::BackupOptions};
     use vault_store::{Db, Priority};
-    let root = f.temp.path().join("pi");
-    fixtures::pi(&root, "/project", "modern", "imported conversation");
+
+    let native = SourceRoot { harness: Harness::Codex, root: f.temp.path().join("codex") };
     let archive = f.vault().agent_history().unwrap();
-    let native = SourceRoot { harness: Harness::Pi, root };
+    let register = |id: &'static str, date: &'static str| {
+        f.vault()
+            .store()
+            .write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+                move_import::record_new(tx, id, date, true)
+            })
+            .unwrap();
+    };
+
+    // B once supplied Y. Replacing that rollout without a byte-prefix proof
+    // leaves B's historical Y receipt behind when the source becomes X.
+    let header = native::codex_meta("modern", "/project");
+    let file = native::codex_rollout(
+        &native.root,
+        "now",
+        "rollout",
+        &[header.clone(), native::codex_user("earlier import")],
+    );
     archive.backup(std::slice::from_ref(&native), &Default::default()).unwrap();
-    let source = archive.list_sources(&Default::default()).unwrap().items.remove(0).id;
     let y = archive.list_sessions(&Default::default()).unwrap().items.remove(0).id;
-    f.vault()
-        .store()
-        .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
-            s.execute("UPDATE ah_source_conversations SET conversation_id='X'", ())?;
-            s.execute("INSERT INTO ah_move_imports(id,imported_at) VALUES('A','2026-11-23')", ())?;
-            s.execute(
-                "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
-                 VALUES('A','X',1)",
-                (),
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    (native, source, y)
+    register("B", "2026-11-22");
+
+    let mut first = header;
+    first["payload"]["base_instructions"] = json!({"text": "x".repeat(2048)});
+    let rows = [
+        first,
+        native::codex_meta("legacy", "/project"),
+        native::codex_user("imported conversation"),
+    ];
+    std::fs::write(file, fixtures::jsonl(&rows)).unwrap();
+    let limited = BackupOptions { max_record_bytes: 512, ..Default::default() };
+    archive.backup(std::slice::from_ref(&native), &limited).unwrap();
+    let x = archive.list_sessions(&Default::default()).unwrap().items.remove(0);
+    assert_eq!(x.native_id, "legacy");
+    assert_ne!(x.id, y);
+    assert_eq!(evidence_membership(f.vault(), &x.source_id), (x.id.clone(), x.revision_id));
+    register("A", "2026-11-23");
+    ImportedRollout { native, source: x.source_id, x: x.id, y }
+}
+
+fn receipts(vault: &vault_core::Vault) -> Vec<Value> {
+    vault_core::migration::conversations::imports(vault)
+        .unwrap()
+        .into_iter()
+        .map(|r| json!([r["id"], r["added"], r["eligible"]]))
+        .collect()
 }
 
 #[test]
 fn a_reused_id_permanently_retires_the_older_imports_undo() {
-    use vault_core::migration::conversations::{imports, undo};
+    use vault_core::migration::conversations::undo;
     use vault_store::{Db, Priority};
 
     for a_previously_named_y in [false, true] {
         let f = Fixture::new(true);
-        let (native, source, y) = seed_legacy_import(&f);
+        let ImportedRollout { native, source, y, .. } = seed_legacy_import(&f);
         let vault = f.vault();
         let archive = vault.agent_history().unwrap();
-        let destination = y.clone();
-        vault
-            .store()
-            .write(Db::AgentHistoryEvidence, Priority::Batch, move |s| {
-                s.execute(
-                    "INSERT INTO ah_move_imports(id,imported_at) VALUES('B','2026-11-22')",
-                    (),
-                )?;
-                let receipt =
-                    "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
-                           VALUES(?1,?2,?3)";
-                s.execute(receipt, vault_store::params!["B", destination.as_str(), 1])?;
-                if a_previously_named_y {
+        if a_previously_named_y {
+            let destination = y.clone();
+            vault
+                .store()
+                .write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
                     // A's live X row supplies eligibility when A has both keys.
-                    s.execute(receipt, vault_store::params!["A", destination, 0])?;
-                }
-                Ok(())
-            })
-            .unwrap();
-        let receipts = || {
-            imports(vault)
-                .unwrap()
-                .iter()
-                .map(|r| json!([r["id"], r["added"], r["eligible"]]))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(receipts(), [json!(["A", 1, 1])]);
+                    tx.execute(
+                        "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
+                         VALUES('A',?1,0)",
+                        [destination],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(receipts(vault), [json!(["A", 1, 1])]);
 
         let backup = || archive.backup(std::slice::from_ref(&native), &Default::default()).unwrap();
         if a_previously_named_y {
@@ -463,9 +488,9 @@ fn a_reused_id_permanently_retires_the_older_imports_undo() {
             archive.reparse_source(&source, &Default::default()).unwrap();
         }
         let after = [json!(["A", 1, 1]), json!(["B", 1, 0])];
-        assert_eq!(receipts(), after);
+        assert_eq!(receipts(vault), after);
         backup();
-        assert_eq!(receipts(), after);
+        assert_eq!(receipts(vault), after);
         let stale = undo(vault, "B".into()).unwrap();
         assert_eq!(stale, json!({"moved":0,"copyPath":null}));
         assert!(!archive.session(&y).unwrap().trashed);
@@ -476,30 +501,158 @@ fn a_reused_id_permanently_retires_the_older_imports_undo() {
 
 #[test]
 fn undo_preserves_copied_marks_when_the_supplying_import_is_unknown() {
-    use vault_store::{Db, Priority};
+    use agent_history::archive::ConversationMark;
     let f = Fixture::new(true);
-    let (_, source, y) = seed_legacy_import(&f);
+    let ImportedRollout { source, x, y, .. } = seed_legacy_import(&f);
     let vault = f.vault();
-    // E74 retained these values but no per-field ownership proof. The
-    // conversation's eligible receipt alone cannot establish who set them.
-    vault
-        .store()
-        .write(Db::AgentHistoryEvidence, Priority::Batch, |s| {
-            s.execute(
-                "INSERT INTO ah_user_state(conversation_id,starred,put_away,trashed_at,title)
-                 VALUES('X',1,1,123,'Title of unknown origin')",
-                (),
-            )?;
-            Ok(())
-        })
-        .unwrap();
     let archive = vault.agent_history().unwrap();
+    // An import receipt carries no per-field proof of who set these marks.
+    let marks = ConversationMark {
+        starred: Some(true),
+        put_away: Some(true),
+        trash: Some(true),
+        title: Some(Some("Title of unknown origin".into())),
+    };
+    let original = archive.mark_conversation(&x, &marks, true).unwrap();
+    let trashed_at = original.trashed_at.expect("original trash mark");
     archive.reparse_source(&source, &Default::default()).unwrap();
     let result = vault_core::migration::conversations::undo(vault, "A".into()).unwrap();
     assert_eq!(result["moved"], 1);
     let row = archive.session(&y).unwrap();
     assert!(row.trashed);
-    assert_eq!(row.trashed_at, Some(123));
+    assert_eq!(row.trashed_at, Some(trashed_at));
     assert!(row.starred && row.put_away);
     assert_eq!(row.title.as_deref(), Some("Title of unknown origin"));
+}
+
+/// Stop as soon as the reader publishes the new interpretation of the rollout.
+fn stop_after_publication() -> agent_history::capture::BackupOptions {
+    use std::sync::Arc;
+    let cancel = vault_store::CancelToken::new();
+    let stop = cancel.clone();
+    agent_history::capture::BackupOptions {
+        cancel,
+        progress: Some(Arc::new(move |event| {
+            if event.phase == "projection_published" {
+                stop.cancel();
+            }
+        })),
+        ..Default::default()
+    }
+}
+
+fn published_membership(vault: &vault_core::Vault, source: &str) -> (String, i64) {
+    let source = source.to_owned();
+    vault
+        .store()
+        .read(vault_store::Db::AgentHistoryReadModel, move |tx| {
+            tx.query_one(
+                "SELECT h.conversation,v.revision FROM ah_reader_head h
+                 JOIN ah_reader_member m ON m.publication=h.publication
+                 JOIN ah_reader_version v ON v.token=m.version WHERE m.source=?1",
+                [source],
+                |row| Ok((row.get::<String>(0)?, row.get::<i64>(1)?)),
+            )
+        })
+        .unwrap()
+}
+
+/// Undo of B (whose receipt names the reused ID) moves nothing; undo of A moves Y.
+fn undo_follows_the_rename(live: &vault_core::Vault, y: &str) {
+    use vault_core::migration::conversations::undo;
+    let archive = live.agent_history().unwrap();
+    assert_eq!(receipts(live), [json!(["A", 1, 1]), json!(["B", 1, 0])]);
+    assert_eq!(undo(live, "B".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert!(!archive.session(y).unwrap().trashed);
+    let result = undo(live, "A".into()).unwrap();
+    assert_eq!(result["moved"], 1);
+    let copy = std::path::Path::new(result["copyPath"].as_str().unwrap());
+    let saved = agent_history::Archive::open(copy, b"").unwrap();
+    assert!(!saved.session(y).unwrap().trashed);
+    assert!(archive.session(y).unwrap().trashed);
+}
+
+fn evidence_membership(vault: &vault_core::Vault, source: &str) -> (String, i64) {
+    let source = source.to_owned();
+    vault
+        .store()
+        .read(vault_store::Db::AgentHistoryEvidence, move |tx| {
+            tx.query_one(
+                "SELECT conversation_id,revision_id FROM ah_source_conversations WHERE source_id=?1",
+                [source],
+                |row| Ok((row.get::<String>(0)?, row.get::<i64>(1)?)),
+            )
+        })
+        .unwrap()
+}
+
+/// A stop during a reparse lands after publication. The evidence still records the new ID
+/// first, so the import that brought the conversation can undo it right away.
+#[test]
+fn a_reparse_stopped_after_publication_still_records_the_new_id() {
+    let f = Fixture::new(true);
+    let ImportedRollout { source, x, y, .. } = seed_legacy_import(&f);
+    let vault = f.vault();
+    let archive = vault.agent_history().unwrap();
+    assert_eq!(receipts(vault), [json!(["A", 1, 1])]);
+    assert_eq!(evidence_membership(vault, &source).0, x);
+
+    let stopped = archive.reparse_source(&source, &stop_after_publication());
+    assert!(matches!(stopped, Err(agent_history::Error::Cancelled)), "{stopped:?}");
+    let published = published_membership(vault, &source);
+    assert_eq!(published.0, y);
+    assert_eq!(evidence_membership(vault, &source), published);
+    undo_follows_the_rename(vault, &y);
+}
+
+/// A backup stopped after a source's publication never finishes its membership batch, and a
+/// crash at that point is the same. The next open finds the rename from what both databases
+/// retained, with the native folder gone.
+#[test]
+fn the_next_open_records_a_rename_that_a_stopped_backup_published() {
+    let f = Fixture::new(true);
+    let ImportedRollout { native, source, x, y } = seed_legacy_import(&f);
+    let vault = f.vault();
+    let archive = vault.agent_history().unwrap();
+    let _ = archive.backup(std::slice::from_ref(&native), &stop_after_publication());
+    let published = published_membership(vault, &source);
+    assert_eq!(published.0, y);
+    assert_eq!(evidence_membership(vault, &source).0, x);
+    std::fs::remove_dir_all(native.root).unwrap();
+
+    f.session.close_vault().unwrap();
+    let live = f.session.background_vault().unwrap();
+    f.session.wait_for_open_work();
+    assert_eq!(evidence_membership(&live, &source), published);
+    undo_follows_the_rename(&live, &y);
+}
+
+/// The reparse moves A's rollout onto an ID another source already holds. B's receipt for
+/// that ID is stale, and A's receipt names an ID with no source left, so A drops out of the
+/// list: neither undo may move the merged conversation.
+#[test]
+fn a_merge_lends_undo_to_neither_receipt() {
+    use agent_history::{Harness, SourceRoot};
+    use vault_core::migration::conversations::undo;
+
+    let f = Fixture::new(true);
+    let ImportedRollout { source, y, .. } = seed_legacy_import(&f);
+    let vault = f.vault();
+    let archive = vault.agent_history().unwrap();
+    let other = SourceRoot { harness: Harness::Codex, root: f.temp.path().join("other") };
+    native::codex_rollout(
+        &other.root,
+        "other",
+        "rollout",
+        &[native::codex_meta("modern", "/project"), native::codex_user("earlier import")],
+    );
+    archive.backup(&[other], &Default::default()).unwrap();
+    assert_eq!(receipts(vault), [json!(["A", 1, 1]), json!(["B", 1, 1])]);
+
+    let _ = archive.reparse_source(&source, &stop_after_publication());
+    assert_eq!(archive.session(&y).unwrap().sources.len(), 2);
+    assert_eq!(receipts(vault), [json!(["B", 1, 0])]);
+    assert_eq!(undo(vault, "B".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert_eq!(undo(vault, "A".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert!(!archive.session(&y).unwrap().trashed);
 }

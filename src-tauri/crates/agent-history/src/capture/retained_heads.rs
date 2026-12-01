@@ -1,8 +1,8 @@
 //! Reinterpret stale retained transcripts in source-ID order. Each batch owns
 //! the producer slot through publication and search. No native files are opened.
 use super::{BackupOptions, check_cancel, projection, reparse};
-use crate::{Archive, Error, Harness, Result, adapters::adapter};
-use std::collections::BTreeMap;
+use crate::{Archive, Error, Harness, Result, adapters::adapter, archive::PublishedRename};
+use std::collections::{BTreeMap, BTreeSet};
 use vault_store::{Db, Priority, params};
 
 // This disposable per-source entry remembers a completed native refusal. A cached
@@ -48,7 +48,7 @@ impl Archive {
         let after = after.to_owned();
         let page = self.store.read(Db::AgentHistoryEvidence, move |tx| {
             tx.query(
-                "SELECT s.id, s.latest_revision_id, s.relative_path, c.revision_id
+                "SELECT s.id, s.latest_revision_id, s.relative_path, c.revision_id, c.conversation_id
                  FROM ah_sources s LEFT JOIN ah_source_conversations c ON c.source_id = s.id
                  WHERE s.harness = ?1 AND s.kind = 'transcript' AND s.id > ?2
                  ORDER BY s.id LIMIT 128",
@@ -59,6 +59,7 @@ impl Archive {
                         row.get::<Option<i64>>(1)?,
                         row.get::<String>(2)?,
                         row.get::<Option<i64>>(3)?,
+                        row.get::<Option<String>>(4)?,
                     ))
                 },
             )
@@ -73,7 +74,7 @@ impl Archive {
         );
         let (published, limitations) = self.store.read(Db::AgentHistoryReadModel, move |tx| {
             let rows = tx.query(
-                "SELECT DISTINCT v.source, v.revision, s.parser_version, v.record_limit, v.decoded_limit
+                "SELECT DISTINCT v.source, v.revision, s.parser_version, v.record_limit, v.decoded_limit, s.conversation_id
                  FROM json_each(?1) wanted
                  JOIN ah_sessions s ON s.id = wanted.value
                  JOIN ah_reader_version v ON v.attempt = s.projection_id
@@ -87,13 +88,14 @@ impl Archive {
                     row.get::<String>(2)?,
                     row.get::<i64>(3)? as u64,
                     row.get::<i64>(4)? as u64,
+                    row.get::<String>(5)?,
                 )),
             )?;
             let mut published = BTreeMap::new();
-            for (source, revision, version, record, decoded) in rows {
+            for (source, revision, version, record, decoded, conversation) in rows {
                 if projection::current_publication(harness, &version, record, decoded) {
                     let gap = super::unreadable::published_version(&version);
-                    published.insert(source, (revision, gap));
+                    published.insert(source, (revision, gap, conversation));
                 }
             }
             let limitations = tx.query(
@@ -105,14 +107,31 @@ impl Archive {
             Ok((published, limitations))
         })?;
         let mut work = false;
-        for (id, head, path, membership) in page {
+        let mut checked_renames = BTreeSet::new();
+        for (id, head, path, membership, conversation) in page {
             check_cancel(options)?;
             let Some(revision) = head else { continue };
-            if !adapter(harness).publishes_transcript(&path)
-                || published.get(&id).is_some_and(|&(published, gap)| {
-                    published == revision && (gap || membership == head)
-                })
+            if !adapter(harness).publishes_transcript(&path) {
+                continue;
+            }
+            if let Some((ready, gap, published_id)) = published.get(&id)
+                && *ready == revision
+                && (*gap || membership == head)
             {
+                // All sources of a rename must enter the same batch, including
+                // siblings outside this page. Their projections already serve.
+                if !gap
+                    && conversation.as_ref() != Some(published_id)
+                    && checked_renames.insert(published_id.clone())
+                    && let Some(rename) =
+                        PublishedRename::at_source(&self.store, &id, published_id)?
+                {
+                    if !work {
+                        self.begin_identity_batch()?;
+                        work = true;
+                    }
+                    rename.observe(self, &options.cancel)?;
+                }
                 continue;
             }
             let stamp = format!("{revision}:{parser}");

@@ -127,14 +127,18 @@ impl Archive {
             mode,
             head,
         );
+        // After publication a stop waits until the evidence names the same conversation as the
+        // reader: the two databases can't commit together, and nothing else would look again.
+        // Search and cleanup after that stay stoppable.
+        let settle = vault_store::CancelToken::new();
         let outcome = outcome.and_then(|observe| {
             if observe && !matches!(mode, Mode::Rebuild { .. }) {
-                self.observe_membership(None, source_id, raw.id, false, None, &options.cancel)?;
+                self.observe_membership(None, source_id, raw.id, false, None, &settle)?;
             }
             if manual {
                 self.finish_identity_batch(
                     crate::archive::MembershipRun::Reparse(report.run_id),
-                    &options.cancel,
+                    &settle,
                 )?;
                 if observe {
                     self.append_lineage_issues(&mut report.issues)?;
@@ -263,9 +267,11 @@ fn reparse(
             expected_head.into(),
         )?;
         progress(options, "projection_published", raw);
+        // The reader has moved. The caller records the membership before honouring a stop.
+        return Ok(!metadata.native_id.is_empty());
     }
     check_cancel(options)?;
-    Ok(prepared.report.session.as_ref().is_some_and(|metadata| !metadata.native_id.is_empty()))
+    Ok(false)
 }
 
 fn retained_reference(
