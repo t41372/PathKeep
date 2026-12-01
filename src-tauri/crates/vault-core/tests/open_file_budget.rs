@@ -18,6 +18,21 @@ fn open_files() -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 
+/// The count once it has stayed the same for two seconds, waiting up to twenty.
+fn quiet_open_files() -> usize {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut count, mut since) = (open_files(), Instant::now());
+    while since.elapsed() < Duration::from_secs(2) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = open_files();
+        if now != count {
+            (count, since) = (now, Instant::now());
+        }
+    }
+    count
+}
+
 fn import(vault: &Vault, round: i64) {
     let source = tempfile::tempdir().unwrap();
     let mut fixture = TakeoutBrowserHistoryFixture::new();
@@ -64,21 +79,13 @@ fn open_files_stay_bounded_as_imports_and_searches_accumulate() {
     let (first, most) = (counts[0], *counts.iter().max().unwrap());
     assert!(most <= first + 24, "open files grew from {first} to {most} as imports accumulated");
     // Several searches open at once each pin an index snapshot; closing them releases it.
-    let settled = open_files();
+    // A commit starts background index merges, and while one runs the merged segment's files
+    // are open beside the old ones. Count only once the merges have finished, before and after.
+    let settled = quiet_open_files();
     let sessions = ["budget", "page", "round", "of"].map(|query| search(&vault, query, false));
     let with_sessions = open_files();
     drop(sessions);
-    // Background work (an index merge, the archive's maintenance after open) holds a file for a
-    // moment; a leaked one never comes back. Count until it settles, for up to five seconds.
-    let after = (0..50)
-        .map(|attempt| {
-            if attempt > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            open_files()
-        })
-        .find(|&count| count <= settled)
-        .unwrap_or_else(open_files);
+    let after = quiet_open_files();
     println!("settled {settled}, with four open searches {with_sessions}, after {after}");
     assert!(with_sessions <= settled + 24, "each open search opened its own files");
     assert!(after <= settled, "closed searches kept files open");
