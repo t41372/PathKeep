@@ -130,6 +130,28 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
     },
     [failureCopy, t],
   )
+  /**
+   * The backup is saved, but the screens still show the archive from before
+   * it. Said after the run's own result, with the way to that run: its sheet
+   * reads the run by id, so it opens even though the refresh failed.
+   */
+  const announceStale = useCallback(
+    (report: BackupReport, error: unknown) => {
+      const runId = report.run?.id
+      toast.warning(t('shell.backup.refreshFailed'), {
+        description: describeError(error, 'app_snapshot'),
+        duration: 10_000,
+        action:
+          runId === undefined
+            ? undefined
+            : {
+                label: t('shell.backup.viewDetails'),
+                onClick: () => openRun(runId),
+              },
+      })
+    },
+    [t],
+  )
 
   // Scheduled checks refresh silently. Menu-bar runs also announce their result.
   useEffect(() => {
@@ -161,18 +183,27 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
       setProgress(null)
       const unsubscribe = await subscribeToBackupProgress(setProgress)
       try {
-        const report = await archiveClient.runBackupNow(false, kindSpecific)
+        let report: BackupReport
+        try {
+          report = await archiveClient.runBackupNow(false, kindSpecific)
+        } catch (error) {
+          if (notify) announceFailed(error)
+          await refreshAfterArchiveChange().catch(() => undefined)
+          return { ok: false, error } as const
+        }
+        // The run's own result is settled first: a refresh that fails
+        // afterwards must not turn a saved backup into a failed one.
         setLastReport(report)
         if (notify && report.dueSkipped) {
           if (!quietSkip) announceSkipped(report)
         } else if (notify) announceDone(report)
-        await refreshAfterArchiveChange()
+        try {
+          await refreshAfterArchiveChange()
+        } catch (error) {
+          if (notify) announceStale(report, error)
+        }
         // A partial run still saved what it read; its warnings say what it left out.
         return { ok: true, report } as const
-      } catch (error) {
-        if (notify) announceFailed(error)
-        await refreshAfterArchiveChange().catch(() => undefined)
-        return { ok: false, error } as const
       } finally {
         unsubscribe?.()
         runningRef.current = false
@@ -180,7 +211,7 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
         setProgress(null)
       }
     },
-    [announceDone, announceFailed, announceSkipped],
+    [announceDone, announceFailed, announceSkipped, announceStale],
   )
 
   const value = useMemo(

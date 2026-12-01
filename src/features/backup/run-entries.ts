@@ -110,7 +110,7 @@ const SKIP_NONE: readonly string[] = []
  * `skip` leaves out codes whose meaning the surrounding screen already says.
  */
 export function useRecordedEntries(
-  { warnings, warningDetails }: Recorded,
+  { warnings, warningDetails, skippedByReason }: Recorded,
   skip: readonly string[] = SKIP_NONE,
 ): RunEntries {
   const { t } = useI18n()
@@ -119,7 +119,7 @@ export function useRecordedEntries(
   return useMemo(
     () =>
       describeRunEntries(
-        entriesOf({ warnings, warningDetails }).filter(
+        entriesOf({ warnings, warningDetails, skippedByReason }).filter(
           (warning) => !skip.includes(warning.code),
         ),
         t,
@@ -130,6 +130,6 @@ export function useRecordedEntries(
           bytes: format.bytes(warning.bytes ?? 0),
         }),
       ),
-    [warnings, warningDetails, skip, t, format, profileName],
+    [warnings, warningDetails, skippedByReason, skip, t, format, profileName],
   )
 }

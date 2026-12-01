@@ -42,6 +42,24 @@ export const backup = defineMessages({
         needsPermission: 'Needs permission',
         paused: 'Paused',
         notFound: 'Not found',
+        unchecked: 'Couldn’t check',
+      },
+      /** Under a profile's name, for a status that needs saying. */
+      detail: {
+        notFound:
+          'Not found on this computer. What was saved from it stays in the archive.',
+        fullDiskAccess:
+          'PathKeep isn’t allowed to read Safari’s history. Grant Full Disk Access, then check again.',
+        denied: 'PathKeep isn’t allowed to read {folder}.',
+        deniedNoFolder: 'PathKeep isn’t allowed to read its folder.',
+        unchecked: 'PathKeep couldn’t check it this time.',
+      },
+      /** A browser folder the scan couldn't read that no profile row explains. */
+      issue: {
+        denied:
+          'PathKeep isn’t allowed to read {folder}, so profiles there may be missing from this list.',
+        unreadable:
+          'PathKeep couldn’t read {folder}, so profiles there may be missing from this list.',
       },
       notice: {
         fullDiskAccess: {
@@ -253,6 +271,21 @@ export const backup = defineMessages({
         needsPermission: '需要授权',
         paused: '已暂停',
         notFound: '未找到',
+        unchecked: '无法检查',
+      },
+      detail: {
+        notFound: '这台电脑上找不到它。已经保存的内容仍在存档里。',
+        fullDiskAccess:
+          'PathKeep 没有权限读取 Safari 的历史记录。授予完全磁盘访问权限后，再检查一次。',
+        denied: 'PathKeep 没有权限读取 {folder}。',
+        deniedNoFolder: 'PathKeep 没有权限读取它的文件夹。',
+        unchecked: 'PathKeep 这次没能检查它。',
+      },
+      issue: {
+        denied:
+          'PathKeep 没有权限读取 {folder}，其中的用户可能不在这个列表里。',
+        unreadable:
+          'PathKeep 无法读取 {folder}，其中的用户可能不在这个列表里。',
       },
       notice: {
         fullDiskAccess: {
@@ -460,6 +493,21 @@ export const backup = defineMessages({
         needsPermission: '需要授權',
         paused: '已暫停',
         notFound: '找不到',
+        unchecked: '無法檢查',
+      },
+      detail: {
+        notFound: '這台電腦上找不到它。已經儲存的內容仍在存檔裡。',
+        fullDiskAccess:
+          'PathKeep 沒有權限讀取 Safari 的歷史記錄。授予「完整磁碟取用權限」後，再檢查一次。',
+        denied: 'PathKeep 沒有權限讀取 {folder}。',
+        deniedNoFolder: 'PathKeep 沒有權限讀取它的資料夾。',
+        unchecked: 'PathKeep 這次沒能檢查它。',
+      },
+      issue: {
+        denied:
+          'PathKeep 沒有權限讀取 {folder}，其中的使用者可能不在這個清單裡。',
+        unreadable:
+          'PathKeep 無法讀取 {folder}，其中的使用者可能不在這個清單裡。',
       },
       notice: {
         fullDiskAccess: {

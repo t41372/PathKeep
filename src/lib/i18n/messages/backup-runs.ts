@@ -77,6 +77,12 @@ export const backupRuns = defineMessages({
         'Skipped {count} entry in the import file because it has no time.',
       'skipped-missing-timestamp_other':
         'Skipped {count} entries in the import file because they have no time.',
+      'skipped-missing-url_one':
+        'Skipped {count} entry in the import file because it has no web address.',
+      'skipped-missing-url_other':
+        'Skipped {count} entries in the import file because they have no web address.',
+      'takeout-data-withheld':
+        'Google left your Chrome history out of this export because it’s encrypted with your sync passphrase. Takeout can’t include it while sync encryption is on. The history in the browser on your computer isn’t affected.',
       'browser-skipped-missing-url-row_one':
         'Skipped {count} visit in the import file because its address is missing.',
       'browser-skipped-missing-url-row_other':
@@ -187,6 +193,12 @@ export const backupRuns = defineMessages({
         '跳过了导入文件中的 {count} 条记录，因为它们没有时间。',
       'skipped-missing-timestamp_other':
         '跳过了导入文件中的 {count} 条记录，因为它们没有时间。',
+      'skipped-missing-url_one':
+        '跳过了导入文件中的 {count} 条记录，因为它们没有网址。',
+      'skipped-missing-url_other':
+        '跳过了导入文件中的 {count} 条记录，因为它们没有网址。',
+      'takeout-data-withheld':
+        'Google 没有把你的 Chrome 历史记录放进这份导出，因为它用你的同步密码加密了。开着同步加密时，Takeout 无法导出它。你电脑上浏览器里的历史记录不受影响。',
       'browser-skipped-missing-url-row_one':
         '跳过了导入文件中的 {count} 次访问，因为缺少网址。',
       'browser-skipped-missing-url-row_other':
@@ -295,6 +307,12 @@ export const backupRuns = defineMessages({
         '略過了匯入檔案中的 {count} 筆記錄，因為它們沒有時間。',
       'skipped-missing-timestamp_other':
         '略過了匯入檔案中的 {count} 筆記錄，因為它們沒有時間。',
+      'skipped-missing-url_one':
+        '略過了匯入檔案中的 {count} 筆記錄，因為它們沒有網址。',
+      'skipped-missing-url_other':
+        '略過了匯入檔案中的 {count} 筆記錄，因為它們沒有網址。',
+      'takeout-data-withheld':
+        'Google 沒有把你的 Chrome 瀏覽紀錄放進這份匯出，因為它用你的同步通關密語加密了。同步加密開著時，Takeout 無法匯出它。你電腦上瀏覽器裡的瀏覽紀錄不受影響。',
       'browser-skipped-missing-url-row_one':
         '略過了匯入檔案中的 {count} 次造訪，因為缺少網址。',
       'browser-skipped-missing-url-row_other':

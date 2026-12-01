@@ -11,16 +11,24 @@
  * the fix beside them; notes on side work sit under the summary instead (the
  * update of a complete semantic index, queued while background work is
  * paused).
+ * A chosen profile whose folder is gone stays listed by its name, says it
+ * isn't on this computer, and stays chosen through a rescan; a backup then
+ * is partial, and Home, which read as fine after the complete backup before
+ * it, says so with when the last complete one was. Switched off, the profile
+ * leaves the list; back on the computer it is found again, and the next
+ * complete backup reads as fine on Home.
  * Insights left open on the last seven days read them again once a backup
  * adds visits to them in two profiles: Top sites shows the top site's new
  * count and the new site, with no reload.
  */
 import { existsSync, renameSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import {
   appendChromeVisits,
   appendFirefoxVisits,
 } from '../../scripts/fixtures/synthetic-browsers.mjs'
+import type { AppSnapshot } from '../../src/lib/types'
 import { startFakeEmbeddings } from './support/fake-embeddings'
 import { archivedVisits, backend, fixture } from './support/fixture'
 import {
@@ -272,6 +280,97 @@ test('a run that left things out says why, in your language, beside the fix', as
     // Background work resumes the way the Settings switch does it: the queues
     // reload, which starts their workers on what the paused backup queued.
     await backend('load_intelligence_runtime')
+  }
+})
+
+test('a chosen profile whose folder is gone stays listed until switched off', async ({
+  page,
+}) => {
+  test.setTimeout(240_000)
+  const id = 'firefox:k3x9.default-release'
+  const folder = path.dirname(fixture().files[id])
+  // Out of Firefox's profiles folder, which the scan reads every folder of.
+  const away = path.join(fixture().root, 'firefox-profile-away')
+  const chosen = (await backend<AppSnapshot>('app_snapshot')).config
+    .selectedProfileIds
+  expect(chosen, 'first-run chose the Firefox profile').toContain(id)
+  const sources = page
+    .getByRole('heading', { name: 'Sources' })
+    .locator('xpath=ancestor::section[1]')
+  const firefox = sources.getByRole('switch', {
+    name: 'Back up Firefox default-release',
+  })
+  const row = sources.getByRole('listitem').filter({ has: firefox })
+  const rescan = sources.getByRole('button', { name: 'Rescan' })
+  const backUpFromHome = async () => {
+    await page.goto('/#/')
+    await page.getByRole('button', { name: 'Back up now' }).first().click()
+  }
+  try {
+    // Start from a complete backup: Home reads as fine.
+    await backUpFromHome()
+    await expect(
+      page.getByRole('link', { name: /^Backed up just now/ }),
+    ).toBeVisible({ timeout: 60_000 })
+
+    renameSync(folder, away)
+    await page.goto('/#/browsing/backup')
+    await rescan.click()
+    // Not found here, still chosen, by the name it had.
+    await expect(row).toContainText(
+      'Not found on this computer. What was saved from it stays in the archive.',
+    )
+    await expect(firefox).toBeChecked()
+    await expect(firefox).toBeEnabled()
+    const scanned = await backend<AppSnapshot>('app_snapshot')
+    // The row comes from the saved choice: the scan found no Firefox profile.
+    expect(
+      scanned.browserProfiles.filter((profile) =>
+        profile.profileId.startsWith('firefox:'),
+      ),
+    ).toEqual([])
+    expect(scanned.config.selectedProfileIds).toEqual(chosen)
+    expect(
+      scanned.selectedBrowserSources?.find((source) => source.profileId === id),
+    ).toMatchObject({ availability: 'missing' })
+
+    // A backup now leaves it out. After that success, Home must not read as
+    // fine: it says the backup was partial, and when the last complete one was.
+    await backUpFromHome()
+    await expect(
+      page
+        .locator('[data-sonner-toast]')
+        .filter({ hasText: 'Backup incomplete ·' }),
+    ).toBeVisible({ timeout: 60_000 })
+    const pill = page.getByRole('link', { name: /^Partly backed up just now/ })
+    await expect(pill).toContainText('Last complete backup')
+
+    // Switched off, there is nothing left to list.
+    await page.goto('/#/browsing/backup')
+    await firefox.click()
+    await expect(firefox).toHaveCount(0)
+    expect(
+      (await backend<AppSnapshot>('app_snapshot')).config.selectedProfileIds,
+    ).not.toContain(id)
+
+    // Back on this computer: found again, waiting to be switched on.
+    renameSync(away, folder)
+    await rescan.click()
+    await expect(row).toContainText('Paused')
+    await firefox.click()
+    await expect(firefox).toBeChecked()
+
+    // The next backup is complete, and Home reads as fine again.
+    await backUpFromHome()
+    await expect(
+      page.getByRole('link', { name: /^Backed up just now/ }),
+    ).toBeVisible({ timeout: 60_000 })
+  } finally {
+    if (existsSync(away)) renameSync(away, folder)
+    const latest = await backend<AppSnapshot>('app_snapshot')
+    await backend('save_config', {
+      config: { ...latest.config, selectedProfileIds: chosen },
+    })
   }
 })
 

@@ -47,6 +47,9 @@ export const WARNINGS = {
   // The work is saved; the diagnostic says which record could not be written.
   'review-record-failed': { evidence: 'diagnostic' },
   'skipped-missing-timestamp': {},
+  'skipped-missing-url': {},
+  // Google left the history out of the export: no count, said once.
+  'takeout-data-withheld': {},
   'browser-skipped-missing-url-row': {},
   // The message names the file; the diagnostic only has the parser's error.
   'parse-failed': { evidence: 'message' },
@@ -85,7 +88,15 @@ export function isNote(code: string): code is NoteCode {
 export interface Recorded {
   warnings: string[]
   warningDetails?: BackupWarning[]
+  /**
+   * A Takeout import's records left out, per reason, for the whole import.
+   * Imports recorded before these totals have only the entries per file.
+   */
+  skippedByReason?: Partial<Record<string, number>>
 }
+
+/** Said once for an import, however many of its files recorded it. */
+const ONCE_PER_IMPORT = new Set(['takeout-data-withheld'])
 
 /**
  * The recorded entries, coded or not. Every entry is written as a sentence
@@ -93,15 +104,32 @@ export interface Recorded {
  * from before then only have the sentence, and an import from then that was
  * undone or restored later has both kinds, so each sentence without a coded
  * twin is shown as it is, before the coded ones (it is older).
+ *
+ * An import with totals per reason says each reason once, with its total, in
+ * place of the entry each file recorded for it.
  */
 export function entriesOf(recorded: Recorded): BackupWarning[] {
   const coded = recorded.warningDetails ?? []
   const said = new Set(coded.map((entry) => entry.message))
+  // A reason this version has no sentence for keeps its entries per file.
+  const totals = Object.entries(recorded.skippedByReason ?? {}).flatMap(
+    ([code, count]) =>
+      count && isWarning(code) ? [{ code, message: '', count }] : [],
+  )
+  const counted = new Set<string>(totals.map((entry) => entry.code))
+  const once = new Set<string>()
   return [
     ...recorded.warnings
       .filter((message) => !said.has(message))
       .map((message) => ({ code: '', message })),
-    ...coded,
+    ...totals,
+    ...coded.filter((entry) => {
+      if (counted.has(entry.code)) return false
+      if (!ONCE_PER_IMPORT.has(entry.code)) return true
+      if (once.has(entry.code)) return false
+      once.add(entry.code)
+      return true
+    }),
   ]
 }
 

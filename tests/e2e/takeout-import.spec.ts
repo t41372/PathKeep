@@ -3,8 +3,11 @@
  *
  * Proves: the preview counts exactly the visits in `BrowserHistory.json`,
  * the import adds exactly those (search finds them), a record with no time
- * is left out and both the preview and the import's review in Recent imports
- * say so, files that are not a Chrome history payload stay out even when
+ * and one with no address are left out and the preview, the import's result
+ * and its review in Recent imports each say so with its count, an export
+ * whose history Google withheld (Chrome sync with a passphrase) says that
+ * instead of telling the user to tick Chrome, files that are not a Chrome
+ * history payload stay out even when
  * they look like history (My Activity's Chrome entries in HTML, JSON Lines),
  * the card says to export My Activity as JSON, and importing the same folder
  * again adds nothing. Takeout records no page's opener, so its site's
@@ -38,6 +41,7 @@ import {
   writeMyActivityOnlyFolder,
   writeTakeoutFolder,
   writeTakeoutZip,
+  writeWithheldFolder,
   ZIP_TITLE,
   zipPageCount,
   zipVisitCount,
@@ -72,9 +76,11 @@ async function expectSearchHits(
 const MY_ACTIVITY_HINT =
   'This export has My Activity’s Chrome entries as HTML, which PathKeep cannot read. In Takeout, choose JSON as the format for My Activity, or tick Chrome.'
 
-/** What the folder's record without a time leaves behind. */
+/** What the folder's records without a time and without an address leave behind. */
 const SKIPPED_UNTIMED =
   'Skipped 1 entry in the import file because it has no time.'
+const SKIPPED_NO_ADDRESS =
+  'Skipped 1 entry in the import file because it has no web address.'
 
 async function inspect(page: Page, folder: string) {
   await page.goto('/#/browsing/backup')
@@ -105,10 +111,14 @@ test('a Takeout folder imports its Chrome history and nothing else, once', async
   await expect(page.getByText(MY_ACTIVITY_HINT)).toBeVisible()
   // Said before anything is written.
   await expect(page.getByText(SKIPPED_UNTIMED)).toBeVisible()
+  await expect(page.getByText(SKIPPED_NO_ADDRESS)).toBeVisible()
   await page.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(page.getByText(`${visits} new visits imported`)).toBeVisible({
     timeout: 60_000,
   })
+  // And again with the result, from what the import counted.
+  await expect(page.getByText(SKIPPED_UNTIMED)).toBeVisible()
+  await expect(page.getByText(SKIPPED_NO_ADDRESS)).toBeVisible()
 
   // The import's review says it too, from what the import recorded.
   await page.goto('/#/browsing/backup')
@@ -122,6 +132,7 @@ test('a Takeout folder imports its Chrome history and nothing else, once', async
     .click()
   const review = page.getByRole('dialog', { name: /^Import from / })
   await expect(review.getByText(SKIPPED_UNTIMED)).toBeVisible()
+  await expect(review.getByText(SKIPPED_NO_ADDRESS)).toBeVisible()
   await review.getByRole('button', { name: 'Cancel' }).click()
   await expect(review).toBeHidden()
   await expectSearchHits(page, { pages: takeoutPageCount(), visits })
@@ -170,6 +181,29 @@ test('My Activity in HTML finds nothing and says to export JSON', async ({
     timeout: 30_000,
   })
   await expect(page.getByText(MY_ACTIVITY_HINT)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Import', exact: true }),
+  ).toHaveCount(0)
+})
+
+test('an export whose history Google withheld says so, and what still holds', async ({
+  page,
+}) => {
+  await inspect(page, writeWithheldFolder())
+  await expect(page.getByText('No browsing history found')).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(
+    page.getByText(
+      'Google left your Chrome history out of this export because it’s encrypted with your sync passphrase. Takeout can’t include it while sync encryption is on. The history in the browser on your computer isn’t affected.',
+    ),
+  ).toBeVisible()
+  // The user did tick Chrome: the hint to tick it would be wrong.
+  await expect(
+    page.getByText(
+      'There is no Chrome history in this file. In Takeout, tick Chrome and export it as a .zip.',
+    ),
+  ).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: 'Import', exact: true }),
   ).toHaveCount(0)

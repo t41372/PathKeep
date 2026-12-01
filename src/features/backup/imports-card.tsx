@@ -363,7 +363,10 @@ function BatchDetail({ detail }: { detail: ImportBatchDetail }) {
           </ul>
         )}
       </div>
-      <ImportEntries recorded={detail} />
+      <ImportEntries
+        recorded={detail}
+        skippedByReason={detail.batch.skippedByReason}
+      />
       {detail.batch.auditPath && (
         <div className="flex flex-col gap-0.5">
           <span className="text-xs text-muted-foreground">

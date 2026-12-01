@@ -100,6 +100,12 @@ export const shell = defineMessages({
       running: 'Backing up…',
       runningDetail: 'Backing up {done} of {total} sources',
       lastAgo: 'Backed up {ago}',
+      /** The last browsing backup that finished, when it didn't fully succeed. */
+      lastPartial: 'Partly backed up {ago}',
+      lastFailed: 'Backup failed {ago}',
+      lastInterrupted: 'Backup interrupted {ago}',
+      lastComplete: 'Last complete backup {ago}',
+      noComplete: 'No complete backup yet',
       neverRun: 'Not backed up yet',
       nextAt: 'next {time}',
       scheduleOff: 'automatic backup off',
@@ -118,6 +124,7 @@ export const shell = defineMessages({
       warnings_other:
         '{count} warnings: some things were left out or didn’t finish.',
       viewDetails: 'Details',
+      refreshFailed: 'Backup saved, but this window didn’t update',
       fullDiskAccess:
         'Safari was skipped because PathKeep does not have Full Disk Access.',
       /** A failed run's error code (`CommandError.code`). */
@@ -317,6 +324,11 @@ export const shell = defineMessages({
       running: '备份中…',
       runningDetail: '正在备份第 {done} / {total} 个来源',
       lastAgo: '{ago}已备份',
+      lastPartial: '{ago}的备份未完成',
+      lastFailed: '{ago}的备份失败了',
+      lastInterrupted: '{ago}的备份中途停止了',
+      lastComplete: '上次完整备份：{ago}',
+      noComplete: '还没有完整的备份',
       neverRun: '还没有备份过',
       nextAt: '下次 {time}',
       scheduleOff: '自动备份已关闭',
@@ -333,6 +345,7 @@ export const shell = defineMessages({
       warnings_one: '{count} 条警告：有内容被跳过或没有完成。',
       warnings_other: '{count} 条警告：有内容被跳过或没有完成。',
       viewDetails: '详情',
+      refreshFailed: '备份已保存，但窗口没有更新',
       fullDiskAccess: 'Safari 已跳过：PathKeep 没有完全磁盘访问权限。',
       errors: {
         'backup-no-profiles':
@@ -526,6 +539,11 @@ export const shell = defineMessages({
       running: '備份中…',
       runningDetail: '正在備份第 {done} / {total} 個來源',
       lastAgo: '{ago}已備份',
+      lastPartial: '{ago}的備份未完成',
+      lastFailed: '{ago}的備份失敗了',
+      lastInterrupted: '{ago}的備份中途停止了',
+      lastComplete: '上次完整備份：{ago}',
+      noComplete: '還沒有完整的備份',
       neverRun: '還沒有備份過',
       nextAt: '下次 {time}',
       scheduleOff: '自動備份已關閉',
@@ -542,6 +560,7 @@ export const shell = defineMessages({
       warnings_one: '{count} 則警告：有內容被略過或沒有完成。',
       warnings_other: '{count} 則警告：有內容被略過或沒有完成。',
       viewDetails: '詳情',
+      refreshFailed: '備份已儲存，但視窗沒有更新',
       fullDiskAccess: 'Safari 已略過：PathKeep 沒有「完整磁碟取用權限」。',
       errors: {
         'backup-no-profiles':

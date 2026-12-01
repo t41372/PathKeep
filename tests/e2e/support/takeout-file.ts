@@ -1,8 +1,9 @@
 /**
  * The Google Takeout folders `takeout-import.spec` imports: Chrome's
  * `BrowserHistory.json` in the shape Takeout writes it (a `Browser History`
- * array, times in Unix microseconds, one record without a time, which the
- * import leaves out and says so), plus files that must stay out: My
+ * array, times in Unix microseconds, one record without a time and one
+ * without an address, which the import leaves out and says so), plus files
+ * that must stay out: My
  * Activity's Chrome entries in HTML (Takeout's default), Search's My Activity,
  * JSON Lines and the archive index; My Activity's Chrome entries in JSON, in a
  * Traditional Chinese account's folder; and a download as Google sends it, one
@@ -75,6 +76,16 @@ export function writeTakeoutFolder() {
           url: 'https://takeout.example/ledger/untimed',
           client_id: 'e2e-takeout-client',
         },
+        // No address: nothing to save. The title prefix again, so an import
+        // of it would show in the search.
+        {
+          favicon_url: '',
+          page_transition: 'LINK',
+          title: `${TAKEOUT_TITLE} nowhere`,
+          url: '',
+          client_id: 'e2e-takeout-client',
+          time_usec: (fixture().now - 59 * DAY_MS) * 1000,
+        },
       ],
     }),
   )
@@ -131,6 +142,25 @@ function writeMyActivity(root: string) {
     path.join(root, 'My Activity', 'Chrome', 'MyActivity.html'),
     `<html><body>${entries}</body></html>`,
   )
+}
+
+/**
+ * A Takeout folder whose Chrome history Google left out: with Chrome sync
+ * encrypted by a passphrase, Takeout writes its "data is encrypted" marker
+ * in place of the records.
+ */
+export function writeWithheldFolder() {
+  const root = path.join(fixture().root, 'Takeout-withheld')
+  mkdirSync(path.join(root, 'Chrome'), { recursive: true })
+  writeFileSync(
+    path.join(root, 'Chrome', 'BrowserHistory.json'),
+    JSON.stringify({
+      'Browser History': [
+        { Encrypted: 'Your data is encrypted and cannot be exported' },
+      ],
+    }),
+  )
+  return root
 }
 
 /** A Takeout folder with only My Activity's Chrome entries. */
