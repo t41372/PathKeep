@@ -142,10 +142,7 @@ pub fn inventory_root_bound(
     if reason.is_some() {
         return Ok(row);
     }
-    if !matches!(
-        source.harness,
-        Harness::ClaudeCode | Harness::Codex | Harness::Pi | Harness::Deepseek
-    ) {
+    if !Harness::DESKTOP.contains(&source.harness) {
         return Err(Error::InvalidInput("unsupported desktop tool".into()));
     }
     let delay = super::debug_delay::configured("PATHKEEP_TEST_AGENT_PREVIEW_ENTRY_DELAY_US");

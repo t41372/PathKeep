@@ -191,3 +191,16 @@ pub enum AgentHint {
     Intro,
     AutoDelete,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AgentTool;
+
+    /// A tool the settings can switch on must be one the library previews and checks,
+    /// and the other way round; otherwise turning it on fails or skips its folders.
+    #[test]
+    fn settings_tools_are_the_desktop_formats() {
+        let tools: Vec<_> = AgentTool::ALL.iter().map(|tool| tool.harness()).collect();
+        assert_eq!(tools, agent_history::Harness::DESKTOP);
+    }
+}

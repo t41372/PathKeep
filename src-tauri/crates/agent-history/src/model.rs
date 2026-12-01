@@ -33,6 +33,11 @@ impl Harness {
         Self::Antigravity,
     ];
 
+    /// The formats the desktop app offers as tools. One list, so a new tool cannot be
+    /// readable by backup yet missing from the preview or the project-folder checks.
+    pub const DESKTOP: [Self; 5] =
+        [Self::ClaudeCode, Self::Codex, Self::Pi, Self::Deepseek, Self::Antigravity];
+
     /// The portable identifier used in source declarations and exported evidence.
     pub fn as_str(self) -> &'static str {
         match self {

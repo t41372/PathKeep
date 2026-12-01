@@ -277,13 +277,8 @@ fn execute(
     for source in sources {
         let root = plan::root_identity(source)?;
         let earlier = std::mem::take(&mut report.issues);
-        if matches!(
-            source.harness,
-            crate::Harness::ClaudeCode
-                | crate::Harness::Codex
-                | crate::Harness::Pi
-                | crate::Harness::Deepseek
-        ) && options.validate_root(&source.root).is_ok()
+        if crate::Harness::DESKTOP.contains(&source.harness)
+            && options.validate_root(&source.root).is_ok()
         {
             observations::folders(archive, source, options, report)?;
         }
