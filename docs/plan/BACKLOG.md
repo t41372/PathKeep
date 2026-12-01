@@ -100,6 +100,11 @@
   - 核心庫讀得懂 Continue 的 session 檔，和 Cline、Roo 的「經典」存法（每個任務一個資料夾）。Cline 新版改用另一套儲存，現在的支援不涵蓋；三個工具在開發機上都沒有真實檔案可以對過。
   - 要做的：各自的預設位置（要有工具自己的原始碼或文件當證據，不能猜）、新版儲存的研究、拿真實檔案驗過、整份改寫的 JSON 檔的保留規則（被下一版完整包含的版本只留紀錄）。
 
+- [ ] **WORK-AH-DEVIN-FORMATS** — Verify Devin's experimental folder store and pre-migration-5 linear SQLite history against native samples, and investigate offline capture for rollback-journal stores. Each currently reports an unsupported-format reason and keeps earlier history.
+  - Preserve the node ID when a row exceeds the record budget so the main line can continue past its unreadable node. Today the missing ID leaves the line unresolved.
+  - Recognize earlier forest stores that predate tables such as `session_window_tools`. They currently report `unknown-schema`.
+- [ ] **WORK-AH-DEVIN-RESUME** — Enable Devin resume when retained creation evidence identifies a verified CLI version. The shared store records no CLI version.
+
 - [ ] **WORK-AH-ANTIGRAVITY** — 支援 Antigravity 的對話（用戶 2026-11-26：「我們是不是還沒做 antigravity 的支持？之後可以做一下。」）
   - 格式、備份範圍與分工見 [Antigravity 研究與設計](../architecture/research/agent-history/antigravity.md)。前端工具清單、翻譯與桌面 E2E 待接。
 

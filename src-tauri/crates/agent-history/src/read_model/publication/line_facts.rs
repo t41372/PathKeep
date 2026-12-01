@@ -172,30 +172,35 @@ impl Archive {
         let _pin = self.jobs.pin_publication()?;
         self.leaf_page(version, leaf, 0, 1, job)?;
         let (p, src) = (pub_id.to_owned(), source.to_owned());
-        let (input, child, private) = self.store.write(super::DB, Priority::Batch, move |tx| {
-            let member = super::fact_pages::VersionInput::member(tx, &p, &src)?;
-            let descriptor: String = tx.query_one(
-                "SELECT descriptor FROM ah_reader_member WHERE publication=?1 AND source=?2",
-                params![p, src],
-                |r| Ok(r.get(0)?),
-            )?;
-            let member_info: super::SourceMember =
-                serde_json::from_str(&descriptor).map_err(operation)?;
-            let child = member_info.parent_id.is_some()
-                || member_info.relation.parent_native_id.is_some()
-                || member_info.relation.parent_path.is_some();
-            // The epoch pin keeps private batches alive. Existing retired-publication GC
-            // reclaims them on cancellation, a lost race or a process exit.
-            let token =
-                tx.query_one("SELECT lower(hex(randomblob(16)))", (), |r| Ok(r.get::<String>(0)?))?;
-            tx.execute("INSERT INTO ah_reader_retired(publication) VALUES(?1)", [token.as_str()])?;
-            Ok((member, child, token))
-        })?;
+        let (input, child, harness, private) =
+            self.store.write(super::DB, Priority::Batch, move |tx| {
+                let member = super::fact_pages::VersionInput::member(tx, &p, &src)?;
+                let descriptor: String = tx.query_one(
+                    "SELECT descriptor FROM ah_reader_member WHERE publication=?1 AND source=?2",
+                    params![p, src],
+                    |r| Ok(r.get(0)?),
+                )?;
+                let member_info: super::SourceMember =
+                    serde_json::from_str(&descriptor).map_err(operation)?;
+                let child = member_info.parent_id.is_some()
+                    || member_info.relation.parent_native_id.is_some()
+                    || member_info.relation.parent_path.is_some();
+                // The epoch pin keeps private batches alive. Existing retired-publication GC
+                // reclaims them on cancellation, a lost race or a process exit.
+                let token = tx.query_one("SELECT lower(hex(randomblob(16)))", (), |r| {
+                    Ok(r.get::<String>(0)?)
+                })?;
+                tx.execute(
+                    "INSERT INTO ah_reader_retired(publication) VALUES(?1)",
+                    [token.as_str()],
+                )?;
+                Ok((member, child, member_info.harness, token))
+            })?;
         if input.owner != version {
             return Err(crate::Error::StaleCursor);
         }
         let mut writer = crate::chats::inserts::Inserts::new(self);
-        let mut parser = Interpreter::new("pi".into(), child, Default::default());
+        let mut parser = Interpreter::new(harness, child, Default::default());
         let (mut unread, mut number, mut visible, mut added) = (0_i64, 0_i64, 0_i64, 0_i64);
         let mut total = None;
         let mut save =

@@ -446,8 +446,13 @@ impl Interpreter {
             });
         }
         // A subagent's task is a message the agent that sent it wrote.
-        let author =
-            if self.child && prompt_text.is_some() { Sender::Program } else { Sender::Tool };
+        let author = if self.child && prompt_text.is_some()
+            || self.harness == "devin" && f.program_message
+        {
+            Sender::Program
+        } else {
+            Sender::Tool
+        };
         let mut sender = f.user_row.then_some(author);
         let Some(t) = self.turn.as_mut() else {
             return Reduction { finished, operations: vec![], sender };

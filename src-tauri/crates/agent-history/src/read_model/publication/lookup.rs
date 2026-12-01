@@ -15,6 +15,12 @@ type Posting = (String, u64);
 const PAGE: usize = 256;
 const FAN_IN: usize = 16;
 
+pub(super) struct Tips {
+    pub last_entry: Option<u64>,
+    pub last_visible_orphan: Option<u64>,
+    pub unique_ids: bool,
+    pub active: Option<u64>,
+}
 #[derive(Default)]
 pub(super) struct SortedRuns {
     entries: Vec<Posting>,
@@ -44,9 +50,9 @@ impl SortedRuns {
         a: &Archive,
         token: &str,
         job: &JobControl,
-        pi: bool,
+        tree: bool,
         header: Option<u64>,
-        last_entries: (Option<u64>, Option<u64>),
+        tips: Tips,
     ) -> Result<()> {
         self.spill(a, token)?;
         let mut level = 0;
@@ -74,7 +80,7 @@ impl SortedRuns {
         let mut used = false;
         let mut duplicates = false;
         let mut emit_leaf = |n: u64| -> Result<()> {
-            if pi && Some(n) != header {
+            if tree && Some(n) != header {
                 leaves.push(a, token, &n)?;
                 latest = Some(latest.map_or(n, |old: u64| old.max(n)));
             }
@@ -101,7 +107,7 @@ impl SortedRuns {
                 if position % 2 == 0 {
                     if multiple {
                         uncertain.push(ordinal)
-                    } else if first_id.is_some() {
+                    } else if first_id.is_some() || tips.unique_ids {
                         used = true;
                     }
                     continue;
@@ -167,7 +173,7 @@ impl SortedRuns {
         let ambiguous_count = ambiguous.len() as i64;
         let extent = directory.len() as i64;
         let postings = writer.len() as i64;
-        let leaf_count = if pi { leaves.len() as i64 } else { -1 };
+        let leaf_count = if tree { leaves.len() as i64 } else { -1 };
         let owner = token.to_owned();
         a.store.write(DB, Priority::Batch, move |tx| {
             tx.execute(
@@ -185,13 +191,19 @@ impl SortedRuns {
             )
         })?;
         Extents::seal(a, token)?;
-        if pi {
+        if tree {
             leaves.flush(a, token)?;
             a.stage_selected_leaf(
                 token,
                 leaves.len(),
-                latest,
-                if latest.is_none() { last_entries.0 } else { last_entries.1 },
+                tips.active.or(latest),
+                if tips.active.is_some() {
+                    None
+                } else if latest.is_none() {
+                    tips.last_entry
+                } else {
+                    tips.last_visible_orphan
+                },
                 job,
             )?;
         }

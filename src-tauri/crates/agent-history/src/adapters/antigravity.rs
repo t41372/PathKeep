@@ -41,7 +41,7 @@ impl Adapter for Antigravity {
     fn sqlite_transcript(&self, path: &str) -> Option<sqlite_transcript::SqliteTranscript> {
         (body(path)?.1 == "db").then_some(sqlite_transcript::SqliteTranscript {
             table: "steps",
-            column: "step_payload",
+            column: Some("step_payload"),
         })
     }
     fn conversation_key(
@@ -178,7 +178,7 @@ impl Adapter for Antigravity {
                 }
                 Ok(())
             },
-            |locator, cell| {
+            |locator, cell, _| {
                 let ordinal = locator.ordinal.0;
                 let event = cell.as_ref().map(|v| from_cell(v, ordinal));
                 classifier.record(

@@ -27,6 +27,17 @@ pub(super) struct Captured {
 }
 
 impl Captured {
+    pub(super) fn unchanged(revision_id: i64, byte_len: u64) -> Self {
+        Self {
+            revision_id,
+            byte_len,
+            unchanged: true,
+            verified: None,
+            parsed: None,
+            complete: true,
+            diagnostics: vec![],
+        }
+    }
     pub fn input(&self) -> crate::archive::RevisionInput<'_> {
         crate::archive::RevisionInput { id: self.revision_id, verified: self.verified.as_deref() }
     }
@@ -217,49 +228,102 @@ fn capture_database(
     run: i64,
     candidate: Option<StateFormat>,
 ) -> std::result::Result<Captured, CaptureFailure> {
-    use CaptureFailure::{Destination, Source};
+    use CaptureFailure::Source;
     options.validate_root(&source.root).map_err(Source)?;
     let path = files::ensure_source_path(&artifact.path, &source.root).map_err(Source)?;
-    archive.set_coverage(source_id, false).map_err(Destination)?;
+    stage_database(archive, source_id, options, |output| {
+        let mut proof = None;
+        let report = crate::sqlite::capture_inspected(
+            &path,
+            output,
+            &|| options.cancel.check().is_err(),
+            &Default::default(),
+            |db| proof = candidate.filter(|format| format.recognizes_database(db)),
+        )?;
+        Ok((report, proof))
+    })?
+    .verify(options, run)
+    .map_err(CaptureFailure::Destination)
+}
+
+/// A sealed member owns no native handles. Verification only reads the archive's staged bytes.
+pub(super) struct StagedDatabase<'a> {
+    archive: &'a Archive,
+    revision: RevisionInfo,
+    report: crate::sqlite::SqliteCaptureReport,
+    proof: Option<StateFormat>,
+    published: bool,
+}
+
+impl StagedDatabase<'_> {
+    pub(super) fn digest(&self) -> &str {
+        &self.revision.digest
+    }
+    pub(super) fn verify(mut self, options: &BackupOptions, run: i64) -> Result<Captured> {
+        check_cancel(options)?;
+        self.archive.set_coverage(&self.revision.source_id, false)?;
+        let outcome = self.archive.verify_and_commit(
+            self.revision.clone(),
+            self.proof,
+            self.report.complete,
+            Some((run, &options.cancel)),
+            None,
+        )?;
+        self.published = true;
+        Ok(Captured {
+            revision_id: outcome.revision_id,
+            byte_len: self.revision.byte_len,
+            unchanged: outcome.unchanged,
+            verified: None,
+            parsed: None,
+            complete: self.report.complete,
+            diagnostics: std::mem::take(&mut self.report.diagnostics),
+        })
+    }
+}
+
+impl Drop for StagedDatabase<'_> {
+    fn drop(&mut self) {
+        if !self.published {
+            // Cancellation can strand a batch of sealed siblings. Recovery also
+            // reclaims unpublished revisions if the archive is shutting down.
+            let _ = self.archive.abandon_revision(self.revision.id);
+        }
+    }
+}
+
+pub(super) fn stage_database<'a>(
+    archive: &'a Archive,
+    source_id: &str,
+    options: &BackupOptions,
+    export: impl FnOnce(
+        &mut dyn Write,
+    ) -> Result<(crate::sqlite::SqliteCaptureReport, Option<StateFormat>)>,
+) -> CaptureResult<StagedDatabase<'a>> {
+    use CaptureFailure::{Destination, Source};
     let mut writer = ChunkWriter::new(
         archive,
         CaptureChunks::new(source_id, crate::sqlite::SQLITE_EVIDENCE_FORMAT, SliceCodec::Zstd),
     );
-    let mut proof = None;
     let mut logical = LogicalDigest { sink: &mut writer, hash: Sha256::new() };
-    let result = crate::sqlite::capture_inspected(
-        &path,
-        &mut logical,
-        &|| options.cancel.check().is_err(),
-        &Default::default(),
-        |db| proof = candidate.filter(|format| format.recognizes_database(db)),
-    );
+    let result = export(&mut logical);
     let digest = hex::encode(logical.hash.finalize());
     if let Some(error) = writer.destination_error.take() {
         return Err(Destination(error));
     }
-    let report = match result {
+    let (report, proof) = match result {
         Ok(report) => report,
         Err(error) => {
             writer.chunks.abandon(archive).map_err(Destination)?;
             return Err(Source(error));
         }
     };
-    check_cancel(options).map_err(Source)?;
-    let sealed = writer.finish(digest).map_err(Destination)?;
-    let byte_len = sealed.byte_len;
-    let outcome = archive
-        .verify_and_commit(sealed, proof, report.complete, Some((run, &options.cancel)), None)
-        .map_err(Destination)?;
-    Ok(Captured {
-        revision_id: outcome.revision_id,
-        byte_len,
-        unchanged: outcome.unchanged,
-        verified: None,
-        parsed: None,
-        complete: report.complete,
-        diagnostics: report.diagnostics,
-    })
+    if let Err(error) = check_cancel(options) {
+        writer.chunks.abandon(archive).map_err(Destination)?;
+        return Err(Source(error));
+    }
+    let revision = writer.finish(digest).map_err(Destination)?;
+    Ok(StagedDatabase { archive, revision, report, proof, published: false })
 }
 
 struct ChunkWriter<'a> {

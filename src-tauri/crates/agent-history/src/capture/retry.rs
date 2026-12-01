@@ -12,8 +12,14 @@ pub(super) struct Retries {
 pub(super) struct Retry {
     pub source: SourceRoot,
     pub artifact: Artifact,
-    pub discovered: bool,
+    pub kind: RetryKind,
     pub bindings: Vec<Binding>,
+}
+
+pub(super) enum RetryKind {
+    Reference,
+    File,
+    Store { store: SharedStore, earlier_copy_kept: bool },
 }
 
 pub(super) struct Binding {
@@ -44,7 +50,7 @@ impl Retries {
         self.waiting.entry(id).or_insert_with(|| Retry {
             source: source.clone(),
             artifact: file.clone(),
-            discovered: false,
+            kind: RetryKind::Reference,
             bindings: Vec::new(),
         })
     }
@@ -63,69 +69,72 @@ impl RootCapture<'_> {
             if !discovery.still_selected() {
                 break;
             }
-            let earlier = std::mem::take(&mut self.report.issues);
-            let file = &task.artifact;
-            let raw = if options.validate_root(&task.source.root).is_err() {
-                issue(&mut self.report.issues, "root_changed", task.source.root.to_str());
-                raw::Raw::Unavailable("authority_unavailable")
+            let harness = task.source.harness;
+            if let RetryKind::Store { store, earlier_copy_kept } = task.kind {
+                self.capture_store(store, &task.artifact, Some(earlier_copy_kept))?;
             } else {
-                let input = if task.discovered {
-                    writer::Input::Discovered(None)
-                } else {
-                    writer::Input::Reference
-                };
-                self.capture_raw(&id, &task.source, file, input, true)?
-            };
-            if !task.discovered
-                && file.kind != ArtifactKind::Transcript
-                && let raw::Raw::Saved(saved) = &raw
-            {
-                archive.set_coverage(&id, saved.complete)?;
+                self.retry_file(&id, task)?;
             }
-            let target = Target::from(&raw);
-            self.retries.finished.insert(id.clone(), target);
-            if matches!(target, Target::Changing) {
-                self.outcome.changing = true;
-            }
-            if task.discovered {
-                match raw {
-                    raw::Raw::Saved(saved) => {
-                        let role =
-                            archive.cowork_audit_role(&task.source, file, self.report.run_id)?;
-                        if let Some(event) =
-                            self.publish_artifact(&task.source, file, &id, role, saved)?
-                        {
-                            notify_phase(options, event, Some(task.source.harness));
-                        }
-                    }
-                    raw::Raw::Changing => {
-                        defer_file(archive, self.report, self.declaring, &self.root_id, &id, file)?;
-                    }
-                    raw::Raw::Unavailable(_) => {}
-                }
-            }
-            let mut raw_issues = std::mem::replace(&mut self.report.issues, earlier);
-            if task.discovered {
-                self.record_issues(Some(&file.relative_path), std::mem::take(&mut raw_issues))?;
-            }
-            for binding in task.bindings {
-                let earlier = std::mem::replace(&mut self.report.issues, raw_issues.clone());
-                let changed = self.finish_reference(
-                    self.declaring,
-                    binding.parent,
-                    &binding.reference,
-                    target,
-                )?;
-                let issues = std::mem::replace(&mut self.report.issues, earlier);
-                self.record_issues(Some(&binding.owner_path), issues)?;
-                if changed
-                    && let Some(projection) = archive.current_projection_id(&binding.owner)?
-                {
-                    archive.refresh_attachment_counter(&binding.owner, projection)?;
-                }
-            }
-            pending.finish(task.source.harness, &id);
+            pending.finish(harness, &id);
             pending.publish(archive, options)?;
+        }
+        Ok(())
+    }
+
+    fn retry_file(&mut self, id: &str, task: Retry) -> Result<()> {
+        let archive = self.archive;
+        let options = self.options;
+        let discovered = matches!(task.kind, RetryKind::File);
+        let earlier = std::mem::take(&mut self.report.issues);
+        let file = &task.artifact;
+        let raw = if options.validate_root(&task.source.root).is_err() {
+            issue(&mut self.report.issues, "root_changed", task.source.root.to_str());
+            raw::Raw::Unavailable("authority_unavailable")
+        } else {
+            let input =
+                if discovered { writer::Input::Discovered(None) } else { writer::Input::Reference };
+            self.capture_raw(id, &task.source, file, input, true)?
+        };
+        if !discovered
+            && file.kind != ArtifactKind::Transcript
+            && let raw::Raw::Saved(saved) = &raw
+        {
+            archive.set_coverage(id, saved.complete)?;
+        }
+        let target = Target::from(&raw);
+        self.retries.finished.insert(id.to_owned(), target);
+        if matches!(target, Target::Changing) {
+            self.outcome.changing = true;
+        }
+        if discovered {
+            match raw {
+                raw::Raw::Saved(saved) => {
+                    let role = archive.cowork_audit_role(&task.source, file, self.report.run_id)?;
+                    if let Some(event) =
+                        self.publish_artifact(&task.source, file, id, role, saved)?
+                    {
+                        notify_phase(options, event, Some(task.source.harness));
+                    }
+                }
+                raw::Raw::Changing => {
+                    defer_file(archive, self.report, self.declaring, &self.root_id, id, file)?;
+                }
+                raw::Raw::Unavailable(_) => {}
+            }
+        }
+        let mut raw_issues = std::mem::replace(&mut self.report.issues, earlier);
+        if discovered {
+            self.record_issues(Some(&file.relative_path), std::mem::take(&mut raw_issues))?;
+        }
+        for binding in task.bindings {
+            let earlier = std::mem::replace(&mut self.report.issues, raw_issues.clone());
+            let changed =
+                self.finish_reference(self.declaring, binding.parent, &binding.reference, target)?;
+            let issues = std::mem::replace(&mut self.report.issues, earlier);
+            self.record_issues(Some(&binding.owner_path), issues)?;
+            if changed && let Some(projection) = archive.current_projection_id(&binding.owner)? {
+                archive.refresh_attachment_counter(&binding.owner, projection)?;
+            }
         }
         Ok(())
     }

@@ -12,7 +12,7 @@ use std::{borrow::Cow, io::BufRead};
 #[derive(Clone, Copy)]
 pub struct SqliteTranscript {
     pub table: &'static str,
-    pub column: &'static str,
+    pub column: Option<&'static str>, // None locates the full evidence row.
 }
 
 #[derive(Deserialize)]
@@ -35,7 +35,7 @@ struct Line<'a> {
 
 pub(crate) struct Row<'a> {
     pub table: &'a str,
-    columns: &'a [Column],
+    columns: &'a [String],
     values: &'a [&'a RawValue],
     bytes: &'a [u8],
     start: u64,
@@ -44,7 +44,7 @@ pub(crate) struct Row<'a> {
 
 impl Row<'_> {
     fn cell(&self, name: &str) -> Option<&RawValue> {
-        self.values.get(self.columns.iter().position(|c| c.name == name)?).copied()
+        self.values.get(self.columns.iter().position(|c| c == name)?).copied()
     }
 
     pub fn value(&self, name: &str) -> Option<Value> {
@@ -115,7 +115,7 @@ pub(crate) fn rows(
             match serde_json::from_slice::<Line>(&bytes) {
                 Ok(row) if row.kind == "table" => {
                     table = row.name.unwrap_or_default().into_owned();
-                    columns = row.columns.unwrap_or_default();
+                    columns = row.columns.unwrap_or_default().into_iter().map(|c| c.name).collect();
                 }
                 Ok(row) if row.kind == "row" && row.table.as_deref() == Some(&table) => {
                     visit(TableRow::Data(Row {
@@ -154,12 +154,23 @@ impl SqliteTranscript {
         input: &mut dyn BufRead,
         context: &ParseContext,
         mut side_table: impl FnMut(Row<'_>) -> Result<()>,
-        mut record: impl FnMut(RecordLocator, Option<Value>) -> Result<()>,
+        mut record: impl FnMut(RecordLocator, Option<Value>, &[String]) -> Result<()>,
     ) -> Result<Framed> {
         let mut framed = Framed::default();
         let suffix = rows(input, context, |row| {
+            let mut layout: &[String] = &[];
             let (start, length, cell) = match row {
-                TableRow::Data(row) if row.table == self.table => row.transcript_cell(self.column),
+                TableRow::Data(row) if row.table == self.table => match self.column {
+                    Some(column) => row.transcript_cell(column),
+                    None => {
+                        layout = row.columns;
+                        (
+                            row.start,
+                            row.length,
+                            serde_json::from_slice(row.bytes).map_err(|_| "malformed_record"),
+                        )
+                    }
+                },
                 TableRow::Data(row) => return side_table(row),
                 TableRow::Unread { table, start, length, code } if table == self.table => {
                     (start, length, Err(code))
@@ -195,6 +206,7 @@ impl SqliteTranscript {
                     coverage,
                 },
                 value,
+                layout,
             )?;
             framed.records += 1;
             Ok(())

@@ -276,3 +276,21 @@ fn growing_one_table_reuses_the_following_tables_bytes() {
     db.execute("INSERT INTO steps VALUES(1,zeroblob(2000))", []).unwrap();
     assert_eq!(capture(), before);
 }
+
+#[test]
+fn review_regression_full_footer_counts_its_tables_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT,body TEXT);CREATE TABLE labels(name TEXT);CREATE INDEX labels_name ON labels(name)").unwrap();
+    let actual = db
+        .query_row("SELECT count(*) FROM sqlite_schema WHERE type='table'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
+    drop(db);
+    let mut bytes = vec![];
+    let report = capture_sqlite(&path, &mut bytes, &|| false).unwrap();
+    assert_eq!(records(&bytes).last().unwrap()["tables"], actual);
+    assert_eq!(report.tables, actual as u64);
+}

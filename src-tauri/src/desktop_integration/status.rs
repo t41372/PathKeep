@@ -97,7 +97,7 @@ impl BackupStatus {
         if self.running > 0 {
             return StatusLine::BackingUp;
         }
-        let mut pending = [None, Some(DataKind::Browsing), Some(DataKind::AgentHistory)]
+        let pending = [None, Some(DataKind::Browsing), Some(DataKind::AgentHistory)]
             .into_iter()
             .filter_map(|kind| {
                 self.scheduled_attention

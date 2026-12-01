@@ -10,6 +10,7 @@ mod antigravity;
 mod defaults;
 #[cfg(test)]
 mod deferred_tests;
+mod devin;
 pub(crate) use defaults::ToolsHome;
 mod diagnostics;
 use diagnostics::RootOutcome;
@@ -60,7 +61,7 @@ pub use plan::{BackupPlan, PlannedArtifact, preview, source_identity};
 
 use crate::{
     Archive, Artifact, ArtifactKind, Diagnostic, Error, Result, SourceRoot,
-    adapters::{adapter, common},
+    adapters::{SharedStore, adapter, common},
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -365,6 +366,11 @@ fn capture_sources(
     Ok(())
 }
 
+enum StoreAttempt {
+    Finished,
+    Changing { earlier_copy_kept: bool },
+}
+
 /// The declaring root owns the retry queue and its diagnostics. A reference can
 /// use another approved root to read its target while still reporting here.
 struct RootCapture<'a> {
@@ -402,7 +408,7 @@ fn capture_root(
         let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
         preparation::with_lanes(archive, source, &files, options, |lanes| {
             for (ordinal, file) in files.iter().enumerate() {
-                let mut artifact = file.artifact.clone();
+                let artifact = &file.artifact;
                 check_cancel(options)?;
                 notify_phase(options, "file_found", Some(source.harness));
                 debug_delay::wait(delay, &options.cancel)?;
@@ -411,16 +417,19 @@ fn capture_root(
                     issue(&mut issues, "root_changed", source.root.to_str());
                     break;
                 }
-                let earlier = std::mem::take(&mut capture.report.issues);
-                let processed = capture.process_artifact(&mut artifact, prepared);
-                let file_issues = std::mem::replace(&mut capture.report.issues, earlier);
-                let receipt = processed?;
-                capture.record_issues(Some(&artifact.relative_path), file_issues)?;
+                let receipt = if let Some(store) = adapter(source.harness).shared_store(artifact) {
+                    capture.capture_store(store, artifact, None)?;
+                    None
+                } else {
+                    capture.with_file_issues(&artifact.relative_path, |root| {
+                        root.process_artifact(&mut artifact.clone(), prepared)
+                    })?
+                };
                 if !discovery.still_selected() {
                     issue(&mut issues, "root_changed", source.root.to_str());
                     break;
                 }
-                if let Ok(id) = source_identity(source, &artifact)
+                if let Ok(id) = source_identity(source, artifact)
                     && !capture.retries.waiting.contains_key(&id)
                 {
                     pending.finish(source.harness, &id);
@@ -500,6 +509,52 @@ impl RootCapture<'_> {
         record_diagnostics(self.archive, self.declaring, &self.root_id, file, self.report, issues)
     }
 
+    fn with_file_issues<T>(
+        &mut self,
+        path: &str,
+        capture: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = std::mem::take(&mut self.report.issues);
+        let result = capture(self);
+        let issues = std::mem::replace(&mut self.report.issues, previous);
+        let value = result?;
+        self.record_issues(Some(path), issues)?;
+        Ok(value)
+    }
+
+    fn capture_store(
+        &mut self,
+        store: SharedStore,
+        file: &Artifact,
+        previous_kept: Option<bool>,
+    ) -> Result<()> {
+        let mut issues = Vec::new();
+        let attempt = match store {
+            SharedStore::DevinLocal => self.capture_devin(file, &mut issues)?,
+        };
+        self.record_issues(Some(&file.relative_path), issues)?;
+        if let StoreAttempt::Changing { earlier_copy_kept } = attempt {
+            let id = source_identity(self.declaring, file)?;
+            if let Some(kept) = previous_kept {
+                self.outcome.changing = true;
+                retry::defer(
+                    self.archive,
+                    self.report,
+                    self.declaring,
+                    &self.root_id,
+                    &id,
+                    "file",
+                    Some(file.relative_path.clone()),
+                    kept && earlier_copy_kept,
+                )?;
+            } else {
+                self.retries.queue(id, self.declaring, file).kind =
+                    retry::RetryKind::Store { store, earlier_copy_kept };
+            }
+        }
+        Ok(())
+    }
+
     fn capture_raw(
         &mut self,
         id: &str,
@@ -534,7 +589,7 @@ impl RootCapture<'_> {
             artifact.kind = role;
         }
         if let Some(task) = self.retries.waiting.get_mut(&source_id) {
-            task.discovered = true;
+            task.kind = retry::RetryKind::File;
             task.artifact = artifact.clone();
             return Ok(None);
         }
@@ -549,7 +604,7 @@ impl RootCapture<'_> {
                 self.publish_artifact(source, artifact, &source_id, audit_role, captured)
             }
             raw::Raw::Changing => {
-                self.retries.queue(source_id, source, artifact).discovered = true;
+                self.retries.queue(source_id, source, artifact).kind = retry::RetryKind::File;
                 Ok(None)
             }
             raw::Raw::Unavailable(_) => Ok(None),

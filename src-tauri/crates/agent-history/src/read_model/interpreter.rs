@@ -19,6 +19,7 @@ pub enum RecordContext {
     Cline,
     RooCode,
     Antigravity,
+    Devin(crate::adapters::devin::NodeColumns),
 }
 
 impl RecordContext {
@@ -30,9 +31,23 @@ impl RecordContext {
             Harness::Deepseek => Self::Deepseek { version: None },
             Harness::Continue => Self::Continue,
             Harness::Cline => Self::Cline,
+            Harness::Devin => Self::Devin(Default::default()),
             Harness::Antigravity => Self::Antigravity,
             Harness::RooCode => Self::RooCode,
         }
+    }
+
+    pub(crate) fn sqlite_columns(&mut self, columns: &[String]) {
+        if let Self::Devin(layout) = self {
+            *layout = crate::adapters::devin::NodeColumns::from_columns(columns);
+        }
+    }
+
+    pub(crate) fn branch_tree(&self) -> bool {
+        matches!(self, Self::Pi { .. } | Self::Devin(_))
+    }
+    pub(crate) fn unordered_nodes(&self) -> bool {
+        matches!(self, Self::Devin(_))
     }
 
     pub(crate) fn header(&mut self, value: &Value, ordinal: PhysicalOrdinal, first_object: bool) {
@@ -64,6 +79,7 @@ impl RecordContext {
         }
         let n = ordinal.0;
         let event = match self {
+            Self::Devin(layout) => layout.event(&value, n),
             Self::Antigravity => crate::adapters::antigravity::from_cell(&value, n),
             Self::Claude => claude::native_event(value, n),
             Self::Codex => codex::native_event(value, n),
@@ -88,11 +104,15 @@ impl RecordContext {
             Self::Pi { .. } => pi::boundary(kind, payload),
             Self::Deepseek { version } => deepseek::boundary(kind, *version),
             Self::Cline | Self::RooCode => session_json::summary_boundary(payload),
+            Self::Devin(_) if kind == "compaction" => Some(super::StructuralBoundary {
+                kind: super::BoundaryKind::Compaction,
+                tokens_before: None,
+            }),
             Self::Antigravity if kind == "CHECKPOINT" => Some(super::StructuralBoundary {
                 kind: super::BoundaryKind::Compaction,
                 tokens_before: None,
             }),
-            Self::Antigravity | Self::Continue => None,
+            Self::Devin(_) | Self::Antigravity | Self::Continue => None,
         }
     }
 }

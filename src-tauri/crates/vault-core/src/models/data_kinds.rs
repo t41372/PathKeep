@@ -33,6 +33,7 @@ pub enum AgentTool {
     Pi,
     Deepseek,
     Antigravity,
+    Devin,
 }
 
 /// Device-local setup draft. Only a reviewed source selection can authorize a capture.
@@ -70,14 +71,15 @@ impl OnboardingChoices {
 }
 
 impl AgentTool {
-    pub const ALL: [Self; 5] =
-        [Self::ClaudeCode, Self::Codex, Self::Pi, Self::Deepseek, Self::Antigravity];
+    pub const ALL: [Self; 6] =
+        [Self::ClaudeCode, Self::Codex, Self::Pi, Self::Deepseek, Self::Antigravity, Self::Devin];
     /// Desktop grants cover the supported native formats.
     pub fn harness(self) -> agent_history::Harness {
         match self {
             Self::ClaudeCode => agent_history::Harness::ClaudeCode,
             Self::Codex => agent_history::Harness::Codex,
             Self::Pi => agent_history::Harness::Pi,
+            Self::Devin => agent_history::Harness::Devin,
             Self::Antigravity => agent_history::Harness::Antigravity,
             Self::Deepseek => agent_history::Harness::Deepseek,
         }

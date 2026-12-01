@@ -378,13 +378,17 @@ pub(crate) fn stage_summary(
     own.clock_ms = crate::insights::work::elapsed(own_spans);
     own.conversations = 1;
     own.usage_conversations = i64::from(own.tokens.is_some());
+    let branch_children = elected.relation.subagent_heads.len() as i64;
+    if branch_children > 0 {
+        detail["branchChildren"] = json!(branch_children);
+    }
     let totals = serde_json::to_string(&own).map_err(operation)?;
     if let Some(path) = folder.as_deref().filter(|p| !p.is_empty()) {
         tx.execute("INSERT OR IGNORE INTO ah_project_paths VALUES(?1)", params![path])?;
     }
     tx.execute(
-        "INSERT INTO ah_chat_summary(publication,id,root,parent,harness,folder,title,title_source,started,last_activity,missing,bytes,saved,own,totals,recent_key,start_key,agent_key,tokens_key,turns_key,detail,messages,turns,agent_ms,tokens_total,has_edits,has_pr,project_id)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,(SELECT project FROM ah_project_folder WHERE path=?6))",
+        "INSERT INTO ah_chat_summary(publication,id,root,parent,harness,folder,title,title_source,started,last_activity,missing,bytes,saved,own,totals,recent_key,start_key,agent_key,tokens_key,turns_key,detail,messages,turns,agent_ms,tokens_total,has_edits,has_pr,project_id,children)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,(SELECT project FROM ah_project_folder WHERE path=?6),?27)",
         params![
             publication,
             id,
@@ -411,7 +415,8 @@ pub(crate) fn stage_summary(
             own.agent_ms,
             own.tokens.map(Tokens::total),
             i64::from(!own.edited_files.is_empty()),
-            i64::from(!own.pull_requests.is_empty())
+            i64::from(!own.pull_requests.is_empty()),
+            branch_children
         ],
     )?;
     tx.execute("UPDATE ah_chat_summary SET insight_first_usage=(SELECT min(first_usage) FROM ah_insight_page WHERE publication=?1),insight_first=(SELECT min(lo) FROM ah_insight_page WHERE publication=?1),
@@ -459,11 +464,13 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         crate::projects::rollups::dirty_conversation(tx, &id)?;
         let mut total = Totals::default();
         let mut children = 0;
+        let mut branch_children = 0_i64;
         let mut own_time = None;
         let mut own_clock = None;
         let mut is_root = false;
         tx.for_each("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT c.id FROM tree t JOIN ah_chat_summary c ON c.parent=t.id AND c.live=1)
-          SELECT s.id,s.own,s.root FROM tree JOIN ah_chat_summary s ON s.id=tree.id AND s.live=1",[id.as_str()],|r|{
+          SELECT s.id,s.own,s.root,coalesce(json_extract(s.detail,'$.branchChildren'),0) FROM tree JOIN ah_chat_summary s ON s.id=tree.id AND s.live=1",[id.as_str()],|r|{
+            branch_children+=r.get::<i64>(3)?;
             let mut facts: Totals = serde_json::from_str(&r.get::<String>(1)?).map_err(operation)?;
             if r.get::<String>(0)? == id {
                 own_time = facts.agent_ms;
@@ -495,7 +502,7 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
             "UPDATE ah_chat_summary SET totals=?1,children=?2,tokens_key=?3,tokens_total=?5,has_edits=?6,has_pr=?7,agent_ms=?8,agent_key=?9 WHERE id=?4 AND live=1",
             params![
                 serde_json::to_string(&total).map_err(operation)?,
-                children,
+                children+branch_children,
                 order_key(total.tokens.map(Tokens::total), &id),
                 id.as_str(),total.tokens.map(Tokens::total),i64::from(!total.edited_files.is_empty()),i64::from(!total.pull_requests.is_empty()),
                 total.agent_ms, order_key(total.clock_ms, &id)

@@ -150,7 +150,7 @@ fn two_new_pi_files_with_different_names_publish_a_single_membership() {
 fn missing_transcript_is_independent_of_unreadable_siblings() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("claude");
+    let root = dir.path().canonicalize().unwrap().join("claude");
     let source = SourceRoot { harness: Harness::ClaudeCode, root: root.clone() };
     let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
     for project in ["linked", "denied", "removed"] {

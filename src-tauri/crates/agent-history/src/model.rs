@@ -18,11 +18,12 @@ pub enum Harness {
     Cline,
     RooCode,
     Antigravity,
+    Devin,
 }
 
 impl Harness {
     /// The formats registered in this build, used for capability enumeration.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Pi,
@@ -31,12 +32,13 @@ impl Harness {
         Self::Cline,
         Self::RooCode,
         Self::Antigravity,
+        Self::Devin,
     ];
 
     /// The formats the desktop app offers as tools. One list, so a new tool cannot be
     /// readable by backup yet missing from the preview or the project-folder checks.
-    pub const DESKTOP: [Self; 5] =
-        [Self::ClaudeCode, Self::Codex, Self::Pi, Self::Deepseek, Self::Antigravity];
+    pub const DESKTOP: [Self; 6] =
+        [Self::ClaudeCode, Self::Codex, Self::Pi, Self::Deepseek, Self::Antigravity, Self::Devin];
 
     /// The portable identifier used in source declarations and exported evidence.
     pub fn as_str(self) -> &'static str {
@@ -47,6 +49,7 @@ impl Harness {
             Self::Deepseek => "deepseek",
             Self::Continue => "continue",
             Self::Cline => "cline",
+            Self::Devin => "devin",
             Self::Antigravity => "antigravity",
             Self::RooCode => "roo-code",
         }
@@ -70,6 +73,7 @@ impl FromStr for Harness {
             "deepseek" | "deepseek-harness" | "dsh" => Ok(Self::Deepseek),
             "continue" => Ok(Self::Continue),
             "cline" => Ok(Self::Cline),
+            "devin" => Ok(Self::Devin),
             "antigravity" => Ok(Self::Antigravity),
             "roo-code" | "roo" => Ok(Self::RooCode),
             _ => Err(crate::Error::InvalidInput("unknown harness identifier".into())),
@@ -123,6 +127,10 @@ pub struct SessionMetadata {
     pub additional_project_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_step_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_head: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subagent_heads: std::collections::BTreeMap<String, String>,
     pub title: Option<String>,
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
@@ -140,6 +148,8 @@ impl Default for SessionMetadata {
             project_path: None,
             additional_project_paths: vec![],
             reported_step_count: None,
+            active_head: None,
+            subagent_heads: Default::default(),
             title: None,
             created_at: None,
             updated_at: None,

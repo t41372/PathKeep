@@ -93,6 +93,11 @@ fn sources_under(
             _ => {}
         }
     }
+    #[cfg(windows)]
+    let devin_base = tool_setting("APPDATA").unwrap_or_else(|| desktop_base.to_owned());
+    #[cfg(not(windows))]
+    let devin_base = tool_setting("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+    append(&mut sources, Harness::Devin, &devin_base.join("devin/cli"), include_missing);
     for name in ["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"] {
         append(
             &mut sources,
@@ -182,6 +187,10 @@ mod tests {
             (Harness::Pi, tool_dirs.join("PI_CODING_AGENT_DIR")),
             (Harness::Pi, tool_dirs.join("PI_CODING_AGENT_SESSION_DIR")),
             (Harness::Deepseek, tool_dirs.join("DSH_HOME")),
+            #[cfg(windows)]
+            (Harness::Devin, tool_dirs.join("APPDATA/devin/cli")),
+            #[cfg(not(windows))]
+            (Harness::Devin, tool_dirs.join("XDG_DATA_HOME/devin/cli")),
             (Harness::Antigravity, home.join(".gemini/antigravity")),
             (Harness::Antigravity, home.join(".gemini/antigravity-cli")),
             (Harness::Antigravity, home.join(".gemini/antigravity-ide")),
@@ -204,6 +213,10 @@ mod tests {
                 home.join(".codex"),
                 home.join(".pi/agent"),
                 home.join(".dsh"),
+                #[cfg(windows)]
+                desktop.join("devin/cli"),
+                #[cfg(not(windows))]
+                home.join(".local/share/devin/cli"),
                 home.join(".gemini/antigravity"),
                 home.join(".gemini/antigravity-cli"),
                 home.join(".gemini/antigravity-ide"),

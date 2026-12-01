@@ -206,3 +206,48 @@ fn a_catalogue_still_changing_on_its_second_read_is_deferred() {
     assert_eq!(report.status, "complete");
     assert_eq!((outcome.warning_count, outcome.note_count), (0, 0));
 }
+
+#[test]
+fn a_changing_devin_history_is_deferred_as_an_attachment() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = SourceRoot { harness: crate::Harness::Devin, root: temp.path().join("cli") };
+    let summaries = source.root.join("summaries");
+    fs::create_dir_all(&summaries).unwrap();
+    let name = "history_aaaaaaaaaaaaaaaa.md";
+    let history = summaries.join(name);
+    fs::write(&history, "Synthetic history").unwrap();
+    let db = rusqlite::Connection::open(source.root.join("sessions.db")).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/devin/store.sql")).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL;
+        INSERT INTO sessions(id,working_directory,backend_type,model,agent_mode,created_at,last_activity_at,main_chain_id)
+        VALUES('session','/fixture','test','test','test',1700000000,1700000000,0)").unwrap();
+    let summary = format!(
+        "You are continuing work from a previous conversation thread. Below is a summary of the previous conversation thread:\nFull conversation history saved at /fixture/cli/summaries/{name}.\nSummary:\nSynthetic summary"
+    );
+    let node = json!({"message_id":"summary","role":"system","content":summary,"metadata":{"telemetry":{"source":"compaction"}}});
+    db.execute("INSERT INTO message_nodes(session_id,node_id,chat_message,created_at) VALUES('session',0,?1,1700000000)",[node.to_string()]).unwrap();
+    let archive = Archive::create_unencrypted(&temp.path().join("archive")).unwrap();
+    archive.backup(std::slice::from_ref(&source), &Default::default()).unwrap();
+    fs::write(&history, "Updated synthetic history").unwrap();
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = attempts.clone();
+    let history = history.canonicalize().unwrap();
+    let options = BackupOptions {
+        after_inspection: Some(Arc::new(move |path| {
+            assert_eq!(path, history);
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            fs::OpenOptions::new().append(true).open(path).unwrap().write_all(b"\n").unwrap();
+        })),
+        ..Default::default()
+    };
+    let report = archive.backup(&[source], &options).unwrap();
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_stored_deferrals(&archive, &report);
+    assert_eq!(report.status, "complete");
+    let outcome = report.capture_outcome.unwrap();
+    assert_eq!(outcome.deferred_count, 1);
+    let item = &outcome.deferred[0];
+    assert_eq!(item.subject, "attachment");
+    assert!(item.path.is_none());
+    assert!(item.earlier_copy_kept);
+}

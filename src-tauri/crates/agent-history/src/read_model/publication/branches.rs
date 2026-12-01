@@ -200,9 +200,14 @@ impl Archive {
             )
         })?;
         let extent = Extents::load(self, owner, job)?;
+        let mut visited = std::collections::HashSet::new();
         loop {
             job.cancel.check().map_err(|_| Error::Cancelled)?;
             let entry = self.entry(owner, last, job)?;
+            let unordered = entry.context.unordered_nodes();
+            if unordered && !visited.insert(last) {
+                return Err(Error::InvalidInput("unresolved branch parent".into()));
+            }
             let (mut lo, mut hi) = (0, extent.ambiguous);
             let ambiguous = |rank| -> Result<u64> {
                 let (first, rows) = pages::load::<u64>(self, owner, AMBIGUOUS, rank, job)
@@ -231,7 +236,7 @@ impl Archive {
             let head = if first == last { entry } else { self.entry(owner, first, job)? };
             if let Some(parent) = head.parent {
                 let ordinals = self.lookup(owner, &parent, None, 2, job)?;
-                let mut earlier = ordinals.into_iter().take_while(|n| *n < first);
+                let mut earlier = ordinals.into_iter().take_while(|n| unordered || *n < first);
                 let parent = earlier.next();
                 if parent.is_none() || earlier.next().is_some() {
                     return Err(Error::InvalidInput("unresolved branch parent".into()));

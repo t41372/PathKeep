@@ -1,6 +1,10 @@
 //! Reader details and branch/child cards. Folder facts come from archived observations.
 use super::{BranchesQuery, facts::Totals, list::summary};
-use crate::{Archive, Error, Result, read_model::JobControl};
+use crate::{
+    Archive, Error, Result,
+    adapters::member_store_path,
+    read_model::{JobControl, SourceMember},
+};
 use serde_json::{Value, json};
 use vault_store::{Db, OptionalRow, params};
 const DB: Db = Db::AgentHistoryReadModel;
@@ -12,6 +16,12 @@ const DB: Db = Db::AgentHistoryReadModel;
 /// a run of its source reaches its ordinal, as `screen_rank` finds it; `?3` is that line.
 const DRAWN: &str = "EXISTS(SELECT 1 FROM ah_reader_line l WHERE l.publication=c.publication
     AND l.branch=?3 AND l.source=c.source AND l.records>c.ordinal)";
+fn source_path(member: &SourceMember) -> std::path::PathBuf {
+    let relative =
+        member_store_path(&member.harness, &member.relative_path).unwrap_or(&member.relative_path);
+    std::path::Path::new(&member.root).join(relative)
+}
+
 impl Archive {
     pub(super) fn screen_folder(&self, path: Option<&str>) -> Result<Value> {
         let Some(path) = path else { return Ok(Value::Null) };
@@ -83,16 +93,16 @@ impl Archive {
         let p = h.publication.0.clone();
         let src = h.current_source.clone();
         let id = id.to_owned();
-        let (root,path,bytes,saved,subfiles)=self.store.read(DB,move|s|{
-            let (root,path,bytes,saved)=s.query_one("SELECT m.descriptor,c.bytes,c.saved FROM ah_reader_member m JOIN ah_chat_summary c ON c.publication=m.publication WHERE m.publication=?1 AND m.source=?2",params![p,src],|r|{
-                let d:Value=serde_json::from_str(&r.get::<String>(0)?).map_err(crate::query::operation)?;
-                Ok((d["root"].as_str().unwrap_or("").to_owned(),d["relative_path"].as_str().unwrap_or("").to_owned(),r.get::<i64>(1)?,r.get::<Option<i64>>(2)?))
+        let (path,bytes,saved,subfiles)=self.store.read(DB,move|s|{
+            let (path,bytes,saved)=s.query_one("SELECT m.descriptor,c.bytes,c.saved FROM ah_reader_member m JOIN ah_chat_summary c ON c.publication=m.publication WHERE m.publication=?1 AND m.source=?2",params![p,src],|r|{
+                let member:SourceMember=serde_json::from_str(&r.get::<String>(0)?).map_err(crate::query::operation)?;
+                Ok((source_path(&member),r.get::<i64>(1)?,r.get::<Option<i64>>(2)?))
             })?;
             let subfiles=s.query_one("WITH RECURSIVE children(id) AS (SELECT conversation FROM ah_reader_head WHERE parent=?1 UNION SELECT c.conversation FROM children JOIN ah_reader_head c ON c.parent=children.id)
                 SELECT coalesce(sum(h.members),0) FROM children JOIN ah_reader_head h ON h.conversation=children.id",[id],|r|Ok(r.get::<i64>(0)?))?;
-            Ok((root,path,bytes,saved,subfiles))
+            Ok((path,bytes,saved,subfiles))
         })?;
-        info["sourcePath"] = json!(std::path::Path::new(&root).join(path));
+        info["sourcePath"] = json!(path);
         info["sourceBytes"] = json!(bytes);
         info["lastSavedAt"] = json!(saved);
         info["subagentSourceCount"] = json!(subfiles);
@@ -127,6 +137,8 @@ impl Archive {
         let first = q.leaf_start.unwrap_or(0);
         let src = q.source_id.as_deref().unwrap_or(&h.current_source);
         let leaves = self.reader_leaves(&h, src, first, count, job)?;
+        let (in_session, subagents_after) =
+            self.in_session_cards(&h, src, q.in_session_subagents_after.as_deref(), count, job)?;
         let versions = if let Some(ordinal) = q.prompt_ordinal {
             let p = h.publication.0.clone();
             let source = src.to_owned();
@@ -165,11 +177,11 @@ impl Archive {
             Ok(cards)
         })?;
         let end_sources = more.then(|| members.last().map(|m| m.source_id.clone())).flatten();
-        let sources=members.into_iter().map(|m|json!({"id":m.source_id,"nativeId":m.native_id,"path":std::path::Path::new(&m.root).join(&m.relative_path),
+        let sources=members.into_iter().map(|m|json!({"id":m.source_id,"nativeId":m.native_id,"path":source_path(&m),
             "bytes":m.bytes,"savedAt":m.observation.captured_at,"lastSeenAt":m.observation.last_seen_at,"missingSince":m.observation.missing_since,
             "current":m.source_id==h.current_source,"copyOf":m.copy_of,"base":m.resolved_base,"forkId":m.fork_id,"physicalRecords":m.line_records,"visibleRecords":m.line_visible_records,"awaitingRebuild":m.awaiting_rebuild,"rawHeadCurrent":m.raw_head_current})).collect::<Vec<_>>();
         Ok(
-            json!({"publication":h.publication,"sources":sources,"sourcesAfter":end_sources,"children":cards,"versions":versions,"childrenAfter":end_children,"leaves":{"ordinals":leaves.ordinals,"total":leaves.total,"latestRecorded":leaves.latest_recorded},"leafNext":(first+ (leaves.ordinals.len() as u64)<leaves.total).then_some(first+leaves.ordinals.len() as u64)}),
+            json!({"publication":h.publication,"sources":sources,"sourcesAfter":end_sources,"children":cards,"versions":versions,"childrenAfter":end_children,"inSessionSubagents":in_session,"inSessionSubagentsAfter":subagents_after,"leaves":{"ordinals":leaves.ordinals,"total":leaves.total,"latestRecorded":leaves.latest_recorded},"leafNext":(first+ (leaves.ordinals.len() as u64)<leaves.total).then_some(first+leaves.ordinals.len() as u64)}),
         )
     }
 }

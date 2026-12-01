@@ -191,6 +191,7 @@ impl Archive {
                     publication: Some(h.publication.0.clone()),
                     after: None,
                     children_after: after.take(),
+                    in_session_subagents_after: None,
                     source_id: None,
                     leaf_start: None,
                     prompt_ordinal: None,

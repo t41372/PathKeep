@@ -1,5 +1,5 @@
 //! Metadata inventory for the desktop source picker. Layout identifies candidate
-//! files only. Parsing, attachment discovery from records, and capture belong to
+//! files. Shared stores also expose schema and member-key metadata. Parsing and capture belong to
 //! the adapters and require separate consent.
 use crate::{Error, Harness, Result, SourceRoot};
 use serde::{Serialize, Serializer};
@@ -58,6 +58,8 @@ pub struct RootInventory {
     pub readable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_reasons: Vec<&'static str>,
     pub counts: InventoryCounts,
     pub count_basis: &'static str,
     pub date_basis: &'static str,
@@ -127,6 +129,7 @@ pub fn inventory_root_bound(
         path: source.root.clone(),
         readable: reason.is_none(),
         reason,
+        additional_reasons: Vec::new(),
         counts: Default::default(),
         count_basis: if reason.is_some() {
             "unavailable"
@@ -169,6 +172,29 @@ pub fn inventory_root_bound(
                 row.reason = Some("root-changed");
                 return Ok(());
             }
+            if let Some(crate::adapters::SharedStore::DevinLocal) =
+                crate::adapters::adapter(source.harness).shared_store(&file)
+            {
+                match super::devin::preview(&file, source, &tree, cancel) {
+                    Ok(super::devin::StorePreview::Excluded { reason }) => {
+                        row.reason = Some(reason);
+                        tree.unknown_file();
+                        return Ok(());
+                    }
+                    Ok(super::devin::StorePreview::Candidate { reason }) => {
+                        row.reason = reason.or(row.reason)
+                    }
+                    Err(error) => {
+                        tree.check()?;
+                        row.reason = Some(if matches!(error, Error::SourceChanged(_)) {
+                            "root-changed"
+                        } else {
+                            "root-unreadable"
+                        });
+                        return Ok(());
+                    }
+                }
+            }
             observer.borrow_mut().candidate(&file);
             classify(&mut row.counts, source, &file);
             row.counts.files += 1;
@@ -191,6 +217,13 @@ pub fn inventory_root_bound(
             row.reason = Some("root-unreadable")
         } else if issue.code.contains("depth") {
             row.reason = Some("source-depth-limit")
+        } else if issue.code == crate::adapters::devin::FOLDER_STORE {
+            // The folder and database may both be unsupported in the same directory.
+            if row.reason.is_some() {
+                row.additional_reasons.push(crate::adapters::devin::FOLDER_STORE);
+            } else {
+                row.reason = Some(crate::adapters::devin::FOLDER_STORE);
+            }
         } else if issue.code == "codex-source-layout-unrecognized" {
             row.reason.get_or_insert("codex-source-layout-unrecognized");
         } else if source.harness == Harness::Pi
@@ -210,6 +243,11 @@ pub fn inventory_root_bound(
 }
 
 fn classify(counts: &mut InventoryCounts, source: &SourceRoot, file: &crate::Artifact) {
+    if crate::adapters::adapter(source.harness).shared_store(file).is_some() {
+        // This one candidate file contains a member census, available at execute.
+        counts.ambiguous_files += 1;
+        return;
+    }
     if file.kind != crate::ArtifactKind::Transcript {
         counts.ancillary_files += 1;
         return;

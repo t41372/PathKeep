@@ -35,6 +35,7 @@ export const AGENT_TOOLS = [
   'pi',
   'deepseek',
   'antigravity',
+  'devin',
 ] as const
 export type AgentToolId = (typeof AGENT_TOOLS)[number]
 
@@ -223,6 +224,10 @@ export interface AgentSourcesPatch {
 /** Why a folder could not be read, or was read only in part. */
 export type RootReason =
   | 'codex-source-layout-unrecognized'
+  | 'devin-unsupported-rollback-journal'
+  | 'devin-unsupported-linear-messages'
+  | 'devin-unsupported-folder-store'
+  | 'devin-invalid-session-id'
   | 'symlink-skipped'
   | 'root-missing'
   | 'root-unreadable'
@@ -310,6 +315,7 @@ export interface RootInventory {
   path: string
   readable: boolean
   reason?: RootReason
+  additionalReasons?: RootReason[]
   counts: InventoryCounts
   countBasis: CountBasis
   dateBasis: 'filesystem-modified'

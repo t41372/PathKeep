@@ -35,6 +35,43 @@ pub(super) fn apply_launch_details(tx: &Session<'_>) -> Result<()> {
     Ok(())
 }
 
+impl crate::Archive {
+    /// A local worker is a branch of its owner's conversation. Its agent-ID
+    /// cursor is independent of both physical source pages and child conversations.
+    pub(super) fn in_session_cards(
+        &self,
+        h: &crate::read_model::ReaderPublication,
+        source: &str,
+        after: Option<&str>,
+        count: usize,
+        job: &crate::read_model::JobControl,
+    ) -> crate::Result<(Vec<serde_json::Value>, Option<String>)> {
+        use std::collections::BTreeMap;
+        use std::ops::Bound::{Excluded, Unbounded};
+        use vault_store::OptionalRow;
+        let (publication, member) = (h.publication.0.clone(), source.to_owned());
+        let heads=self.store.read(vault_store::Db::AgentHistoryReadModel,move|tx|
+            tx.query_one("SELECT json_extract(descriptor,'$.relation.subagent_heads') FROM ah_reader_member
+                WHERE publication=?1 AND source=?2",params![publication,member],|r|Ok(r.get::<Option<String>>(0)?)).optional()
+        )?.flatten();
+        let Some(heads) = heads else { return Ok((vec![], None)) };
+        let heads: BTreeMap<String, String> = serde_json::from_str(&heads)?;
+        let mut cards = Vec::new();
+        let mut last = None;
+        for (agent, head) in heads.range::<str, _>((after.map_or(Unbounded, Excluded), Unbounded)) {
+            let ordinals = self.reader_lookup(h, source, head, None, 2, job)?;
+            if let [ordinal] = ordinals.as_slice() {
+                if cards.len() == count {
+                    return Ok((cards, last));
+                }
+                cards.push(serde_json::json!({"agentId":agent,"target":{"id":h.conversation_id,"branch":source,"leaf":ordinal}}));
+                last = Some(agent.clone());
+            }
+        }
+        Ok((cards, None))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::apply_launch_details;

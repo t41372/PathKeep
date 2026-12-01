@@ -1,6 +1,6 @@
 //! Separate evidence that could not be saved from limitations of an interpretation.
 //! Native diagnostic samples remain available even when a run succeeds.
-use crate::{Archive, Diagnostic, Harness, Result};
+use crate::{Archive, Diagnostic, Harness, Result, adapters::devin};
 use serde::Serialize;
 
 impl Diagnostic {
@@ -25,6 +25,11 @@ impl Diagnostic {
             | "codex-source-enumeration-failed"
             | "codex-source-not-directory"
             | "codex-source-unavailable"
+            | devin::ROLLBACK_JOURNAL
+            | devin::LINEAR_MESSAGES
+            | devin::UNKNOWN_SCHEMA
+            | devin::FOLDER_STORE
+            | "invalid_session_id"
             | "deepseek-session-root-unreadable"
             | "deepseek-attachment-root-unreadable"
             | "deepseek-directory-unreadable"

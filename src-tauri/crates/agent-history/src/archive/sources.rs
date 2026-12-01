@@ -7,6 +7,29 @@ use crate::{
 };
 use vault_store::{Db, OptionalRow, Priority, params};
 
+fn descriptor(source_id: &str, source: &SourceRoot, artifact: &Artifact) -> Result<SourceInfo> {
+    if source_id.is_empty() || source_id.len() > 256 {
+        return Err(Error::InvalidInput("source identity must be 1..=256 bytes".into()));
+    }
+    let root = source
+        .root
+        .to_str()
+        .ok_or_else(|| Error::InvalidInput("source root must be UTF-8".into()))?
+        .to_owned();
+    Ok(SourceInfo {
+        id: source_id.into(),
+        harness: source.harness.to_string(),
+        root,
+        relative_path: artifact.relative_path.clone(),
+        kind: kind_name(artifact.kind).into(),
+        retention: crate::adapters::adapter(source.harness).retention(artifact).into(),
+        last_seen_at: None,
+        missing_since: None,
+        latest_revision_id: None,
+        observed_at: chrono::Utc::now().timestamp_millis(),
+    })
+}
+
 impl Archive {
     /// Registers discovery facts even when the source bytes are unchanged. References
     /// can introduce a file as metadata before its adapter recognizes a transcript.
@@ -20,6 +43,33 @@ impl Archive {
         self.register_observation(source_id, source, artifact, None)
     }
 
+    /// Reserve the foreign-key owner for unpublished chunks without changing a live
+    /// source or taking the publication gate. Normal admission follows the source read.
+    pub(crate) fn reserve_staging_source(
+        &self,
+        id: &str,
+        root: &SourceRoot,
+        artifact: &Artifact,
+    ) -> Result<()> {
+        let s = descriptor(id, root, artifact)?;
+        self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+            tx.execute(
+                "INSERT INTO ah_sources(id,harness,root,relative_path,kind,observed_at,retention)
+             VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO NOTHING",
+                params![
+                    s.id,
+                    s.harness,
+                    s.root,
+                    s.relative_path,
+                    s.kind,
+                    s.observed_at,
+                    s.retention
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn register_observation(
         &self,
         source_id: &str,
@@ -27,26 +77,7 @@ impl Archive {
         artifact: &Artifact,
         run: Option<i64>,
     ) -> Result<()> {
-        if source_id.is_empty() || source_id.len() > 256 {
-            return Err(Error::InvalidInput("source identity must be 1..=256 bytes".into()));
-        }
-        let root = source
-            .root
-            .to_str()
-            .ok_or_else(|| Error::InvalidInput("source root must be UTF-8".into()))?
-            .to_owned();
-        let desired = SourceInfo {
-            id: source_id.into(),
-            harness: source.harness.to_string(),
-            root,
-            relative_path: artifact.relative_path.clone(),
-            kind: kind_name(artifact.kind).into(),
-            retention: crate::adapters::adapter(source.harness).retention(artifact).into(),
-            last_seen_at: None,
-            missing_since: None,
-            latest_revision_id: None,
-            observed_at: chrono::Utc::now().timestamp_millis(),
-        };
+        let desired = descriptor(source_id, source, artifact)?;
         let _publication = self
             .publication_gate
             .lock()

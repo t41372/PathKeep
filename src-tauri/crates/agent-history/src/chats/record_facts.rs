@@ -204,9 +204,10 @@ impl RecordFacts {
         let mut facts = Self {
             prompt_like,
             queued_message,
-            program_message: harness == "claude-code"
-                && (prompt_like || queued_message)
-                && v["entrypoint"] == "sdk-cli",
+            program_message: harness == "devin" && user_input && v["humanInput"] != true
+                || harness == "claude-code"
+                    && (prompt_like || queued_message)
+                    && v["entrypoint"] == "sdk-cli",
             footer: role.is_some() && (!text.is_empty() || content.is_array()),
             interrupted: v.pointer("/data/reason/kind").and_then(Value::as_str)
                 == Some("interrupted")

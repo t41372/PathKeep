@@ -259,6 +259,8 @@ impl<'a> Projection<'a> {
             parent_session_id: if payload["origin"] == "subagent" { parent.clone() } else { None },
             additional_project_paths: Vec::new(),
             reported_step_count: None,
+            active_head: None,
+            subagent_heads: Default::default(),
             forked_from_session_id: if payload["origin"] == "subagent" { None } else { parent },
             model: None,
         });

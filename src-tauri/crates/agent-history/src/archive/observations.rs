@@ -105,7 +105,8 @@ impl Archive {
             }
             for (id, relative, seen) in page {
                 discovery.check()?;
-                if !seen {
+                // Container membership is observable only inside its producer's completed census.
+                if !seen && !crate::adapters::adapter(root.harness).virtual_member(&relative) {
                     let path =
                         if single_file { root.root.clone() } else { root.root.join(relative) };
                     match discovery.metadata(&path) {

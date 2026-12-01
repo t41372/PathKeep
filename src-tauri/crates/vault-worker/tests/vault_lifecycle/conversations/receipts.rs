@@ -247,3 +247,101 @@ fn unversioned_notice_and_its_originating_task_survive_move_import_and_safety_co
     assert_eq!(detail["formatNotices"], notice);
     session.close_vault().unwrap();
 }
+
+#[test]
+fn replaced_devin_store_retries_then_reports_retained_members_in_run_details() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for (replacements, new_member) in [(1, false), (2, false), (2, true)] {
+        let fixture = Fixture::new(false);
+        let vault = fixture.vault();
+        let archive = vault.agent_history().unwrap();
+        let root = SourceRoot {
+            harness: agent_history::Harness::Devin,
+            root: fixture.sandbox.path().join("cli"),
+        };
+        fs::create_dir(&root.root).unwrap();
+        let directory = fixture.sandbox.path().to_owned();
+        let live = root.root.join("sessions.db");
+        let make_store = |path: &std::path::Path, ids: &[&str], title: &str| {
+            let db = rusqlite::Connection::open(path).unwrap();
+            db.execute_batch(include_str!(
+                "../../../../agent-history/tests/fixtures/devin/store.sql"
+            ))
+            .unwrap();
+            db.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+            for id in ids {
+                db.execute("INSERT INTO sessions(id,working_directory,backend_type,model,agent_mode,created_at,last_activity_at,title,main_chain_id)
+                    VALUES(?1,'/fixture','test','test','test',1700000000,1700000000,?2,0)", [*id, title]).unwrap();
+                db.execute("INSERT INTO message_nodes(session_id,node_id,chat_message,created_at) VALUES(?1,0,?2,1700000000)",
+                    [*id, r#"{"role":"assistant","content":"Synthetic reply","message_id":"m","metadata":{"telemetry":{"source":"assistant"}}}"#]).unwrap();
+            }
+        };
+        make_store(&live, &["keep", "old"], "Original");
+        let roots = std::slice::from_ref(&root);
+        archive.backup(roots, &BackupOptions::default()).unwrap();
+        let ids = if new_member { &["keep", "new"][..] } else { &["keep"][..] };
+        for generation in 0..=replacements {
+            make_store(&directory.join(format!("generation-{generation}")), ids, "Replacement");
+        }
+        fs::rename(directory.join("generation-0"), &live).unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        // The Windows SQLite VFS denies replacement until it closes the database.
+        // Both hooks precede acceptance of the census under its file witness.
+        let replace_at = if cfg!(windows) { "store_transaction_released" } else { "member_found" };
+        let options = BackupOptions {
+            progress: Some(Arc::new(move |p| {
+                if p.phase == "store_opened" {
+                    count.fetch_add(1, Ordering::Relaxed);
+                } else if p.phase == replace_at {
+                    let next =
+                        directory.join(format!("generation-{}", count.load(Ordering::Relaxed)));
+                    if next.exists() {
+                        fs::rename(next, &live).unwrap();
+                    }
+                }
+            })),
+            ..Default::default()
+        };
+        let report = archive.backup(roots, &options).unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(report.status, "complete");
+        let run = report.run_id;
+        let public: String = vault
+            .store()
+            .read(vault_store::Db::AgentHistoryEvidence, move |tx| {
+                tx.query_one("SELECT public_id FROM ah_backup_runs WHERE id=?1", [run], |r| {
+                    Ok(r.get(0)?)
+                })
+            })
+            .unwrap();
+        let row = backups::get_run(
+            &fixture.session,
+            from_value(json!({"runRef":format!("agent-history:{public}")})).unwrap(),
+        )
+        .unwrap();
+        let deferred = row["deferred"].as_array().unwrap();
+        let old = archive
+            .list_sources(&Default::default())
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|s| s.relative_path == "sessions.db#old")
+            .unwrap();
+        if replacements == 1 {
+            assert!(deferred.is_empty());
+            assert_eq!(report.captured, 1);
+            assert!(old.missing_since.is_some());
+        } else {
+            assert_eq!(row["deferredCount"], "1");
+            assert_eq!(deferred.len(), 1);
+            assert_eq!(deferred[0]["subject"], "file");
+            assert_eq!(deferred[0]["path"], "sessions.db");
+            assert_eq!(deferred[0]["earlierCopyKept"], !new_member);
+            assert_eq!(row["warningCount"], "0");
+            assert_eq!(report.captured, 0);
+            assert!(old.missing_since.is_none());
+        }
+    }
+}

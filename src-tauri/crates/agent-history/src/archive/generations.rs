@@ -59,6 +59,7 @@ impl Archive {
                             model: row.get(8)?,
                             additional_project_paths: Vec::new(),
                             reported_step_count: None,
+            active_head: None,subagent_heads:Default::default(),
                             forked_from_session_id: row.get(9)?,
                         },
                         row.get::<i64>(10)? as u64,

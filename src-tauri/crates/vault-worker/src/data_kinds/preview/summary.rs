@@ -32,6 +32,7 @@ impl ToolInventory {
         self.earliest_at = self.earliest_at.into_iter().chain(row.earliest_at).min();
         self.latest_at = self.latest_at.into_iter().chain(row.latest_at).max();
         self.reasons.extend(row.reason);
+        self.reasons.extend(&row.additional_reasons);
     }
 }
 
@@ -102,7 +103,8 @@ pub(super) fn enumerate(
                 });
             } else {
                 row.readable = false;
-                row.reason = Some("root-changed")
+                row.reason = Some("root-changed");
+                row.additional_reasons.clear();
             }
         }
         totals.add(&row.counts);

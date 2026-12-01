@@ -253,6 +253,8 @@ impl<'a> ParseState<'a> {
             parent_session_id: None,
             additional_project_paths: Vec::new(),
             reported_step_count: None,
+            active_head: None,
+            subagent_heads: Default::default(),
             forked_from_session_id: None,
             model: None,
         });

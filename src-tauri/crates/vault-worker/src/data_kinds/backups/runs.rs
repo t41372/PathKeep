@@ -264,6 +264,16 @@ pub fn list_runs(session: &VaultSession, req: ListRuns) -> Result<Value> {
     page(items, next)
 }
 
+/// Run evidence keeps separate logical subjects, including in older archives.
+fn show_member_file(issue: &mut Value) {
+    if let Some(tool) = issue["tool"].as_str()
+        && let Some(path) = issue["path"].as_str()
+        && let Some(file) = agent_history::adapters::member_store_path(tool, path)
+    {
+        issue["path"] = json!(file);
+    }
+}
+
 /// Return the detail for one public reference or legacy browsing ID.
 pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
     if let Some(public) = req.run_ref.strip_prefix("agent-history:") {
@@ -306,6 +316,7 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
                 warning["rootId"] = json!(root.id);
                 warning["tool"] = json!(root.tool);
             }
+            show_member_file(warning);
             if let Some(ordinal) = warning["ordinal"].as_u64() {
                 warning["ordinal"] = json!(ordinal.to_string());
             }
@@ -319,6 +330,7 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
         let mut deferred = Vec::new();
         for (id, mut note) in notes.into_iter().take(50) {
             cursor.note_id = id;
+            show_member_file(&mut note);
             if note["code"] == "source_changed_during_capture" {
                 let detail: Value =
                     serde_json::from_str(note["detail"].as_str().ok_or(Refusal::Unavailable)?)?;

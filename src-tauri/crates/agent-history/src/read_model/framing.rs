@@ -62,7 +62,8 @@ pub(super) fn scan_with_frames(
     let mut first_object = true;
     let mut physical_records = 0;
     let mut objects = 0;
-    let mut emit = |record: RecordLocator, value: Option<Value>| {
+    let mut emit = |record: RecordLocator, value: Option<Value>, columns: &[String]| {
+        interpretation.sqlite_columns(columns);
         job.cancel.check().map_err(|_| Error::Cancelled)?;
         physical_records += 1;
         objects += u64::from(value.is_some());
@@ -84,9 +85,15 @@ pub(super) fn scan_with_frames(
                 .map(|framed| framed.diagnostics),
             None => match harness {
                 Harness::Continue | Harness::Cline | Harness::RooCode => {
-                    session_json::scan_document(&mut stream, context, harness, &restart, &mut emit)
+                    session_json::scan_document(
+                        &mut stream,
+                        context,
+                        harness,
+                        &restart,
+                        &mut |l, v| emit(l, v, &[]),
+                    )
                 }
-                _ => scan_lines(&mut stream, &restart, context, &mut emit),
+                _ => scan_lines(&mut stream, &restart, context, &mut |l, v| emit(l, v, &[])),
             },
         }
         .map_err(|error| match error {

@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 /// Native link evidence remains meaningful before the referenced source is captured.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SourceRelation {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subagent_heads: std::collections::BTreeMap<String, String>,
     pub base_native_id: Option<String>,
     pub base_end_ordinal: Option<u64>,
     pub base_end_byte: Option<u64>,

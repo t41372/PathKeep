@@ -295,7 +295,8 @@
             "codex",
             "pi",
             "deepseek",
-            "antigravity"
+            "antigravity",
+            "devin"
           ]
         },
         "AgentViewerSettings": {

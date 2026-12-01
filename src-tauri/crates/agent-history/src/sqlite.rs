@@ -78,6 +78,38 @@ pub(crate) fn capture_inspected(
     options: &SqliteCaptureOptions,
     inspect: impl FnOnce(&Connection),
 ) -> Result<SqliteCaptureReport> {
+    let report = read_snapshot(
+        path,
+        options,
+        cancel,
+        || {},
+        |db, deadline| {
+            inspect(db);
+            export_tables(db, output, cancel, deadline, None)
+        },
+    )?;
+    write_footer(output, &report)?;
+    Ok(report)
+}
+
+/// Pin one committed view for the full lifetime of a logical export.
+pub(crate) fn read_snapshot<T>(
+    path: &Path,
+    options: &SqliteCaptureOptions,
+    cancel: &dyn Fn() -> bool,
+    began: impl FnOnce(),
+    visit: impl FnOnce(&Connection, Instant) -> Result<T>,
+) -> Result<T> {
+    let (connection, deadline) = open_snapshot(path, options, cancel)?;
+    read_transaction(&connection, deadline, cancel, began, visit)
+}
+
+/// Open without starting a read transaction so a shared store can check its native header first.
+pub(crate) fn open_snapshot(
+    path: &Path,
+    options: &SqliteCaptureOptions,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(Connection, Instant)> {
     if options.max_row_bytes < 1024 || options.max_row_bytes > i32::MAX as usize {
         return Err(Error::InvalidInput("sqlite_row_limit_out_of_range".into()));
     }
@@ -85,47 +117,28 @@ pub(crate) fn capture_inspected(
         .checked_add(options.max_duration)
         .ok_or_else(|| Error::InvalidInput("sqlite_deadline_out_of_range".into()))?;
     check_control(cancel, deadline)?;
-    let connection = open_source(path, options, deadline)?;
+    Ok((open_source(path, options, deadline)?, deadline))
+}
+
+/// All reads in the visitor see the same committed snapshot.
+pub(crate) fn read_transaction<T>(
+    connection: &Connection,
+    deadline: Instant,
+    cancel: &dyn Fn() -> bool,
+    began: impl FnOnce(),
+    visit: impl FnOnce(&Connection, Instant) -> Result<T>,
+) -> Result<T> {
     let transaction = connection.unchecked_transaction().map_err(source_error)?;
+    began();
     // BEGIN alone is deferred: acquire the actual read snapshot before yielding output to a
     // caller whose writer may block while a harness commits another version.
     transaction
         .query_row("SELECT count(*) FROM main.sqlite_schema", [], |row| row.get::<_, i64>(0))
         .map_err(source_error)?;
-    inspect(&transaction);
-    write_header(&transaction, output)?;
-    write_schema(&transaction, output, cancel, deadline)?;
-    // ChunkWriter seals a slice on flush. Each table can grow independently without
-    // shifting the slice boundaries of the tables that follow it.
-    output.flush()?;
-    let mut report = SqliteCaptureReport {
-        format: SQLITE_EVIDENCE_FORMAT,
-        tables: 0,
-        rows: 0,
-        complete: true,
-        diagnostics: Vec::new(),
-    };
-    {
-        // The outer cursor remains bounded; there is no in-memory list of every table or row.
-        let mut statement = transaction
-            .prepare("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY rowid")
-            .map_err(source_error)?;
-        let mut tables = statement.query([]).map_err(source_error)?;
-        while let Some(table) = tables.next().map_err(source_error)? {
-            check_control(cancel, deadline)?;
-            let name: String = table.get(0).map_err(source_error)?;
-            capture_table(&transaction, &name, output, cancel, deadline, &mut report)?;
-            output.flush()?;
-        }
-    }
+    let result = visit(&transaction, deadline)?;
     check_control(cancel, deadline)?;
     transaction.commit().map_err(source_error)?;
-    write_record(
-        output,
-        &json!({"type":"end", "tables":report.tables, "rows":report.rows,
-            "complete":report.complete, "diagnostics":report.diagnostics}),
-    )?;
-    Ok(report)
+    Ok(result)
 }
 
 fn open_source(
@@ -194,6 +207,7 @@ fn write_schema(
     output: &mut dyn Write,
     cancel: &dyn Fn() -> bool,
     deadline: Instant,
+    members: Option<&[(&str, &str)]>,
 ) -> Result<()> {
     let mut statement = connection
         .prepare(
@@ -204,6 +218,12 @@ fn write_schema(
     let mut rows = statement.query([]).map_err(source_error)?;
     while let Some(row) = rows.next().map_err(source_error)? {
         check_control(cancel, deadline)?;
+        if let Some(tables) = members {
+            let name: String = row.get(2).map_err(source_error)?;
+            if !tables.iter().any(|(t, _)| *t == name) {
+                continue;
+            }
+        }
         write_record(
             output,
             &json!({"type":"schema",
@@ -282,6 +302,7 @@ fn capture_table(
     cancel: &dyn Fn() -> bool,
     deadline: Instant,
     report: &mut SqliteCaptureReport,
+    member: Option<(&str, &str)>,
 ) -> Result<()> {
     let (kind, without_rowid): (String, bool) = connection
         .query_row(
@@ -319,9 +340,21 @@ fn capture_table(
     if selected.is_empty() {
         return Err(Error::Unsupported("sqlite_table_has_no_exposed_columns".into()));
     }
-    let sql = format!("SELECT {} FROM main.{} NOT INDEXED", selected.join(","), quote(name));
+    let table = quote(name);
+    let fields = selected.join(",");
+    let sql = if let Some((column, _)) = member {
+        // Sort only rowids from the session index before fetching potentially large cells.
+        format!(
+            "SELECT {fields} FROM main.{table} WHERE rowid IN (SELECT rowid FROM main.{table} WHERE {}=?1) ORDER BY rowid",
+            quote(column)
+        )
+    } else {
+        format!("SELECT {fields} FROM main.{table} NOT INDEXED")
+    };
     let mut statement = connection.prepare(&sql).map_err(source_error)?;
-    let mut rows = statement.query([]).map_err(source_error)?;
+    let mut rows = statement
+        .query(rusqlite::params_from_iter(member.map(|(_, id)| id)))
+        .map_err(source_error)?;
     let offset = usize::from(rowid_column.is_some());
     while let Some(row) = rows.next().map_err(source_error)? {
         check_control(cancel, deadline)?;
@@ -335,6 +368,68 @@ fn capture_table(
     }
     report.tables += 1;
     Ok(())
+}
+
+/// A member uses the same header, typed rows, slice boundaries and footer as a full database.
+fn export_tables(
+    db: &Connection,
+    output: &mut dyn Write,
+    cancel: &dyn Fn() -> bool,
+    deadline: Instant,
+    member: Option<(&str, &[(&str, &str)])>,
+) -> Result<SqliteCaptureReport> {
+    write_header(db, output)?;
+    write_schema(db, output, cancel, deadline, member.map(|(_, tables)| tables))?;
+    output.flush()?;
+    let mut report = SqliteCaptureReport {
+        format: SQLITE_EVIDENCE_FORMAT,
+        tables: 0,
+        rows: 0,
+        complete: true,
+        diagnostics: vec![],
+    };
+    let mut table = |name: &str, scope: Option<(&str, &str)>| -> Result<()> {
+        check_control(cancel, deadline)?;
+        capture_table(db, name, output, cancel, deadline, &mut report, scope)?;
+        output.flush()?;
+        Ok(())
+    };
+    if let Some((id, tables)) = member {
+        for &(name, column) in tables {
+            table(name, Some((column, id)))?;
+        }
+    } else {
+        let mut stmt = db
+            .prepare("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY rowid")
+            .map_err(source_error)?;
+        let mut rows = stmt.query([]).map_err(source_error)?;
+        while let Some(row) = rows.next().map_err(source_error)? {
+            table(&row.get::<_, String>(0).map_err(source_error)?, None)?;
+        }
+    }
+    check_control(cancel, deadline)?;
+    Ok(report)
+}
+
+fn write_footer(output: &mut dyn Write, report: &SqliteCaptureReport) -> Result<()> {
+    write_record(
+        output,
+        &json!({"type":"end","tables":report.tables,"rows":report.rows,"complete":report.complete,"diagnostics":report.diagnostics}),
+    )
+}
+
+/// Share one pinned source connection across independent, self-contained member revisions.
+pub(crate) fn export_member(
+    db: &Connection,
+    output: &mut dyn Write,
+    cancel: &dyn Fn() -> bool,
+    deadline: Instant,
+    id: &str,
+    tables: &[(&str, &str)],
+) -> Result<SqliteCaptureReport> {
+    let report = export_tables(db, output, cancel, deadline, Some((id, tables)))?;
+    write_footer(output, &report)?;
+    Ok(report)
 }
 
 fn cell(row: &Row<'_>, index: usize) -> Result<Value> {
@@ -373,7 +468,7 @@ fn write_record(output: &mut dyn Write, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn source_error(error: rusqlite::Error) -> Error {
+pub(crate) fn source_error(error: rusqlite::Error) -> Error {
     match error.sqlite_error_code() {
         Some(rusqlite::ErrorCode::TooBig) => Error::LimitExceeded("sqlite_source_row_limit".into()),
         Some(rusqlite::ErrorCode::OperationInterrupted) => {

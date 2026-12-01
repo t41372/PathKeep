@@ -37,8 +37,8 @@ pub struct FileSnapshot {
     mark: FileMark,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FileMark {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct FileMark {
     len: u64,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -49,6 +49,10 @@ struct FileMark {
 }
 
 impl FileMark {
+    pub(super) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     fn from(metadata: &Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -62,6 +66,35 @@ impl FileMark {
             changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
     }
+}
+
+/// Marks are only needed for the database and WAL directly inside the selected directory.
+pub(super) fn file_mark(path: &Path, root: &Path) -> Result<FileMark> {
+    let directory = fs::symlink_metadata(root)?;
+    reject_link(&directory)?;
+    if !directory.is_dir() || path.parent() != Some(root) {
+        return Err(Error::InvalidInput("store mark outside the approved directory".into()));
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    reject_link(&metadata)?;
+    if !metadata.is_file() {
+        return Err(Error::InvalidInput("store mark requires a regular file".into()));
+    }
+    Ok(FileMark::from(&metadata))
+}
+
+/// A metadata query preserves the POSIX locks held by an open SQLite connection.
+pub(super) fn matches_witness(path: &Path, witness: &Metadata) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|current| {
+        current.is_file() && reject_link(&current).is_ok() && same_identity(witness, &current)
+    })
+}
+
+/// Windows path metadata lacks the stable file ID available on an open handle.
+/// Make its final handle comparison only after SQLite released the source.
+#[cfg(windows)]
+pub(super) fn matches_released_witness(path: &Path, witness: &same_file::Handle) -> bool {
+    same_file::Handle::from_path(path).is_ok_and(|current| &current == witness)
 }
 
 struct AuthorizedPath {

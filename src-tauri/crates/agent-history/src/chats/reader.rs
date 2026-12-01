@@ -67,6 +67,7 @@ pub struct BranchesQuery {
     pub publication: Option<String>,
     pub after: Option<String>,
     pub children_after: Option<String>,
+    pub in_session_subagents_after: Option<String>,
     pub source_id: Option<String>,
     pub leaf_start: Option<u64>,
     pub prompt_ordinal: Option<u64>,

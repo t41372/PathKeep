@@ -3364,3 +3364,5 @@ Move imports preserve local Agent conversations, saved text locators, site overr
   - 基準程式 `examples/backup_speed.rs` 留作維護中的工具；語料放在 `BACKUP_SPEED_BASE`（預設系統暫存資料夾），峰值記憶體只在 Linux 上報。
 - **備份深度審查**（`WORK-BACKUP-REVIEW-1201`）：Codex 唯讀審查瀏覽器 14 項、Agent 14 項，每項由獨立 Opus 讀者對過程式碼、Claude 判定，與審查方討論三輪定案。真實資料只看結構與數量：兩份 Takeout 的 `Browser History` 嚴格按 `time_usec` 遞減、沒有同一微秒的兩筆，所以同毫秒的修正不需要跨區塊計數；Takeout 的 typed URL 與 session 在同一個歷史檔裡，沒有獨立檔案；已安裝的 Claude 桌面版（7.37095.0）程式裡有兩個 Windows 套件名稱，兩個都要找。修正實作中，見 STATUS 5b。
 - **Antigravity、Devin**（`WORK-AH-ANTIGRAVITY`、`WORK-AH-DEVIN`）：研究完成，Antigravity 後端第一版寫好、審查後修正中，前端、文字與 E2E 由 Claude 做；Devin 等 Antigravity 的 SQLite 對話讀取合併後動工。
+- **Devin 備份**（`WORK-AH-DEVIN`）：資料庫在清點期間被替換時，到該資料夾掃描結束再試一次。若再次被替換，備份紀錄會指出這次延後，以及每段對話是否都有保留版本。摘要檔沿用附件重試。
+- **Devin 來源狀態**（`WORK-AH-DEVIN`）：啟用預覽會指出略過的格式與無法辨識的 session；執行後，未存下的資料列為警告。對話資訊與分支清單都顯示可在檔案管理員定位的資料庫路徑。

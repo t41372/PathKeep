@@ -47,6 +47,7 @@ pub(crate) fn media_block(block: &Value) -> bool {
 pub(crate) fn render(context: &RecordContext, event: &NativeEvent) -> Vec<RecordPart> {
     use crate::adapters::{claude, codex, deepseek, pi, session_json};
     match context {
+        RecordContext::Devin(_) => crate::adapters::devin::parts(event),
         RecordContext::Antigravity => content(&event.payload["message"]["content"], PartKind::Text),
         RecordContext::Claude => claude::parts(event),
         RecordContext::Codex => codex::parts(event),

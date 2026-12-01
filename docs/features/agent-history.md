@@ -12,7 +12,7 @@
 
 ## 第一部分：產品（v0.6）
 
-Agent 對話是寫程式的 Agent 工具留在本機的聊天紀錄。v0.6 的來源包括 Claude Code、Codex、Pi、DeepSeek Harness 與 Antigravity。Antigravity 以一個工具涵蓋 App、IDE 和 CLI；它在開啟 Agent 對話之後才出現時，備份頁的來源清單會列出它，開啟前先看一次它的資料夾。Antigravity 自己加密的舊對話照原樣備份，列出標題與日期，閱讀器說明為什麼顯示不了訊息；備份紀錄把它記為一則註記，不算讀不懂的格式。Antigravity 不提供繼續對話的指令（對話資料裡沒有記錄 CLI 的版本）。這些工具會自己刪掉舊對話，PathKeep 替使用者留下來。
+Agent 對話是寫程式的 Agent 工具留在本機的聊天紀錄。v0.6 的來源包括 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 與 Devin。Antigravity 以一個工具涵蓋 App、IDE 和 CLI；它在開啟 Agent 對話之後才出現時，備份頁的來源清單會列出它，開啟前先看一次它的資料夾。Antigravity 自己加密的舊對話照原樣備份，列出標題與日期，閱讀器說明為什麼顯示不了訊息；備份紀錄把它記為一則註記，不算讀不懂的格式。Antigravity 不提供繼續對話的指令（對話資料裡沒有記錄 CLI 的版本）。這些工具會自己刪掉舊對話，PathKeep 替使用者留下來。
 
 Agent 空間的頁面依序是洞察、紀錄、專案、備份。這個空間沒有首頁，第一頁就是洞察（用戶 2026-11-13）。清單頁叫「紀錄」，不叫「對話」，免得跟 PathKeep 自己的助理（也是聊天）混在一起（用戶 2026-11-13）。
 
@@ -1106,6 +1106,7 @@ PathKeep 只在確定時自動歸類；只是「可能」的，做成建議讓�
 | Pi               | v1–v3 JSONL、原始樹、compaction、context edit、extension records；inline image 與已知 full-output reference                     | 不選 active branch／replay model context；v1 衍生 ID 有診斷。Desktop／TUI／RPC 來源無足夠證據就 unknown                                                                                                                                                        |
 | DeepSeek Harness | 目前 v4 JSONL／多 frame Zstd、數字 generations、附件 object；已知 native event 欄位                                             | 舊 v0–v3 與未知新版本明確限制解析；舊 authoritative SQLite provider 不支援。Spill 文字 footer 不授權讀檔；desktop／CLI 共用來源不能推斷 origin                                                                                                                 |
 | Antigravity      | 以 cascade UUID 彙整 App、IDE、CLI 與遷移副本。從已備份的 SQLite 步驟讀取對話；保存對話所屬的附件、產物版本、JSONL 鏡像和錄影。 | 舊版加密對話先列出摘要資訊。鏡像、群組留言及搜尋摘錄只存原始證據，錄影可隨原始檔匯出。[格式與來源](../architecture/research/agent-history/antigravity.md)                                                                                                      |
+| Devin | 共用 SQLite 存放區每個 session 一個來源。保存訊息森林、子代理、圖片和 compaction 引用的歷史檔。 | 依原生主鏈預設閱讀，其他分支可選。缺少記錄的 CLI 版本時只提供 session ID。 |
 | Continue         | Session JSON 的 `history` entries，保留 envelope metadata 與原始檔；index 獨立保存                                              | 不以 index 代替資料發現；不補回來源 CLI 未保存的 system context，不從 filesystem 時間杜撰原生建立時間                                                                                                                                                          |
 | Cline            | 經典 task bundle 的 API conversation array；UI/context/task metadata 保留                                                       | API／UI 記錄不視為兩份新聊天；不宣稱覆蓋未知新儲存世代或全部 editor profile                                                                                                                                                                                    |
 | Roo Code         | 經典 task bundle 的 API conversation array 與 legacy fallback evidence                                                          | 不呼叫可能刪舊檔的 native loader；compaction／truncation evidence 保留，並非已重建每個原生 branch                                                                                                                                                              |
@@ -1115,6 +1116,14 @@ Antigravity 依子對話自己的 `trajectory_metadata_blob` 欄位 5 或類型�
 這是格式能力矩陣；測試結果與平台證據見 [交接紀錄](../architecture/research/agent-history/implementation-notes.md)。其他 harness 的調研不代表已有 adapter。完整來源、版本與已知坑見 [研究入口](../architecture/research/agent-history/README.md)。
 
 產品在 v0.6 不提供 Continue、Cline、Roo Code 這三個來源（用戶 2026-11-13）：核心庫對 Cline 和 Roo Code 只讀得懂舊的儲存方式，三個都還沒對真實的檔案驗證過。
+
+### Devin Local
+
+Devin CLI 與 Devin Desktop 共用本機的 `devin/cli/sessions.db`。每個原生 session 各自保存一份證據，可單獨閱讀及匯出。保留目前的對話線、其他分支、子代理、思考、工具呼叫與結果、行內圖片，以及壓縮歷史所引用的 Markdown。工具刪除 session 後，已備份的版本仍可閱讀。
+
+啟用預覽只檢查資料庫標頭、結構與 session 識別碼。遇到不支援的資料庫或資料夾格式，或有 session 識別碼讀不到時，備份會回報部分完成，保留先前的版本。可讀的 session 仍會保存。「原始檔」和分支來源清單中的路徑都指向實際的 `sessions.db`。
+
+桌面版的 `acp-messages` 重播快取不在備份範圍。編輯器的 `state.vscdb` 不在備份範圍。雲端 Devin 對話不在備份範圍。舊版 Windsurf/Cascade 對話不在備份範圍。
 
 ### 使用者可依賴的資料契約
 

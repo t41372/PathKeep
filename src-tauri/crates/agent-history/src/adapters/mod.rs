@@ -10,6 +10,7 @@ pub mod claude;
 pub mod codex;
 pub mod common;
 pub mod deepseek;
+pub mod devin;
 pub mod identity;
 pub mod interpretation;
 pub(crate) mod media;
@@ -24,6 +25,16 @@ pub use deepseek::DeepseekAdapter;
 pub use pi::PiAdapter;
 pub use session_json::{ClineAdapter, ContinueAdapter, RooCodeAdapter};
 
+/// Identifies a container whose native members are captured together in one snapshot.
+pub enum SharedStore {
+    DevinLocal,
+}
+
+/// Replace a logical member address only when its native adapter owns that address.
+pub fn member_store_path(tool: &str, path: &str) -> Option<&'static str> {
+    adapter(tool.parse().ok()?).member_store_path(path)
+}
+
 /// Adapters interpret retained bytes without importing a harness's mutating loader.
 pub trait Adapter: Send + Sync {
     /// Whether bytes at this recorded native path may publish a conversation.
@@ -32,6 +43,20 @@ pub trait Adapter: Send + Sync {
     }
 
     fn harness(&self) -> Harness;
+
+    fn shared_store(&self, _artifact: &Artifact) -> Option<SharedStore> {
+        None
+    }
+
+    /// Virtual members never authorize filesystem lookups of their display path.
+    fn virtual_member(&self, path: &str) -> bool {
+        self.member_store_path(path).is_some()
+    }
+
+    /// The physical file shown to the user for a logical member of a shared store.
+    fn member_store_path(&self, _path: &str) -> Option<&'static str> {
+        None
+    }
 
     /// A transcript may use the existing logical SQLite capture codec instead of native bytes.
     fn sqlite_transcript(&self, _path: &str) -> Option<sqlite_transcript::SqliteTranscript> {
@@ -128,6 +153,7 @@ pub trait Adapter: Send + Sync {
 /// A single registry prevents discovery and parsing from choosing different readers.
 pub fn adapter(harness: Harness) -> &'static dyn Adapter {
     match harness {
+        Harness::Devin => &devin::Devin,
         Harness::Antigravity => &antigravity::Antigravity,
         Harness::ClaudeCode => &ClaudeAdapter,
         Harness::Codex => &CodexAdapter,

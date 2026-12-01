@@ -82,7 +82,8 @@ impl Entry {
         if parent.is_none() || &parent != previous {
             *run_start = locator.ordinal.0
         }
-        let declared_root = matches!(ctx, RecordContext::Pi { version: Some(1), .. })
+        let declared_root = ctx.unordered_nodes() && id.is_some() && parent.is_none()
+            || matches!(ctx, RecordContext::Pi { version: Some(1), .. })
             || value.is_some_and(|v| v.get("parentId").is_some_and(serde_json::Value::is_null));
         previous.clone_from(&id);
         Self {
@@ -260,15 +261,25 @@ impl Archive {
         let mut last_frame_end = 0;
         let mut max_frame = 0;
         let mut format_version = None;
-        let mut pi = false;
+        let mut tree = false;
+        let mut unique_ids = false;
+        let mut active_ordinal = None;
         let mut last_entry = None;
         let mut last_visible_orphan = None;
         let mut header = None;
         let mut first_object = true;
         let mut previous = None;
         let mut run_start = 0;
+        let source = self.source(&attempt.source_id)?;
+        let active_id = if RecordContext::new(source.harness.parse()?).unordered_nodes() {
+            self.load_versioned_parse_report(attempt.revision_id, &attempt.parser_version)?
+                .and_then(|r| r.session)
+                .and_then(|s| s.active_head)
+        } else {
+            None
+        };
         let mut authored = authored::Builder::new(
-            self.source(&attempt.source_id)?,
+            source,
             measured_frame.is_none_or(|n| n > REPLAY_LIMIT),
             &batch,
         )?;
@@ -297,7 +308,8 @@ impl Archive {
                             _ => None,
                         };
                     }
-                    pi = matches!(ctx, RecordContext::Pi { .. });
+                    tree = ctx.branch_tree();
+                    unique_ids = ctx.unordered_nodes();
                     let event =
                         value.map(|v| ctx.interpret(locator.ordinal, v.clone())).transpose()?;
                     let entry = Entry::from_record(
@@ -311,16 +323,19 @@ impl Archive {
                     );
                     authored.record(self, token, locator, ctx, value, event)?;
                     let n = entry.locator.ordinal.0;
-                    if pi && entry.id.is_none() && entry.visible {
+                    if tree && entry.id.is_none() && entry.visible {
                         last_visible_orphan = Some(n);
                     }
-                    if pi && value.is_some() && Some(n) != header {
+                    if tree && value.is_some() && Some(n) != header {
                         last_entry = Some(n);
+                    }
+                    if active_id.is_some() && entry.id == active_id {
+                        active_ordinal = Some(n);
                     }
                     if let Some(id) = &entry.id {
                         lookup.push(self, token, id, n * 2 + 1)?
                     }
-                    if pi && let Some(parent) = &entry.parent {
+                    if tree && let Some(parent) = &entry.parent {
                         lookup.push(self, token, parent, n * 2)?
                     }
                     visibility.add(self, token, &entry)?;
@@ -378,7 +393,19 @@ impl Archive {
             )
         })?;
         batch.flush(self, token)?;
-        lookup.finish(self, token, job, pi, header, (last_entry, last_visible_orphan))?;
+        lookup.finish(
+            self,
+            token,
+            job,
+            tree,
+            header,
+            super::lookup::Tips {
+                last_entry,
+                last_visible_orphan,
+                unique_ids,
+                active: active_ordinal,
+            },
+        )?;
         let span_count = authored.finish(self, token, complete, max_frame > REPLAY_LIMIT, count)?;
         batch.flush(self, token)?;
         let owner = token.to_owned();

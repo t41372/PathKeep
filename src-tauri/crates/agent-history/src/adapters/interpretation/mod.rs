@@ -22,6 +22,7 @@ pub fn supported(harness: crate::Harness) -> bool {
         crate::Harness::ClaudeCode
             | crate::Harness::Codex
             | crate::Harness::Pi
+            | crate::Harness::Devin
             | crate::Harness::Antigravity
             | crate::Harness::Deepseek
     )
@@ -153,7 +154,7 @@ impl RecordInterpretation {
     fn part(&mut self, number: usize, class: AuthoredClass, text: Option<&str>) {
         self.parts.push(AuthoredPart { number, class, text: text.map(str::to_owned) });
     }
-    fn cold(&mut self, number: usize) {
+    pub(crate) fn cold(&mut self, number: usize) {
         self.part(number, AuthoredClass::Cold, None);
     }
     /// Preserve block numbering even when the enclosing producer establishes
@@ -173,13 +174,13 @@ impl RecordInterpretation {
         }
         self.cold_content(content);
     }
-    fn unknown(&mut self, number: usize) {
+    pub(crate) fn unknown(&mut self, number: usize) {
         if self.outcome != Outcome::Malformed {
             self.outcome = Outcome::Opaque;
         }
         self.part(number, AuthoredClass::Unread, None);
     }
-    fn text(&mut self, number: usize, class: AuthoredClass, value: &Value) {
+    pub(crate) fn text(&mut self, number: usize, class: AuthoredClass, value: &Value) {
         if let Some(s) = value.as_str() {
             self.part(number, class, Some(s));
         } else {

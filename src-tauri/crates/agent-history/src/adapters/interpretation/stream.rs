@@ -218,6 +218,9 @@ impl Classifier {
                         row.outcome = Outcome::Malformed;
                     }
                 }
+                RecordContext::Devin(layout) => {
+                    crate::adapters::devin::classify(&mut row, layout, v)
+                }
                 RecordContext::Antigravity => antigravity::classify(&mut row, v),
                 RecordContext::Deepseek { version } => {
                     deepseek::classify(&mut row, v);

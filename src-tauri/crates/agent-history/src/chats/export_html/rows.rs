@@ -227,6 +227,7 @@ impl Page<'_> {
                 publication: Some(self.h.publication.0.clone()),
                 after: None,
                 children_after: None,
+                in_session_subagents_after: None,
                 source_id: Some(row.source_id.clone()),
                 leaf_start: None,
                 prompt_ordinal: Some(row.ordinal),

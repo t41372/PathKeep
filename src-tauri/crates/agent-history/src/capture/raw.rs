@@ -1,12 +1,33 @@
 //! Responsibilities: account for raw captures and redact reference-only capture failures.
 //! Not responsible for: reference authority or publishing parsed conversations.
 use super::{BackupOptions, BackupReport, check_cancel, issue, progress, writer};
-use crate::{Archive, Artifact, Error, Result, SourceRoot, adapters::common};
+use crate::{Archive, Artifact, Error, Harness, Result, SourceRoot, adapters::common};
 
 pub(super) enum Raw {
     Saved(writer::Captured),
     Changing,
     Unavailable(&'static str),
+}
+
+impl BackupReport {
+    pub(super) fn record_saved(
+        &mut self,
+        options: &BackupOptions,
+        harness: Harness,
+        id: &str,
+        captured: &writer::Captured,
+    ) {
+        if captured.unchanged {
+            self.unchanged = self.unchanged.saturating_add(1);
+        } else {
+            self.captured = self.captured.saturating_add(1);
+            self.bytes = self.bytes.saturating_add(captured.byte_len);
+            progress(options, harness, "raw_committed", id, captured);
+        }
+        for diagnostic in &captured.diagnostics {
+            common::push_diagnostic(&mut self.issues, diagnostic.clone());
+        }
+    }
 }
 
 pub(super) fn capture_raw(
@@ -25,11 +46,7 @@ pub(super) fn capture_raw(
     let reference = matches!(input, writer::Input::Reference);
     match writer::capture(archive, source_id, source, artifact, options, report.run_id, input) {
         Ok(captured) => {
-            if captured.unchanged {
-                report.unchanged = report.unchanged.saturating_add(1);
-            } else {
-                report.captured = report.captured.saturating_add(1);
-                report.bytes = report.bytes.saturating_add(captured.byte_len);
+            if !captured.unchanged {
                 if source.harness == crate::Harness::ClaudeCode
                     && artifact.relative_path.contains("/subagents/")
                     && let Some(stem) = artifact.relative_path.strip_suffix(".meta.json")
@@ -61,11 +78,8 @@ pub(super) fn capture_raw(
                         move |tx| crate::read_model::publication::dirty_dependency(tx, &key),
                     )?;
                 }
-                progress(options, source.harness, "raw_committed", source_id, &captured);
             }
-            for diagnostic in &captured.diagnostics {
-                common::push_diagnostic(&mut report.issues, diagnostic.clone());
-            }
+            report.record_saved(options, source.harness, source_id, &captured);
             if reference {
                 archive.reference_coverage_scope(source_id)?;
             }
