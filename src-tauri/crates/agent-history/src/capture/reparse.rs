@@ -53,9 +53,13 @@ impl Archive {
         if raw.source_id != source_id {
             return Err(Error::Integrity("published revision belongs to another source".into()));
         }
-        if raw.capture_format != "native" {
+        let sqlite =
+            adapter(provenance.harness.parse()?).sqlite_transcript(&provenance.relative_path);
+        let expected_format =
+            if sqlite.is_some() { crate::sqlite::SQLITE_EVIDENCE_FORMAT } else { "native" };
+        if raw.capture_format != expected_format {
             return Err(Error::Unsupported(
-                "logical database snapshots are not transcript streams".into(),
+                "capture format does not match the transcript adapter".into(),
             ));
         }
         let offline_options =
@@ -155,6 +159,7 @@ fn reparse(
                 raw.id,
                 expected_head,
                 options,
+                parsed.as_deref(),
             )?;
             super::unreadable::record_notes(
                 &mut report.issues,

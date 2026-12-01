@@ -6,6 +6,7 @@
 mod index_pause;
 use crate::debug_delay;
 pub use index_pause::IndexPause;
+mod antigravity;
 mod defaults;
 pub(crate) use defaults::ToolsHome;
 mod diagnostics;
@@ -339,6 +340,7 @@ fn capture_sources(
         planned.push(publication::inventory(source, options)?);
     }
     let mut pending = publication::Pending::plan(archive, sources, &mut planned, options)?;
+    antigravity::capture_metadata(archive, sources, &mut planned, options, report)?;
     for (source, plan) in sources.iter().zip(planned) {
         check_cancel(options)?;
         capture_root(archive, source, plan, declared_roots, options, report, &mut pending)?;
@@ -365,8 +367,8 @@ fn capture_root(
     pending: &mut publication::Pending,
 ) -> Result<()> {
     let root_key = plan::root_identity(source)?;
-    let mut state = RootOutcome::default();
-    let publication::Inventory { discovery, files, mut issues, complete, tickets } = plan;
+    let publication::Inventory { discovery, files, mut issues, complete, tickets, mut state } =
+        plan;
     if let Some(discovery) = discovery {
         let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
         preparation::with_lanes(archive, source, &files, options, |lanes| {
@@ -544,6 +546,7 @@ fn process_artifact(
                 captured.revision_id,
                 captured.revision_id,
                 options,
+                parsed.as_deref(),
             )?;
             if unreadable::record_notes(
                 &mut report.issues,
@@ -553,8 +556,9 @@ fn process_artifact(
             ) {
                 archive.file_problem(report.run_id, &source_id, "unknownFormat")?;
             }
-            if !identified
-                && archive.retire_unidentified_revision(&source_id, captured.revision_id)?
+            if identified && source.harness == crate::Harness::Antigravity
+                || !identified
+                    && archive.retire_unidentified_revision(&source_id, captured.revision_id)?
             {
                 archive.observe_membership(
                     Some(report.run_id),
@@ -581,6 +585,7 @@ fn process_artifact(
             captured.revision_id,
             captured.revision_id,
             options,
+            None,
         )?
     {
         archive.unreadable_coverage(&source_id, captured.revision_id)?;

@@ -150,6 +150,10 @@ impl Archive {
                 |r| Ok((r.get::<i64>(0)? as usize, r.get::<i64>(1)? as u64)),
             )
         })?;
+        let source = self.source(&info.source_id)?;
+        let sqlite_transcript = crate::adapters::adapter(source.harness.parse()?)
+            .sqlite_transcript(&source.relative_path)
+            .is_some();
         let mut scan = job.clone();
         scan.max_decoded_bytes = scan.max_decoded_bytes.min(decoded);
         let work = Arc::new(AtomicU64::new(0));
@@ -171,7 +175,8 @@ impl Archive {
             &ParseContext { max_record_bytes: limit, ..Default::default() },
             &scan,
             &mut |loc, ctx, v| {
-                let entry = Entry::interpret(loc, ctx, v, &mut previous, &mut start)?;
+                let entry =
+                    Entry::interpret(loc, ctx, sqlite_transcript, v, &mut previous, &mut start)?;
                 if ordinals.get(rows.len()) == Some(&entry.locator.ordinal.0) {
                     rows.push(entry);
                 }

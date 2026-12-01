@@ -11,6 +11,8 @@ name = "pathkeep-agent-history"
 path = "src/bin/pathkeep-agent-history.rs"
 
 [dependencies]
+prost = "0.14.4"
+percent-encoding = "2.3.2"
 tar = "0.4.46"
 regex.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -32,7 +34,7 @@ rusqlite = { workspace = true, features = ["hooks", "limits"] }
 serde.workspace = true
 # Native payloads may contain integers/decimals beyond machine precision. Raw bytes
 # still remain the authority for whitespace, key order and numeric notation.
-serde_json = { workspace = true, features = ["arbitrary_precision"] }
+serde_json = { workspace = true, features = ["arbitrary_precision", "raw_value"] }
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

@@ -58,7 +58,11 @@ pub(super) fn capture(
             prepared,
         ),
     };
-    if artifact.kind == ArtifactKind::Sqlite {
+    if artifact.kind == ArtifactKind::Sqlite
+        || crate::adapters::adapter(source.harness)
+            .sqlite_transcript(&artifact.relative_path)
+            .is_some()
+    {
         return capture_database(archive, source_id, source, artifact, options, run, candidate);
     }
     let file = NativeCapture {

@@ -93,6 +93,14 @@ fn sources_under(
             _ => {}
         }
     }
+    for name in ["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"] {
+        append(
+            &mut sources,
+            Harness::Antigravity,
+            &home.join(".gemini").join(name),
+            include_missing,
+        );
+    }
     append(&mut sources, Harness::ClaudeCode, &desktop_base.join("Claude"), include_missing);
     sources
 }

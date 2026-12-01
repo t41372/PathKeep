@@ -34,10 +34,10 @@ impl Archive {
     pub fn chat_info(&self, id: &str) -> Result<Value> {
         let h = self.reader_header(id)?;
         let p = h.publication.0.clone();
-        let (own,total,detail,folder,native,origin,version,paths)=self.store.read(DB,move|s|{
-            let (own,total,detail,folder,native,origin,version)=s.query_one("SELECT c.own,c.totals,c.detail,c.folder,m.native_id,m.origin,m.harness_version FROM ah_chat_summary c JOIN ah_reader_head h ON h.publication=c.publication JOIN ah_sessions m ON m.id=h.current_source WHERE c.publication=?1",[p.as_str()],|r|Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<Option<String>>(3)?,r.get::<String>(4)?,r.get::<String>(5)?,r.get::<Option<String>>(6)?)))?;
+        let (own,total,detail,folder,native,origin,version,tool,relation,parser,paths)=self.store.read(DB,move|s|{
+            let (own,total,detail,folder,native,origin,version,tool,relation,parser)=s.query_one("SELECT c.own,c.totals,c.detail,c.folder,m.native_id,m.origin,m.harness_version,m.harness,m.relation_json,m.parser_version FROM ah_chat_summary c JOIN ah_reader_head h ON h.publication=c.publication JOIN ah_sessions m ON m.id=h.current_source WHERE c.publication=?1",[p.as_str()],|r|Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<Option<String>>(3)?,r.get::<String>(4)?,r.get::<String>(5)?,r.get::<Option<String>>(6)?,r.get::<String>(7)?,r.get::<String>(8)?,r.get::<String>(9)?)))?;
             let paths=s.query_one("SELECT count(*) FROM ah_reader_member WHERE publication=?1",[p],|r|Ok(r.get::<i64>(0)?))?;
-            Ok((own,total,detail,folder,native,origin,version,paths))
+            Ok((own,total,detail,folder,native,origin,version,tool,relation,parser,paths))
         })?;
         let own: Totals = serde_json::from_str(&own)?;
         let total: Totals = serde_json::from_str(&total)?;
@@ -57,6 +57,15 @@ impl Archive {
         let mut info = json!({"publication":h.publication,"own":own.conversation_wire(),"total":total.conversation_wire(),"subagentTokens":child_tokens,"usageCoverage":{"known":total.usage_conversations,"conversations":total.conversations},
             "models":model_rows,"primaryModel":primary,"nativeSessionId":(!native.is_empty()).then_some(native),"launchOrigin":origin,"toolVersion":version,"folder":folder,"folderObservation":observation["observation"],
             "sourceCount":paths,"physicalRecords":h.physical_records,"visibleRecords":h.visible_records,"resumeCommand":self.resume_command(&h)?,"estimatedUsd":total.estimated_usd,"priceTable":super::pricing::VERSION});
+        if tool == "antigravity" {
+            let relation: crate::adapters::identity::SourceRelation =
+                serde_json::from_str(&relation)?;
+            info["additionalProjectPaths"] = json!(relation.additional_project_paths);
+            info["reportedStepCount"] = json!(relation.reported_step_count);
+            if crate::Diagnostic::encrypted_reader(&parser) {
+                info["unreadableReason"] = json!(crate::Diagnostic::TOOL_ENCRYPTED_BODY);
+            }
+        }
         let key = h.publication.0.clone();
         let src = h.current_source.clone();
         let (tokens,bad)=self.store.read(DB,move|s|s.query_one("SELECT tokens,unparsed FROM ah_chat_line_stats WHERE publication=?1 AND branch=?2",params![key,src],|r|Ok((r.get::<Option<String>>(0)?,r.get::<i64>(1)?))).optional())?.unwrap_or_default();

@@ -205,6 +205,7 @@ impl Archive {
             if !seen.insert(h.conversation_id.clone()) {
                 continue;
             }
+            let mut cascade = None;
             let mut after = None;
             loop {
                 let members = self.reader_sources(&h, after.as_deref(), 64)?;
@@ -213,20 +214,25 @@ impl Archive {
                 }
                 after = members.last().map(|m| m.source_id.clone());
                 for m in members {
-                    let mut header = tar::Header::new_gnu();
-                    header.set_size(m.bytes);
-                    header.set_mode(0o600);
-                    let mut reader = self.raw_reader(m.revision)?.with_scan_control(job);
                     use sha2::{Digest, Sha256};
-                    let directory = hex::encode(Sha256::digest(m.root.as_bytes()));
-                    let path = Path::new(&m.harness).join(directory).join(&m.relative_path);
-                    tar.append_data(&mut header, path, &mut reader)?;
-                    if reader.read(&mut [0])? != 0 {
-                        return Err(Error::Integrity(
-                            "original file exceeds its published size".into(),
-                        ));
+                    let directory =
+                        Path::new(&m.harness).join(hex::encode(Sha256::digest(m.root.as_bytes())));
+                    let mut name = directory.join(&m.relative_path);
+                    if crate::adapters::adapter(m.harness.parse()?)
+                        .sqlite_transcript(&m.relative_path)
+                        .is_some()
+                    {
+                        name.as_mut_os_string()
+                            .push(format!(".{}.jsonl", crate::sqlite::SQLITE_EVIDENCE_FORMAT));
+                    }
+                    self.append_original(&mut tar, &name, m.revision, m.bytes, job)?;
+                    if m.harness == "antigravity" {
+                        cascade = Some(m.native_id);
                     }
                 }
+            }
+            if let Some(id) = cascade {
+                self.export_cascade_files(&mut tar, &id, job)?;
             }
             let mut after = None;
             loop {
@@ -241,6 +247,73 @@ impl Archive {
             }
         }
         tar.finish()?;
+        Ok(())
+    }
+    fn append_original(
+        &self,
+        tar: &mut tar::Builder<&mut dyn Write>,
+        path: &Path,
+        revision: i64,
+        size: u64,
+        job: &JobControl,
+    ) -> Result<()> {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(size);
+        header.set_mode(0o600);
+        let mut reader = self.raw_reader(revision)?.with_scan_control(job);
+        tar.append_data(&mut header, path, &mut reader)?;
+        if reader.read(&mut [0])? != 0 {
+            return Err(Error::Integrity("original file exceeds its published size".into()));
+        }
+        Ok(())
+    }
+
+    fn export_cascade_files(
+        &self,
+        tar: &mut tar::Builder<&mut dyn Write>,
+        id: &str,
+        job: &JobControl,
+    ) -> Result<()> {
+        use sha2::{Digest, Sha256};
+        use vault_store::{Db, params};
+        // A migration copy may still own files after its body has been deleted.
+        let roots = self.store.read(Db::AgentHistoryEvidence, |tx| {
+            tx.query("SELECT DISTINCT root FROM ah_sources WHERE harness='antigravity'", (), |r| {
+                Ok(r.get::<String>(0)?)
+            })
+        })?;
+        for root in roots {
+            let directory =
+                Path::new("antigravity").join(hex::encode(Sha256::digest(root.as_bytes())));
+            for prefix in [
+                format!("brain/{id}/"),
+                format!("browser_recordings/{id}/"),
+                format!("annotations/{id}.pbtxt"),
+            ] {
+                let mut after = String::new();
+                loop {
+                    job.cancel.check()?;
+                    let (root, lower, upper, cursor) = (
+                        root.clone(),
+                        prefix.clone(),
+                        format!("{prefix}{}", char::MAX),
+                        after.clone(),
+                    );
+                    let rows=self.store.read(Db::AgentHistoryEvidence,move|tx|tx.query(
+                        "SELECT s.relative_path,r.id,r.byte_len FROM ah_sources s JOIN ah_revisions r ON r.id=s.latest_revision_id
+                         WHERE s.harness='antigravity' AND s.root=?1 AND s.relative_path>=?2 AND s.relative_path<?3
+                         AND s.relative_path>?4 ORDER BY s.relative_path LIMIT 128",
+                        params![root,lower,upper,cursor],|r|Ok((r.get::<String>(0)?,r.get::<i64>(1)?,r.get::<i64>(2)? as u64))))?;
+                    if rows.is_empty() {
+                        break;
+                    }
+                    for (path, revision, bytes) in rows {
+                        self.append_original(tar, &directory.join(&path), revision, bytes, job)?;
+                        after = path;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }

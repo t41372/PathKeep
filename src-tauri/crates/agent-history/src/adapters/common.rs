@@ -314,6 +314,16 @@ pub(super) fn walk_files_cancellable(
     emit: &mut dyn FnMut(PathBuf) -> Result<()>,
     issues: &mut Vec<Diagnostic>,
 ) -> Result<()> {
+    walk_selected(cancel, root, &|_, _| true, emit, issues)
+}
+
+pub(super) fn walk_selected(
+    cancel: &crate::capture::Discovery,
+    root: &Path,
+    selected: &dyn Fn(&Path, bool) -> bool,
+    emit: &mut dyn FnMut(PathBuf) -> Result<()>,
+    issues: &mut Vec<Diagnostic>,
+) -> Result<()> {
     let check = || cancel.check();
     check()?;
     let inspect = |path: &Path,
@@ -323,7 +333,12 @@ pub(super) fn walk_files_cancellable(
      -> Result<Option<crate::capture::discovery::Entries>> {
         if ty.is_symlink() {
             path_issue(issues, path, "symlink_skipped", None);
-        } else if ty.is_dir() {
+            return Ok(None);
+        }
+        if !selected(path, ty.is_dir()) {
+            return Ok(None);
+        }
+        if ty.is_dir() {
             match cancel.read_dir(path) {
                 Ok(entries) => return Ok(Some(entries)),
                 Err(e) => {

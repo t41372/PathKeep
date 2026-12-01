@@ -20,7 +20,7 @@ pub struct AttachmentQuery {
     pub limit: usize,
 }
 
-pub(crate) struct Image<'a> {
+pub(crate) struct InlineAttachment<'a> {
     key: String,
     data: &'a str,
     mime: Option<&'a str>,
@@ -36,7 +36,7 @@ impl Descriptor {
         json!({"kind":"attachment","availability":"inline","key":self.key,"mimeType":self.mime,"bytes":self.bytes})
     }
 }
-impl Image<'_> {
+impl InlineAttachment<'_> {
     pub(crate) fn typed(&self) -> Descriptor {
         Descriptor {
             key: self.key.clone(),
@@ -68,7 +68,7 @@ fn image_data(block: &Value) -> Option<(&str, Option<&str>)> {
     Some((data, media_type))
 }
 
-pub(crate) fn inline(v: &Value) -> Vec<Image<'_>> {
+pub(crate) fn inline(v: &Value, sqlite_transcript: bool) -> Vec<InlineAttachment<'_>> {
     let mut images = vec![];
     for pointer in [
         "/message/content",
@@ -79,11 +79,17 @@ pub(crate) fn inline(v: &Value) -> Vec<Image<'_>> {
     ] {
         if let Some(blocks) = v.pointer(pointer).and_then(Value::as_array) {
             for b in blocks {
-                if !matches!(b["type"].as_str(), Some("image" | "input_image")) {
+                if !(matches!(b["type"].as_str(), Some("image" | "input_image"))
+                    || sqlite_transcript && crate::read_model::parts::media_block(b))
+                {
                     continue;
                 }
                 let Some((data, mime)) = image_data(b) else { continue };
-                images.push(Image { key: format!("inline-{}", images.len()), data, mime });
+                images.push(InlineAttachment {
+                    key: format!("inline-{}", images.len()),
+                    data,
+                    mime,
+                });
             }
         }
     }
@@ -103,8 +109,8 @@ impl Archive {
         let ordinal = q.ordinal as i64;
         let key = q.key.clone();
         let (total, bytes) = if key.starts_with("inline-") {
-            let parsed = self.attachment_record(&version, q.ordinal, job)?;
-            let image = inline(&parsed)
+            let (parsed, sqlite_transcript) = self.attachment_record(&version, q.ordinal, job)?;
+            let image = inline(&parsed, sqlite_transcript)
                 .into_iter()
                 .find(|img| img.key == key)
                 .ok_or_else(|| Error::NotFound("inline image".into()))?;

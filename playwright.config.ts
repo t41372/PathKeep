@@ -412,7 +412,10 @@ export default defineConfig({
       ],
       'free-space',
     ),
-    project('wipe', ['wipe.spec.ts'], 'repair'),
+    // Antigravity turning up after the kind is on: it adds conversations
+    // the specs before would count, and the archive is wiped after it.
+    project('agent-antigravity', ['agent-antigravity.spec.ts'], 'repair'),
+    project('wipe', ['wipe.spec.ts'], 'agent-antigravity'),
     // Sets up a new archive in the empty data folder wipe leaves behind, and
     // deletes it again.
     project('empty', ['semantic-empty-archive.spec.ts'], 'wipe'),

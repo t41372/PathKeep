@@ -48,7 +48,6 @@ fn command(
     cwd: Option<&str>,
     root: &str,
 ) -> Option<String> {
-    let cwd = cwd.filter(|s| !s.is_empty())?;
     if id.len() != 36
         || !id.bytes().enumerate().all(|(i, c)| {
             if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() }
@@ -56,6 +55,7 @@ fn command(
     {
         return None;
     }
+    let cwd = cwd.filter(|s| !s.is_empty())?;
     let (env, invocation) = match (tool, version?) {
         (
             "claude-code",

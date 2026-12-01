@@ -97,6 +97,7 @@ fn publish_with_empty_prefix(
                 parent_session_id: None,
                 forked_from_session_id: None,
                 model: None,
+                ..Default::default()
             },
             complete,
         )

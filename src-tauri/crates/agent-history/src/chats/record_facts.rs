@@ -288,7 +288,7 @@ impl RecordFacts {
             facts.response = m["responseId"].as_str().or(m["id"].as_str()).map(str::to_owned);
             let u = if deep { &v["data"]["usage"] } else { &m["usage"] };
             (facts.tokens, facts.reasoning) = match harness {
-                "pi" => crate::adapters::pi::usage(u),
+                "pi" | "antigravity" => crate::adapters::pi::usage(u),
                 "claude-code" => {
                     facts.fast = u["speed"] == "fast";
                     facts.us = u["inference_geo"] == "us";

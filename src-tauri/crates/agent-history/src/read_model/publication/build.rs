@@ -26,23 +26,46 @@ impl Entry {
     pub(super) fn interpret(
         locator: RecordLocator,
         ctx: &RecordContext,
+        sqlite_transcript: bool,
         value: Option<&serde_json::Value>,
         previous: &mut Option<String>,
         run_start: &mut u64,
     ) -> Result<Self> {
         let event = value.map(|v| ctx.interpret(locator.ordinal, v.clone())).transpose()?;
-        Ok(Self::from_record(locator, ctx, value, event.as_ref(), previous, run_start))
+        Ok(Self::from_record(
+            locator,
+            ctx,
+            sqlite_transcript,
+            value,
+            event.as_ref(),
+            previous,
+            run_start,
+        ))
     }
     fn from_record(
         locator: RecordLocator,
         ctx: &RecordContext,
+        sqlite_transcript: bool,
         value: Option<&serde_json::Value>,
         event: Option<&InterpretedRecord>,
         previous: &mut Option<String>,
         run_start: &mut u64,
     ) -> Self {
         let boundary = event.and_then(|r| r.boundary.clone());
-        let visible = boundary.is_some() || event.is_some_and(|r| !r.parts.is_empty());
+        let visible = boundary.is_some()
+            || event.is_some_and(|r| {
+                !r.parts.is_empty()
+                    || sqlite_transcript
+                        && (r.event.role.as_deref() == Some("tool")
+                            || r.event.references.iter().any(|r| r.kind == "attachment")
+                            || r.event
+                                .payload
+                                .pointer("/message/content")
+                                .and_then(serde_json::Value::as_array)
+                                .is_some_and(|blocks| {
+                                    blocks.iter().any(crate::read_model::parts::media_block)
+                                }))
+            });
         let (id, parent, kind, role, timestamp) = event
             .map(|r| {
                 (
@@ -280,6 +303,7 @@ impl Archive {
                     let entry = Entry::from_record(
                         locator.clone(),
                         ctx,
+                        authored.sqlite_transcript,
                         value,
                         event.as_ref(),
                         &mut previous,

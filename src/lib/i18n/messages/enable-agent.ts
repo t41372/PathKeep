@@ -64,7 +64,7 @@ export const enableAgent = defineMessages({
         '{count} other files in these folders aren’t ones PathKeep recognises, so they aren’t counted or saved.',
       nothingFound: {
         title: 'No Agent tool folders on this computer',
-        body: 'PathKeep looks for the folders of Claude Code, Codex, Pi and DeepSeek Harness. Once one of them is installed and has been used, check again.',
+        body: 'PathKeep looks for the folders of Claude Code, Codex, Pi, DeepSeek Harness and Antigravity. Once one of them is installed and has been used, check again.',
         lookedIn: 'Looked in:',
         checkAgain: 'Check again',
       },
@@ -228,7 +228,7 @@ export const enableAgent = defineMessages({
         '这些文件夹里还有 {count} 个 PathKeep 认不出来的文件，不计入，也不保存。',
       nothingFound: {
         title: '这台电脑上没有找到 Agent 工具的文件夹',
-        body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness 的文件夹。装好并使用过之后，再检查一次。',
+        body: 'PathKeep 会寻找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的文件夹。装好并使用过之后，再检查一次。',
         lookedIn: '找过这些位置：',
         checkAgain: '重新检查',
       },
@@ -376,7 +376,7 @@ export const enableAgent = defineMessages({
         '這些資料夾裡還有 {count} 個 PathKeep 認不出來的檔案，不計入，也不保存。',
       nothingFound: {
         title: '這台電腦上沒有找到 Agent 工具的資料夾',
-        body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness 的資料夾。裝好並使用過之後，再檢查一次。',
+        body: 'PathKeep 會尋找 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 的資料夾。裝好並使用過之後，再檢查一次。',
         lookedIn: '找過這些位置：',
         checkAgain: '重新檢查',
       },

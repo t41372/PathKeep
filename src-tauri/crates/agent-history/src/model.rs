@@ -17,11 +17,12 @@ pub enum Harness {
     Continue,
     Cline,
     RooCode,
+    Antigravity,
 }
 
 impl Harness {
     /// The formats registered in this build, used for capability enumeration.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Pi,
@@ -29,6 +30,7 @@ impl Harness {
         Self::Continue,
         Self::Cline,
         Self::RooCode,
+        Self::Antigravity,
     ];
 
     /// The portable identifier used in source declarations and exported evidence.
@@ -40,6 +42,7 @@ impl Harness {
             Self::Deepseek => "deepseek",
             Self::Continue => "continue",
             Self::Cline => "cline",
+            Self::Antigravity => "antigravity",
             Self::RooCode => "roo-code",
         }
     }
@@ -62,6 +65,7 @@ impl FromStr for Harness {
             "deepseek" | "deepseek-harness" | "dsh" => Ok(Self::Deepseek),
             "continue" => Ok(Self::Continue),
             "cline" => Ok(Self::Cline),
+            "antigravity" => Ok(Self::Antigravity),
             "roo-code" | "roo" => Ok(Self::RooCode),
             _ => Err(crate::Error::InvalidInput("unknown harness identifier".into())),
         }
@@ -110,6 +114,10 @@ pub struct Diagnostic {
 pub struct SessionMetadata {
     pub native_id: String,
     pub project_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_project_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_step_count: Option<u64>,
     pub title: Option<String>,
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
@@ -125,6 +133,8 @@ impl Default for SessionMetadata {
         Self {
             native_id: String::new(),
             project_path: None,
+            additional_project_paths: vec![],
+            reported_step_count: None,
             title: None,
             created_at: None,
             updated_at: None,
@@ -196,6 +206,26 @@ pub struct ParseReport {
     pub diagnostics: Vec<Diagnostic>,
     pub references: Vec<Reference>,
     pub complete: bool,
+}
+
+impl Diagnostic {
+    /// The producer's encrypted-body marker, retained in the unreadable reader version.
+    pub(crate) const TOOL_ENCRYPTED_BODY: &'static str = "tool_encrypted_body";
+
+    pub(crate) fn encrypted_reader(parser: &str) -> bool {
+        parser.strip_prefix("agent-history-unreadable/").and_then(|tail| tail.split('/').nth(1))
+            == Some(Self::TOOL_ENCRYPTED_BODY)
+    }
+}
+
+impl ParseReport {
+    pub(crate) fn identified_gap(&self) -> Option<(&SessionMetadata, &'static str)> {
+        let metadata = self.session.as_ref()?;
+        self.diagnostics
+            .iter()
+            .any(|d| d.code == Diagnostic::TOOL_ENCRYPTED_BODY)
+            .then_some((metadata, Diagnostic::TOOL_ENCRYPTED_BODY))
+    }
 }
 
 impl Default for ParseReport {

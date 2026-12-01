@@ -256,6 +256,8 @@ impl<'a> Projection<'a> {
             origin: "unknown".into(),
             harness_version: None,
             parent_session_id: if payload["origin"] == "subagent" { parent.clone() } else { None },
+            additional_project_paths: Vec::new(),
+            reported_step_count: None,
             forked_from_session_id: if payload["origin"] == "subagent" { None } else { parent },
             model: None,
         });

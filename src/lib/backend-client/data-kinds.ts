@@ -29,7 +29,13 @@ export type KindState = 'on' | 'paused' | 'off'
 export type KindAvailability = 'available' | 'not-initialized' | 'unavailable'
 
 /** The Agent tools PathKeep reads, in the order the backend lists them. */
-export const AGENT_TOOLS = ['claude-code', 'codex', 'pi', 'deepseek'] as const
+export const AGENT_TOOLS = [
+  'claude-code',
+  'codex',
+  'pi',
+  'deepseek',
+  'antigravity',
+] as const
 export type AgentToolId = (typeof AGENT_TOOLS)[number]
 
 /**

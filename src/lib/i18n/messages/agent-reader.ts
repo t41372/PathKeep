@@ -39,6 +39,8 @@ export const agentReader = defineMessages({
       seeRaw: 'See the raw records',
       unreadEnd:
         'The end of the file couldn’t be read into the conversation. It is kept as it is.',
+      encryptedBody:
+        'The tool saved this conversation encrypted, so PathKeep can’t show its messages. The file is backed up as it is; the title and dates come from the tool’s own list.',
     },
     resume: {
       button: 'Continue',
@@ -257,6 +259,8 @@ export const agentReader = defineMessages({
       unparsed_other: '有 {count} 条记录没能整理进对话，原样保存着。',
       seeRaw: '看原始记录',
       unreadEnd: '文件末尾有一段没能整理进对话，原样保存着。',
+      encryptedBody:
+        '这个工具把这段对话加密保存了，PathKeep 没法显示其中的消息。文件已原样备份；标题和日期来自工具自己的列表。',
     },
     resume: {
       button: '继续对话',
@@ -466,6 +470,8 @@ export const agentReader = defineMessages({
       unparsed_other: '有 {count} 筆紀錄沒整理進對話，原樣存著。',
       seeRaw: '看原始紀錄',
       unreadEnd: '檔案結尾有一段沒整理進對話，原樣存著。',
+      encryptedBody:
+        '這個工具把這段對話加密存起來了，PathKeep 沒辦法顯示裡面的訊息。檔案已原樣備份；標題和日期來自工具自己的清單。',
     },
     resume: {
       button: '繼續對話',

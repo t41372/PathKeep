@@ -97,6 +97,7 @@ fn publish(
                 parent_session_id: None,
                 forked_from_session_id: None,
                 model: None,
+                ..Default::default()
             },
             true,
         )
@@ -215,6 +216,7 @@ fn events_never_mix_published_and_staged_revisions() {
                 parent_session_id: None,
                 forked_from_session_id: None,
                 model: None,
+                ..Default::default()
             },
             false,
         )
@@ -327,6 +329,7 @@ fn metadata_pages_bound_bytes_without_truncating_or_skipping_native_titles() {
                     parent_session_id: None,
                     forked_from_session_id: None,
                     model: None,
+                    ..Default::default()
                 },
                 true,
             )
@@ -386,6 +389,7 @@ fn reparsing_identical_bytes_publishes_a_distinct_projection_and_expires_event_c
                 parent_session_id: original.parent_session_id,
                 forked_from_session_id: None,
                 model: original.model,
+                ..Default::default()
             },
             true,
         )

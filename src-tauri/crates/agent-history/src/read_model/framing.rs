@@ -77,16 +77,22 @@ pub(super) fn scan_with_frames(
         }
         Ok(())
     };
-    let issues = match harness {
-        Harness::Continue | Harness::Cline | Harness::RooCode => {
-            session_json::scan_document(&mut stream, context, harness, &restart, &mut emit)
+    let issues =
+        match crate::adapters::adapter(harness).sqlite_transcript(&context.relative_path) {
+            Some(table) => table
+                .records(&mut stream, context, |_| Ok(()), &mut emit)
+                .map(|framed| framed.diagnostics),
+            None => match harness {
+                Harness::Continue | Harness::Cline | Harness::RooCode => {
+                    session_json::scan_document(&mut stream, context, harness, &restart, &mut emit)
+                }
+                _ => scan_lines(&mut stream, &restart, context, &mut emit),
+            },
         }
-        _ => scan_lines(&mut stream, &restart, context, &mut emit),
-    }
-    .map_err(|error| match error {
-        Error::Io(io) => transport::read_error(io),
-        other => other,
-    })?;
+        .map_err(|error| match error {
+            Error::Io(io) => transport::read_error(io),
+            other => other,
+        })?;
     // A malformed envelope may finish framing before the transport ends. Drain
     // the bounded decoder so truncated native frames and evidence failures still surface.
     std::io::copy(&mut stream, &mut std::io::sink()).map_err(transport::read_error)?;

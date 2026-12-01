@@ -18,6 +18,7 @@ pub enum RecordContext {
     Continue,
     Cline,
     RooCode,
+    Antigravity,
 }
 
 impl RecordContext {
@@ -29,6 +30,7 @@ impl RecordContext {
             Harness::Deepseek => Self::Deepseek { version: None },
             Harness::Continue => Self::Continue,
             Harness::Cline => Self::Cline,
+            Harness::Antigravity => Self::Antigravity,
             Harness::RooCode => Self::RooCode,
         }
     }
@@ -62,6 +64,7 @@ impl RecordContext {
         }
         let n = ordinal.0;
         let event = match self {
+            Self::Antigravity => crate::adapters::antigravity::from_cell(&value, n),
             Self::Claude => claude::native_event(value, n),
             Self::Codex => codex::native_event(value, n),
             Self::Pi { version, previous_legacy_id } => {
@@ -85,7 +88,11 @@ impl RecordContext {
             Self::Pi { .. } => pi::boundary(kind, payload),
             Self::Deepseek { version } => deepseek::boundary(kind, *version),
             Self::Cline | Self::RooCode => session_json::summary_boundary(payload),
-            Self::Continue => None,
+            Self::Antigravity if kind == "CHECKPOINT" => Some(super::StructuralBoundary {
+                kind: super::BoundaryKind::Compaction,
+                tokens_before: None,
+            }),
+            Self::Antigravity | Self::Continue => None,
         }
     }
 }

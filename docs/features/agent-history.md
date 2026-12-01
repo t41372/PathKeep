@@ -12,7 +12,7 @@
 
 ## 第一部分：產品（v0.6）
 
-Agent 對話是寫程式的 Agent 工具留在本機的聊天紀錄。v0.6 支援 Claude Code、Codex、Pi、DeepSeek Harness 這四個（用戶 2026-11-13），只列這台電腦上找得到的。這些工具會自己刪掉舊對話，PathKeep 替使用者留下來。
+Agent 對話是寫程式的 Agent 工具留在本機的聊天紀錄。v0.6 的來源包括 Claude Code、Codex、Pi、DeepSeek Harness 與 Antigravity。Antigravity 以一個工具涵蓋 App、IDE 和 CLI；它在開啟 Agent 對話之後才出現時，備份頁的來源清單會列出它，開啟前先看一次它的資料夾。Antigravity 自己加密的舊對話照原樣備份，列出標題與日期，閱讀器說明為什麼顯示不了訊息；備份紀錄把它記為一則註記，不算讀不懂的格式。Antigravity 不提供繼續對話的指令（對話資料裡沒有記錄 CLI 的版本）。這些工具會自己刪掉舊對話，PathKeep 替使用者留下來。
 
 Agent 空間的頁面依序是洞察、紀錄、專案、備份。這個空間沒有首頁，第一頁就是洞察（用戶 2026-11-13）。清單頁叫「紀錄」，不叫「對話」，免得跟 PathKeep 自己的助理（也是聊天）混在一起（用戶 2026-11-13）。
 
@@ -584,7 +584,7 @@ PathKeep 只替接續指令確認過的工具版本複製指令。確認是照�
 #### 4.5 內容
 
 - 虛擬化，只讀畫面附近的一段紀錄，捲到哪裡讀到哪裡。內文欄限制行寬（約 760 px）。
-- 四種工具的目錄與輪數都只計入你寫的文字（含你在 Claude Code 輸入的 shell 指令），以及你單獨傳送的圖片、音訊或檔案（只有附件時，目錄預覽留白）。程式送出的訊息不算（§1.1）。
+- 對話的目錄與輪數都只計入你寫的文字（含你在 Claude Code 輸入的 shell 指令），以及你單獨傳送的圖片、音訊或檔案（只有附件時，目錄預覽留白）。程式送出的訊息不算（§1.1）。
 - **目錄** `你說過的話 · {n}`：右邊一欄（約 220 px），視窗夠寬（約 1180 px 以上）時才有。列出你開始的每一輪：開頭那則訊息和它是第幾輪，最多兩行；一輪進行中你追加的訊息留在那一輪裡，不另外列；程式送出的訊息開始的那一輪不列，也不編號。畫面最上面那一輪標亮；點了捲到那裡。全頁打開時預設開著，在紀錄頁右邊時預設關著。
 
 每一種紀錄怎麼顯示：
@@ -1082,15 +1082,18 @@ PathKeep 只在確定時自動歸類；只是「可能」的，做成建議讓�
 
 ### 能力與來源邊界
 
-| Adapter          | 本次來源與正規化範圍                                                                                         | 保留但不應誤稱為完成的能力                                                                                                                                                                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code      | 原生 JSONL、subagents、已知工具／附件資料；本機 Desktop cards、Cowork transcript／audit 等 evidence          | Desktop cards 仍是 raw metadata，不完成 card-to-transcript enrichment；Cowork 同一個 session 的主逐字稿已有保存版本時，audit 才會退出索引。一次備份只列到兩個檔案卻都讀不到時，重解析和重建仍沿用上次成功備份的結果。一般 Claude chat／cloud Cowork 不自動抓取 |
-| Codex            | Active／archived、plain／Zstd rollout，legacy 與 paginated native events；相關 state/history SQLite evidence | 還原後的 rollout 連同它繼承的前段讀成一條；不去重鏡像 UI／model events；metadata DB 不轉成完整 Desktop UI 狀態。Remote media 只報告不可用                                                                                                                      |
-| Pi               | v1–v3 JSONL、原始樹、compaction、context edit、extension records；inline image 與已知 full-output reference  | 不選 active branch／replay model context；v1 衍生 ID 有診斷。Desktop／TUI／RPC 來源無足夠證據就 unknown                                                                                                                                                        |
-| DeepSeek Harness | 目前 v4 JSONL／多 frame Zstd、數字 generations、附件 object；已知 native event 欄位                          | 舊 v0–v3 與未知新版本明確限制解析；舊 authoritative SQLite provider 不支援。Spill 文字 footer 不授權讀檔；desktop／CLI 共用來源不能推斷 origin                                                                                                                 |
-| Continue         | Session JSON 的 `history` entries，保留 envelope metadata 與原始檔；index 獨立保存                           | 不以 index 代替資料發現；不補回來源 CLI 未保存的 system context，不從 filesystem 時間杜撰原生建立時間                                                                                                                                                          |
-| Cline            | 經典 task bundle 的 API conversation array；UI/context/task metadata 保留                                    | API／UI 記錄不視為兩份新聊天；不宣稱覆蓋未知新儲存世代或全部 editor profile                                                                                                                                                                                    |
-| Roo Code         | 經典 task bundle 的 API conversation array 與 legacy fallback evidence                                       | 不呼叫可能刪舊檔的 native loader；compaction／truncation evidence 保留，並非已重建每個原生 branch                                                                                                                                                              |
+| Adapter          | 本次來源與正規化範圍                                                                                                            | 保留但不應誤稱為完成的能力                                                                                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code      | 原生 JSONL、subagents、已知工具／附件資料；本機 Desktop cards、Cowork transcript／audit 等 evidence                             | Desktop cards 仍是 raw metadata，不完成 card-to-transcript enrichment；Cowork 同一個 session 的主逐字稿已有保存版本時，audit 才會退出索引。一次備份只列到兩個檔案卻都讀不到時，重解析和重建仍沿用上次成功備份的結果。一般 Claude chat／cloud Cowork 不自動抓取 |
+| Codex            | Active／archived、plain／Zstd rollout，legacy 與 paginated native events；相關 state/history SQLite evidence                    | 還原後的 rollout 連同它繼承的前段讀成一條；不去重鏡像 UI／model events；metadata DB 不轉成完整 Desktop UI 狀態。Remote media 只報告不可用                                                                                                                      |
+| Pi               | v1–v3 JSONL、原始樹、compaction、context edit、extension records；inline image 與已知 full-output reference                     | 不選 active branch／replay model context；v1 衍生 ID 有診斷。Desktop／TUI／RPC 來源無足夠證據就 unknown                                                                                                                                                        |
+| DeepSeek Harness | 目前 v4 JSONL／多 frame Zstd、數字 generations、附件 object；已知 native event 欄位                                             | 舊 v0–v3 與未知新版本明確限制解析；舊 authoritative SQLite provider 不支援。Spill 文字 footer 不授權讀檔；desktop／CLI 共用來源不能推斷 origin                                                                                                                 |
+| Antigravity      | 以 cascade UUID 彙整 App、IDE、CLI 與遷移副本。從已備份的 SQLite 步驟讀取對話；保存對話所屬的附件、產物版本、JSONL 鏡像和錄影。 | 舊版加密對話先列出摘要資訊。鏡像、群組留言及搜尋摘錄只存原始證據，錄影可隨原始檔匯出。[格式與來源](../architecture/research/agent-history/antigravity.md)                                                                                                      |
+| Continue         | Session JSON 的 `history` entries，保留 envelope metadata 與原始檔；index 獨立保存                                              | 不以 index 代替資料發現；不補回來源 CLI 未保存的 system context，不從 filesystem 時間杜撰原生建立時間                                                                                                                                                          |
+| Cline            | 經典 task bundle 的 API conversation array；UI/context/task metadata 保留                                                       | API／UI 記錄不視為兩份新聊天；不宣稱覆蓋未知新儲存世代或全部 editor profile                                                                                                                                                                                    |
+| Roo Code         | 經典 task bundle 的 API conversation array 與 legacy fallback evidence                                                          | 不呼叫可能刪舊檔的 native loader；compaction／truncation evidence 保留，並非已重建每個原生 branch                                                                                                                                                              |
+
+Antigravity 依子對話自己的 `trajectory_metadata_blob` 欄位 5 或類型為 6（`SUBAGENT_FORK`）的 `parent_references` 紀錄連到父對話。實機資料裡，`INVOKE_SUBAGENT` 結果點名的 12 個子對話，各自在欄位 5 記下了呼叫自己的父對話（12/12）。
 
 這是格式能力矩陣；測試結果與平台證據見 [交接紀錄](../architecture/research/agent-history/implementation-notes.md)。其他 harness 的調研不代表已有 adapter。完整來源、版本與已知坑見 [研究入口](../architecture/research/agent-history/README.md)。
 
@@ -1104,7 +1107,7 @@ Raw revisions 不跟著來源刪除而消失；重寫、縮短、同大小內容
 
 核心庫回報 raw integrity、normalization coverage、search freshness 與診斷；未解析到的資料不等於空對話。已發布的歷史不因一次失敗的新 capture 被覆寫成空資料。Archive、衍生資料與搜尋索引沿用 repo 的加密儲存契約；只有使用者明確匯出的檔案是交付給其指定 writer／destination 的明文。
 
-Parser 更新後可用 `reparse --source-id ID --execute` 從已保存的 native revision 重新建立投影；即使來源已消失，也只讀 archive 與先前保存的 attachment bindings，不重新掃描本機或補抓新檔案。Raw bytes 不變，發布成功才切換新投影；未保存的 reference 仍顯示缺口。這個操作不適用於把 SQLite logical evidence 當 transcript 解析。
+Parser 更新後可用 `reparse --source-id ID --execute` 從已保存的 native revision 重新建立投影；即使來源已消失，也只讀 archive 與先前保存的 attachment bindings，不重新掃描本機或補抓新檔案。Raw bytes 不變，發布成功才切換新投影；未保存的 reference 仍顯示缺口。Antigravity 的 adapter 宣告從 SQLite 快照的 `steps.step_payload` 讀取逐筆紀錄，離線重建也走同一條路徑。
 
 ### 查詢與匯出
 

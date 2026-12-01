@@ -94,6 +94,8 @@ pub struct Archive {
     pub(crate) reader_finalization_pending: AtomicBool,
     /// Held by the single capture producer while sources are recording dirty tickets.
     pub(crate) reader_capture_batch: Mutex<()>,
+    pub(crate) antigravity_catalogues:
+        Mutex<Option<crate::adapters::antigravity::catalogue::Catalogues>>,
     /// The publication gate serializes head switches. Initialize the notification
     /// count from this generation once, then apply only the switched heads' delta.
     pub(crate) awaiting_reader_heads: Mutex<Option<i64>>,
@@ -205,6 +207,7 @@ impl Archive {
             initial_search: Default::default(),
             reader_finalization_pending: AtomicBool::new(false),
             reader_capture_batch: Mutex::new(()),
+            antigravity_catalogues: Mutex::default(),
             awaiting_reader_heads: Mutex::new(None),
             state_mirror_pending: AtomicBool::new(false),
             state_gate: Mutex::new(()),

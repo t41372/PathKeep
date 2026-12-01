@@ -101,6 +101,8 @@ export const agentTasks = defineMessages({
       unknownRecords:
         'Some of its records are of a kind PathKeep doesn’t know yet.',
       compressed: 'A compressed file PathKeep couldn’t unpack.',
+      encrypted:
+        'The tool saved it encrypted. It is backed up as it is; PathKeep can’t show its messages.',
       writing:
         'It was being written while the backup read it; the rest is read next time.',
       skipped:
@@ -257,6 +259,8 @@ export const agentTasks = defineMessages({
         '用的是格式版本 {version}，PathKeep 还读不懂；更新之后就能读。',
       unknownRecords: '有些记录的类型 PathKeep 还不认识。',
       compressed: '压缩文件，PathKeep 解不开。',
+      encrypted:
+        '工具把它加密保存了。已原样备份，PathKeep 没法显示其中的消息。',
       writing: '备份读它的时候它正在写入；剩下的下次再读。',
       skipped: '链接或特殊文件，PathKeep 不复制这些；对话本身都存下了。',
       attachment:
@@ -405,6 +409,8 @@ export const agentTasks = defineMessages({
         '用的是格式版本 {version}，PathKeep 還讀不懂；更新之後就能讀。',
       unknownRecords: '有些紀錄的類型 PathKeep 還不認識。',
       compressed: '壓縮檔，PathKeep 解不開。',
+      encrypted:
+        '工具把它加密存起來了。已原樣備份，PathKeep 沒辦法顯示裡面的訊息。',
       writing: '備份讀它的時候它正在寫入；剩下的下次再讀。',
       skipped: '連結或特殊檔案，PathKeep 不複製這些；對話本身都存下了。',
       attachment:

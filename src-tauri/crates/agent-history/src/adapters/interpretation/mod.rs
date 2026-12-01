@@ -1,5 +1,6 @@
 //! Interprets one bounded native record for publication. Only eligible text is
 //! materialized here. Display, raw export and search own their separate lifetimes.
+mod antigravity;
 mod claude;
 pub(crate) use claude::queued_prompt;
 mod codex;
@@ -21,6 +22,7 @@ pub fn supported(harness: crate::Harness) -> bool {
         crate::Harness::ClaudeCode
             | crate::Harness::Codex
             | crate::Harness::Pi
+            | crate::Harness::Antigravity
             | crate::Harness::Deepseek
     )
 }

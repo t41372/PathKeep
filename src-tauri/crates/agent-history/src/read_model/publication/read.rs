@@ -89,12 +89,21 @@ impl Archive {
                 tx.query_one(
                     "SELECT
                  h.conversation,h.publication,h.current_source,m.records,m.complete AND NOT h.awaiting_rebuild,m.attachments,h.input_digest,CASE WHEN h.awaiting_rebuild THEN 'awaiting_rebuild' ELSE m.reason END,
-                 coalesce(v.revision,CAST(json_extract(m.descriptor,'$.revision') AS INTEGER)),coalesce(v.digest,json_extract(m.descriptor,'$.digest')),m.visible,CASE WHEN m.version='' THEN ?2 ELSE coalesce(v.codec,0) END,h.parent,h.parent_status
+                 coalesce(v.revision,CAST(json_extract(m.descriptor,'$.revision') AS INTEGER)),coalesce(v.digest,json_extract(m.descriptor,'$.digest')),m.visible,CASE WHEN m.version='' THEN ?2 ELSE coalesce(v.codec,0) END,h.parent,h.parent_status,
+                 CASE WHEN m.reason='unreadable_generation' THEN json_extract(m.descriptor,'$.parser') END
                  FROM ah_reader_head h JOIN ah_reader_member m ON m.publication=h.publication AND
                  m.source=h.current_source LEFT JOIN ah_reader_version v ON v.token=m.version WHERE
                  h.conversation=?1",
                     params![id,CODEC],
                     |r| {
+                        let reason: Option<String> = r.get(7)?;
+                        let coverage_reason = if reason.as_deref() == Some("unreadable_generation")
+                            && r.get::<Option<String>>(14)?.as_deref().is_some_and(crate::Diagnostic::encrypted_reader)
+                        {
+                            Some(crate::Diagnostic::TOOL_ENCRYPTED_BODY.to_owned())
+                        } else {
+                            reason
+                        };
                         Ok((
                             ReaderPublication {
                                 conversation_id: r.get(0)?,
@@ -107,7 +116,7 @@ impl Archive {
                                 complete: r.get::<i64>(4)? != 0,
                                 attachments_not_kept: r.get::<i64>(5)? as u64,
                                 input_digest: r.get(6)?,
-                                coverage_reason: r.get(7)?,
+                                coverage_reason,
                                 visible_records: r.get::<i64>(10)? as u64,
                             },
                             r.get::<i64>(8)?,
@@ -419,14 +428,21 @@ impl Archive {
         owner: &str,
         ordinal: u64,
         job: &JobControl,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<(serde_json::Value, bool)> {
         let (info, _) = self.version_info(owner)?;
         let entry = self
             .source_outline(owner, &info, ordinal, 1, job)?
             .pop()
             .filter(|e| e.locator.coverage == RecordCoverage::Object)
             .ok_or_else(|| Error::NotFound("inline record".into()))?;
-        self.object_at(&info, &entry.locator, job)
+        let value = self.object_at(&info, &entry.locator, job)?;
+        let sqlite = info.capture_format == crate::sqlite::SQLITE_EVIDENCE_FORMAT;
+        let payload = if sqlite {
+            entry.context.interpret(entry.locator.ordinal, value)?.event.payload
+        } else {
+            value
+        };
+        Ok((payload, sqlite))
     }
     fn object_at(
         &self,

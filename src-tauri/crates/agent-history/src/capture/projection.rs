@@ -61,7 +61,8 @@ pub(super) fn scan(
     )?;
     let mut input = BufReader::with_capacity(64 * 1024, decoded);
     let report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
-    let max_frame = if report.unknown_suffix.is_none() {
+    // An encrypted body is kept as it is; nothing in it is read or framed.
+    let max_frame = if report.unknown_suffix.is_none() && report.identified_gap().is_none() {
         io::copy(&mut input, &mut io::sink())?;
         Some(input.get_ref().max_frame_bytes)
     } else {
@@ -100,14 +101,22 @@ pub(super) fn prepare(
     // Revisit cached pre-contract reports even when the raw digest is unchanged.
     let framed = crate::adapters::interpretation::supported(source.harness);
     let parser = match source.harness {
+        crate::Harness::Antigravity => 9,
         crate::Harness::ClaudeCode | crate::Harness::Codex => 8,
         _ if framed => 7,
         _ => 4,
     };
-    let parser_version = format!(
+    let mut parser_version = format!(
         "agent-history-parser/{parser}:record={}:decoded={}",
         options.max_record_bytes, options.max_decoded_bytes,
     );
+    let supplement = super::antigravity::supplement(
+        archive,
+        source,
+        &artifact.relative_path,
+        options,
+        &mut parser_version,
+    )?;
     let cached = if force {
         None
     } else {
@@ -120,10 +129,11 @@ pub(super) fn prepare(
             || r.session.as_ref().is_some_and(|s| !s.native_id.is_empty())
             || r.physical_records.is_some()
     });
-    if framed
-        && cached
-            .as_ref()
-            .is_some_and(|r| r.session.as_ref().is_none_or(|s| s.native_id.is_empty()))
+    if cached.as_ref().is_some_and(|r| r.identified_gap().is_some())
+        || framed
+            && cached
+                .as_ref()
+                .is_some_and(|r| r.session.as_ref().is_none_or(|s| s.native_id.is_empty()))
     {
         return Ok(Preparation::Unreadable(cached.map(Box::new)));
     }
@@ -194,6 +204,14 @@ pub(super) fn prepare(
             return Ok(Preparation::Unreadable(None));
         }
     };
+    crate::adapters::antigravity::catalogue::enrich(&mut report, supplement.as_ref());
+    if report.identified_gap().is_some() {
+        archive.save_versioned_parse_report(revision, &parser_version, &report)?;
+        if let Some(attempt) = &attempt {
+            archive.discard_unpublished(attempt)?;
+        }
+        return Ok(Preparation::Unreadable(Some(Box::new(report))));
+    }
     refs.flush()?;
     gaps.flush()?;
     // The independent identity reader has a fixed budget. A skipped native

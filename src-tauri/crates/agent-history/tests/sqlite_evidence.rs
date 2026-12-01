@@ -226,3 +226,53 @@ fn final_component_symlink_is_not_followed() {
     std::os::unix::fs::symlink(&path, &link).unwrap();
     assert!(capture_sqlite(&link, &mut Vec::new(), &|| false).is_err());
 }
+
+#[test]
+fn growing_one_table_reuses_the_following_tables_bytes() {
+    #[derive(Default)]
+    struct Chunks {
+        bytes: Vec<u8>,
+        boundaries: Vec<usize>,
+    }
+    impl Write for Chunks {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.boundaries.push(self.bytes.len());
+            Ok(())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("native.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE steps(idx INTEGER PRIMARY KEY,payload BLOB);
+        CREATE TABLE generations(id INTEGER PRIMARY KEY,payload BLOB);
+        INSERT INTO steps VALUES(0,x'1234'); INSERT INTO generations VALUES(0,zeroblob(1000));",
+    )
+    .unwrap();
+    let capture = || {
+        let mut out = Chunks::default();
+        capture_sqlite(&path, &mut out, &|| false).unwrap();
+        let mut offset = 0;
+        for line in out.bytes.split_inclusive(|b| *b == b'\n') {
+            let v: Value = serde_json::from_slice(line).unwrap();
+            if v["type"] == "table" && v["name"] == "generations" {
+                assert!(out.boundaries.contains(&offset), "the metadata must start a new chunk");
+                return out.bytes[offset..]
+                    .split_inclusive(|b| *b == b'\n')
+                    .take(2)
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<_>>();
+            }
+            offset += line.len();
+        }
+        panic!("missing generations table");
+    };
+    let before = capture();
+    db.execute("INSERT INTO steps VALUES(1,zeroblob(2000))", []).unwrap();
+    assert_eq!(capture(), before);
+}

@@ -69,6 +69,7 @@ impl ExportLocale {
             "codex" => "Codex".into(),
             "pi" => "Pi".into(),
             "deepseek" => "DeepSeek Harness".into(),
+            "antigravity" => "Antigravity".into(),
             other => other.into(),
         }
     }

@@ -189,7 +189,9 @@ pub(crate) fn stage_summary(
             }
             let facts = &obs.facts;
             let sample = row.sample.as_ref();
-            let prompt = if child { obs.assignment.as_deref() } else { row.prompt.as_deref() };
+            // Antigravity records worker assignments as ordinary input steps in the child body.
+            // The child reducer attributes them to the program.
+            let prompt = if child && harness != "antigravity" { obs.assignment.as_deref() } else { row.prompt.as_deref() };
             let reduced = obs.mirror_of.is_none().then(|| {
                 parser.reduce(n, kind, role, time, prompt, facts, sample)
             });

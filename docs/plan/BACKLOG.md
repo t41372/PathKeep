@@ -101,9 +101,16 @@
   - 要做的：各自的預設位置（要有工具自己的原始碼或文件當證據，不能猜）、新版儲存的研究、拿真實檔案驗過、整份改寫的 JSON 檔的保留規則（被下一版完整包含的版本只留紀錄）。
 
 - [ ] **WORK-AH-ANTIGRAVITY** — 支援 Antigravity 的對話（用戶 2026-11-26：「我們是不是還沒做 antigravity 的支持？之後可以做一下。」）
-  - 開發機上有真實資料（`~/.gemini/antigravity`，只數過檔案種類：`brain/` 底下有 `.jsonl`、`.txt`、圖片，另有瀏覽器錄影的截圖和工具建的 worktree）。格式、哪些是對話本身、哪些是附帶的檔案，都還沒研究。
-  - 要做的：照工具自己的原始碼或文件找出存法（不能猜），用真實檔案只看結構驗過，再定讀法、輪次與時間規則、複製與分支、專案歸類，最後開給產品並有 E2E。
-  - 用戶說 Antigravity 和 Codex 的一個專案可以加不只一個資料夾，歸類時要一起考慮（見 `WORK-AH-MULTI-FOLDER-CONVERSATIONS`）。
+  - 格式、備份範圍與分工見 [Antigravity 研究與設計](../architecture/research/agent-history/antigravity.md)。前端工具清單、翻譯與桌面 E2E 待接。
+
+- [ ] **WORK-AH-ANTIGRAVITY-IDE-STATE** — 若舊 IDE 僅剩全域狀態，評估只取 `state.vscdb` 的對話摘要鍵。
+- [ ] **WORK-AH-ANTIGRAVITY-MIRROR-STEPS** — 閱讀器標明並顯示僅存在於已備份 JSONL 鏡像的步驟。
+- [ ] **WORK-AH-ANTIGRAVITY-SWARM** — 從已保存的 board 與 roster 顯示協調者、成員及留言順序。
+- [ ] **WORK-AH-ANTIGRAVITY-INDEX-EXCERPTS** — 讓加密對話可查看保留下來的索引摘錄，標明涵蓋範圍。
+- [ ] **WORK-AH-ANTIGRAVITY-RECORDINGS** — 在閱讀器播放已備份的錄影與有序影格。
+- [ ] **WORK-AH-ANTIGRAVITY-RESUME** — 等對話能證明 CLI 產品版本，再驗證綁定原工具資料夾的接續指令。
+- [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
+- [ ] **WORK-AH-SQLITE-EVIDENCE-GROWTH** — 最大的對話資料庫新增一步後，重寫含 `steps` 結尾的 4 MiB 分片（壓縮後 728,428 bytes）與結尾紀錄（79 bytes），新增 728,507 bytes，約 728 KB；活躍對話每小時備份且變更量相近時，每次約增這麼多。評估縮小 SQLite 證據分片及依內容決定分片邊界（content-defined chunking）。
 
 - [ ] **WORK-AH-PROGRAM-RUN-LINKS** — 程式啟動的對話連回啟動它的那段對話（用戶 2026-11-26：「如果我們能知道是那個 agent session 調用的話，可以當作 subagent 來處理，但這可能不好查。當成獨立 session 也行。」）
   - v0.6.0 把它們當成獨立對話：`codex exec`、Claude Code 啟動的 Codex、`claude -p`、Cowork 的排程任務。它們的訊息不算你的，工作時間和 token 照算。

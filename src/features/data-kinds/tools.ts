@@ -9,6 +9,7 @@
  * their order (`AGENT_TOOLS`), or drawing them (`tool-badge.tsx`).
  * Icon provenance: `src/assets/harness-icons/README.md`.
  */
+import antigravityIcon from '@/assets/harness-icons/antigravity.png'
 import claudeCodeIcon from '@/assets/harness-icons/claude-code.svg'
 import codexDarkIcon from '@/assets/harness-icons/codex-dark.svg'
 import codexIcon from '@/assets/harness-icons/codex.svg'
@@ -33,6 +34,7 @@ export const toolLooks: Record<AgentToolId, ToolLook> = {
   },
   pi: { name: 'dataKinds.tools.pi', icon: piIcon },
   deepseek: { name: 'dataKinds.tools.deepseek', icon: deepseekIcon },
+  antigravity: { name: 'dataKinds.tools.antigravity', icon: antigravityIcon },
 }
 
 export function toolName(id: AgentToolId): MessageKey {

@@ -218,6 +218,7 @@ impl Classifier {
                         row.outcome = Outcome::Malformed;
                     }
                 }
+                RecordContext::Antigravity => antigravity::classify(&mut row, v),
                 RecordContext::Deepseek { version } => {
                     deepseek::classify(&mut row, v);
                     if v["type"] == "session" && row.locator.ordinal.0 != 0 {

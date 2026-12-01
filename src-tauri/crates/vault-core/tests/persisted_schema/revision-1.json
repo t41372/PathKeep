@@ -294,7 +294,8 @@
             "claude-code",
             "codex",
             "pi",
-            "deepseek"
+            "deepseek",
+            "antigravity"
           ]
         },
         "AgentViewerSettings": {

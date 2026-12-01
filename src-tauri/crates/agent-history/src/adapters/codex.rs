@@ -327,6 +327,8 @@ impl<'a> ParseState<'a> {
             updated_at: None,
             origin: origin(payload).into(),
             harness_version: string(payload, "cli_version"),
+            additional_project_paths: Vec::new(),
+            reported_step_count: None,
             forked_from_session_id: if parent_session_id.is_none() {
                 string(payload, "forked_from_id")
             } else {

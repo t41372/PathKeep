@@ -9,12 +9,14 @@ pub(super) fn publish(
     revision: i64,
     expected_head: i64,
     options: &BackupOptions,
+    report: Option<&ParseReport>,
 ) -> Result<bool> {
     super::check_cancel(options)?;
     archive.publish_generation_gap(
         source_id,
         revision,
         "agent-history-unreadable/1",
+        report.and_then(ParseReport::identified_gap),
         expected_head,
         &crate::read_model::JobControl { cancel: options.cancel.clone(), ..Default::default() },
     )
@@ -30,6 +32,7 @@ pub(super) fn record_notes(
     identified: bool,
 ) -> bool {
     let Some(report) = report else { return true };
+    let encrypted = report.identified_gap().is_some();
     let unsupported = !identified && report.physical_records == Some(report.unread_records);
     if unsupported {
         // Reserve the file-level condition before bounded record samples.
@@ -38,5 +41,5 @@ pub(super) fn record_notes(
     for issue in report.diagnostics {
         common::push_diagnostic(issues, issue);
     }
-    identified || unsupported
+    !encrypted && (identified || unsupported)
 }

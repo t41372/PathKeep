@@ -248,6 +248,10 @@ export function ReaderHeader({
           {header.coverage.reason === 'unknown_suffix' && (
             <Line>{t('agentReader.header.unreadEnd')}</Line>
           )}
+          {/* The tool encrypted the body; PathKeep never looks for its key. */}
+          {header.coverage.reason === 'tool_encrypted_body' && (
+            <Line>{t('agentReader.header.encryptedBody')}</Line>
+          )}
         </>
       )}
     </header>

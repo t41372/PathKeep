@@ -63,6 +63,16 @@ pub(super) fn resolve(
         if !within_root(&candidate, &declared, &canonical_root, canonical_root.is_file()) {
             continue;
         }
+        if source.harness == crate::Harness::Antigravity {
+            let relative = candidate
+                .strip_prefix(&declared)
+                .or_else(|_| candidate.strip_prefix(&canonical_root));
+            if authority.harness != source.harness
+                || !relative.is_ok_and(crate::adapters::antigravity::owns_attachment)
+            {
+                continue;
+            }
+        }
         authorized_location = true;
         let canonical = match super::files::ensure_source_path(&selected_path, &authority.root) {
             Ok(path) => path,

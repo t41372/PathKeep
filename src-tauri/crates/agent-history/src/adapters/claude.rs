@@ -359,6 +359,8 @@ impl SessionFacts {
             .into(),
             harness_version: self.version,
             parent_session_id,
+            additional_project_paths: Vec::new(),
+            reported_step_count: None,
             forked_from_session_id: None,
             model: self.model,
         }

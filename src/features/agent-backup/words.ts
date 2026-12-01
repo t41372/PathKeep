@@ -207,6 +207,8 @@ const NOTE_GROUPS: [RegExp, MessageKey][] = [
     'agentTasks.notes.writing',
   ],
   [/^source_decompression_failed$/, 'agentTasks.notes.compressed'],
+  // Saved as it is; no update of PathKeep would make it readable.
+  [/^tool_encrypted_body$/, 'agentTasks.notes.encrypted'],
   [
     /unsupported|format-limited|^session_metadata_unavailable$/,
     'agentTasks.notes.format',

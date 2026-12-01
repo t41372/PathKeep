@@ -95,6 +95,9 @@ pub(crate) fn capture_inspected(
     inspect(&transaction);
     write_header(&transaction, output)?;
     write_schema(&transaction, output, cancel, deadline)?;
+    // ChunkWriter seals a slice on flush. Each table can grow independently without
+    // shifting the slice boundaries of the tables that follow it.
+    output.flush()?;
     let mut report = SqliteCaptureReport {
         format: SQLITE_EVIDENCE_FORMAT,
         tables: 0,
@@ -112,6 +115,7 @@ pub(crate) fn capture_inspected(
             check_control(cancel, deadline)?;
             let name: String = table.get(0).map_err(source_error)?;
             capture_table(&transaction, &name, output, cancel, deadline, &mut report)?;
+            output.flush()?;
         }
     }
     check_control(cancel, deadline)?;

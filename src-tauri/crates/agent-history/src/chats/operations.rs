@@ -237,7 +237,7 @@ pub(super) fn notice(kind: &str, v: &Value) -> Option<super::record_facts::Notic
         {
             Some(super::record_facts::Notice::Interrupted)
         }
-        ("event_msg.error" | "request/error", _) | (_, Some("api_error")) => {
+        ("event_msg.error" | "request/error" | "ERROR_MESSAGE", _) | (_, Some("api_error")) => {
             Some(super::record_facts::Notice::ApiError)
         }
         ("request/retry" | "event_msg.stream_error", _) | (_, Some("api_retry")) => {

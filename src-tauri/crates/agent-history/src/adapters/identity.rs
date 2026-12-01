@@ -14,6 +14,10 @@ pub struct SourceRelation {
     pub parent_path: Option<String>,
     pub parent_native_id: Option<String>,
     pub fork_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_project_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_step_count: Option<u64>,
 }
 
 /// No capture clock, source-root path, issued counter or lookup contributes to this key.

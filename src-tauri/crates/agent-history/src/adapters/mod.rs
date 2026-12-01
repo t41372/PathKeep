@@ -5,6 +5,7 @@ use std::io::BufRead;
 
 pub use crate::model::*;
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod common;
@@ -13,6 +14,7 @@ pub mod identity;
 pub mod interpretation;
 pub mod pi;
 pub mod session_json;
+pub mod sqlite_transcript;
 pub(crate) mod state;
 
 pub use claude::ClaudeAdapter;
@@ -29,6 +31,11 @@ pub trait Adapter: Send + Sync {
     }
 
     fn harness(&self) -> Harness;
+
+    /// A transcript may use the existing logical SQLite capture codec instead of native bytes.
+    fn sqlite_transcript(&self, _path: &str) -> Option<sqlite_transcript::SqliteTranscript> {
+        None
+    }
 
     /// Supplies a content-derived identity while leaving foreign identities as native links.
     fn conversation_key(
@@ -120,6 +127,7 @@ pub trait Adapter: Send + Sync {
 /// A single registry prevents discovery and parsing from choosing different readers.
 pub fn adapter(harness: Harness) -> &'static dyn Adapter {
     match harness {
+        Harness::Antigravity => &antigravity::Antigravity,
         Harness::ClaudeCode => &ClaudeAdapter,
         Harness::Codex => &CodexAdapter,
         Harness::Pi => &PiAdapter,

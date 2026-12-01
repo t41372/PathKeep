@@ -246,6 +246,8 @@ impl<'a> ParseState<'a> {
             harness_version: None,
             // Pi's parentSession is a path, not a native session ID.
             parent_session_id: None,
+            additional_project_paths: Vec::new(),
+            reported_step_count: None,
             forked_from_session_id: None,
             model: None,
         });

@@ -153,6 +153,7 @@ pub(super) struct Builder {
     classifier: Classifier,
     source: crate::archive::SourceInfo,
     supported: bool,
+    pub(super) sqlite_transcript: bool,
     possible_display: bool,
     facts: super::fact_pages::Writer,
     pending: BTreeMap<u64, Pending>,
@@ -171,6 +172,9 @@ impl Builder {
         Ok(Self {
             possible_display,
             supported: supported(source.harness.parse()?),
+            sqlite_transcript: crate::adapters::adapter(source.harness.parse()?)
+                .sqlite_transcript(&source.relative_path)
+                .is_some(),
             facts: super::fact_pages::Writer::new(
                 source.relative_path.contains("/subagents/"),
                 batch,
@@ -197,11 +201,27 @@ impl Builder {
         let n = loc.ordinal.0;
         let facts = event
             .as_ref()
-            .map(|r| self.facts.extract(archive, owner, &self.source.harness, &r.event))
+            .map(|r| {
+                self.facts.extract(
+                    archive,
+                    owner,
+                    &self.source.harness,
+                    &r.event,
+                    self.sqlite_transcript,
+                )
+            })
             .transpose()?
             .unwrap_or_default();
         let user = event.as_ref().is_some_and(|r| r.event.role.as_deref() == Some("user"));
         let parts = event.as_mut().map(|e| std::mem::take(&mut e.parts)).unwrap_or_default();
+        // SQLite step locators address the original blob cell. The event already carries its
+        // decoded fields, so the authorship pass need not decode large media a second time.
+        let decoded = if self.sqlite_transcript {
+            event.as_mut().map(|record| std::mem::take(&mut record.event.payload))
+        } else {
+            None
+        };
+        let value = decoded.as_ref().or(value);
         let display = if self.possible_display && loc.frame.is_some() {
             let mut row = DisplayRow::from_event(&self.source.id, &loc, event, TEXT_BYTES, true);
             row.truncated |=

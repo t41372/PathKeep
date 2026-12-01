@@ -9,6 +9,7 @@ pub(super) struct Inventory {
     pub files: Vec<super::preparation::PlannedFile>,
     pub issues: Vec<Diagnostic>,
     pub complete: bool,
+    pub state: RootOutcome,
     pub tickets: Vec<String>,
 }
 
@@ -26,6 +27,7 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
                     files: vec![],
                     issues: discovery_issues,
                     complete: false,
+                    state: RootOutcome::default(),
                     tickets: vec![],
                 });
             }
@@ -39,6 +41,7 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
             files: vec![],
             issues: discovery_issues,
             complete: false,
+            state: RootOutcome::default(),
             tickets: vec![],
         });
     }
@@ -60,6 +63,7 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
         files,
         issues: discovery_issues,
         complete: discovered.is_ok(),
+        state: RootOutcome::default(),
         tickets: vec![],
     })
 }

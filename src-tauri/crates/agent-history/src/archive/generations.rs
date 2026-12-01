@@ -10,11 +10,26 @@ impl Archive {
         source_id: &str,
         revision: i64,
         parser: &str,
+        identified: Option<(&SessionMetadata, &str)>,
         expected_head: i64,
         job: &crate::read_model::JobControl,
     ) -> Result<bool> {
         let source = self.source(source_id)?;
         let native = adapter(source.harness.parse()?);
+        if let Some((metadata, reason)) = identified {
+            use sha2::{Digest, Sha256};
+            let parser = format!(
+                "{parser}/{reason}/{}",
+                hex::encode(Sha256::digest(serde_json::to_vec(metadata)?))
+            );
+            if let Some(attempt) = self.prepare_projection(source_id, revision, &parser, false)? {
+                let head = expected_head.into();
+                let reader =
+                    self.stage_capture_reader(&attempt, &Default::default(), job, head, None)?;
+                self.publish_staged(&attempt, metadata, false, false, reader, job, head)?;
+            }
+            return Ok(true);
+        }
         if !native.current_source_only() {
             return Ok(false);
         }
@@ -42,6 +57,8 @@ impl Archive {
                             harness_version: row.get(6)?,
                             parent_session_id: row.get(7)?,
                             model: row.get(8)?,
+                            additional_project_paths: Vec::new(),
+                            reported_step_count: None,
                             forked_from_session_id: row.get(9)?,
                         },
                         row.get::<i64>(10)? as u64,

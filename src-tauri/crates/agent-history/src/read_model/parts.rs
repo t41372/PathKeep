@@ -39,9 +39,15 @@ impl RecordPart {
     }
 }
 
+/// Inline media share the existing attachment chip and lazy byte reader.
+pub(crate) fn media_block(block: &Value) -> bool {
+    matches!(block["type"].as_str(), Some("image" | "input_image" | "audio" | "video" | "file"))
+}
+
 pub(crate) fn render(context: &RecordContext, event: &NativeEvent) -> Vec<RecordPart> {
     use crate::adapters::{claude, codex, deepseek, pi, session_json};
     match context {
+        RecordContext::Antigravity => content(&event.payload["message"]["content"], PartKind::Text),
         RecordContext::Claude => claude::parts(event),
         RecordContext::Codex => codex::parts(event),
         RecordContext::Pi { .. } => pi::parts(event),
