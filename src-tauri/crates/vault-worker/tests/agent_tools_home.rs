@@ -12,13 +12,25 @@ use vault_worker::{VaultSession, data_kinds::preview};
 
 const CHILD: &str = "PATHKEEP_DISCOVERY_TEST_ROOT";
 const OVERRIDE: &str = "CHB_AGENT_TOOLS_HOME";
-const ROOTS: [(&str, &str); 5] = [
-    (".claude", "projects/project/main.jsonl"),
-    (".codex", "sessions/rollout-main.jsonl"),
-    (".pi/agent", "sessions/main.jsonl"),
-    (".dsh", "sessions/project/session.v1.jsonl"),
-    ("Claude", "claude-code-sessions/account/session.json"),
+const BODY: &str = "conversations/0e0c7b2a-1f3d-4c5e-8a9b-0c1d2e3f4a5b.pb";
+/// Every tool's folder under the override, in discovery order, with one file and whether the
+/// preview counts it: Devin's store is checked as a database, and seven bytes aren't one.
+const ROOTS: [(&str, &str, bool); 10] = [
+    (".claude", "projects/project/main.jsonl", true),
+    (".codex", "sessions/rollout-main.jsonl", true),
+    (".pi/agent", "sessions/main.jsonl", true),
+    (".dsh", "sessions/project/session.v1.jsonl", true),
+    (DEVIN, "sessions.db", false),
+    (".gemini/antigravity", BODY, true),
+    (".gemini/antigravity-cli", BODY, true),
+    (".gemini/antigravity-ide", BODY, true),
+    (".gemini/antigravity-backup", BODY, true),
+    ("Claude", "claude-code-sessions/account/session.json", true),
 ];
+#[cfg(windows)]
+const DEVIN: &str = "devin/cli";
+#[cfg(not(windows))]
+const DEVIN: &str = ".local/share/devin/cli";
 
 #[test]
 fn one_override_isolates_presence_preview_and_capture_defaults() {
@@ -36,7 +48,7 @@ fn one_override_isolates_presence_preview_and_capture_defaults() {
                 );
             }
         } else if !Path::new(&root).exists() {
-            assert_eq!(known_sources().len(), 5);
+            assert_eq!(known_sources().len(), ROOTS.len());
             assert!(default_sources().is_empty());
             check_empty_preview(json!({"purpose":"enable"}));
         } else {
@@ -46,7 +58,7 @@ fn one_override_isolates_presence_preview_and_capture_defaults() {
     }
     let temp = tempfile::tempdir().unwrap();
     let isolated = temp.path().join("tool fixtures");
-    for (root, file) in ROOTS {
+    for (root, file, _) in ROOTS {
         let path = isolated.join(root).join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, b"fixture").unwrap();
@@ -80,6 +92,12 @@ fn one_override_isolates_presence_preview_and_capture_defaults() {
     // Cover the ordinary Claude Desktop locations too, including macOS where
     // changing the native tool variables doesn't redirect application data.
     watched.extend([decoy.join("Claude"), decoy.join("Library/Application Support/Claude")]);
+    // Devin follows XDG_DATA_HOME (here the decoy) or ~/.local/share; Antigravity lives in ~/.gemini.
+    watched.extend([decoy.join("devin/cli"), decoy.join(".local/share/devin/cli")]);
+    watched.extend(
+        ["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"]
+            .map(|name| decoy.join(".gemini").join(name)),
+    );
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
     for dir in watched.clone() {
         fs::create_dir_all(&dir).unwrap();
@@ -132,7 +150,7 @@ fn check_empty_preview(request: serde_json::Value) {
 }
 
 fn check_worker(home: &Path) {
-    let expected: Vec<_> = ROOTS.iter().map(|(name, _)| home.join(name)).collect();
+    let expected: Vec<_> = ROOTS.iter().map(|(name, ..)| home.join(name)).collect();
     let paths = |roots: Vec<agent_history::SourceRoot>| {
         roots.into_iter().map(|r| r.root).collect::<Vec<_>>()
     };
@@ -167,10 +185,11 @@ fn check_worker(home: &Path) {
         );
     let rows = report["rows"].as_array().unwrap();
     assert_eq!(rows.len(), expected.len());
-    for (row, path) in rows.iter().zip(&expected) {
+    for ((row, path), (.., counted)) in rows.iter().zip(&expected).zip(ROOTS) {
         assert_eq!(row["path"], json!(path));
-        assert_eq!(row["counts"]["files"], "1");
-        assert_eq!(row["counts"]["sourceBytes"], "7");
+        let (files, bytes) = if counted { ("1", "7") } else { ("0", "0") };
+        assert_eq!(row["counts"]["files"], files, "{}", path.display());
+        assert_eq!(row["counts"]["sourceBytes"], bytes, "{}", path.display());
     }
     assert_eq!(paths(default_sources()), expected);
 }

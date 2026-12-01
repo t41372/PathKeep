@@ -68,7 +68,18 @@ fn open_files_stay_bounded_as_imports_and_searches_accumulate() {
     let sessions = ["budget", "page", "round", "of"].map(|query| search(&vault, query, false));
     let with_sessions = open_files();
     drop(sessions);
-    println!("settled {settled}, with four open searches {with_sessions}, after {}", open_files());
+    // Background work (an index merge, the archive's maintenance after open) holds a file for a
+    // moment; a leaked one never comes back. Count until it settles, for up to five seconds.
+    let after = (0..50)
+        .map(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            open_files()
+        })
+        .find(|&count| count <= settled)
+        .unwrap_or_else(open_files);
+    println!("settled {settled}, with four open searches {with_sessions}, after {after}");
     assert!(with_sessions <= settled + 24, "each open search opened its own files");
-    assert!(open_files() <= settled, "closed searches kept files open");
+    assert!(after <= settled, "closed searches kept files open");
 }
