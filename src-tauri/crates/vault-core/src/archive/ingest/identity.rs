@@ -11,7 +11,10 @@
 //! position, and distinct Takeout instants can share the same millisecond fingerprint.
 //!
 //! Both Takeout formats first match the exact URL and microsecond key, including its occurrence
-//! number for same-instant twins. A legacy candidate must have the same profile, URL and exact
+//! number for same-instant twins. The parser numbers twins by counting the records of the current
+//! instant, so it relies on the export listing newest first, which puts twins next to each other
+//! (both real exports checked were strictly newest first); records of one instant that were not
+//! adjacent would get the same key and count as one visit. A legacy candidate must have the same profile, URL and exact
 //! instant in its saved ISO timestamp. Among those, prefer the matching synthetic visit ID,
 //! then the matching legacy fingerprint, then the lowest archive ID. The import stamps the key
 //! on adoption, so subsequent rows can look it up directly.

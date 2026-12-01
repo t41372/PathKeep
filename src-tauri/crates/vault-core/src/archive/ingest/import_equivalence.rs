@@ -114,7 +114,10 @@ type Record = (String, String, i64);
 ///   whichever chunk;
 /// - 2,000 pages visited about ten times each, a search results page among every hundred;
 /// - copies of the browser's visits at the same millisecond, which hide behind them;
-/// - two records of one page in the same microsecond, with different titles: two visits.
+/// - two records of one page in the same microsecond, with different titles: two visits. A real
+///   export lists newest first, so they are next to each other (the parser counts twins only
+///   within the current instant); here they straddle the first chunk boundary, so the count has
+///   to carry from one chunk into the next.
 fn history_records() -> Vec<Record> {
     let mut records = Vec::new();
     let copies = browser_visits().into_iter().step_by(4);
@@ -141,12 +144,14 @@ fn history_records() -> Vec<Record> {
         records.push((url, format!("Page {page}"), base + n * 61_000));
         n += 1;
     }
-    let twin = base + 999_999;
-    records.push(("https://twin.example/".into(), "Twin, first".into(), twin));
-    records.push(("https://twin.example/".into(), "Twin, second".into(), twin));
     // A fixed scramble (a multiplicative step coprime with the length) instead of a sort.
     let len = records.len();
-    (0..len).map(|i| records[(i * 7_919) % len].clone()).collect()
+    let mut scrambled: Vec<Record> = (0..len).map(|i| records[(i * 7_919) % len].clone()).collect();
+    let twin = base + 999_999;
+    let boundary = super::consumer::BATCH_ROWS - 1;
+    scrambled.insert(boundary, ("https://twin.example/".into(), "Twin, first".into(), twin));
+    scrambled.insert(boundary + 1, ("https://twin.example/".into(), "Twin, second".into(), twin));
+    scrambled
 }
 
 /// My Activity in the same export: copies of Chrome history records, which hide behind them,
