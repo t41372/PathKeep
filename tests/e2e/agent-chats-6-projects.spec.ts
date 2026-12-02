@@ -243,12 +243,16 @@ test('pin, a section named in place, and dragging pins into it in order', async 
         .map((node) => node.id),
     )
     .toEqual([notes.id, tidepool.id])
-  const onScreen = await pinnedCard(page)
-    .locator('[data-project-id]')
-    .evaluateAll((rows) =>
-      rows.map((row) => row.getAttribute('data-project-id')),
+  // The page redraws once its list is read again after the move.
+  await expect
+    .poll(() =>
+      pinnedCard(page)
+        .locator('[data-project-id]')
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute('data-project-id')),
+        ),
     )
-  expect(onScreen).toEqual([notes.id, tidepool.id])
+    .toEqual([notes.id, tidepool.id])
   await testInfo.attach('two pins in a section, in the order dropped', {
     body: await page.screenshot(),
     contentType: 'image/png',
