@@ -8690,6 +8690,7 @@ dependencies = [
  "agent-history",
  "anyhow",
  "chrono",
+ "dunce",
  "flate2",
  "fs4",
  "libc",

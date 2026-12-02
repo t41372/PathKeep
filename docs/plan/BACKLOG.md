@@ -105,14 +105,15 @@
   - Recognize earlier forest stores that predate tables such as `session_window_tools`. They currently report `unknown-schema`.
 - [ ] **WORK-AH-DEVIN-RESUME** — Enable Devin resume when retained creation evidence identifies a verified CLI version. The shared store records no CLI version.
 
-- [ ] **WORK-AH-ANTIGRAVITY** — 支援 Antigravity 的對話（用戶 2026-11-26：「我們是不是還沒做 antigravity 的支持？之後可以做一下。」）
-  - 格式、備份範圍與分工見 [Antigravity 研究與設計](../architecture/research/agent-history/antigravity.md)。前端工具清單、翻譯與桌面 E2E 待接。
+- [x] **WORK-AH-ANTIGRAVITY** — 支援 Antigravity 的對話（用戶 2026-11-26：「我們是不是還沒做 antigravity 的支持？之後可以做一下。」）
+  - 格式、備份範圍與分工見 [Antigravity 研究與設計](../architecture/research/agent-history/antigravity.md)。前端與桌面 E2E 已接上，見 STATUS 5b。
 
 - [ ] **WORK-AH-ANTIGRAVITY-IDE-STATE** — 若舊 IDE 僅剩全域狀態，評估只取 `state.vscdb` 的對話摘要鍵。
 - [ ] **WORK-AH-ANTIGRAVITY-MIRROR-STEPS** — 閱讀器標明並顯示僅存在於已備份 JSONL 鏡像的步驟。
 - [ ] **WORK-AH-ANTIGRAVITY-SWARM** — 從已保存的 board 與 roster 顯示協調者、成員及留言順序。
 - [ ] **WORK-AH-ANTIGRAVITY-INDEX-EXCERPTS** — 讓加密對話可查看保留下來的索引摘錄，標明涵蓋範圍。
 - [ ] **WORK-AH-ANTIGRAVITY-RECORDINGS** — 在閱讀器播放已備份的錄影與有序影格。
+- [ ] **WORK-AH-WIN-SHORT-NAMES** — Windows 上，附件路徑若用 8.3 短檔名（例如 `C:\Users\RUNNER~1\…`）指向已選的資料夾，現在算成「在你選的資料夾外」：閱讀器照這樣說，那個檔案不存。核准範圍只比對路徑的寫法，不去讀沒核准的位置（在 Windows 上可能碰到網路磁碟）。支援的工具都從家目錄組路徑、寫長檔名；短檔名多半來自 %TEMP%，那裡不會是已選的資料夾。真的遇到時，把已選資料夾本身的短檔名也算進比對。
 - [ ] **WORK-AH-ANTIGRAVITY-RESUME** — 等對話能證明 CLI 產品版本，再驗證綁定原工具資料夾的接續指令。
 - [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
 - [ ] **WORK-AH-DEFERRAL-E2E** — 「檔案一直在變，留到下次」只有 Rust 測試證明。E2E 需要一個只在測試版本存在的延遲，放在 `writer.rs` 檢查檔案與複製之間（現有的測試延遲在檔案之間，測試寫入者只能和讀取賽跑）。DeepSeek 附件「存下的內容和名稱不符」同樣只有 Rust 測試：E2E 可在 wipe 之前加一個 v4 對話，附件放錯的位元組。

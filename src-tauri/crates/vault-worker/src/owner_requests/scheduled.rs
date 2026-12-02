@@ -360,6 +360,9 @@ mod join_tests {
                 b"{\"type\":\"session\",\"version\":3,\"id\":\"joined\",\"cwd\":\"/project\"}\n",
             )
             .unwrap();
+            // A review binds the folder's normalized path. Windows can spell the
+            // temp folder with a short 8.3 name, and macOS through `/var`.
+            let pi = agent_history::capture::normalized_root(&pi).unwrap();
             let source =
                 agent_history::SourceRoot { harness: agent_history::Harness::Pi, root: pi };
             let directory = agent_history::capture::directory_handle(&source.root).unwrap();

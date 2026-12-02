@@ -29,6 +29,7 @@ vault-core = { version = "0.1.0", path = "../vault-core" }
 vault-platform = { version = "0.1.0", path = "../vault-platform" }
 
 [dev-dependencies]
+dunce = "1.0.5"
 flate2 = "1.1.9"
 tar = "0.4.46"
 tantivy = "0.27.0"
