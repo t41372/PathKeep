@@ -23,7 +23,10 @@
  *   the same as before: the reader works from what PathKeep saved.
  *
  * Runs after repair and before wipe: the conversations it adds would change
- * what the specs before it count. It deletes the folders it wrote.
+ * what the specs before it count. It deletes the folders it wrote. Repair's
+ * Start Fresh leaves the kind on with this computer's folders to choose
+ * again, which locks the tool switches; the spec chooses the four tools'
+ * folders first, as a person would, so Antigravity turns up after that.
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
@@ -34,9 +37,11 @@ import {
 import {
   agentRun,
   agentRuns,
+  chooseAndStart,
   openBackupPage,
   waitForRunAfter,
 } from './support/agent-backup'
+import { enableDialog } from './support/agent-tools'
 import {
   openChat,
   personRows,
@@ -98,6 +103,17 @@ test('Antigravity’s conversations are backed up, read from the backup, and an 
   page,
 }) => {
   const home = fixture().agents.home
+  await openBackupPage(page)
+  await page.getByRole('button', { name: 'Choose folders…' }).click()
+  await chooseAndStart(page, ['claude-code', 'codex', 'pi', 'deepseek'], false)
+  const setUp = enableDialog(page)
+  await expect(setUp.getByRole('heading', { name: 'Saved' })).toBeVisible({
+    timeout: 120_000,
+  })
+  // The footer's Close; the × in the corner has the same name.
+  await setUp.getByRole('button', { name: 'Close' }).first().click()
+  await expect(setUp).toBeHidden()
+
   const { cli, ide } = writeAntigravity(home)
 
   // Switching the tool on asks for a look at its folders before anything is saved.
