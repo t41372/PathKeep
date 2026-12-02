@@ -102,13 +102,16 @@ test.afterAll(() => {
 test('Antigravity’s conversations are backed up, read from the backup, and an encrypted one says why', async ({
   page,
 }) => {
+  // Several backups, each reading every tool's files with the E2E's 0.3 s delay per file
+  // (about 130 files here): a minute or so each.
+  test.setTimeout(900_000)
   const home = fixture().agents.home
   await openBackupPage(page)
   await page.getByRole('button', { name: 'Choose folders…' }).click()
   await chooseAndStart(page, ['claude-code', 'codex', 'pi', 'deepseek'], false)
   const setUp = enableDialog(page)
   await expect(setUp.getByRole('heading', { name: 'Saved' })).toBeVisible({
-    timeout: 120_000,
+    timeout: 300_000,
   })
   // The footer's Close; the × in the corner has the same name.
   await setUp.getByRole('button', { name: 'Close' }).first().click()

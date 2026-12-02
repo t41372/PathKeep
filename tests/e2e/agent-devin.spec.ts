@@ -177,6 +177,9 @@ test.afterAll(() => {
 test('Devin’s sessions are backed up and read from the backup, with a subagent kept inside a session', async ({
   page,
 }, testInfo) => {
+  // Several backups, each reading every tool's files with the E2E's 0.3 s delay per file
+  // (about 130 files here): a minute or so each.
+  test.setTimeout(900_000)
   const home = fixture().agents.home
   const { cli } = writeDevin(home)
 
