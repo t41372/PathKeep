@@ -403,9 +403,15 @@ mod join_tests {
                 .unwrap()
                 .unwrap()
                 .path();
+            // A file where the attempts folder was, so saving the next phase fails
+            // at once on every system. A folder in place of the record isn't enough:
+            // Windows refuses that rename with "access denied", which is also what a
+            // file another program holds gives, so the save waits and succeeds once
+            // the folder below is put back.
+            let attempts = record.parent().unwrap().to_owned();
             if fault == "phase" {
-                fs::rename(&record, record.with_extension("held")).unwrap();
-                fs::create_dir(&record).unwrap();
+                fs::rename(&attempts, attempts.with_extension("held")).unwrap();
+                fs::write(&attempts, b"").unwrap();
             }
             let (finished, reply) = mpsc::channel();
             std::thread::scope(|scope| {
@@ -430,8 +436,8 @@ mod join_tests {
                     "{fault} returned while Agent capture was blocked"
                 );
                 if fault == "phase" {
-                    fs::remove_dir(&record).unwrap();
-                    fs::rename(record.with_extension("held"), &record).unwrap();
+                    fs::remove_file(&attempts).unwrap();
+                    fs::rename(attempts.with_extension("held"), &attempts).unwrap();
                 }
                 release.send(()).unwrap();
             });
