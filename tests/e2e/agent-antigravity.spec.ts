@@ -7,6 +7,8 @@
  * antigravity.mjs`).
  *
  * Proves:
+ * - choosing the folders again after Start Fresh shows that save to its end
+ *   in the dialog (it used to vanish when the save finished);
  * - switching Antigravity on asks for a look at its folders first; the look
  *   lists the CLI's folder and the IDE's migration copy, and Add approves
  *   them;

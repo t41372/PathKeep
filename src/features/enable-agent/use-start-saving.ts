@@ -94,8 +94,15 @@ function showOn(result: EnableResult) {
       ? {
           policyToken: result.policyToken,
           kinds: list.kinds.map((row) =>
+            // The folders were just chosen here: a kind that asked for them
+            // again (after Start Fresh or a move) no longer does.
             row.kind === 'agent-history'
-              ? { ...row, state: 'on', hasBackupSource: true }
+              ? {
+                  ...row,
+                  state: 'on',
+                  hasBackupSource: true,
+                  sourceReviewRequired: false,
+                }
               : row,
           ),
         }
