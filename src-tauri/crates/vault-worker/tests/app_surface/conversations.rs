@@ -618,6 +618,11 @@ fn the_next_open_records_a_rename_that_a_stopped_backup_published() {
     let published = published_membership(vault, &source);
     assert_eq!(published.0, y);
     assert_eq!(evidence_membership(vault, &source).0, x);
+    // Until the two agree, the conversation can't be undone: kept, not guessed at.
+    assert_eq!(receipts(vault), [json!(["A", 1, 0])]);
+    let undo = vault_core::migration::conversations::undo;
+    assert_eq!(undo(vault, "A".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert!(!archive.session(&y).unwrap().trashed);
     std::fs::remove_dir_all(native.root).unwrap();
 
     f.session.close_vault().unwrap();
@@ -652,6 +657,39 @@ fn a_merge_lends_undo_to_neither_receipt() {
     let _ = archive.reparse_source(&source, &stop_after_publication());
     assert_eq!(archive.session(&y).unwrap().sources.len(), 2);
     assert_eq!(receipts(vault), [json!(["B", 1, 0])]);
+    assert_eq!(undo(vault, "B".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert_eq!(undo(vault, "A".into()).unwrap(), json!({"moved":0,"copyPath":null}));
+    assert!(!archive.session(&y).unwrap().trashed);
+}
+
+/// A stopped backup publishes A's rollout under an ID another source already holds, and the
+/// evidence never hears of it. B's receipt names that ID and still has a source there, so
+/// before this guard B's undo moved the merged conversation, A's rollout with it, to Trash.
+/// While the two disagree, neither import may move it.
+#[test]
+fn a_stopped_backups_merge_lends_undo_to_neither_receipt() {
+    use agent_history::{Harness, SourceRoot};
+    use vault_core::migration::conversations::undo;
+
+    let f = Fixture::new(true);
+    let ImportedRollout { native, source, x, y } = seed_legacy_import(&f);
+    let vault = f.vault();
+    let archive = vault.agent_history().unwrap();
+    let other = SourceRoot { harness: Harness::Codex, root: f.temp.path().join("other") };
+    native::codex_rollout(
+        &other.root,
+        "other",
+        "rollout",
+        &[native::codex_meta("modern", "/project"), native::codex_user("earlier import")],
+    );
+    archive.backup(&[other], &Default::default()).unwrap();
+    assert_eq!(receipts(vault), [json!(["A", 1, 1]), json!(["B", 1, 1])]);
+
+    let _ = archive.backup(std::slice::from_ref(&native), &stop_after_publication());
+    assert_eq!(published_membership(vault, &source).0, y);
+    assert_eq!(evidence_membership(vault, &source).0, x);
+    assert_eq!(archive.session(&y).unwrap().sources.len(), 2);
+    assert_eq!(receipts(vault), [json!(["A", 1, 0]), json!(["B", 1, 0])]);
     assert_eq!(undo(vault, "B".into()).unwrap(), json!({"moved":0,"copyPath":null}));
     assert_eq!(undo(vault, "A".into()).unwrap(), json!({"moved":0,"copyPath":null}));
     assert!(!archive.session(&y).unwrap().trashed);

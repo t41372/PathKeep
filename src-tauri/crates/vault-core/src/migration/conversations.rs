@@ -2,7 +2,11 @@
 //! stage changes until the enclosing install publishes both browsing and conversations.
 use crate::{AppConfig, ProjectPaths, Vault, maintenance};
 use anyhow::{Context, Result};
-use std::{fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 use vault_crypto::DataKey;
 use vault_store::{CancelToken, Db, Priority};
 
@@ -155,23 +159,102 @@ struct Families {
     members: Vec<String>,
 }
 
+/// An import's receipt, by conversation: whether it can still be undone, whether the
+/// evidence holds a top-level source for it, and the evidence's sources of it.
+struct ReceiptMember {
+    eligible: bool,
+    root: bool,
+    sources: Vec<String>,
+}
+
+fn receipt(vault: &Vault, import: &str) -> Result<BTreeMap<String, ReceiptMember>> {
+    let import = import.to_owned();
+    Ok(vault.store().read(E, move |tx| {
+        let rows = tx.query(
+            "SELECT i.conversation_id, i.eligible, c.source_id, c.is_child IS 0
+             FROM ah_import_conversations i
+             LEFT JOIN ah_source_conversations c ON c.conversation_id = i.conversation_id
+             WHERE i.import_id = ?1 ORDER BY i.conversation_id",
+            [import],
+            |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<bool>(1)?,
+                    r.get::<Option<String>>(2)?,
+                    r.get::<bool>(3)?,
+                ))
+            },
+        )?;
+        let mut receipt = BTreeMap::<String, ReceiptMember>::new();
+        for (id, eligible, source, root) in rows {
+            let member = receipt.entry(id).or_insert(ReceiptMember {
+                eligible,
+                root: false,
+                sources: Vec::new(),
+            });
+            if let Some(source) = source {
+                member.sources.push(source);
+                member.root |= root;
+            }
+        }
+        Ok(receipt)
+    })?)
+}
+
+/// The receipt's conversations on which the reader and the evidence disagree. A backup
+/// stopped (or a crash) between a source's publication and the end of its membership batch
+/// leaves the reader at the new ID; the next open settles a rename, and the next capture a
+/// split or merge. Until then neither ID may be undone: undoing the reader's family could
+/// move another import's or this computer's conversation into Trash along with this one.
+/// Both directions are looked up, because an earlier import may hold only a historical
+/// receipt for the new ID, with no evidence source of its own.
+fn unsettled(vault: &Vault, receipt: &BTreeMap<String, ReceiptMember>) -> Result<BTreeSet<String>> {
+    let owners: BTreeMap<&str, &str> = receipt
+        .iter()
+        .flat_map(|(id, member)| member.sources.iter().map(move |s| (s.as_str(), id.as_str())))
+        .collect();
+    let mut unsettled = BTreeSet::new();
+    let entries: Vec<_> = receipt.iter().collect();
+    for page in entries.chunks(128) {
+        let ids = serde_json::to_string(&page.iter().map(|(id, _)| id).collect::<Vec<_>>())?;
+        let sources =
+            serde_json::to_string(&page.iter().flat_map(|(_, m)| &m.sources).collect::<Vec<_>>())?;
+        let heads = vault.store().read(R, move |tx| {
+            tx.query(
+                "SELECT m.source, h.conversation FROM json_each(?1) src
+                 JOIN ah_reader_member m ON m.source = src.value
+                 JOIN ah_reader_head h ON h.publication = m.publication
+                 UNION
+                 SELECT m.source, h.conversation FROM json_each(?2) id
+                 JOIN ah_reader_head h ON h.conversation = id.value
+                 JOIN ah_reader_member m ON m.publication = h.publication",
+                vault_store::params![sources, ids],
+                |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+            )
+        })?;
+        for (source, published) in heads {
+            let former = owners.get(source.as_str()).copied();
+            if former != Some(published.as_str()) {
+                unsettled.extend(former.map(str::to_owned));
+                unsettled.insert(published);
+            }
+        }
+    }
+    Ok(unsettled)
+}
+
 /// Check current parent links against the receipt. Forks have their own root.
 fn families(vault: &Vault, import: &str) -> Result<Families> {
-    use std::collections::{BTreeMap, BTreeSet};
-    let import = import.to_owned();
-    let receipt =
-        vault.store().read(E, move |s| {
-            s.query(
-        "SELECT i.conversation_id,i.eligible,EXISTS (SELECT 1 FROM ah_source_conversations c
-            WHERE c.conversation_id=i.conversation_id AND c.is_child=0)
-         FROM ah_import_conversations i WHERE i.import_id=?1 ORDER BY i.conversation_id",[import],
-        |r|Ok((r.get::<String>(0)?,r.get::<i64>(1)? != 0,r.get::<i64>(2)? != 0)))
-        })?;
+    let receipt = receipt(vault, import)?;
+    let unsettled = unsettled(vault, &receipt)?;
     let mut roots = Vec::new();
     let mut allowed = BTreeSet::new();
     let mut selection = Families { added: 0, eligible: 0, members: Vec::new() };
-    for (id, eligible, root) in receipt {
-        if root {
+    for (id, member) in receipt {
+        // A receipt with no evidence source left lends nothing to whatever the reader
+        // shows under that ID now.
+        let eligible = member.eligible && !member.sources.is_empty() && !unsettled.contains(&id);
+        if member.root {
             selection.added += 1;
             if eligible {
                 roots.push(id.clone());
