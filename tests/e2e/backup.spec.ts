@@ -300,7 +300,10 @@ test('a chosen profile whose folder is gone stays listed until switched off', as
   const firefox = sources.getByRole('switch', {
     name: 'Back up Firefox default-release',
   })
-  const row = sources.getByRole('listitem').filter({ has: firefox })
+  // `has` runs inside each list item, so it names the switch from there.
+  const row = sources.getByRole('listitem').filter({
+    has: page.getByRole('switch', { name: 'Back up Firefox default-release' }),
+  })
   const rescan = sources.getByRole('button', { name: 'Rescan' })
   const backUpFromHome = async () => {
     await page.goto('/#/')
