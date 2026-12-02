@@ -150,7 +150,11 @@ fn check_empty_preview(request: serde_json::Value) {
 }
 
 fn check_worker(home: &Path) {
-    let expected: Vec<_> = ROOTS.iter().map(|(name, ..)| home.join(name)).collect();
+    // The rows show each folder the way the system writes it: `\` on Windows.
+    let expected: Vec<_> = ROOTS
+        .iter()
+        .map(|(name, ..)| name.split('/').fold(home.to_owned(), |path, part| path.join(part)))
+        .collect();
     let paths = |roots: Vec<agent_history::SourceRoot>| {
         roots.into_iter().map(|r| r.root).collect::<Vec<_>>()
     };

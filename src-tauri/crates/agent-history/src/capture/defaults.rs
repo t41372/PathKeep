@@ -144,13 +144,17 @@ fn expand_home(value: OsString, home: &Path) -> PathBuf {
 }
 
 fn append(sources: &mut Vec<SourceRoot>, harness: Harness, root: &Path, keep_missing: bool) {
+    // Rebuilt from its parts, so a folder written as `.pi/agent` reads as
+    // `.pi\agent` on Windows, the way people see it everywhere else.
+    let root: PathBuf = root.components().collect();
     if !keep_missing && !root.exists() {
         return;
     }
-    if sources.iter().any(|source| source.harness == harness && same_location(&source.root, root)) {
+    if sources.iter().any(|source| source.harness == harness && same_location(&source.root, &root))
+    {
         return;
     }
-    sources.push(SourceRoot { harness, root: root.to_owned() });
+    sources.push(SourceRoot { harness, root });
 }
 
 fn same_location(left: &Path, right: &Path) -> bool {
