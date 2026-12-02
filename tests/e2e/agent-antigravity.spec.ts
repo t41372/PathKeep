@@ -122,6 +122,9 @@ test('Antigravity’s conversations are backed up, read from the backup, and an 
   const { cli, ide } = writeAntigravity(home)
 
   // Switching the tool on asks for a look at its folders before anything is saved.
+  // The page looks for tools each time it opens; going to the same address
+  // doesn't open it again, a reload does.
+  await page.reload()
   await openBackupPage(page)
   const row = page
     .getByRole('region', { name: 'Sources' })
