@@ -43,7 +43,6 @@ import {
   openChat,
   personRows,
   programRows,
-  reader,
   readerRow,
   readerTitle,
   rowText,
@@ -301,9 +300,12 @@ test('Devin’s sessions are backed up and read from the backup, with a subagent
   await expect(
     sheetAfter.locator('[data-transcript]').getByText(DEVIN.subagentReply),
   ).toBeVisible()
-  await expect(reader(page)).toBeVisible()
   await testInfo.attach('the subagent read from the backup', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })
+  // The sheet is modal: the reader behind it is hidden until it closes.
+  await page.keyboard.press('Escape')
+  await expect(sheetAfter).toHaveCount(0)
+  await expect(readerTitle(page)).toHaveText(DEVIN.mainTitle)
 })
