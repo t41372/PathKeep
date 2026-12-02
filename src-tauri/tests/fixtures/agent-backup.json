@@ -22,6 +22,14 @@
     }
   },
   "events": {
+    "pathkeep://agent-settings-changed": {
+      "settingsToken": "93456389149c8360a8402e7ee5d0f9ca4541f03570e8d35e5c8d40574ec3429f",
+      "domains": ["sources"]
+    },
+    "pathkeep://data-kinds-changed": {
+      "policyToken": "93456389149c8360a8402e7ee5d0f9ca4541f03570e8d35e5c8d40574ec3429f",
+      "changedKinds": ["agent-history"]
+    },
     "pathkeep://background-task-changed": {
       "taskId": "2ca0f268-e1a1-416e-87e9-d02dff2af61d",
       "state": "succeeded",
@@ -57,14 +65,6 @@
       "kind": "agent-history",
       "trigger": "enable"
     },
-    "pathkeep://agent-settings-changed": {
-      "settingsToken": "93456389149c8360a8402e7ee5d0f9ca4541f03570e8d35e5c8d40574ec3429f",
-      "domains": ["sources"]
-    },
-    "pathkeep://data-kinds-changed": {
-      "policyToken": "93456389149c8360a8402e7ee5d0f9ca4541f03570e8d35e5c8d40574ec3429f",
-      "changedKinds": ["agent-history"]
-    },
     "pathkeep://agent-catalog-changed": {
       "viewToken": "904e92d66d1a50686fa4dd2b8d1783142107b8f2392bf9e770badde1b5c9c0b1",
       "domains": ["backup", "sources"]
@@ -99,6 +99,7 @@
         "attachmentsChanged": "0"
       },
       "reasonCodes": [],
+      "deferredCount": "0",
       "noteCount": "2",
       "newNoteCount": "2",
       "formatNotices": [
@@ -198,6 +199,7 @@
           },
           "sourceBytes": "64",
           "autoDeletesByDefault": false,
+          "deferredCount": "0",
           "noteCount": "2",
           "newNoteCount": "2",
           "notes": [
@@ -256,6 +258,26 @@
           "sourceBytes": "0",
           "tool": "deepseek",
           "enabled": false
+        },
+        {
+          "transcriptFiles": "0",
+          "attachmentFiles": "0",
+          "roots": "0",
+          "children": "0",
+          "onlyInPathkeep": "0",
+          "sourceBytes": "0",
+          "tool": "antigravity",
+          "enabled": false
+        },
+        {
+          "transcriptFiles": "0",
+          "attachmentFiles": "0",
+          "roots": "0",
+          "children": "0",
+          "onlyInPathkeep": "0",
+          "sourceBytes": "0",
+          "tool": "devin",
+          "enabled": false
         }
       ],
       "coverage": {
@@ -290,6 +312,7 @@
         "warningCount": "0",
         "noteCount": "2",
         "newNoteCount": "2",
+        "deferredCount": "0",
         "formatNotices": [
           {
             "tool": "pi",
@@ -328,6 +351,7 @@
           },
           "sourceBytes": "64",
           "autoDeletesByDefault": false,
+          "deferredCount": "0",
           "noteCount": "2",
           "newNoteCount": "2",
           "notes": [
@@ -344,6 +368,17 @@
           ],
           "lastRun": "agent-history:2ca0f268-e1a1-416e-87e9-d02dff2af61d",
           "reason": "unknown-format"
+        },
+        {
+          "rootId": null,
+          "tool": "antigravity",
+          "path": null,
+          "enabled": false,
+          "availability": "disabled",
+          "parts": [],
+          "counts": null,
+          "sourceBytes": null,
+          "autoDeletesByDefault": false
         },
         {
           "rootId": null,
@@ -370,6 +405,17 @@
         {
           "rootId": null,
           "tool": "deepseek",
+          "path": null,
+          "enabled": false,
+          "availability": "disabled",
+          "parts": [],
+          "counts": null,
+          "sourceBytes": null,
+          "autoDeletesByDefault": false
+        },
+        {
+          "rootId": null,
+          "tool": "devin",
           "path": null,
           "enabled": false,
           "availability": "disabled",
@@ -423,6 +469,7 @@
           "warningCount": "0",
           "noteCount": "2",
           "newNoteCount": "2",
+          "deferredCount": "0",
           "formatNotices": [
             {
               "tool": "pi",
@@ -474,6 +521,7 @@
       "warningCount": "0",
       "noteCount": "2",
       "newNoteCount": "2",
+      "deferredCount": "0",
       "formatNotices": [
         {
           "tool": "pi",
@@ -505,6 +553,7 @@
         "endedAt": 1794355200000
       },
       "warnings": [],
+      "deferred": [],
       "notes": [
         {
           "code": "pi-unsupported-version",
@@ -553,6 +602,7 @@
       ],
       "perTool": [
         {
+          "deferredCount": "0",
           "tool": "pi",
           "availability": "unknown-format",
           "rootOutcomes": {

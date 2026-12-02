@@ -510,6 +510,8 @@
       "children": [],
       "versions": null,
       "childrenAfter": null,
+      "inSessionSubagents": [],
+      "inSessionSubagentsAfter": null,
       "leaves": {
         "ordinals": [2],
         "total": 1,
