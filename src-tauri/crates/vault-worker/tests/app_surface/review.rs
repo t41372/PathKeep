@@ -293,6 +293,11 @@ fn denied_reference_only_output_makes_backup_partial() {
         .unwrap();
     assert_eq!(task["state"], "partial");
     assert_eq!(run["warnings"][0]["detail"], "authority_unavailable");
+    // The attachment's own path stays out of the run; the conversation that points to it is named.
+    assert!(
+        run["warnings"][0]["path"].as_str().is_some_and(|p| p.ends_with("test.jsonl")),
+        "{run}"
+    );
 }
 
 #[test]

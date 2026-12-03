@@ -421,3 +421,86 @@ fn dismissing_the_versionless_notice_keeps_a_numbered_notice_from_the_same_tool(
     assert_eq!(remaining["task"]["formatNotices"], json!([numbered]));
     assert_eq!(remaining["task"]["attention"], true);
 }
+
+/// 2026-12-02, the user's real Codex folders: eleven images that conversations pointed to had
+/// been deleted long before PathKeep read them, and every backup since the first said "not
+/// everything was saved" and Codex "some files couldn't be read", although every file was
+/// saved. Nobody can save a file that is gone before the backup reads it, so it is a note on the
+/// conversation that points to it, and the run summary counts notes by reason exactly.
+#[test]
+fn an_attachment_gone_before_the_backup_is_a_note_on_its_conversation() {
+    let f = Fixture::new(true);
+    let folder = f.temp.path().join("codex");
+    let here = folder.join("attachments/here.png");
+    write(&here, b"an image that is still there");
+    // As in the user's folders: a path relative to where Codex ran, and the file long gone.
+    let gone = "shot.png";
+    let thread = "10000000-0000-4000-8000-000000000001";
+    let rollout = native::codex_rollout(
+        &folder,
+        native::TIME,
+        thread,
+        &[
+            native::codex_meta(thread, "/synthetic/work"),
+            json!({"timestamp":native::TIME,"type":"event_msg","payload":{"type":"user_message",
+                "message":"look at these","local_images":[here, gone]}}),
+            native::codex_user("look at these"),
+            native::codex_reply(thread, "r", "seen both"),
+        ],
+    );
+    let (task, run) = finished(&f, |e| {
+        backups::enable(&f.session, enable_request(&review(&f, &folder, "codex")), e)
+    });
+    assert_eq!(task["state"], "succeeded", "{run}");
+    assert_eq!(task["attention"], false);
+    assert_eq!(run["result"], "success");
+    assert_eq!(run["warningCount"], "0");
+    assert_eq!(run["perTool"][0]["availability"], "available");
+    assert_eq!(run["roots"][0]["availability"], "available");
+    let notes = run["notes"].as_array().unwrap();
+    let note = notes
+        .iter()
+        .find(|n| n["code"] == "attachment_not_retained")
+        .unwrap_or_else(|| panic!("no note for the deleted image: {run}"));
+    assert_eq!(note["detail"], "missing");
+    let name = rollout.file_name().unwrap().to_str().unwrap();
+    assert!(
+        note["path"].as_str().is_some_and(|p| p.ends_with(name)),
+        "the note names the conversation's file: {note}"
+    );
+    assert_eq!(
+        run["noteGroups"],
+        json!([{"tool":"codex","code":"attachment_not_retained","detail":"missing","count":"1"}]),
+        "{run}"
+    );
+    assert_eq!(run["warningGroups"], json!([]));
+}
+
+/// The run summary counts what couldn't be saved by tool and reason, exactly, however many
+/// samples the run keeps.
+#[cfg(unix)]
+#[test]
+fn files_the_backup_could_not_read_are_counted_by_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new(true);
+    let root = f.temp.path().join("pi");
+    pi(&root.join("sessions/readable.jsonl"), "readable", 3);
+    let grant = review(&f, &root, "pi");
+    for name in ["one", "two"] {
+        let protected = root.join(format!("sessions/{name}.jsonl"));
+        pi(&protected, name, 3);
+        std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&protected).is_ok() {
+            // A privileged test runner can read this inode despite its mode.
+            return;
+        }
+    }
+    let (_, run) = finished(&f, |e| backups::enable(&f.session, enable_request(&grant), e));
+    assert_eq!(run["result"], "partial");
+    assert_eq!(
+        run["warningGroups"],
+        json!([{"tool":"pi","code":"source_capture_unavailable","detail":null,"count":"2"}]),
+        "{run}"
+    );
+    assert_eq!(run["noteGroups"], json!([]));
+}
