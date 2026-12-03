@@ -105,6 +105,10 @@ impl Fixture {
         // The grant names the folder as the system resolves it (macOS's temp folder is a link).
         let base = dir.path().canonicalize().unwrap();
         corpus(&base, claude, codex);
+        // A file changed less than two seconds before a backup read it is read again by the next
+        // one, whatever its times say (a write in the same clock tick can't be told apart). The
+        // user's files are older than that when a scheduled backup comes.
+        std::thread::sleep(std::time::Duration::from_millis(2_100));
         let roots = [
             SourceRoot { harness: Harness::ClaudeCode, root: base.join("claude") },
             SourceRoot { harness: Harness::Codex, root: base.join("codex") },
@@ -222,6 +226,9 @@ fn a_file_rewritten_with_its_old_size_and_time_is_saved_again() {
     fs::write(&file, after).unwrap();
     fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
     assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    // Past the two seconds in which any change is read again: only the change time, which
+    // nobody can put back, tells this file from the one saved.
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
     let second = fixture.backup();
     assert_eq!(second.report.captured, 1, "the rewritten file is saved again");
 }
