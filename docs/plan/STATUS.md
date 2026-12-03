@@ -109,7 +109,7 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
   - Windows 與 macOS 的 Platform Native 通過（2026-12-03，GitHub Actions）。boxd 的 gate 只有 Linux，只給 Windows 或 macOS 的程式要在這裡才編得到、跑得到（審查的 AG-02、AG-03 等）。Windows：完整 Rust 測試加 release 建置的 lint；macOS：Rust 測試、release lint 與完整 E2E（308 過、4 略過，備份完整性 10 + 1）。Windows 第一輪抓到：
     - Pi、Devin 與 Microsoft Store 版 Claude 的資料夾以 `/` 串接，Windows 上顯示成 `C:\Users\名字\.pi/agent`。改成逐段組起來，顯示 Windows 自己的分隔符號（Agent 對話還沒發布，沒有已存的選擇依賴舊寫法）。
     - 其餘三個是測試本身：GitHub 的 Windows 機器上暫存資料夾用 8.3 短檔名（`RUNNER~1`），兩個測試用這個寫法當已選資料夾或附件路徑，和 app 存的正規路徑對不上；另一個用「資料夾佔住紀錄的位置」讓保存失敗，但 Windows 把這種錯誤當成檔案被別的程式佔用、等一下再試，測試 100 毫秒後就把紀錄放回去，保存反而成功。附件路徑用短檔名指向已選資料夾時算成「在你選的資料夾外」，記進 BACKLOG（`WORK-AH-WIN-SHORT-NAMES`）。
-    - dev 版從最新提交重建為 `app-1203b`（取代 `app-1202`），等用戶驗收。
+    - dev 版從最新提交重建為 `app-1203c`（取代 `app-1202`），等用戶驗收。
     - 用戶 2026-12-02 起回報的（細節見 CHANGELOG 2026-12-02、2026-12-03）：
       - [x] Agent 備份沒有一次正常完成：已經不在的附件被算成沒存下，整次備份變成部分完成。改記在引用它的對話的備註；真實 Codex 資料夾的副本上跑完是完整。
       - [x] Codex 是開源的，為什麼它的對話還有備註：照 Codex 的原始碼讀新的記錄類型、它給每個內容項目標的種類、貼圖訊息的兩份副本。真實副本上看不懂的記錄 41 → 13（11 則是 Codex 自己也不再顯示的退回提問，2 則是 Codex 自己標成 `unknown` 的文字），附件備註 189 → 139（貼圖從對話檔裡的圖片畫；剩下的是 Codex 在 `exec` 裡看過的圖片，記錄裡沒有東西把它們綁到某一張輸出的圖片）。
