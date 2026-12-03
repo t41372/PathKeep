@@ -106,6 +106,10 @@ Group 5 後端交接（2026-11-20，`track/group5`）。匯入撤回、拒絕與
     - Start Fresh 或搬家之後從備份頁「Choose folders…」開始的存檔，對話框存完就自己關掉，看不到結果（Antigravity 的 E2E 抓到）。
     - 其餘是測試本身：工具資料夾清單少了 Antigravity 與 Devin、開啟檔案數測試在背景合併索引時取樣、dev bridge 的 JSON 範例、兩支 E2E 的定位與起始狀態；`minimatch` 的新安全公告（升到 11.0.10，原本的版本覆寫不再需要，拿掉）。
   - 完整 gate 通過（2026-12-02 boxd Linux）：Rust 最後一次改動後的完整 Rust、兩種 clippy、dev bridge、release 設定檢查；之後只改了前端與測試，JS 檢查（格式、lint、翻譯、型別、單元、稽核）在本機、建置與 E2E 在 gate：E2E 311 過、1 略過（Linux 不安裝排程），備份完整性 10 + 1。dev 版 `app-1202` 建好，等用戶驗收。
+  - Windows 與 macOS 的 Platform Native 通過（2026-12-03，GitHub Actions）。boxd 的 gate 只有 Linux，只給 Windows 或 macOS 的程式要在這裡才編得到、跑得到（審查的 AG-02、AG-03 等）。Windows：完整 Rust 測試加 release 建置的 lint；macOS：Rust 測試、release lint 與完整 E2E（308 過、4 略過，備份完整性 10 + 1）。Windows 第一輪抓到：
+    - Pi、Devin 與 Microsoft Store 版 Claude 的資料夾以 `/` 串接，Windows 上顯示成 `C:\Users\名字\.pi/agent`。改成逐段組起來，顯示 Windows 自己的分隔符號（Agent 對話還沒發布，沒有已存的選擇依賴舊寫法）。
+    - 其餘三個是測試本身：GitHub 的 Windows 機器上暫存資料夾用 8.3 短檔名（`RUNNER~1`），兩個測試用這個寫法當已選資料夾或附件路徑，和 app 存的正規路徑對不上；另一個用「資料夾佔住紀錄的位置」讓保存失敗，但 Windows 把這種錯誤當成檔案被別的程式佔用、等一下再試，測試 100 毫秒後就把紀錄放回去，保存反而成功。附件路徑用短檔名指向已選資料夾時算成「在你選的資料夾外」，記進 BACKLOG（`WORK-AH-WIN-SHORT-NAMES`）。
+    - dev 版 `app-1202` 不用重建：之後的改動在 macOS 上沒有差別。
 - [x] **WORK-AH-ANTIGRAVITY** — 備份與閱讀 Google Antigravity 的 Agent 對話（用戶同意用這台電腦的真實資料開發與測試）。
   - App、IDE、CLI 三個資料夾與 IDE 的搬家副本，一段對話一個 cascade ID；本體是每段對話的 SQLite（步驟是 protobuf），從存檔裡保留的內容讀，工具資料夾刪掉也讀得到。真實資料：176 段、127 份可讀本體共 10,054 步、49 份工具自己加密的舊本體（只存原樣，顯示標題與日期並說明原因，不找金鑰）。
   - Codex 寫後端；Opus 審查找到四個要擋的問題（一個壞檔讓整次備份所有工具都停、文字格式的步驟讓建頁失敗、私自略過 `node_modules` 等檔案、前端型別），修好後已合併。Claude 做工具清單、圖示、三種語言的文字、加密的說明，以及 E2E（`agent-antigravity.spec.ts`：工具後來才出現、開啟要先看資料夾、備份、閱讀、加密那段的說明、刪掉資料夾後再備份照樣讀得到）。

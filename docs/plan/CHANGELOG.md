@@ -3378,3 +3378,12 @@ Move imports preserve local Agent conversations, saved text locators, site overr
   - `minimatch` 的三則新安全公告：升到 11.0.10；ESLint 與 typescript-eslint 都已要求 11，原本鎖版本的覆寫拿掉。
 - 只是測試本身的：工具資料夾清單少了 Antigravity 與 Devin；開啟檔案數測試在背景合併索引時取樣（列出程序開著的檔案才看出是合併：合併中新舊段同時開著，合併完從 199 掉到 141，也會蓋掉真正的洩漏；改成數字穩定兩秒後才量）；dev bridge 的 JSON 範例；幾支 E2E 的定位、起始狀態、時限與「畫面還沒重畫就讀」。
 - gate 機器：失敗的 E2E 會把約 4 GB 的測試資料夾留在 `/tmp`（記憶體檔案系統，約 8 GB），留兩份下一輪就沒空間；gate 腳本開跑前先清掉。E2E 的桌面建置改用已編好的 Rust 建置資料夾，不再另佔約 14 GB。
+
+## 2026-12-03 — Windows 與 macOS 的 Platform Native
+
+- boxd 的完整 gate 只有 Linux。只給 Windows 或 macOS 的程式要 Platform Native 才編得到、跑得到，它要手動啟動，推分支不會自動跑。推上候選分支後跑了兩邊。
+- Windows 第一輪三個測試失敗：
+  - 工具資料夾清單的測試抓到 Pi、Devin 與 Microsoft Store 版 Claude 的資料夾在 Windows 上顯示成 `…\.pi/agent`：預設位置以 `/` 串接。改成逐段組起來。
+  - 排程的兩個測試把暫存資料夾的 8.3 短檔名（`RUNNER~1`）當成已選資料夾和 Pi 的附件路徑。app 存的是正規路徑，備份把短檔名的資料夾看成「已變更」而不讀，附件看成「在已選資料夾外」。測試改用 app 會存、Pi 會寫的寫法。附件路徑用短檔名指向已選資料夾仍算在外面，記進 BACKLOG：支援的工具都從家目錄組長檔名。
+- Windows 第二輪剩一個：排程測試用一個資料夾佔住嘗試紀錄的位置，讓保存失敗。Windows 對這個改名回「拒絕存取」，和檔案被別的程式佔用一樣，所以保存最多重試約 1.4 秒；測試 100 毫秒後就放回紀錄，保存成功，跑到後面的注入錯誤。改成在嘗試紀錄的資料夾位置放一個檔案，暫存檔建不起來，每個系統都立刻失敗。
+- 第三輪 Windows 全過（Rust 測試與 release lint）；macOS 一輪全過（Rust 測試、release lint、E2E 308 過 4 略過、備份完整性 10 + 1）。12-01 那輪 macOS 在 `semantic-progress.spec.ts` 遇到 App Lock 的失敗這次沒出現。
