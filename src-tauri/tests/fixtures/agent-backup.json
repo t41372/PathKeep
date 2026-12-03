@@ -552,6 +552,21 @@
         ],
         "endedAt": 1794355200000
       },
+      "warningGroups": [],
+      "noteGroups": [
+        {
+          "tool": "pi",
+          "code": "pi-unsupported-version",
+          "detail": null,
+          "count": "1"
+        },
+        {
+          "tool": "pi",
+          "code": "record-unrecognized",
+          "detail": null,
+          "count": "1"
+        }
+      ],
       "warnings": [],
       "deferred": [],
       "notes": [
