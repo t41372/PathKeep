@@ -13,6 +13,7 @@ import {
   rmSync,
   utimesSync,
 } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 import { FOLLOW_UPS, PI_MODELS, TEMPLATES, turnsFrom } from './bank.mjs'
@@ -205,34 +206,67 @@ export function appendAgentTurns(agents, key, { turns = 1 } = {}) {
  * `local_image_open_tag_text_with_path`), the one the app shows names the
  * file.
  */
-function pasteImage(rows, path) {
+function pasteImage(rows, gone) {
   const sent = rows.find(
     (r) => r.type === 'response_item' && r.payload.role === 'user',
   )
   const shown = rows.find(
     (r) => r.type === 'event_msg' && r.payload.item?.type === 'UserMessage',
   )
-  sent.payload.content.push(
-    { type: 'input_text', text: `<image name=[Image #1] path="${path}">` },
-    // A 1×1 transparent PNG: the image as it was when it was sent.
-    {
-      type: 'input_image',
-      image_url:
-        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    },
-    { type: 'input_text', text: '</image>' },
+  // As Codex writes a prompt whose images come first: the first reached the
+  // model, so its bytes are in the conversation, and the temporary file
+  // Codex saved it to is gone; Codex couldn't read the second when the
+  // prompt was sent and says so where it would go. Each block is labelled,
+  // as Codex does from 0.150.
+  const sentImage = path.join(os.tmpdir(), 'codex-clipboard-sent.png')
+  const images = [
+    [
+      'user.text',
+      {
+        type: 'input_text',
+        text: `<image name=[Image #1] path="${sentImage}">`,
+      },
+    ],
+    [
+      'user.image',
+      {
+        type: 'input_image',
+        // A 1×1 transparent PNG.
+        image_url:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      },
+    ],
+    ['user.text', { type: 'input_text', text: '</image>' }],
+    [
+      'user.text',
+      {
+        type: 'input_text',
+        text: `Codex could not read the local image at \`${gone}\`: No such file or directory (os error 2)`,
+      },
+    ],
+  ]
+  sent.payload.internal_chat_message_metadata_passthrough = {
+    content_item_kinds: [
+      ...images.map(([kind]) => kind),
+      ...sent.payload.content.map(() => 'user.text'),
+    ],
+  }
+  sent.payload.content.unshift(...images.map(([, block]) => block))
+  shown.payload.item.content.unshift(
+    { type: 'local_image', path: sentImage },
+    { type: 'local_image', path: gone },
   )
-  shown.payload.item.content.push({ type: 'local_image', path })
 }
 
 /**
  * Writes a new conversation for `tool` late on the day before `now`, with a
  * unique word, as a tool does when a new session starts between two backups.
- * With `goneImage` (Codex only), its first prompt carries an image pasted as
- * that path, which is not there, as when the system has emptied the
- * temporary folder Codex kept it in. A relative path is read against the
- * Codex folder, so the image counts as gone rather than as outside the
- * folders PathKeep reads.
+ * With `goneImage` (Codex only), its first prompt carries two pasted images:
+ * one Codex sent the model, so the conversation holds it, and one pasted as
+ * that path, which Codex couldn't read when the prompt was sent and which
+ * is not there now. A relative path is read against the Codex folder, so
+ * the second counts as gone rather than as outside the folders PathKeep
+ * reads.
  */
 export function addAgentConversation(
   agents,

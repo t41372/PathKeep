@@ -1,10 +1,11 @@
 /**
  * What a backup's details say when a conversation points to an image that
  * is gone and one of a tool's two folders can't be read (`agent-history.md`
- * §6). A new Codex conversation's first prompt carries an image pasted as a
- * path that isn't there (`addAgentConversation` with `goneImage`), as when
- * the system has emptied the temporary folder Codex kept it in; Claude
- * Code's second folder, the Claude desktop app's, loses its permissions
+ * §6). A new Codex conversation's first prompt carries two pasted images
+ * (`addAgentConversation` with `goneImage`): one the conversation holds,
+ * whose temporary file is gone, and one pasted as a path that isn't there,
+ * which Codex couldn't read when the prompt was sent. Claude Code's second
+ * folder, the Claude desktop app's, loses its permissions
  * (`setAgentToolReadable`). POSIX only, like that mutator.
  *
  * The user's real backups all ended "not everything was saved", Codex
@@ -13,13 +14,14 @@
  * PathKeep read them, and the sentences said nothing more specific.
  *
  * Proves:
- * - the gone image is a note on its conversation, not something the backup
- *   failed to save: Codex reads as it did in the backup before (earlier
- *   specs leave it a file in a format PathKeep can't read yet), never "some
- *   files couldn't be read", and the run's notes count it by reason and name
- *   the conversation's file;
+ * - the image the conversation holds is no note. The gone one is a note on
+ *   its conversation, not something the backup failed to save: Codex reads
+ *   as it did in the backup before (earlier specs leave it a file in a
+ *   format PathKeep can't read yet), never "some files couldn't be read",
+ *   and the run's notes count it by reason and name the conversation's
+ *   file;
  * - the message that pasted it counts as the user's: its file has no other
- *   note (Codex labels the image in the copy it sends the model);
+ *   note (Codex labels each block of the copy it sends the model);
  * - Claude Code says how many of its folders weren't read, and the run's
  *   warnings are counted by tool and reason;
  * - with the folder readable again, "Try again" ends like the backup
