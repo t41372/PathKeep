@@ -70,6 +70,8 @@ pub(crate) struct Workers {
     pub gate: Arc<Gate>,
     metrics: Arc<Mutex<Metrics>>,
     compiled: Arc<AtomicU64>,
+    /// Jobs callers sent, reads and writes. See `Metrics::read_jobs`.
+    jobs: [AtomicU64; 2],
     pub(crate) read_token: Arc<ReadToken>,
 }
 impl Workers {
@@ -107,6 +109,7 @@ impl Workers {
             gate: gate.clone(),
             metrics: metrics.clone(),
             compiled: compiled.clone(),
+            jobs: Default::default(),
             read_token: Default::default(),
         };
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -352,6 +355,7 @@ impl Workers {
                 let _ = tx.send((result, notify));
             })
         });
+        self.jobs[usize::from(!read)].fetch_add(1, Ordering::Relaxed);
         if read {
             self.readers.push(Priority::Interactive, job)?
         } else {
@@ -367,6 +371,8 @@ impl Workers {
         let mut m = self.metrics.lock().unwrap().clone();
         (m.interactive_pending, m.batch_pending) = self.writer.pending();
         m.statements_compiled = self.compiled.load(Ordering::Relaxed);
+        m.read_jobs = self.jobs[0].load(Ordering::Relaxed);
+        m.write_jobs = self.jobs[1].load(Ordering::Relaxed);
         m
     }
 

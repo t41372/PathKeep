@@ -225,7 +225,7 @@ impl AppendTiming {
 
 // Match Vault::storage_config and Vault::attach_conversations for the roles used
 // by capture. In particular, standalone archives omit the desktop pair seals.
-fn encrypted_archive(root: &Path) -> Result<Arc<Archive>> {
+fn encrypted_archive(root: &Path) -> Result<(Arc<Archive>, Arc<vault_store::Store>)> {
     use agent_history::{AgentHistoryResources, schema_steps};
     use vault_crypto::{Envelope, KdfParams, TempCryptIo};
     use vault_layout::ArtifactId;
@@ -249,12 +249,120 @@ fn encrypted_archive(root: &Path) -> Result<Arc<Archive>> {
         search_key: Some(key.derive(vault_layout::spec(index).file_key.expect("search purpose"))),
     };
     let store = Arc::new(Store::open(config)?);
-    let archive = Arc::new(Archive::from_store_controlled(store, resources, &Default::default())?);
+    let archive =
+        Arc::new(Archive::from_store_controlled(store.clone(), resources, &Default::default())?);
     archive.enable_idle_reader_collection();
-    Ok(archive)
+    Ok((archive, store))
+}
+
+/// One first backup of copies of real tool folders: `<source>/claude-code` stands for
+/// `~/.claude` and `<source>/codex` for `~/.codex`; either may be absent. What slows a
+/// backup down (hundreds of subagents under one conversation, very long lines) is hard
+/// to invent, so this times the folders people have. Only sizes and the backup's own
+/// counts are printed, never what the files say.
+fn measure_folders(base: &Path, source: &Path) -> Result<()> {
+    let roots: Vec<SourceRoot> = [(Harness::ClaudeCode, "claude-code"), (Harness::Codex, "codex")]
+        .into_iter()
+        .map(|(harness, dir)| SourceRoot { harness, root: source.join(dir) })
+        .filter(|root| root.root.is_dir())
+        .collect();
+    if roots.is_empty() {
+        return Err("BACKUP_SPEED_SOURCE holds neither claude-code nor codex".into());
+    }
+    let (mut bytes, mut transcripts) = (0, 0);
+    for root in &roots {
+        let (b, n) = transcript_size(&root.root)?;
+        println!("{} transcripts={n} bytes={b}", root.harness.as_str());
+        bytes += b;
+        transcripts += n;
+    }
+    let (archive, store) = encrypted_archive(&base.join("encrypted"))?;
+    // Names each statement that opened an ephemeral table (a new temporary file per run) and
+    // how often. Every statement is explained once more while this is on, so keep the folders
+    // small; the time printed then means nothing.
+    let census = env::var_os("BACKUP_SPEED_EPHEMERAL").is_some();
+    let dbs = [vault_store::Db::AgentHistoryEvidence, vault_store::Db::AgentHistoryReadModel];
+    if census {
+        for db in dbs {
+            store.capture_query_plans(db, true)?;
+        }
+    }
+    let mut grants = BTreeMap::new();
+    for r in &roots {
+        grants.insert(r.root.clone(), directory_identity(&directory_handle(&r.root)?)?);
+    }
+    let lease = archive.reserve_backup(BackupOptions {
+        approved_directories: Some(grants),
+        ..Default::default()
+    })?;
+    let run = archive.start_backup_run()?;
+    println!("begin first pid={}", std::process::id());
+    let start = Instant::now();
+    let report = lease.execute(run, &roots, vec![])?;
+    let wall = start.elapsed().as_secs_f64();
+    println!(
+        "first wall_s={wall:.3} transcript_bytes={bytes} transcripts={transcripts} MB/s={:.3} captured={} unchanged={} revision_bytes={} issues={} status={}",
+        bytes as f64 / MB as f64 / wall,
+        report.captured,
+        report.unchanged,
+        report.bytes,
+        report.issues.len(),
+        report.status
+    );
+    // On a busy computer a small job costs mostly the wait for its thread, so the number of
+    // jobs a file sends says as much about speed there as the time measured here does.
+    for db in dbs {
+        let m = store.metrics(db);
+        let files = report.captured.max(1) as f64;
+        println!(
+            "jobs {db:?}: reads={} writes={} per_saved_file reads={:.1} writes={:.1} passive_checkpoints={} truncate_checkpoints={}",
+            m.read_jobs,
+            m.write_jobs,
+            m.read_jobs as f64 / files,
+            m.write_jobs as f64 / files,
+            m.passive_checkpoints,
+            m.truncate_checkpoints
+        );
+    }
+    if census {
+        for db in dbs {
+            let mut runs = BTreeMap::<String, u64>::new();
+            for sql in store.take_ephemeral_tables(db)? {
+                *runs.entry(sql.split_whitespace().collect::<Vec<_>>().join(" ")).or_default() += 1;
+            }
+            let mut runs = runs.into_iter().collect::<Vec<_>>();
+            runs.sort_by(|a, b| b.1.cmp(&a.1));
+            println!("ephemeral {db:?}: {} runs", runs.iter().map(|r| r.1).sum::<u64>());
+            for (sql, n) in runs {
+                println!("  {n:7} {}", sql.chars().take(220).collect::<String>());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bytes and count of the `.jsonl` files under `dir`: what a backup's MB/s is over.
+fn transcript_size(dir: &Path) -> io::Result<(u64, u64)> {
+    let (mut bytes, mut count) = (0, 0);
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let (b, n) = transcript_size(&entry.path())?;
+            bytes += b;
+            count += n;
+        } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "jsonl") {
+            bytes += entry.metadata()?.len();
+            count += 1;
+        }
+    }
+    Ok((bytes, count))
 }
 
 fn measure(base: &Path) -> Result<()> {
+    if let Some(source) = env::var_os("BACKUP_SPEED_SOURCE") {
+        return measure_folders(base, Path::new(&source));
+    }
     let mb = env::var("BACKUP_SPEED_MB").unwrap_or_else(|_| "2000".into()).parse::<u64>()?;
     if !(1..=17_500).contains(&mb) {
         return Err("BACKUP_SPEED_MB must be 1..17500".into());
@@ -302,7 +410,7 @@ fn measure(base: &Path) -> Result<()> {
         );
         files.push(group);
     }
-    let archive = encrypted_archive(&base.join("encrypted"))?;
+    let (archive, _) = encrypted_archive(&base.join("encrypted"))?;
     let append_largest = env::var_os("BACKUP_SPEED_APPEND_LARGEST").is_some();
     let stages: &[&str] = if append_largest {
         &["first", "append-largest", "append-largest", "append-largest"]

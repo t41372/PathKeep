@@ -89,15 +89,23 @@ pub(crate) fn refresh(
 }
 
 /// Either index can route an invalidation if one dependency row has been lost.
+///
+/// One statement per index, not a `UNION` of the two: the union opens an ephemeral table,
+/// a new temporary file each time (`temp_store=FILE`), and this runs for every key of
+/// every file a backup saves. A conversation both indexes name is marked twice in the
+/// same transaction, which leaves it marked once.
 pub(crate) fn dirty_dependency(tx: &Session<'_>, key: &str) -> vault_store::Result<()> {
-    let tickets = tx.execute(
-        "INSERT OR REPLACE INTO ah_reader_dirty
-            SELECT h.conversation,lower(hex(randomblob(16))) FROM (
-                SELECT publication FROM ah_reader_dependency WHERE target=?1
-                UNION SELECT publication FROM ah_reader_route WHERE target=?1
-            ) d JOIN ah_reader_head h ON h.publication=d.publication",
-        [key],
-    )?;
+    let mut tickets = 0;
+    for index in ["ah_reader_dependency", "ah_reader_route"] {
+        tickets += tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO ah_reader_dirty
+                    SELECT h.conversation,lower(hex(randomblob(16))) FROM {index} d
+                    JOIN ah_reader_head h ON h.publication=d.publication WHERE d.target=?1"
+            ),
+            [key],
+        )?;
+    }
     if tickets != 0 {
         tx.report_reader_repair(|| Ok(true));
     }

@@ -28,6 +28,12 @@ pub struct Metrics {
     /// Statements compiled on this database's connections. Reused statements
     /// don't count, so a batch that repeats one statement compiles it once.
     pub statements_compiled: u64,
+    /// Reads callers sent this database. Each one waits for a reader thread to pick it up, and
+    /// on a busy computer that wait, not the read, is most of what a small job costs, so work
+    /// done per file is judged by how many jobs it sends as well as by its CPU time.
+    pub read_jobs: u64,
+    /// Writes callers sent: a wait for the writer thread like a read, and a commit each.
+    pub write_jobs: u64,
 }
 #[derive(Default)]
 struct Admission {
