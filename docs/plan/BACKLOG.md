@@ -381,6 +381,11 @@
   - 0.x 寫 `"0.34.0"` 等於鎖在 0.34.x，要手動升（rig 已在 `WORK-AI-AGENT-TURNS` 換掉）。
   - 列出所有落後的 Rust 與 JS 依賴：先升範圍內的（`cargo update`、`bun update`），major 一個一個升（tokenizers、getrandom、lucide-react 的圖示改名、TypeScript / ESLint、tauri 與它的 plugins），合在一次 gate 裡跑，失敗才二分；要鎖舊版的在宣告旁寫理由（AGENTS.md 供應鏈）。最後跑 `check:supply-chain`。
   - 2026-10-18 發布 v0.4.0 前為了清 RustSec 先升了 rustls、wasmtime、zip（到 9）、rmcp（到 3）、tar、serde_with、openssl（CHANGELOG）。其餘的還沒掃。
+  - 2026-12-03 為了清 RustSec 先把 wasmtime / wasmtime-wasi 升到 48 線最後一版 48.0.10；最新是 51。升 51 要照它的 changelog 改 code-mode 沙盒（`vault-core`），並重跑沙盒的安全測試。
+
+- [ ] **WORK-CHRONO-TO-JIFF** — 我們自己的 crate 不再用 chrono / chrono-tz（RUSTSEC-2026-0543、0555：不再維護，沒有漏洞，2026-12-03 先列進允許清單）
+  - 直接用到的：`agent-history`、`browser-history-parser`、`vault-core`、`pathkeep-desktop`。公告建議 jiff 或 time。
+  - rmcp、schemars（經 rig-core）也帶進 chrono，所以改完公告還會在；它們都換掉以後，再把允許清單那兩條刪掉。
 
 - [!] **WORK-WINDOWS-SNAP-LAYOUTS** — Windows 11 的貼齊版面與自畫視窗按鈕的實機確認（2026-10-13 `WORK-UI-POLISH-2026-10` 留下）[!blocked: 要一台 Windows 11 與 GNOME / KDE 的 Linux 桌面來建置與實看]
   - 現況：Windows、Linux 已關掉系統標題列，最小化 / 最大化 / 關閉由 app 畫在右上角，每個畫面都有（`src/app/window-chrome/`）。2026-11-14 在 Linux 的真視窗上點過，有 X11 的 xfwm4，GNOME 46 的 X11 與 Wayland：按鈕、拖動、雙擊最大化、邊緣縮放都有效（`WORK-WINDOW-FRAME-EVERY-SCREEN`）。Linux 那份現在每次 CI 都跑。Windows 從沒看過，KDE 也還沒有（另見 `WORK-WAYLAND-UNDECORATED`）。滑鼠停在最大化上時 Windows 11 的貼齊版面不會出現。
