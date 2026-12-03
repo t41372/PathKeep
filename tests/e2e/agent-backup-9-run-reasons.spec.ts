@@ -14,8 +14,10 @@
  *
  * Proves:
  * - the gone image is a note on its conversation, not something the backup
- *   failed to save: Codex reads "Read in full.", and the run's notes count
- *   it by reason and name the conversation's file;
+ *   failed to save: Codex reads as it did in the backup before (earlier
+ *   specs leave it a file in a format PathKeep can't read yet), never "some
+ *   files couldn't be read", and the run's notes count it by reason and name
+ *   the conversation's file;
  * - the message that pasted it counts as the user's: its file has no other
  *   note (Codex labels the image in the copy it sends the model);
  * - Claude Code says how many of its folders weren't read, and the run's
@@ -48,6 +50,11 @@ test('a gone image is a note, and a folder that can’t be read is counted by re
   test.skip(process.platform === 'win32', 'chmod does not stop reads there')
   const [previous] = await agentRuns(1)
   const attentionBefore = (await agentTasks('attention')).length
+  const codexBefore = (await agentRunWhole(previous.runRef)).perTool?.find(
+    (item) => item.tool === 'codex',
+  )?.availability
+  expect(codexBefore).toBeDefined()
+  expect(['unreadable', 'partial']).not.toContain(codexBefore)
 
   let agents = addAgentConversation(fixture().agents, 'codex', {
     goneImage: 'shot.png',
@@ -63,7 +70,7 @@ test('a gone image is a note, and a folder that can’t be read is counted by re
     const tool = (id: string) =>
       detail.perTool?.find((item) => item.tool === id)
     expect(run.result).toBe('partial')
-    expect(tool('codex')?.availability).toBe('available')
+    expect(tool('codex')?.availability).toBe(codexBefore)
     expect(tool('claude-code')?.rootOutcomes).toEqual({
       available: '1',
       'root-unreadable': '1',
@@ -92,8 +99,8 @@ test('a gone image is a note, and a folder that can’t be read is counted by re
     // The run's details, as the user reads them.
     await page.getByRole('button', { name: 'See what happened' }).click()
     const sheet = page.getByRole('dialog')
-    await expect(sheet.locator('li[data-tool="codex"]')).toHaveText(
-      /Read in full\./,
+    await expect(sheet.locator('li[data-tool="codex"]')).not.toContainText(
+      'couldn’t be read',
     )
     const claude = sheet.locator('li[data-tool="claude-code"]')
     await expect(claude).toContainText(

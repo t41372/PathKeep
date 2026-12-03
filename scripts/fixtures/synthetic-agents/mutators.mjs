@@ -229,8 +229,10 @@ function pasteImage(rows, path) {
  * Writes a new conversation for `tool` late on the day before `now`, with a
  * unique word, as a tool does when a new session starts between two backups.
  * With `goneImage` (Codex only), its first prompt carries an image pasted as
- * that path, which is not there: Codex keeps pasted images in the system's
- * temporary folder, which the system empties after a few days.
+ * that path, which is not there, as when the system has emptied the
+ * temporary folder Codex kept it in. A relative path is read against the
+ * Codex folder, so the image counts as gone rather than as outside the
+ * folders PathKeep reads.
  */
 export function addAgentConversation(
   agents,

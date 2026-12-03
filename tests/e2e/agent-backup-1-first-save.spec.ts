@@ -279,9 +279,13 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
   await expect(listed).toContainText(
     'These files are saved as they are. The notes say what PathKeep couldn’t make sense of while reading them; nothing is missing because of them.',
   )
-  // The sheet shows the first page of notes until "Show more".
+  // The sheet shows the first page of notes until "Show more", under the
+  // table that counts them by reason.
   const firstPage = (await agentRun(run.runRef)).notes ?? []
-  await expect(listed.getByRole('listitem')).toHaveCount(firstPage.length)
+  await expect(listed.locator('li[data-code]')).toHaveCount(firstPage.length)
+  await expect(
+    listed.getByRole('list', { name: 'By reason' }).getByRole('listitem'),
+  ).not.toHaveCount(0)
   await expect(
     listed.locator('li[data-code="empty_transcript"]').first(),
   ).toContainText('Claude Code: An empty file: it holds no conversation yet.')
