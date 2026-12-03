@@ -251,3 +251,33 @@ fn a_changing_devin_history_is_deferred_as_an_attachment() {
     assert!(item.path.is_none());
     assert!(item.earlier_copy_kept);
 }
+
+#[test]
+fn deferring_a_rewrite_discards_the_previous_native_file_facts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = SourceRoot { harness: crate::Harness::Pi, root: temp.path().join("pi") };
+    let archive = Archive::create_unencrypted(&temp.path().join("archive")).unwrap();
+    let dir = root.root.join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("changing.jsonl");
+    fs::write(&file, b"{\"type\":\"session\",\"version\":3,\"id\":\"changing\"}\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    archive.backup(std::slice::from_ref(&root), &Default::default()).unwrap();
+    let facts = || {
+        archive
+            .store
+            .read(vault_store::Db::AgentHistoryEvidence, |s| {
+                s.query_one("SELECT count(*) FROM ah_file_facts", (), |r| Ok(r.get::<i64>(0)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(facts(), 1);
+    let append = |path: &std::path::Path| {
+        fs::OpenOptions::new().append(true).open(path).unwrap().write_all(b"\n").unwrap();
+    };
+    append(&file);
+    let options = BackupOptions { after_inspection: Some(Arc::new(append)), ..Default::default() };
+    let report = archive.backup(&[root], &options).unwrap();
+    assert_eq!(report.capture_outcome.unwrap().deferred.len(), 1);
+    assert_eq!(facts(), 0);
+}

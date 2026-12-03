@@ -113,6 +113,14 @@ pub(super) fn capture_raw(
             if matches!(error, Error::Cancelled) {
                 return Err(error);
             }
+            if admission.as_ref().is_some_and(|a| a.facts.is_some()) {
+                let id = source_id.to_owned();
+                archive.store.write(
+                    vault_store::Db::AgentHistoryEvidence,
+                    vault_store::Priority::Batch,
+                    move |s| s.execute("DELETE FROM ah_file_facts WHERE source_id=?1", [id]),
+                )?;
+            }
             archive.set_coverage(source_id, false)?;
             if reference {
                 archive.reference_coverage_scope(source_id)?;

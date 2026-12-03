@@ -157,6 +157,12 @@ impl Pending {
                     }
                 }
             }
+            let root_path = root.root.to_string_lossy().into_owned();
+            let tool = root.harness.as_str();
+            let recorded=archive.store.read(Db::AgentHistoryEvidence,move |tx| {
+                tx.query("SELECT id FROM ah_sources WHERE harness=?1 AND root=?2 AND latest_revision_id IS NOT NULL",
+                    params![tool,root_path],|r|Ok(r.get::<String>(0)?))
+            })?.into_iter().collect::<std::collections::HashSet<_>>();
             for planned in &mut inventory.files {
                 let file = &planned.artifact;
                 check_cancel(options)?;
@@ -174,16 +180,23 @@ impl Pending {
                 }
                 let Ok(source) = source_identity(root, file) else { continue };
                 if !pending.sources.contains_key(&source) {
-                    planned.fresh = file.current
+                    planned.fresh = !recorded.contains(&source)
+                        && file.current
                         && adapter(root.harness).publishes_transcript(&file.relative_path);
                     inventory.tickets.push(source.clone());
                     let name = if adapter(root.harness).needs_first_line_end() {
-                        let _decoder = if root.harness == crate::Harness::ClaudeCode {
-                            None
+                        if recorded.contains(&source) {
+                            // A pending interpretation can choose a different native ID. Hold its
+                            // peers until capture resolves it without opening the native header.
+                            String::new()
                         } else {
-                            Some(archive.jobs.enter_scan(&options.cancel)?)
-                        };
-                        native_name(archive, root, file, options).unwrap_or_default()
+                            let _decoder = if root.harness == crate::Harness::ClaudeCode {
+                                None
+                            } else {
+                                Some(archive.jobs.enter_scan(&options.cancel)?)
+                            };
+                            native_name(archive, root, file, options).unwrap_or_default()
+                        }
                     } else {
                         source.clone()
                     };

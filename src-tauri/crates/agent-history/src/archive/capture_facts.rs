@@ -3,6 +3,23 @@
 use crate::{Archive, Result};
 use vault_store::{Db, OptionalRow, Priority, Session, params};
 
+/// Replace the one local witness even when a digest reselects an older revision.
+pub(crate) fn remember_facts(
+    tx: &Session<'_>,
+    source: &str,
+    revision: i64,
+    facts: Option<&str>,
+) -> vault_store::Result<()> {
+    if let Some(facts) = facts {
+        tx.execute("INSERT INTO ah_file_facts(source_id,revision_id,facts) VALUES(?1,?2,?3)
+            ON CONFLICT(source_id) DO UPDATE SET revision_id=excluded.revision_id,facts=excluded.facts",
+            params![source,revision,facts])?;
+    } else {
+        tx.execute("DELETE FROM ah_file_facts WHERE source_id=?1", [source])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn file_commit(
     tx: &Session<'_>,
     run: i64,
@@ -10,23 +27,16 @@ pub(crate) fn file_commit(
     revision: i64,
     bytes: u64,
     unchanged: bool,
+    file: &mut super::run_files::File,
 ) -> vault_store::Result<()> {
-    let prior = tx
-        .query_one(
-            "SELECT outcome,bytes,classified FROM ah_run_files WHERE run_id=?1 AND source_id=?2",
-            params![run, source],
-            |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)? != 0)),
-        )
-        .optional()?;
-    let mut classified = prior.as_ref().is_some_and(|(_, _, classified)| *classified);
-    if prior.as_ref().is_none_or(|(state, _, _)| state == "visited") {
+    if file.saved.is_none() {
         tally(tx, run, source, if unchanged { "filesUnchanged" } else { "filesCaptured" }, 1)?;
         let kind: String =
             tx.query_one("SELECT kind FROM ah_sources WHERE id=?1", [source], |r| Ok(r.get(0)?))?;
         // Only a file counted in the pending transcript bucket may leave it,
         // even if a later discovery promotes a reference in this same run.
-        classified = kind != "transcript";
-        if !classified {
+        file.classified = kind != "transcript";
+        if !file.classified {
             tally(tx, run, source, "unclassified", 1)?;
         }
         if !unchanged {
@@ -35,10 +45,10 @@ pub(crate) fn file_commit(
                 tally(tx, run, source, "attachmentsChanged", 1)?;
             }
         }
-    } else if let Some((state, previous_bytes, _)) = &prior
+    } else if let Some((previous_bytes, was_changed)) = file.saved
         && !unchanged
     {
-        if state == "unchanged" {
+        if !was_changed {
             tally(tx, run, source, "filesCaptured", 1)?;
             tally(tx, run, source, "filesUnchanged", -1)?;
             tally(tx, run, source, "sourceBytes", bytes as i64)?;
@@ -46,11 +56,24 @@ pub(crate) fn file_commit(
             tally(tx, run, source, "sourceBytes", bytes as i64 - previous_bytes)?;
         }
     }
+    let captured = !unchanged || file.saved.is_some_and(|(_, changed)| changed);
+    file.saved = Some((bytes as i64, captured));
+    if unchanged
+        && !captured
+        && !tx.query_one(
+            "SELECT EXISTS(SELECT 1 FROM ah_source_observations
+        WHERE run_id=?1 AND source_id=?2)",
+            params![run, source],
+            |r| Ok(r.get::<i64>(0)? != 0),
+        )?
+    {
+        return Ok(());
+    }
     tx.execute("INSERT INTO ah_run_files(run_id,source_id,revision_id,bytes,outcome,classified)
         VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(run_id,source_id) DO UPDATE SET
         revision_id=excluded.revision_id,bytes=excluded.bytes,classified=excluded.classified,
         outcome=CASE WHEN ah_run_files.outcome='captured' THEN 'captured' ELSE excluded.outcome END",
-        params![run,source,revision,bytes as i64,if unchanged {"unchanged"} else {"captured"}, i64::from(classified)])?;
+        params![run,source,revision,bytes as i64,if unchanged {"unchanged"} else {"captured"}, i64::from(file.classified)])?;
     Ok(())
 }
 
@@ -70,28 +93,39 @@ pub(super) fn tally(
     Ok(())
 }
 
-fn classify_file(tx: &Session<'_>, run: i64, source: &str) -> vault_store::Result<()> {
-    if tx.execute(
-        "UPDATE ah_run_files SET classified=1 WHERE run_id=?1 AND source_id=?2
-            AND classified=0 AND outcome IN ('captured','unchanged')",
-        params![run, source],
-    )? > 0
-    {
+fn classify_file(
+    tx: &Session<'_>,
+    run: i64,
+    source: &str,
+    file: &mut super::run_files::File,
+) -> vault_store::Result<()> {
+    if file.saved.is_some() && !file.classified {
         tally(tx, run, source, "unclassified", -1)?;
+        tx.execute(
+            "UPDATE ah_run_files SET classified=1 WHERE run_id=?1 AND source_id=?2",
+            params![run, source],
+        )?;
+        file.classified = true;
     }
     Ok(())
 }
 
-pub(super) fn visit_file(tx: &Session<'_>, run: i64, source: &str) -> vault_store::Result<()> {
-    let added = tx.execute("INSERT OR IGNORE INTO ah_run_files(run_id,source_id,bytes,outcome) VALUES(?1,?2,0,'visited')", params![run,source])?;
-    if added > 0 {
+pub(super) fn visit_file(
+    tx: &Session<'_>,
+    run: i64,
+    source: &str,
+    file: &mut super::run_files::File,
+) -> vault_store::Result<()> {
+    if !file.visited {
         tally(tx, run, source, "filesVisited", 1)?;
+        file.visited = true;
     }
     Ok(())
 }
 
 impl Archive {
     pub(crate) fn file_problem(&self, run: i64, source: &str, metric: &str) -> Result<()> {
+        let files = self.run_files.clone();
         let (source, metric) = (source.to_owned(), metric.to_owned());
         self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
             let added = tx.execute(
@@ -103,7 +137,12 @@ impl Archive {
                 tally(tx, run, &source, &metric, 1)?;
             }
             if metric == "unknownFormat" {
-                classify_file(tx, run, &source)?;
+                classify_file(
+                    tx,
+                    run,
+                    &source,
+                    files.lock().expect("run files").file(run, &source),
+                )?;
             }
             Ok(())
         })?;
@@ -122,7 +161,7 @@ impl Archive {
         let (tool, path) = (source.harness.to_string(), source.root.to_string_lossy().into_owned());
         self.store.write(Db::AgentHistoryEvidence,Priority::Batch,move |s|{
             s.execute("INSERT OR REPLACE INTO ah_run_roots(run_id,root_id,tool,state) VALUES(?1,?2,?3,?4)",params![run,id,tool.clone(),state.clone()])?;
-            s.execute("INSERT OR REPLACE INTO ah_root_state(harness,root,state,run_id) VALUES(?1,?2,?3,?4)",params![tool,path,state,run])?;
+            s.execute("INSERT INTO ah_root_state(harness,root,state,run_id) VALUES(?1,?2,?3,?4) ON CONFLICT(harness,root) DO UPDATE SET state=excluded.state,run_id=excluded.run_id",params![tool,path,state,run])?;
             Ok(())
         })?;
         Ok(())
@@ -134,7 +173,21 @@ impl Archive {
         revision: i64,
         bytes: u64,
     ) -> Result<()> {
+        self.checked_unchanged_file(run, source, revision, bytes, None)
+    }
+
+    /// A full read supplies an observation, clearing the previous witness when
+    /// its timestamps were racy. A metadata hit reuses the existing witness.
+    pub(crate) fn checked_unchanged_file(
+        &self,
+        run: i64,
+        source: &str,
+        revision: i64,
+        bytes: u64,
+        observed: Option<Option<String>>,
+    ) -> Result<()> {
         let source = source.to_owned();
+        let files = self.run_files.clone();
         Ok(self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
             let current = tx.query_one(
                 "SELECT latest_revision_id FROM ah_sources WHERE id=?1",
@@ -146,7 +199,18 @@ impl Archive {
                     "source head changed during inspection".into(),
                 )));
             }
-            file_commit(tx, run, &source, revision, bytes, true)
+            if let Some(observed) = observed {
+                remember_facts(tx, &source, revision, observed.as_deref())?;
+            }
+            file_commit(
+                tx,
+                run,
+                &source,
+                revision,
+                bytes,
+                true,
+                files.lock().expect("run files").file(run, &source),
+            )
         })?)
     }
     /// An archive from before desktop receipts can already serve this identity.
@@ -187,6 +251,7 @@ pub(super) fn record_identity(
     identity: (&str, bool),
     changed: bool,
     previously_known: bool,
+    files: &std::sync::Mutex<super::run_files::RunFiles>,
 ) -> vault_store::Result<Option<&'static str>> {
     let (id, child) = identity;
     let known = previously_known
@@ -196,7 +261,8 @@ pub(super) fn record_identity(
             |r| Ok(r.get::<i64>(0)? != 0),
         )?;
     tx.execute("INSERT INTO ah_source_conversations(source_id,conversation_id,is_child,revision_id) VALUES(?1,?2,?3,?4)
-        ON CONFLICT(source_id) DO UPDATE SET conversation_id=excluded.conversation_id,is_child=excluded.is_child,revision_id=excluded.revision_id",
+        ON CONFLICT(source_id) DO UPDATE SET conversation_id=excluded.conversation_id,is_child=excluded.is_child,revision_id=excluded.revision_id
+        WHERE conversation_id<>excluded.conversation_id OR is_child<>excluded.is_child OR revision_id<>excluded.revision_id",
         params![source,id,i64::from(child),revision])?;
     let (raw, decoded) = tx.query_one(
         "SELECT r.digest, CASE WHEN src.harness = 'codex' THEN (
@@ -222,7 +288,7 @@ pub(super) fn record_identity(
         super::move_import::clear_eligibility(tx, id)?;
     }
     let Some(run) = run else { return Ok(None) };
-    classify_file(tx, run, source)?;
+    classify_file(tx, run, source, files.lock().expect("run files").file(run, source))?;
     let (outcome, metric) = match (known, changed && novel_digest, child) {
         (false, _, true) => ("new-child", "newChildren"),
         (false, _, false) => ("new-root", "newRoots"),

@@ -20,30 +20,38 @@ pub(super) fn observation(
     id: &str,
     seen: bool,
     now: i64,
+    file: &mut super::run_files::File,
 ) -> vault_store::Result<bool> {
-    let missing =
-        tx.query_one("SELECT missing_since IS NOT NULL FROM ah_sources WHERE id=?1", [id], |r| {
-            Ok(r.get::<i64>(0)? != 0)
-        })?;
-    let added = tx.execute(
-        "
-                INSERT OR IGNORE INTO ah_source_observations(run_id, source_id, seen, observed_at)
-                VALUES(?1, ?2, ?3, ?4)",
+    let (missing, first) = tx.query_one(
+        "SELECT missing_since IS NOT NULL,last_seen_at IS NULL OR awaiting_local_sighting=1
+        FROM ah_sources WHERE id=?1",
+        [id],
+        |r| Ok((r.get::<i64>(0)? != 0, r.get::<i64>(1)? != 0)),
+    )?;
+    file.seen |= seen;
+    if !seen && !file.absent {
+        super::capture_facts::tally(tx, run, id, "filesAbsent", 1)?;
+        file.absent = true;
+    }
+    if (seen && !missing && !first) || (!seen && missing) {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO ah_source_observations(run_id,source_id,seen,observed_at)
+        VALUES(?1,?2,?3,?4)",
         params![run, id, i64::from(seen), now],
     )?;
-    if !seen && added > 0 {
-        super::capture_facts::tally(tx, run, id, "filesAbsent", 1)?;
-    }
     if seen {
         tx.execute(
             "
-                UPDATE ah_sources SET last_seen_at=?1, missing_since=NULL WHERE id=?2",
+                UPDATE ah_sources SET last_seen_at=?1, missing_since=NULL,awaiting_local_sighting=0 WHERE id=?2",
             params![now, id],
         )?;
     } else {
         tx.execute(
             "
-                UPDATE ah_sources SET missing_since=coalesce(missing_since, ?1) WHERE id=?2",
+                UPDATE ah_sources SET last_seen_at=(SELECT last_seen_at FROM ah_observed_sources WHERE id=?2),
+                    missing_since=?1 WHERE id=?2 AND missing_since IS NULL",
             params![now, id],
         )?;
     }
@@ -55,8 +63,19 @@ impl Archive {
         let source = id.to_owned();
         let id = id.to_owned();
         let now = chrono::Utc::now().timestamp_millis();
+        let files = self.run_files.clone();
         let changed = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            observation(tx, run, &id, seen, now)
+            let mut files = files.lock().expect("run files");
+            let changed = observation(tx, run, &id, seen, now, files.file(run, &id))?;
+            if seen {
+                let (tool, root) = tx.query_one(
+                    "SELECT harness,root FROM ah_sources WHERE id=?1",
+                    [id.as_str()],
+                    |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+                )?;
+                files.sighting(&tool, &root, &id, now);
+            }
+            Ok(changed)
         })?;
         if changed {
             let _gate = self
@@ -85,6 +104,7 @@ impl Archive {
         let Ok(metadata) = discovery.metadata(&root.root) else { return Ok(false) };
         let single_file = metadata.is_file();
         let mut after = String::new();
+        let mut fully_listed = true;
         loop {
             discovery.check()?;
             if !discovery.still_selected() {
@@ -93,20 +113,43 @@ impl Archive {
             let key = after.clone();
             let path = root.root.to_string_lossy().into_owned();
             let harness = root.harness.to_string();
-            let page=self.store.read(Db::AgentHistoryEvidence,move |tx|tx.query(
-                "SELECT s.id,s.relative_path,
-                        EXISTS(SELECT 1 FROM ah_source_observations o WHERE o.run_id=?4 AND o.source_id=s.id)
-                 FROM ah_sources s WHERE s.root=?1 AND s.harness=?2 AND s.id>?3
-                 ORDER BY s.id LIMIT 128",params![path,harness,key,run],
-                |r|Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<i64>(2)?!=0))
-            ))?;
+            let page = self.store.read(Db::AgentHistoryEvidence, move |tx| {
+                tx.query(
+                    "SELECT id,relative_path FROM ah_sources WHERE root=?1 AND harness=?2 AND id>?3
+                 ORDER BY id LIMIT 128",
+                    params![path, harness, key],
+                    |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+                )
+            })?;
             if page.is_empty() {
+                if fully_listed && discovery.still_selected() {
+                    let path = root.root.to_string_lossy().into_owned();
+                    let tool = root.harness.as_str();
+                    let now = chrono::Utc::now().timestamp_millis();
+                    self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+                        tx.execute(
+                            "INSERT INTO ah_root_state(harness,root,state,run_id,listed_at)
+                            VALUES(?1,?2,'available',?3,?4) ON CONFLICT(harness,root)
+                            DO UPDATE SET listed_at=excluded.listed_at",
+                            params![tool, path, run, now],
+                        )
+                    })?;
+                    self.run_files
+                        .lock()
+                        .expect("run files")
+                        .listed(tool, &root.root.to_string_lossy());
+                }
                 return Ok(true);
             }
-            for (id, relative, seen) in page {
+            for (id, relative) in page {
                 discovery.check()?;
                 // Container membership is observable only inside its producer's completed census.
-                if !seen && !crate::adapters::adapter(root.harness).virtual_member(&relative) {
+                if !self.run_files.lock().expect("run files").seen(run, &id) {
+                    if crate::adapters::adapter(root.harness).virtual_member(&relative) {
+                        fully_listed = false;
+                        after = id;
+                        continue;
+                    }
                     let path =
                         if single_file { root.root.clone() } else { root.root.join(relative) };
                     match discovery.metadata(&path) {
@@ -119,7 +162,7 @@ impl Archive {
                         Ok(metadata) if metadata.is_file() => {
                             self.observe_source(run, &id, true)?
                         }
-                        _ => {}
+                        _ => fully_listed = false,
                     }
                 }
                 after = id;

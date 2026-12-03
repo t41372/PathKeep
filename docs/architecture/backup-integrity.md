@@ -162,6 +162,14 @@ overlapped a commit could be a database that never existed and still be saved as
 (older than this branch, from 2026-06). Safari's file is read by the online backup, in one
 step. Details: `browser-support-and-adapter-playbook.md` (staging).
 
+Agent transcript capture also shares read, write and delete access on Windows.
+A same-size write can remain invisible while its writer holds the file open.
+After the last writing handle closes and Windows exposes the new timestamp,
+the next backup sees the change. A program with write-attributes access can
+also restore both LastWriteTime and ChangeTime. An in-place rewrite that keeps
+the file identity and length and restores both times can go undetected even
+after close. See [Agent history capture](agent-history-core.md).
+
 ## How much a backup reads
 
 `read_plan::plan` decides per profile:

@@ -41,8 +41,8 @@ impl Archive {
                     )?,
                 };
                 let mut sql = "SELECT id, harness, root, relative_path, kind, latest_revision_id,
-                        observed_at, retention, last_seen_at, missing_since  FROM ah_sources
-                        WHERE rowid<=? AND id>?"
+                        observed_at, retention, last_seen_at, missing_since FROM ah_observed_sources
+                        WHERE source_rowid<=? AND id>?"
                     .to_owned();
                 let mut values = vec![
                     Value::Integer(snapshot),

@@ -63,6 +63,7 @@ fn has_object(s: &Session<'_>, name: &str) -> Result<bool> {
 #[derive(Clone, Copy)]
 struct EvidenceSchema {
     descriptor: bool,
+    root_sightings: bool,
     slices: bool,
     state_format: bool,
 }
@@ -82,6 +83,7 @@ impl Archive {
             let has_slices = has_object(s, "ah_revision_chunks")? && has_object(s, "ah_chunks")?;
             let schema = EvidenceSchema {
                 descriptor: has_descriptor,
+                root_sightings: has_object(s, "ah_observed_sources")?,
                 slices: has_slices,
                 state_format: metadata::columns(s, "ah_revisions", &["state_format"]),
             };
@@ -203,7 +205,7 @@ impl Archive {
         }
 
         let mut descriptor = if schema.descriptor {
-            metadata::optional(|| read_source(s, &info.source_id)).flatten()
+            metadata::optional(|| read_source(s, &info.source_id, schema.root_sightings)).flatten()
         } else {
             None
         };
@@ -212,7 +214,9 @@ impl Archive {
         }
         if let Some(descriptor) = descriptor.as_mut()
             && descriptor.relative_path.ends_with("/audit.jsonl")
-            && metadata::optional(|| super::sources::retired_audit(s, descriptor)) == Some(true)
+            && metadata::optional(|| {
+                super::sources::retired_audit(s, descriptor, schema.root_sightings)
+            }) == Some(true)
         {
             descriptor.kind = "metadata".into();
         }

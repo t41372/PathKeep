@@ -8,6 +8,8 @@ use vault_core::{ArchiveMode, Vault};
 
 #[path = "conversations/corpus.rs"]
 pub(super) mod corpus;
+#[path = "conversations/file_facts.rs"]
+mod file_facts;
 #[path = "conversations/receipts.rs"]
 mod receipts;
 use corpus::{Corpus, fixtures, query, sessions};

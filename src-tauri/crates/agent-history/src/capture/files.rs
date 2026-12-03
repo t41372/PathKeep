@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Error, Result};
 
+pub(crate) mod facts;
 mod git;
 pub(crate) use git::read_git_file;
 
@@ -31,6 +32,7 @@ const BUFFER_BYTES: usize = 64 * 1024;
 /// Evidence from a full bounded read, tied to the file which supplied those bytes.
 #[derive(Clone, Debug)]
 pub struct FileSnapshot {
+    pub(crate) facts: Option<String>,
     pub digest: String,
     pub byte_len: u64,
     path: PathBuf,
@@ -194,7 +196,10 @@ impl SourceFiles {
         limit: u64,
     ) -> Result<(FileSnapshot, Option<Vec<u8>>)> {
         cancelled(cancel)?;
-        let (authorized, file) = open_source(path, root, expected)?;
+        let started = SystemTime::now();
+        let authorized = authorize(path, root)?;
+        let before = facts::Facts::at(&authorized.path).ok();
+        let file = open_authorized(&authorized, expected)?;
         let mut input = self.reader(file);
         let mut bytes = (limit > 0 && authorized.mark.len <= limit)
             .then(|| Vec::with_capacity(authorized.mark.len as usize));
@@ -208,6 +213,7 @@ impl SourceFiles {
         cancelled(cancel)?;
         Ok((
             FileSnapshot {
+                facts: before.and_then(|probe| probe.verified(path, &input.file, started)),
                 digest,
                 byte_len: authorized.mark.len,
                 path: authorized.path,
@@ -388,14 +394,31 @@ fn same_identity(left: &Metadata, right: &Metadata) -> bool {
     }
 }
 
+pub(super) fn matches_facts(path: &Path, root: &Path, expected: Option<&str>, facts: &str) -> bool {
+    let Ok(authorized) = authorize(path, root) else { return false };
+    if let Some(expected) = expected
+        && !super::directory_handle(&authorized.root)
+            .and_then(|handle| super::directory_identity(&handle))
+            .is_ok_and(|id| id == expected)
+    {
+        return false;
+    }
+    facts::Facts::at(&authorized.path).is_ok_and(|probe| probe.encode() == facts)
+}
+
 fn open_source(path: &Path, root: &Path, expected: Option<&str>) -> Result<(AuthorizedPath, File)> {
     let authorized = authorize(path, root)?;
-    let input = open_regular(&authorized, expected)?;
+    let input = open_authorized(&authorized, expected)?;
+    Ok((authorized, input))
+}
+
+fn open_authorized(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<File> {
+    let input = open_regular(authorized, expected)?;
     let metadata = input.metadata()?;
     if !metadata.is_file() || FileMark::from(&metadata) != authorized.mark {
         return Err(changed("opened file differs from the authorized source"));
     }
-    Ok((authorized, input))
+    Ok(input)
 }
 
 #[cfg(unix)]

@@ -97,7 +97,7 @@ pub(super) fn capture(
         codec: SliceCodec::for_path(&artifact.relative_path),
     };
     if let Some(prepared) = ahead
-        && file.previous()?.is_none()
+        && (prepared.payloads.is_none() || file.previous()?.is_none())
     {
         return file.copy_and_commit(prepared.snapshot, prepared.payloads, prepared.parsed);
     }
@@ -130,6 +130,20 @@ impl NativeCapture<'_> {
     }
     fn inspect_and_capture(&self) -> CaptureResult<Captured> {
         use CaptureFailure::{Destination, Source};
+        if let Some(admitted) = self.admission
+            && let (Some(previous), Some(facts)) = (&admitted.previous, &admitted.facts)
+            && files::matches_facts(
+                &self.artifact.path,
+                &self.source.root,
+                self.options.directory(&self.source.root).map_err(Source)?,
+                facts,
+            )
+        {
+            self.archive
+                .unchanged_file(self.run, self.source_id, previous.id, previous.byte_len)
+                .map_err(Destination)?;
+            return Ok(Captured::unchanged(previous.id, previous.byte_len));
+        }
         let inspected = self
             .archive
             .source_files
@@ -146,7 +160,13 @@ impl NativeCapture<'_> {
             && previous.capture_format == "native"
         {
             self.archive
-                .unchanged_file(self.run, self.source_id, previous.id, previous.byte_len)
+                .checked_unchanged_file(
+                    self.run,
+                    self.source_id,
+                    previous.id,
+                    previous.byte_len,
+                    Some(inspected.facts),
+                )
                 .map_err(Destination)?;
             return Ok(Captured {
                 revision_id: previous.id,
@@ -252,7 +272,7 @@ impl NativeCapture<'_> {
             .archive
             .commit_admitted(
                 self.admission,
-                report,
+                crate::archive::NativeEvidence { report, facts: inspected.facts },
                 sealed,
                 proof,
                 true,

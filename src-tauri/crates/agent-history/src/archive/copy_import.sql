@@ -13,10 +13,10 @@ WITH RECURSIVE wanted(id) AS (
 ) SELECT id FROM wanted;
 
 INSERT INTO incoming.ah_sources(id, harness, root, relative_path, kind, retention, last_seen_at, missing_since, latest_revision_id,
-    observed_at)
+    observed_at,audit_retired)
 SELECT s.id, s.harness, s.root, s.relative_path, s.kind, s.retention, s.last_seen_at, s.missing_since,
-    s.latest_revision_id, s.observed_at
-FROM main.ah_sources s WHERE EXISTS (
+    s.latest_revision_id, s.observed_at,s.audit_retired
+FROM main.ah_observed_sources s WHERE EXISTS (
     SELECT 1 FROM main.ah_revisions r JOIN incoming.copy_revisions w ON w.id=r.id WHERE r.source_id=s.id
 );
 UPDATE incoming.ah_sources SET latest_revision_id=NULL

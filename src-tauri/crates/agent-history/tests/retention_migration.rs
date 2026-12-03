@@ -193,3 +193,60 @@ fn move_and_import_undo_carry_proofs_with_the_bound_revision() {
         assert_eq!(proof(bytes).as_deref(), Some("codex-prompt-history-v1"));
     }
 }
+
+#[test]
+fn salvage_keeps_provenance_from_before_root_sightings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let directory = tmp.path().join("codex");
+    fs::create_dir(&directory).unwrap();
+    let source = SourceRoot { harness: Harness::Codex, root: directory.canonicalize().unwrap() };
+    let old = tmp.path().join("old");
+    legacy_archive(&old, &source);
+    let recovered = salvage(&old, &tmp.path().join("recovered"));
+    let sources = recovered.list_sources(&Default::default()).unwrap().items;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].root, source.root.to_str().unwrap());
+    assert_eq!(sources[0].relative_path, "history.jsonl");
+}
+
+#[test]
+fn a_move_keeps_the_donors_last_sighting_until_the_receiver_sees_the_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("codex");
+    fs::create_dir(&directory).unwrap();
+    let root = SourceRoot { harness: Harness::Codex, root: directory.canonicalize().unwrap() };
+    let donor = temp.path().join("donor");
+    let a = Archive::create_unencrypted(&donor).unwrap();
+    capture(&a, &root, "donor");
+    let original = a.list_sources(&Default::default()).unwrap().items.remove(0);
+    drop(a);
+    let dest = temp.path().join("dest");
+    let a = Archive::create_unencrypted(&dest).unwrap();
+    capture(&a, &root, "receiver");
+    let receiver = a.list_sources(&Default::default()).unwrap().items.remove(0);
+    assert!(receiver.last_seen_at > original.last_seen_at);
+    drop(a);
+    let mut config = Config::new(&dest);
+    config.databases = vec![E, Db::Scratch];
+    config.migrations.register(E, agent_history::schema_steps(E));
+    let store = Store::open(config).unwrap();
+    store
+        .pause()
+        .unwrap()
+        .with_staged_input(E, donor.join(vault_layout::database_path(E)), None, |tx| {
+            agent_history::archive::move_import::merge(
+                tx,
+                "donor",
+                "batch",
+                "2026-12-03",
+                &Default::default(),
+            )
+        })
+        .unwrap();
+    store.close().unwrap();
+    let a = Archive::open(&dest, b"").unwrap();
+    let imported = format!("move:donor:{}", original.id);
+    assert_eq!(a.source(&imported).unwrap().last_seen_at, original.last_seen_at);
+    a.backup(&[root], &Default::default()).unwrap();
+    assert!(a.source(&imported).unwrap().last_seen_at > receiver.last_seen_at);
+}

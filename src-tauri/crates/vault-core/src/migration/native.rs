@@ -92,13 +92,14 @@ pub fn export(
     let _producers = vault.pause_conversations();
     vault.verify_conversion_source(&cancel)?;
     let pause = vault.pause_store()?;
-    maintenance::copy_databases(
+    maintenance::copy_database_set(
         &pause,
         stage.path(),
         Some(&key),
         &cancel,
         progress,
         &vault_layout::portable_databases(vault.layout()).collect::<Vec<_>>(),
+        true,
     )?;
     drop(pause);
     crate::config::save_copy_config(vault.paths(), stage.path(), &config)?;

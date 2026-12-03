@@ -63,6 +63,13 @@ pub struct RevisionOutcome {
     pub unchanged: bool,
 }
 
+/// Optional evidence established by the same native read as the sealed revision.
+#[derive(Default)]
+pub(crate) struct NativeEvidence {
+    pub report: Option<super::EncodedReport>,
+    pub facts: Option<String>,
+}
+
 impl Archive {
     /// Reserves an unpublished revision. Only `finish_revision` may make it readable.
     pub fn begin_revision(
@@ -143,13 +150,21 @@ impl Archive {
         attempt: Option<(i64, &vault_store::CancelToken)>,
         verified: Option<&mut Vec<u8>>,
     ) -> Result<RevisionOutcome> {
-        self.commit_admitted(None, None, info, proof, complete, attempt, verified)
+        self.commit_admitted(
+            None,
+            NativeEvidence::default(),
+            info,
+            proof,
+            complete,
+            attempt,
+            verified,
+        )
     }
 
     pub(crate) fn commit_admitted(
         &self,
         admission: Option<&super::Admission>,
-        report: Option<super::EncodedReport>,
+        evidence: NativeEvidence,
         info: RevisionInfo,
         proof: Option<crate::adapters::state::StateFormat>,
         complete: bool,
@@ -206,6 +221,7 @@ impl Archive {
         let state_format = proof.filter(|_| complete).map(|p| p.key());
         let reader_source = source_id.clone();
         let now = chrono::Utc::now().timestamp_millis();
+        let files = self.run_files.clone();
         let (outcome, expired) = self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
             let state: String =
                 tx.query_one("SELECT state FROM ah_revisions WHERE id=?1", [revision], |row| {
@@ -277,9 +293,10 @@ impl Archive {
             } else {
                 Vec::new()
             };
-            if selected==revision && let Some(report)=report {
+            if selected==revision && let Some(report)=evidence.report {
                 report.write(tx,revision)?;
             }
+            super::capture_facts::remember_facts(tx, &source_id, selected, evidence.facts.as_deref())?;
             if let Some(run) = run {
                 super::capture_facts::file_commit(
                     tx,
@@ -288,6 +305,7 @@ impl Archive {
                     selected,
                     byte_len,
                     previous == Some(selected),
+                    files.lock().expect("run files").file(run,&source_id),
                 )?;
             }
             Ok(Some((RevisionOutcome { revision_id: selected, unchanged: previous == Some(selected) }, expired)))

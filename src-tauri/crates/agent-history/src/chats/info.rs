@@ -131,6 +131,24 @@ impl Archive {
         let mut members = self.reader_sources(&h, q.after.as_deref(), count + 1)?;
         let more = members.len() > count;
         members.truncate(count);
+        let ids = serde_json::to_string(&members.iter().map(|m| &m.source_id).collect::<Vec<_>>())?;
+        let sightings = self
+            .store
+            .read(Db::AgentHistoryEvidence, move |s| {
+                s.query(
+                    "SELECT s.id,s.last_seen_at FROM json_each(?1) wanted
+                JOIN ah_observed_sources s ON s.id=wanted.value",
+                    [ids],
+                    |r| Ok((r.get::<String>(0)?, r.get::<Option<i64>>(1)?)),
+                )
+            })?
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+        for member in &mut members {
+            if let Some(last_seen) = sightings.get(&member.source_id) {
+                member.observation.last_seen_at = *last_seen;
+            }
+        }
         let mut children = self.reader_children(&h, q.children_after.as_deref(), count + 1)?;
         let more_children = children.len() > count;
         children.truncate(count);

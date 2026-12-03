@@ -53,6 +53,7 @@ mod reparse;
 mod retained_heads;
 mod retry;
 mod timing;
+mod unchanged;
 pub use timing::BackupPhaseTimes;
 pub(crate) use timing::PhaseTimer;
 mod unreadable;
@@ -218,6 +219,7 @@ impl Archive {
             issues,
         };
         let captured = execute(self, selected, declared, options, &mut report);
+        let captured = captured.and(self.finish_sightings());
         let outcome = self.finish_reader_work(captured, options).and_then(|()| {
             if report.capture_outcome.as_ref().is_some_and(|o| o.warning_count > 0) {
                 report.status = "partial".into();
@@ -413,6 +415,7 @@ struct RootCapture<'a> {
     report: &'a mut BackupReport,
     retries: retry::Retries,
     outcome: RootOutcome,
+    unchanged: unchanged::RootFiles,
 }
 
 fn capture_root(
@@ -434,10 +437,11 @@ fn capture_root(
         report,
         retries: retry::Retries::default(),
         outcome: state,
+        unchanged: unchanged::RootFiles::load(archive, source, options)?,
     };
     if let Some(discovery) = discovery {
         let delay = debug_delay::configured("PATHKEEP_TEST_AGENT_CAPTURE_FILE_DELAY_US");
-        preparation::with_lanes(archive, source, &files, options, |lanes| {
+        let result = preparation::with_lanes(archive, source, &files, options, |lanes| {
             for (ordinal, file) in files.iter().enumerate() {
                 let artifact = &file.artifact;
                 check_cancel(options)?;
@@ -472,7 +476,9 @@ fn capture_root(
                 lanes.start(ordinal + 2)?;
             }
             Ok(())
-        })?;
+        });
+        capture.unchanged.flush(archive, source, capture.report.run_id)?;
+        result?;
         check_cancel(options)?;
         capture.drain_retries(&discovery, pending)?;
         if !complete {
@@ -601,13 +607,14 @@ impl RootCapture<'_> {
         input: writer::Input,
         retry: bool,
     ) -> Result<raw::Raw> {
+        self.unchanged.invalidate(id);
         capture_raw(self.archive, id, source, artifact, self.options, self.report, input, retry)
     }
 
     fn process_artifact(
         &mut self,
         artifact: &mut Artifact,
-        prepared: Option<preparation::PreparedFile>,
+        mut prepared: Option<preparation::PreparedFile>,
     ) -> Result<Option<&'static str>> {
         let source = self.declaring;
         check_cancel(self.options)?;
@@ -629,6 +636,18 @@ impl RootCapture<'_> {
         if let Some(task) = self.retries.waiting.get_mut(&source_id) {
             task.kind = retry::RetryKind::File;
             task.artifact = artifact.clone();
+            return Ok(None);
+        }
+        if self.unchanged.matches(
+            self.archive,
+            self.report.run_id,
+            &source_id,
+            source,
+            artifact,
+            self.options,
+            &mut prepared,
+        )? {
+            self.report.unchanged += 1;
             return Ok(None);
         }
         match self.capture_raw(
@@ -662,13 +681,20 @@ impl RootCapture<'_> {
         if captured.raw_view_finished && audit_role.is_none() {
             return Ok(None);
         }
-        if audit_role == Some(ArtifactKind::Metadata) {
+        if artifact.relative_path.ends_with("/audit.jsonl")
+            && source.harness == crate::Harness::ClaudeCode
+        {
+            let retired = audit_role == Some(ArtifactKind::Metadata);
             let id = source_id.to_owned();
             archive.store.write(
                 vault_store::Db::AgentHistoryEvidence,
                 vault_store::Priority::Batch,
                 move |s| {
-                    s.execute("UPDATE ah_sources SET kind='metadata' WHERE id=?1", [id.as_str()])?;
+                    s.execute(
+                        "UPDATE ah_sources SET kind=CASE WHEN ?2 THEN 'metadata' ELSE kind END,
+                        audit_retired=?2 WHERE id=?1 AND audit_retired IS NOT ?2",
+                        vault_store::params![id, i64::from(retired)],
+                    )?;
                     Ok(())
                 },
             )?;

@@ -73,6 +73,23 @@ pub fn schema_steps(db: Db) -> Vec<Migration> {
                 tx.execute("CREATE INDEX ah_reference_bindings_target ON ah_reference_bindings(target_revision)",())?;
                 Ok(())
             }));
+            steps.push(Migration::rust(76, |tx| {
+                tx.execute("CREATE TABLE ah_file_facts(
+                    source_id TEXT PRIMARY KEY REFERENCES ah_sources(id) ON DELETE CASCADE,
+                    revision_id INTEGER NOT NULL, facts TEXT NOT NULL)", ())?;
+                tx.execute("ALTER TABLE ah_root_state ADD COLUMN listed_at INTEGER", ())?;
+                tx.execute("ALTER TABLE ah_sources ADD COLUMN audit_retired INTEGER", ())?;
+                // An existing root clock predates sources just merged from another computer.
+                tx.execute("ALTER TABLE ah_sources ADD COLUMN awaiting_local_sighting INTEGER NOT NULL DEFAULT 0", ())?;
+                tx.execute("CREATE VIEW ah_observed_sources AS SELECT
+                    s.rowid AS source_rowid,s.id,s.harness,s.root,s.relative_path,s.kind,s.retention,
+                    CASE WHEN s.awaiting_local_sighting=0 AND s.missing_since IS NULL AND s.last_seen_at IS NOT NULL
+                         THEN max(s.last_seen_at,coalesce(t.listed_at,s.last_seen_at))
+                         ELSE s.last_seen_at END AS last_seen_at,
+                    s.missing_since,s.latest_revision_id,s.observed_at,s.audit_retired
+                    FROM ah_sources s LEFT JOIN ah_root_state t ON t.harness=s.harness AND t.root=s.root", ())?;
+                Ok(())
+            }));
             steps
         }
         Db::AgentHistoryReadModel => vec![reader_baseline(READER_BASELINE)],

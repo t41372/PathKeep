@@ -251,12 +251,15 @@ strings and preserves other text bytes with their storage class and hex.
 The full column definitions are in `src/archive/schema.rs`. Primary keys below
 also account for SQLite/Turso's implicit key indexes; INTEGER PRIMARY KEY uses
 the rowid. Both migrated databases have vault-store's `__pk_migrations(version)`;
-the scratch role has no agent-history tables. No SQL views remain.
+the scratch role has no agent-history tables.
 
 Evidence database (`archive/evidence.db`):
 
 - `ah_sources` (PK id): physical provenance, retention kind, latest revision,
-  last sighting and missing-since cache.
+  presence transitions and the last saved Cowork audit role.
+- `ah_file_facts` (PK source_id) holds the local file identity, size and both timestamps for a verified native revision.
+- `ah_root_state` (PK harness, root) holds the latest root outcome and the last complete listing time.
+- The `ah_observed_sources` view supplies the effective last sighting, including later complete root listings.
 - `ah_revisions` (PK id): digest/length/time/format, publication state,
   bytes-retained flag, direct manifest target, source codec and staging counters.
 - `ah_chunks` (PK hash): stored blob and codec.
@@ -266,10 +269,11 @@ Evidence database (`archive/evidence.db`):
 - `ah_user_state_pending` (PK conversation_id): recoverable changed-row generation,
   removed only after its hot mirror commits.
 - `ah_state_generation` (PK id=1): canonical user-state generation.
-- `ah_source_observations` (PK run_id, source_id): seen/missing and observation time.
+- `ah_source_observations` (PK run_id, source_id): appearance and disappearance times, including sightings recorded by older versions.
 - `ah_folder_observations` (PK id): path, existence, time and sanitized git facts.
 - `ah_parse_reports` (PK revision_id, parser_version): interpretation evidence.
 - `ah_backup_runs` (PK id): durable run status, times and report.
+- `ah_run_files` records individual saved or reappearing files. `ah_run_file_problems` records exceptions. `ah_run_totals` includes the unchanged files.
 - `ah_reference_bindings` (PK id): parent revision/native reference to target revision.
 - `ah_reference_observations` (PK id): changed capture outcomes by parent revision
   and reference key; a null reason means kept, otherwise only the reason class.

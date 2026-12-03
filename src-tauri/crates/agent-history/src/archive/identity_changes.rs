@@ -76,6 +76,7 @@ impl Archive {
             Recorded(Option<&'static str>),
             Reassigned(String, i64),
         }
+        let files = self.run_files.clone();
         let current = identity.clone();
         let decision = self.store.write(E, Priority::Batch, move |tx| {
             let old = tx.query_one(
@@ -90,7 +91,7 @@ impl Archive {
                         SELECT ?1,?2,?3,?4,0,0 WHERE EXISTS(
                             SELECT 1 FROM ah_source_conversations WHERE conversation_id=?2)",params![source.as_str(), id.as_str(), revision, i64::from(child)])?;
                 }
-                return record_identity(tx,run,&source,revision,(&id,child),changed,prior.as_ref()==Some(&id))
+                return record_identity(tx,run,&source,revision,(&id,child),changed,prior.as_ref()==Some(&id), &files)
                     .map(Observation::Recorded);
             }
             Ok(match old {
@@ -131,8 +132,10 @@ impl Archive {
         cancel: &CancelToken,
     ) -> Result<BTreeMap<(&'static str, String), u64>> {
         let cancel = cancel.clone();
-        let (events, copied) =
-            self.store.write(E, Priority::Batch, move |tx| apply_batch(tx, run, &cancel))?;
+        let files = self.run_files.clone();
+        let (events, copied) = self
+            .store
+            .write(E, Priority::Batch, move |tx| apply_batch(tx, run, &cancel, &files))?;
         if copied {
             self.state_mirror_pending.store(true, std::sync::atomic::Ordering::Release);
             self.synchronize_user_state()?;
@@ -145,6 +148,7 @@ pub(super) fn apply_batch(
     tx: &Session<'_>,
     run: MembershipRun,
     cancel: &CancelToken,
+    files: &std::sync::Mutex<super::run_files::RunFiles>,
 ) -> vault_store::Result<(BTreeMap<(&'static str, String), u64>, bool)> {
     let copied = carry_state(tx, cancel)?;
     let known = tx.query(
@@ -196,6 +200,7 @@ pub(super) fn apply_batch(
                     (&id, child),
                     changed || renamed,
                     known,
+                    files,
                 )? {
                     *events.entry((outcome, tool)).or_default() += 1;
                 }

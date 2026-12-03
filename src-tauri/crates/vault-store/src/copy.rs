@@ -45,6 +45,7 @@ pub(crate) fn database(
     destination: &Path,
     key: Option<&[u8; 32]>,
     cancel: &CancelToken,
+    empty_tables: &[&str],
     mut progress: impl FnMut(CopyProgress),
 ) -> Result<Vec<TableDigest>> {
     cancel.check()?;
@@ -52,7 +53,8 @@ pub(crate) fn database(
     let uri = crate::engine::scratch_uri(destination, key);
     engine.rt.block_on(engine.conn.execute("ATTACH ?1 AS pk_copy", [uri.as_str()]))?;
     execute(engine, "PRAGMA foreign_keys=OFF")?;
-    let copied = crate::session::catch_job(|| copy_attached(engine, cancel, &mut progress));
+    let copied =
+        crate::session::catch_job(|| copy_attached(engine, cancel, empty_tables, &mut progress));
     // An error must not leave a partial transaction or attachment on the writer.
     if !engine.conn.is_autocommit()? {
         engine.rt.block_on(engine.conn.execute("ROLLBACK", ()))?;
@@ -67,6 +69,7 @@ pub(crate) fn database(
 fn copy_attached(
     engine: &Engine,
     cancel: &CancelToken,
+    empty_tables: &[&str],
     progress: &mut impl FnMut(CopyProgress),
 ) -> Result<Vec<TableDigest>> {
     let s = engine.session(false);
@@ -92,6 +95,10 @@ fn copy_attached(
     }
     for table in &tables {
         let name = quote(&table.name);
+        if empty_tables.contains(&table.name.as_str()) {
+            counts.insert(table.name.clone(), 0);
+            continue;
+        }
         let total = scalar(engine, &format!("SELECT count(*) FROM main.{name}"))? as u64;
         counts.insert(table.name.clone(), total);
         let column_names = columns(engine, &name)?;
@@ -196,6 +203,14 @@ fn copy_attached(
         tables.iter().map(|t| t.name.as_str()).chain(has_sequence.then_some("sqlite_sequence"));
     for table in names {
         let total = counts[table];
+        if empty_tables.contains(&table) {
+            let empty = digest(engine, "pk_copy", table, cancel, &mut |_| {})?;
+            if empty.rows != 0 {
+                return Err(Error::InvalidConfig(format!("expected empty table: {table}")));
+            }
+            proof.push(empty);
+            continue;
+        }
         let source = digest(engine, "main", table, cancel, &mut |copied| {
             progress(CopyProgress {
                 table: table.into(),

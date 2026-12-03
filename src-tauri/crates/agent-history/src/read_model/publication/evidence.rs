@@ -50,7 +50,7 @@ impl Archive {
                 "SELECT r.id,r.source_id,r.digest,r.byte_len,r.bytes_retained,r.captured_at,
                 r.capture_format,s.kind,s.last_seen_at,s.missing_since FROM json_each(?1) wanted
                 CROSS JOIN ah_revisions r ON r.id=wanted.value AND r.state='complete'
-                CROSS JOIN ah_sources s ON s.id=r.source_id",
+                CROSS JOIN ah_observed_sources s ON s.id=r.source_id",
                 [ids],
                 |r| {
                     facts.insert(

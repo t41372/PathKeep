@@ -256,16 +256,29 @@ pub(crate) fn copy_databases(
     progress: impl FnMut(Progress) + Send + 'static,
     databases: &[Db],
 ) -> Result<()> {
+    copy_database_set(pause, root, key, cancel, progress, databases, false)
+}
+
+pub(crate) fn copy_database_set(
+    pause: &vault_store::Maintenance<'_>,
+    root: &Path,
+    key: Option<&DataKey>,
+    cancel: &CancelToken,
+    progress: impl FnMut(Progress) + Send + 'static,
+    databases: &[Db],
+    portable: bool,
+) -> Result<()> {
     let targets = vault_store::Paths::under(root);
     let progress = Arc::new(Mutex::new(progress));
     for &db in databases {
         let sink = progress.clone();
         let subkey = key.map(|key| key.derive(vault_layout::database_spec(db).key));
-        pause.copy_database(
+        pause.copy_database_except_rows(
             db,
             targets.get(db).into(),
             subkey.as_ref().map(|k| *k.expose_bytes()),
             cancel.clone(),
+            if portable && db == Db::AgentHistoryEvidence { &["ah_file_facts"] } else { &[] },
             move |p| {
                 (sink.lock().unwrap())(Progress {
                     phase: match p.phase {

@@ -9,6 +9,7 @@ mod attachment_counts;
 mod attachment_outcomes;
 mod capture_chunks;
 mod capture_facts;
+pub(crate) use capture_facts::remember_facts;
 mod capture_notes;
 pub(crate) use capture_chunks::{CaptureChunks, Payload, SliceCodec};
 mod comparison;
@@ -41,11 +42,12 @@ mod retained_input;
 mod retention;
 mod retired_memberships;
 mod revisions;
+mod run_files;
 pub mod salvage;
 mod schema;
 mod selection;
 mod sources;
-pub(crate) use sources::Admission;
+pub(crate) use sources::{Admission, kind_name as source_kind};
 mod standalone;
 mod user_state;
 
@@ -59,6 +61,7 @@ pub use reports::BackupRun;
 pub(crate) use reports::EncodedReport;
 pub(crate) use retained_input::{RetainedInput, RevisionInput};
 pub use retention::SLICE_BYTES;
+pub(crate) use revisions::NativeEvidence;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};
 pub use schema::{legacy_reader_steps, schema_steps};
 pub use user_state::ConversationMark;
@@ -100,6 +103,7 @@ pub struct Archive {
     pub(crate) reader_publication_time: crate::capture::PhaseTimer,
     pub(crate) membership_time: crate::capture::PhaseTimer,
     pub(crate) reader_capture_batch: Mutex<()>,
+    pub(crate) run_files: Arc<Mutex<run_files::RunFiles>>,
     pub(crate) antigravity_catalogues:
         Mutex<Option<crate::adapters::antigravity::catalogue::Catalogues>>,
     /// The publication gate serializes head switches. Initialize the notification
@@ -213,6 +217,7 @@ impl Archive {
             initial_search: Default::default(),
             reader_finalization_pending: AtomicBool::new(false),
             reader_capture_batch: Mutex::new(()),
+            run_files: Default::default(),
             reader_publication_time: Default::default(),
             membership_time: Default::default(),
             antigravity_catalogues: Mutex::default(),

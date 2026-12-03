@@ -1,7 +1,8 @@
 INSERT OR IGNORE INTO main.ah_sources(id, harness, root, relative_path, kind, retention, last_seen_at, missing_since, latest_revision_id,
-    observed_at)
-SELECT m.new,s.harness,s.root,s.relative_path,s.kind,s.retention,s.last_seen_at,s.missing_since,r.new,s.observed_at
-FROM incoming.ah_sources s JOIN move_source m ON m.old=s.id LEFT JOIN move_revision r ON r.old=s.latest_revision_id;
+    observed_at,audit_retired,awaiting_local_sighting)
+SELECT m.new,s.harness,s.root,s.relative_path,s.kind,s.retention,
+CASE WHEN s.awaiting_local_sighting=0 AND s.missing_since IS NULL THEN max(s.last_seen_at,coalesce(t.listed_at,s.last_seen_at)) ELSE s.last_seen_at END,s.missing_since,r.new,s.observed_at,s.audit_retired,1
+FROM incoming.ah_sources s LEFT JOIN incoming.ah_root_state t ON t.harness=s.harness AND t.root=s.root JOIN move_source m ON m.old=s.id LEFT JOIN move_revision r ON r.old=s.latest_revision_id;
 
 INSERT OR IGNORE INTO main.ah_revisions(id, source_id, digest, byte_len, captured_at, state, capture_format, codec, bytes_retained,
     manifest_revision_id, next_ordinal, staged_byte_len, state_format)
@@ -11,8 +12,8 @@ FROM incoming.ah_revisions r JOIN move_revision m ON m.old=r.id
 JOIN move_source src ON src.old=r.source_id LEFT JOIN move_revision body ON body.old=r.manifest_revision_id;
 
 UPDATE main.ah_sources AS h
-SET latest_revision_id=v.new, observed_at=i.observed_at, missing_since=i.missing_since,last_seen_at=i.last_seen_at
-FROM incoming.ah_sources i JOIN move_source m ON m.old=i.id JOIN move_revision v ON v.old=i.latest_revision_id
+SET latest_revision_id=v.new, observed_at=i.observed_at, missing_since=i.missing_since,last_seen_at=CASE WHEN i.awaiting_local_sighting=0 AND i.missing_since IS NULL THEN max(i.last_seen_at,coalesce(t.listed_at,i.last_seen_at)) ELSE i.last_seen_at END,audit_retired=i.audit_retired,awaiting_local_sighting=1
+FROM incoming.ah_sources i LEFT JOIN incoming.ah_root_state t ON t.harness=i.harness AND t.root=i.root JOIN move_source m ON m.old=i.id JOIN move_revision v ON v.old=i.latest_revision_id
 WHERE h.id=m.new AND i.observed_at>=h.observed_at;
 
 INSERT OR IGNORE INTO main.ah_revision_chunks(revision_id, ordinal, chunk_hash, byte_len, byte_offset)

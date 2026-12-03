@@ -148,6 +148,41 @@ before retrying. Verification still reads the sealed manifest through EOF.
 The conservative coverage write precedes the evidence head switch; the source
 projection switch precedes the membership receipt.
 
+A native file can skip its content read when its filesystem identity, size,
+modification time and change time match the evidence for its latest saved revision.
+Unix supplies the device, inode and timestamps with nanosecond fields. Windows
+supplies the volume serial number, file index and timestamps in 100-nanosecond
+ticks. The evidence database keeps one local observation per source in
+`ah_file_facts`. An older archive starts with an empty table. A safety copy keeps
+the observations. A move export leaves the table empty.
+
+A complete read establishes these facts only when the named file and the open
+handle agree before and after reading, the digest matches the saved bytes, and
+the file's change time was already two seconds old at the start of the read.
+This leaves a full timestamp tick between a qualifying write and the read on
+coarse filesystems. A changed, unavailable or deferred input needs another read.
+The digest still decides whether the archive saves a revision. SQLite retains
+its logical snapshot procedure.
+
+On Windows, capture shares read, write and delete access to the source. The
+metadata handle closes as soon as the probe has its facts. Windows can defer
+timestamp updates until the last writing handle closes. A same-size write can
+therefore pass unseen during that backup. Once the writer closes and the new
+timestamp is visible, the next backup reads the file and saves the changed
+bytes. A program with write-attributes access can explicitly restore both
+LastWriteTime and ChangeTime. If it rewrites the same file in place at the same
+size and restores both times, the four facts still match and capture skips
+the content read.
+
+Complete root listings advance the last sighting for present sources. A disappearance
+freezes that time and starts a missing interval. Seeing the file again ends the
+interval. An imported source keeps the exporting computer’s last sighting until it
+is observed locally. An incomplete listing preserves just the sightings that
+its root timestamp cannot account for. Unchanged files contribute to the run totals without another individual
+sighting or file receipt. Earlier receipts remain readable. An unchanged native
+revision can still need interpretation, reference checks or publication from its
+saved copy.
+
 During verification the coordinator may keep up to 16 MiB of authenticated
 bytes for the newly committed transcript. Readiness, parsing, reader-page
 construction and identity can borrow this buffer for that exact revision.

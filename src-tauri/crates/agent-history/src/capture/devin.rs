@@ -113,10 +113,10 @@ impl<'a> RootCapture<'a> {
             )?;
             let rows = tx.query(
                 "SELECT s.id,s.relative_path,r.id,r.digest,r.byte_len
-                 FROM ah_source_observations o JOIN ah_sources s ON s.id=o.source_id
-                 JOIN ah_run_files f ON f.run_id=o.run_id AND f.source_id=s.id
-                 JOIN ah_revisions r ON r.id=f.revision_id AND r.source_id=s.id AND r.id=s.latest_revision_id
-                 WHERE o.run_id=?1 AND o.seen=1 AND s.root=?2 AND s.harness='devin' AND s.kind='transcript'
+                 FROM ah_sources s JOIN ah_revisions r ON r.source_id=s.id AND r.id=s.latest_revision_id
+                 WHERE EXISTS(SELECT 1 FROM ah_source_observations o WHERE o.source_id=s.id
+                       AND o.seen=1 AND o.run_id<=?1)
+                    AND s.root=?2 AND s.harness='devin' AND s.kind='transcript'
                     AND s.missing_since IS NULL AND r.state='complete' AND r.bytes_retained=1",
                 params![run, root],
                 |row| Ok((row.get::<String>(0)?,row.get::<String>(1)?,row.get::<i64>(2)?,

@@ -469,10 +469,30 @@ impl Maintenance<'_> {
         cancel: CancelToken,
         progress: impl FnMut(CopyProgress) + Send + 'static,
     ) -> Result<Vec<TableDigest>> {
+        self.copy_database_except_rows(db, destination, key, cancel, &[], progress)
+    }
+
+    /// Copy the complete schema while leaving named machine-local tables empty.
+    pub fn copy_database_except_rows(
+        &self,
+        db: Db,
+        destination: PathBuf,
+        key: Option<[u8; 32]>,
+        cancel: CancelToken,
+        empty_tables: &'static [&'static str],
+        progress: impl FnMut(CopyProgress) + Send + 'static,
+    ) -> Result<Vec<TableDigest>> {
         let key = zeroize::Zeroizing::new(key);
         let worker = self.worker(db)?;
         let result = worker.maintenance(move |engine| {
-            crate::copy::database(engine, &destination, key.as_ref(), &cancel, progress)
+            crate::copy::database(
+                engine,
+                &destination,
+                key.as_ref(),
+                &cancel,
+                empty_tables,
+                progress,
+            )
         });
         match result {
             Err(

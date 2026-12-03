@@ -515,6 +515,7 @@ fn measure(base: &Path) -> Result<()> {
                 after.truncate_checkpoints - before.truncate_checkpoints
             );
         }
+        println!("source_read_bytes={}", lease.source_bytes_read());
         let source = sizes.iter().sum::<u64>() + corpus.other_bytes;
         let file_count = sizes.len() as u64 + corpus.other_files;
         println!(

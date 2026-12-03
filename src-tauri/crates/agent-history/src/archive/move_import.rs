@@ -39,6 +39,9 @@ pub fn install_rebuilt_identity(s: &Session<'_>) -> Result<()> {
 
 /// Registers the incoming conversations before any source membership is changed.
 pub fn record_new(s: &Session<'_>, id: &str, date: &str, fresh: bool) -> Result<()> {
+    if fresh {
+        s.execute("DELETE FROM ah_file_facts", ())?;
+    }
     let select = if fresh {
         "SELECT DISTINCT ?1,conversation_id FROM ah_source_conversations"
     } else {

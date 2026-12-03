@@ -34,6 +34,7 @@ fn descriptor(source_id: &str, source: &SourceRoot, artifact: &Artifact) -> Resu
 pub(crate) struct Admission {
     pub source: SourceInfo,
     pub previous: Option<super::RevisionInfo>,
+    pub facts: Option<String>,
     pub has_membership: bool,
 }
 
@@ -100,9 +101,10 @@ impl Archive {
         let mut fenced = false;
         loop {
             let descriptor = desired.clone();
+            let files = self.run_files.clone();
             let result =
                 self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-                    admit(tx, descriptor, run, salvaged, fenced)
+                    admit(tx, descriptor, run, salvaged, fenced, &files)
                 })?;
             match result {
                 AdmissionResult::Recorded(admission, reappeared) => {
@@ -147,9 +149,10 @@ impl Archive {
             .ok_or_else(|| Error::InvalidInput("source root must be UTF-8".into()))?;
         let Some(body) = cowork_body(root, &artifact.relative_path) else { return Ok(None) };
         let (root, body) = (root.to_owned(), body.to_owned());
-        let main = self
-            .store
-            .read(Db::AgentHistoryEvidence, move |tx| saved_main(tx, &root, &body, run))?;
+        let files = self.run_files.clone();
+        let main = self.store.read(Db::AgentHistoryEvidence, move |tx| {
+            saved_main(tx, &root, &body, run, Some(&files))
+        })?;
         Ok(Some(if main { ArtifactKind::Metadata } else { ArtifactKind::Transcript }))
     }
 
@@ -158,14 +161,14 @@ impl Archive {
             return Ok(false);
         }
         let source = source.clone();
-        Ok(self.store.read(Db::AgentHistoryEvidence, move |tx| retired_audit(tx, &source))?)
+        Ok(self.store.read(Db::AgentHistoryEvidence, move |tx| retired_audit(tx, &source, true))?)
     }
 
     /// Loads provenance for exact source association; native session IDs are not used here.
     pub fn source(&self, source_id: &str) -> Result<SourceInfo> {
         let id = source_id.to_owned();
         self.store
-            .read(Db::AgentHistoryEvidence, move |tx| read_source(tx, &id))?
+            .read(Db::AgentHistoryEvidence, move |tx| read_source(tx, &id, true))?
             .ok_or_else(|| Error::NotFound("source".into()))
     }
 
@@ -185,8 +188,9 @@ fn admit(
     run: Option<i64>,
     salvaged: bool,
     fenced: bool,
+    files: &std::sync::Mutex<super::run_files::RunFiles>,
 ) -> vault_store::Result<AdmissionResult> {
-    if let Some(known) = read_source(tx, &desired.id)? {
+    if let Some(known) = read_source(tx, &desired.id, true)? {
         let missing =
             known.root.is_empty() && known.harness.is_empty() && known.relative_path.is_empty();
         if missing && !salvaged {
@@ -218,7 +222,9 @@ fn admit(
         "INSERT INTO ah_sources(id,harness,root,relative_path,kind,observed_at,retention)
          VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET
          kind=excluded.kind,retention=excluded.retention,harness=excluded.harness,
-         root=excluded.root,relative_path=excluded.relative_path",
+         root=excluded.root,relative_path=excluded.relative_path
+         WHERE kind<>excluded.kind OR retention<>excluded.retention OR harness<>excluded.harness
+         OR root<>excluded.root OR relative_path<>excluded.relative_path",
         params![
             desired.id.as_str(),
             desired.harness.as_str(),
@@ -230,9 +236,18 @@ fn admit(
         ],
     )?;
     let changed = if let Some(run) = run {
-        let changed =
-            super::observations::observation(tx, run, &desired.id, true, desired.observed_at)?;
-        super::capture_facts::visit_file(tx, run, &desired.id)?;
+        let mut files = files.lock().expect("run files");
+        let file = files.file(run, &desired.id);
+        let changed = super::observations::observation(
+            tx,
+            run,
+            &desired.id,
+            true,
+            desired.observed_at,
+            file,
+        )?;
+        super::capture_facts::visit_file(tx, run, &desired.id, file)?;
+        files.sighting(&desired.harness, &desired.root, &desired.id, desired.observed_at);
         changed
     } else {
         false
@@ -248,13 +263,20 @@ fn admit(
             )
         })
         .transpose()?;
+    let facts = tx
+        .query_one(
+            "SELECT facts FROM ah_file_facts WHERE source_id=?1 AND revision_id=?2",
+            params![desired.id.as_str(), desired.latest_revision_id],
+            |r| Ok(r.get::<String>(0)?),
+        )
+        .optional()?;
     let has_membership = tx.query_one(
         "SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE source_id=?1)",
         [desired.id.as_str()],
         |r| Ok(r.get::<i64>(0)? != 0),
     )?;
     Ok(AdmissionResult::Recorded(
-        Box::new(Admission { source: desired, previous, has_membership }),
+        Box::new(Admission { source: desired, previous, has_membership, facts }),
         changed,
     ))
 }
@@ -262,10 +284,14 @@ fn admit(
 pub(super) fn read_source(
     tx: &vault_store::Session<'_>,
     id: &str,
+    root_sightings: bool,
 ) -> vault_store::Result<Option<SourceInfo>> {
+    let sources = if root_sightings { "ah_observed_sources" } else { "ah_sources" };
     tx.query_one(
-        "SELECT id, harness, root, relative_path, kind, latest_revision_id, observed_at,
-            retention, last_seen_at, missing_since FROM ah_sources WHERE id=?1",
+        &format!(
+            "SELECT id, harness, root, relative_path, kind, latest_revision_id, observed_at,
+            retention, last_seen_at, missing_since FROM {sources} WHERE id=?1"
+        ),
         [id],
         |row| {
             Ok(SourceInfo {
@@ -285,7 +311,7 @@ pub(super) fn read_source(
     .optional()
 }
 
-fn kind_name(kind: ArtifactKind) -> &'static str {
+pub(crate) fn kind_name(kind: ArtifactKind) -> &'static str {
     match kind {
         ArtifactKind::Attachment => "attachment",
         ArtifactKind::Metadata => "metadata",
@@ -326,11 +352,21 @@ fn cowork_body<'a>(root: &str, path: &'a str) -> Option<&'a str> {
 pub(crate) fn retired_audit(
     tx: &vault_store::Session<'_>,
     source: &SourceInfo,
+    has_recorded_role: bool,
 ) -> vault_store::Result<bool> {
     if source.harness != "claude-code" {
         return Ok(false);
     }
     let Some(body) = cowork_body(&source.root, &source.relative_path) else { return Ok(false) };
+    if has_recorded_role
+        && let Some(role) = tx.query_one(
+            "SELECT audit_retired FROM ah_sources WHERE id=?1",
+            [source.id.as_str()],
+            |r| Ok(r.get::<Option<i64>>(0)?),
+        )?
+    {
+        return Ok(role != 0);
+    }
     let run = tx
         .query_one(
             "SELECT o.run_id FROM ah_source_observations o
@@ -342,7 +378,7 @@ pub(crate) fn retired_audit(
         )
         .optional()?;
     match run {
-        Some(run) => saved_main(tx, &source.root, body, run),
+        Some(run) => saved_main(tx, &source.root, body, run, None),
         None => Ok(false),
     }
 }
@@ -352,20 +388,32 @@ fn saved_main(
     root: &str,
     body: &str,
     run: i64,
+    current: Option<&std::sync::Mutex<super::run_files::RunFiles>>,
 ) -> vault_store::Result<bool> {
     let prefix = format!("{body}/.claude/projects/");
     let mut retired = false;
-    tx.for_each(
-        "SELECT s.relative_path FROM ah_sources s
-        WHERE s.harness='claude-code' AND s.root=?1 AND s.relative_path>=?2 AND s.relative_path<?3
-        AND s.kind='transcript' AND EXISTS(SELECT 1 FROM ah_source_observations o
+    let seen = if current.is_some() {
+        "AND s.latest_revision_id IS NOT NULL"
+    } else {
+        "AND EXISTS(SELECT 1 FROM ah_source_observations o
         WHERE o.source_id=s.id AND o.seen=1 AND o.run_id=?4)
         AND EXISTS(SELECT 1 FROM ah_source_observations prior
             JOIN ah_run_files f ON f.run_id=prior.run_id AND f.source_id=prior.source_id
             JOIN ah_revisions r ON r.id=f.revision_id AND r.source_id=s.id AND r.state='complete'
-            WHERE prior.source_id=s.id AND prior.run_id<=?4)",
+            WHERE prior.source_id=s.id AND prior.run_id<=?4)"
+    };
+    tx.for_each(
+        &format!(
+            "SELECT s.relative_path,s.id FROM ah_sources s
+        WHERE s.harness='claude-code' AND s.root=?1 AND s.relative_path>=?2 AND s.relative_path<?3
+        AND s.kind='transcript' AND ?4 IS NOT NULL {seen}"
+        ),
         params![root, prefix.clone(), format!("{prefix}\u{10ffff}"), run],
         |r| {
+            let id = r.get::<String>(1)?;
+            if current.is_some_and(|files| !files.lock().expect("run files").seen(run, &id)) {
+                return Ok(());
+            }
             let path = r.get::<String>(0)?;
             if let Some((_, name)) = path.strip_prefix(&prefix).and_then(|p| p.split_once('/')) {
                 retired |= !name.contains('/')
