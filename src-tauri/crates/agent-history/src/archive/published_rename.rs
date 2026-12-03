@@ -76,7 +76,14 @@ impl PublishedRename {
     pub(crate) fn observe(&self, archive: &Archive, cancel: &CancelToken) -> Result<()> {
         for (source, revision) in &self.sources {
             cancel.check().map_err(|_| crate::Error::Cancelled)?;
-            archive.observe_membership(None, source, *revision, false, None, cancel)?;
+            archive.observe_membership(
+                None,
+                source,
+                *revision,
+                false,
+                crate::archive::MembershipInput::Lookup(None),
+                cancel,
+            )?;
         }
         Ok(())
     }

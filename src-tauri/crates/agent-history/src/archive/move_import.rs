@@ -12,6 +12,20 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE INDEX ah_import_eligible ON ah_import_conversations(conversation_id,eligible)",
 ];
 
+/// New evidence ends the undo eligibility of each import that owned this conversation.
+pub(super) fn clear_eligibility(tx: &Session<'_>, conversation: &str) -> Result<()> {
+    // Changing eligibility moves the index entry. Collect its row addresses first.
+    let rows = tx.query(
+        "SELECT rowid FROM ah_import_conversations WHERE conversation_id=?1 AND eligible=1",
+        [conversation],
+        |r| Ok(r.get::<i64>(0)?),
+    )?;
+    for row in rows {
+        tx.execute("UPDATE ah_import_conversations SET eligible=0 WHERE rowid=?1", [row])?;
+    }
+    Ok(())
+}
+
 /// Transfer the private rebuild's membership and associated state to the evidence
 /// that the owner actually installs alongside the rebuilt read model.
 pub fn install_rebuilt_identity(s: &Session<'_>) -> Result<()> {

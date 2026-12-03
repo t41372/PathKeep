@@ -52,6 +52,9 @@ pub(crate) mod references;
 mod reparse;
 mod retained_heads;
 mod retry;
+mod timing;
+pub use timing::BackupPhaseTimes;
+pub(crate) use timing::PhaseTimer;
 mod unreadable;
 #[cfg(any(windows, test))]
 mod windows_paths;
@@ -60,6 +63,7 @@ mod writer;
 pub use defaults::{default_sources, known_sources};
 pub use plan::{BackupPlan, PlannedArtifact, preview, source_identity};
 
+use crate::archive::MembershipInput;
 use crate::{
     Archive, Artifact, ArtifactKind, Diagnostic, Error, Result, SourceRoot,
     adapters::{SharedStore, adapter, common},
@@ -165,13 +169,17 @@ impl Archive {
         Ok(ReservedBackup {
             archive: self.clone(),
             options,
+            phases_at_start: BackupPhaseTimes {
+                membership: self.membership_time.elapsed(),
+                reader_publication: self.reader_publication_time.elapsed(),
+            },
             source_bytes_at_start: self.source_files.bytes_read(),
             _job: job,
         })
     }
 
     fn finish_reader_work<T>(&self, outcome: Result<T>, options: &BackupOptions) -> Result<T> {
-        let flushed = self.finalize_reader_work();
+        let flushed = self.reader_publication_time.measure(|| self.finalize_reader_work());
         if matches!(flushed, Err(Error::Cancelled)) {
             // The owner revoked the finalizer. Dirty tickets survive shutdown. On resume
             // they are finalized by idle maintenance or before the next reader header.
@@ -249,10 +257,20 @@ pub struct ReservedBackup {
     archive: Arc<Archive>,
     options: BackupOptions,
     source_bytes_at_start: u64,
+    phases_at_start: BackupPhaseTimes,
     _job: crate::archive::lifetime::Job,
 }
 
 impl ReservedBackup {
+    /// Native work performed while this producer owns the slot, including finalization on failure.
+    pub fn phase_times(&self) -> BackupPhaseTimes {
+        BackupPhaseTimes {
+            membership: self.archive.membership_time.elapsed() - self.phases_at_start.membership,
+            reader_publication: self.archive.reader_publication_time.elapsed()
+                - self.phases_at_start.reader_publication,
+        }
+    }
+
     /// Bytes returned by native source file handles while this producer owns the slot.
     pub fn source_bytes_read(&self) -> u64 {
         self.archive.source_files.bytes_read() - self.source_bytes_at_start
@@ -290,7 +308,9 @@ fn execute(
             .publication_gate
             .lock()
             .map_err(|_| Error::Integrity("publication lock".into()))?;
-        archive.flush_reader_heads_controlled(&options.cancel)?;
+        archive
+            .reader_publication_time
+            .measure(|| archive.flush_reader_heads_controlled(&options.cancel))?;
     }
     check_cancel(options)?;
     for source in sources {
@@ -362,10 +382,13 @@ fn capture_sources(
         }
         Ok(())
     })?;
-    for ((event, tool), count) in archive.finish_identity_batch(
-        crate::archive::MembershipRun::Capture(report.run_id),
-        &options.cancel,
-    )? {
+    let events = archive.membership_time.measure(|| {
+        archive.finish_identity_batch(
+            crate::archive::MembershipRun::Capture(report.run_id),
+            &options.cancel,
+        )
+    })?;
+    for ((event, tool), count) in events {
         let harness = tool.parse()?;
         for _ in 0..count {
             notify_phase(options, event, Some(harness));
@@ -700,14 +723,16 @@ impl RootCapture<'_> {
                     || !identified
                         && archive.retire_unidentified_revision(source_id, captured.revision_id)?
                 {
-                    archive.observe_membership(
-                        Some(self.report.run_id),
-                        source_id,
-                        captured.revision_id,
-                        false,
-                        None,
-                        &options.cancel,
-                    )?;
+                    archive.membership_time.measure(|| {
+                        archive.observe_membership(
+                            Some(self.report.run_id),
+                            source_id,
+                            captured.revision_id,
+                            false,
+                            MembershipInput::Lookup(None),
+                            &options.cancel,
+                        )
+                    })?;
                 }
                 archive.unreadable_coverage(source_id, captured.revision_id)?;
                 return Ok(None);
@@ -793,25 +818,22 @@ impl RootCapture<'_> {
             }
         }
         if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
-            if let Some(identity) = published {
-                return archive.record_membership(
+            let input = match published {
+                Some(identity) => {
+                    MembershipInput::Published { prior: identity.prior, current: identity.current }
+                }
+                None => MembershipInput::Lookup(prior),
+            };
+            return archive.membership_time.measure(|| {
+                archive.observe_membership(
                     Some(self.report.run_id),
                     source_id,
                     captured.revision_id,
                     !captured.unchanged,
-                    identity.prior,
-                    identity.current,
+                    input,
                     &options.cancel,
-                );
-            }
-            return archive.observe_membership(
-                Some(self.report.run_id),
-                source_id,
-                captured.revision_id,
-                !captured.unchanged,
-                prior,
-                &options.cancel,
-            );
+                )
+            });
         }
         Ok(None)
     }

@@ -219,10 +219,7 @@ pub(super) fn record_identity(
     tx.execute("INSERT OR IGNORE INTO ah_conversation_digests(conversation_id,digest) VALUES(?1,?2),(?1,?3)",
         params![id,raw.as_str(),decoded])?;
     if novel_digest {
-        tx.execute(
-            "UPDATE ah_import_conversations SET eligible=0 WHERE conversation_id=?1 AND eligible=1",
-            [id],
-        )?;
+        super::move_import::clear_eligibility(tx, id)?;
     }
     let Some(run) = run else { return Ok(None) };
     classify_file(tx, run, source)?;

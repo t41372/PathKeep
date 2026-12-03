@@ -2,16 +2,29 @@
 //! moves these counts between projects without rereading transcripts or turn facts.
 use super::D;
 use crate::{Archive, Result};
-use vault_store::{Priority, Session};
+use vault_store::{OptionalRow, Priority, Session};
 
 pub(crate) fn dirty_conversation(tx: &Session<'_>, id: &str) -> vault_store::Result<()> {
-    tx.execute(
-        "WITH RECURSIVE lineage(id,parent,folder,root) AS (
-        SELECT id,parent,folder,root FROM ah_chat_summary WHERE id=?1 AND live=1 UNION ALL
-        SELECT s.id,s.parent,s.folder,s.root FROM lineage JOIN ah_chat_summary s ON s.id=lineage.parent AND s.live=1)
-        INSERT OR IGNORE INTO ah_project_dirty SELECT folder FROM lineage WHERE root=1 AND folder IS NOT NULL",
-        [id],
-    )?;
+    let mut current = Some(id.to_owned());
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(id) = current {
+        if !visited.insert(id.clone()) {
+            break;
+        }
+        let row = tx
+            .query_one(
+                "SELECT parent,CASE WHEN root=1 THEN folder END
+            FROM ah_chat_summary WHERE id=?1 AND live=1",
+                [id],
+                |r| Ok((r.get(0)?, r.get::<Option<String>>(1)?)),
+            )
+            .optional()?;
+        let Some((parent, folder)) = row else { break };
+        if let Some(folder) = folder {
+            tx.execute("INSERT OR IGNORE INTO ah_project_dirty VALUES(?1)", [folder])?;
+        }
+        current = parent;
+    }
     Ok(())
 }
 // The published root already includes its children's work and attributed tokens. Most archives can use

@@ -1,9 +1,10 @@
 //! Batches evidence identity and presence checks. No transcript bytes or live paths are read.
+use super::membership::MEMBERS_PER_PAGE;
 use super::*;
 use crate::Archive;
 use std::collections::HashMap;
 use std::io::BufReader;
-use vault_store::{Value, params};
+use vault_store::params;
 /// Evidence observation included in the membership snapshot, even if the live path has since vanished.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceObservation {
@@ -42,33 +43,39 @@ impl Archive {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let placeholders = vec!["?"; ids.len()].join(",");
-        Ok(self
-            .store
-            .read(Db::AgentHistoryEvidence, move |tx| {
-                tx.query(
-                    &format!(
-                        "SELECT
-                 r.id,r.source_id,r.digest,r.bytes_retained,r.captured_at,r.capture_format,s.kind,s.last_seen_at,s.missing_since,r.byte_len
-                 FROM ah_revisions r JOIN ah_sources s ON s.id=r.source_id WHERE
-                 r.state='complete' AND r.id IN ({placeholders})"
-                    ),
-                    ids.into_iter().map(Value::Integer).collect::<Vec<_>>(),
-                    |r| {
-                        Ok((
-                            r.get::<i64>(0)?,
-                            Facts {
-                                source: r.get(1)?, launch_call: None, cowork: None,
-                                digest:r.get(2)?, bytes:r.get::<i64>(9)? as u64,
-                                retained: r.get::<i64>(3)? != 0,
-                                observation: SourceObservation { captured_at: r.get(4)?, capture_format: r.get(5)?, kind: r.get(6)?, last_seen_at: r.get(7)?, missing_since: r.get(8)? },
+        let ids = serde_json::to_string(&ids)?;
+        Ok(self.store.read(Db::AgentHistoryEvidence, move |tx| {
+            let mut facts = HashMap::new();
+            tx.for_each(
+                "SELECT r.id,r.source_id,r.digest,r.byte_len,r.bytes_retained,r.captured_at,
+                r.capture_format,s.kind,s.last_seen_at,s.missing_since FROM json_each(?1) wanted
+                CROSS JOIN ah_revisions r ON r.id=wanted.value AND r.state='complete'
+                CROSS JOIN ah_sources s ON s.id=r.source_id",
+                [ids],
+                |r| {
+                    facts.insert(
+                        r.get(0)?,
+                        Facts {
+                            source: r.get(1)?,
+                            digest: r.get(2)?,
+                            bytes: r.get::<i64>(3)? as u64,
+                            retained: r.get::<i64>(4)? != 0,
+                            launch_call: None,
+                            cowork: None,
+                            observation: SourceObservation {
+                                captured_at: r.get(5)?,
+                                capture_format: r.get(6)?,
+                                kind: r.get(7)?,
+                                last_seen_at: r.get(8)?,
+                                missing_since: r.get(9)?,
                             },
-                        ))
-                    },
-                )
-            })?
-            .into_iter()
-            .collect())
+                        },
+                    );
+                    Ok(())
+                },
+            )?;
+            Ok(facts)
+        })?)
     }
 
     pub(super) fn batch_facts(&self, id: &str, after: &str) -> Result<HashMap<i64, Facts>> {
@@ -76,8 +83,8 @@ impl Archive {
         let after = after.to_string();
         let members = self.store.read(DB, move |tx| {
             tx.query(
-                "SELECT revision_id,harness,source_root,relative_path FROM ah_sessions
-                 WHERE conversation_id=?1 AND id>?2 ORDER BY id LIMIT 8",
+                &format!("SELECT revision_id,harness,source_root,relative_path FROM ah_sessions INDEXED BY ah_sessions_conversation
+                 WHERE conversation_id=?1 AND id>?2 ORDER BY id LIMIT {MEMBERS_PER_PAGE}"),
                 params![id, after],
                 |r| {
                     Ok((

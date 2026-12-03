@@ -122,19 +122,14 @@ fn select(archive: &Archive, mut candidates: Vec<Candidate>) -> Result<Selection
     candidates.sort_by(|a, b| rank(b).cmp(&rank(a)));
     let mut identities = HashMap::new();
     for batch in candidates.chunks(128) {
-        let ids = batch
-            .iter()
-            .map(|candidate| vault_store::Value::Integer(candidate.revision))
-            .collect::<Vec<_>>();
-        let placeholders = vec!["?"; ids.len()].join(",");
+        let ids: Vec<_> = batch.iter().map(|c| c.revision).collect();
+        let ids = serde_json::to_string(&ids)?;
         let rows = archive.store.read(Db::AgentHistoryEvidence, move |tx| {
             tx.query(
-                &format!(
-                    "SELECT id,digest,byte_len FROM ah_revisions
-                    WHERE id IN ({placeholders})"
-                ),
-                ids,
-                |row| Ok((row.get::<i64>(0)?, (row.get::<String>(1)?, row.get::<i64>(2)?))),
+                "SELECT r.id,r.digest,r.byte_len FROM json_each(?1) wanted
+                 CROSS JOIN ah_revisions r ON r.id=wanted.value",
+                [ids],
+                |r| Ok((r.get::<i64>(0)?, (r.get::<String>(1)?, r.get::<i64>(2)?))),
             )
         })?;
         identities.extend(rows);
@@ -228,7 +223,7 @@ pub(super) fn reelect(
 ) -> vault_store::Result<()> {
     let previous = tx
         .query_one(
-            "SELECT id FROM ah_sessions WHERE conversation_id=?1 AND conversation_current=1",
+            "SELECT id FROM ah_sessions INDEXED BY ah_sessions_conversation WHERE conversation_id=?1 AND conversation_current=1",
             [conversation],
             |row| Ok(row.get::<String>(0)?),
         )
@@ -244,11 +239,12 @@ pub(super) fn reelect(
     if previous == next {
         return Ok(());
     }
-    tx.execute(
-        "UPDATE ah_sessions SET conversation_current=0 WHERE conversation_id=?1 AND
-            conversation_current=1",
-        [conversation],
-    )?;
+    if let Some(previous) = &previous {
+        tx.execute(
+            "UPDATE ah_sessions SET conversation_current=0 WHERE id=?1",
+            [previous.as_str()],
+        )?;
+    }
     if let Some(next) = &next {
         tx.execute("UPDATE ah_sessions SET conversation_current=1 WHERE id=?1", [next.as_str()])?;
     }

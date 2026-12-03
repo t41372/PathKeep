@@ -12,6 +12,51 @@ use vault_store::{Db, OptionalRow, Priority, params};
 const REPORT_BYTES: usize = 16 * 1024 * 1024;
 const RECOVERY_BATCH: i64 = 128;
 
+// A successful retry acknowledges failures with the same reviewed scope throughout its family.
+fn acknowledge_retry_family(tx: &vault_store::Session<'_>, run: i64) -> vault_store::Result<()> {
+    use std::collections::HashSet;
+    let retry = tx.query_one("SELECT retry_of,scope_json FROM ah_desktop_backups WHERE run_id=?1 AND retry_of IS NOT NULL", [run],
+        |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?))).optional()?;
+    let Some((mut root, scope)) = retry else { return Ok(()) };
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(root.clone()) {
+            return Ok(());
+        }
+        match tx
+            .query_one(
+                "SELECT retry_of FROM ah_desktop_backups WHERE task_id=?1",
+                [root.as_str()],
+                |r| Ok(r.get::<Option<String>>(0)?),
+            )
+            .optional()?
+        {
+            Some(Some(parent)) => root = parent,
+            Some(None) => break,
+            None => return Ok(()),
+        }
+    }
+    let mut family = vec![root];
+    while let Some(task) = family.pop() {
+        if let Some(id) = tx
+            .query_one(
+                "SELECT d.run_id FROM ah_desktop_backups d JOIN ah_backup_runs r ON r.id=d.run_id
+            WHERE d.task_id=?1 AND d.scope_json=?2 AND r.status IN ('partial','failed')",
+                params![task.as_str(), scope.as_str()],
+                |r| Ok(r.get::<i64>(0)?),
+            )
+            .optional()?
+        {
+            tx.execute("UPDATE ah_desktop_backups SET acknowledged=1 WHERE run_id=?1", [id])?;
+        }
+        tx.for_each("SELECT task_id FROM ah_desktop_backups WHERE retry_of=?1", [task], |r| {
+            family.push(r.get(0)?);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// Persistent outcomes distinguish abandoned work from a completed partial backup.
 /// The optional report contains only facts the finishing operation committed.
 #[derive(Clone, Debug, Serialize)]
@@ -122,8 +167,8 @@ impl Archive {
         let status = status.to_owned();
         let now = chrono::Utc::now().timestamp_millis();
         self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            let succeeded=status=="complete";
-            let publishes_notices=matches!(status.as_str(),"complete"|"partial");
+            let succeeded = status == "complete";
+            let publishes_notices = matches!(status.as_str(), "complete" | "partial");
             let changed = tx.execute(
                 "UPDATE ah_backup_runs SET status=?1, finished_at=?2, report_json=?3 WHERE
                     id=?4 AND status='running'",
@@ -133,17 +178,10 @@ impl Archive {
                 return Err(operation("backup run is absent or already terminal"));
             }
             if publishes_notices {
-                super::capture_notes::publish_format_notices(tx,id)?;
+                super::capture_notes::publish_format_notices(tx, id)?;
             }
             if succeeded {
-                tx.execute("WITH RECURSIVE ancestors(task_id,retry_of) AS (
-                    SELECT task_id,retry_of FROM ah_desktop_backups WHERE run_id=?1 AND retry_of IS NOT NULL
-                    UNION SELECT d.task_id,d.retry_of FROM ah_desktop_backups d JOIN ancestors a ON d.task_id=a.retry_of),
-                    family(task_id) AS (SELECT task_id FROM ancestors WHERE retry_of IS NULL
-                    UNION SELECT d.task_id FROM ah_desktop_backups d JOIN family f ON d.retry_of=f.task_id)
-                    UPDATE ah_desktop_backups SET acknowledged=1 WHERE task_id IN (SELECT task_id FROM family)
-                    AND scope_json=(SELECT scope_json FROM ah_desktop_backups WHERE run_id=?1)
-                    AND run_id IN (SELECT id FROM ah_backup_runs WHERE status IN ('partial','failed'))",[id])?;
+                acknowledge_retry_family(tx, id)?;
             }
             Ok(())
         })?;

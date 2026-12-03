@@ -6,14 +6,14 @@ use std::collections::BTreeSet;
 use vault_store::{OptionalRow, Session, params};
 
 pub(crate) fn install(tx: &Session<'_>, attempt: &ProjectionAttempt) -> vault_store::Result<()> {
-    let changed = tx.execute(
-        "UPDATE ah_reader_version SET state='published' WHERE attempt=?1 AND
-                 state='ready' AND revision=?2 AND source=?3",
-        params![attempt.id, attempt.revision_id, attempt.source_id.clone()],
+    let ready = tx.query(
+        "SELECT rowid FROM ah_reader_version WHERE attempt=?1 AND state='ready'
+         AND revision=?2 AND source=?3 LIMIT 2",
+        params![attempt.id, attempt.revision_id, attempt.source_id.as_str()],
+        |r| Ok(r.get::<i64>(0)?),
     )?;
-    if changed != 1 {
-        return Err(operation(Error::StaleCursor));
-    }
+    let [row] = ready.as_slice() else { return Err(operation(Error::StaleCursor)) };
+    tx.execute("UPDATE ah_reader_version SET state='published' WHERE rowid=?1", [*row])?;
     Ok(())
 }
 
@@ -290,21 +290,41 @@ impl Archive {
                 SELECT 1 FROM ah_reader_verified n WHERE n.conversation=d.conversation AND n.ticket=d.ticket)
                 AND NOT EXISTS(SELECT 1 FROM ah_reader_build b WHERE b.conversation=d.conversation AND b.ticket=d.ticket))",(),|r|Ok(r.get::<i64>(0)?!=0))?;
             if invalid_noop || missed{return Err(operation(Error::StaleCursor))}
-            tx.execute("DELETE FROM ah_reader_parked WHERE conversation IN (SELECT conversation FROM ah_reader_build UNION ALL SELECT conversation FROM ah_reader_verified)",())?;
+            {
+                let mut select = tx.prepare("SELECT conversation FROM ah_reader_verified")?;
+                let mut rows = select.query(())?;
+                while let Some(r) = rows.next()? {
+                    let id: String = r.get(0)?;
+                    tx.execute("DELETE FROM ah_reader_parked WHERE conversation=?1", [id.as_str()])?;
+                    tx.execute("DELETE FROM ah_reader_dirty WHERE conversation=?1", [id])?;
+                }
+            }
             tx.execute("INSERT OR REPLACE INTO ah_reader_parked SELECT conversation,ticket FROM ah_reader_verified WHERE publication=''",())?;
-            tx.execute("DELETE FROM ah_reader_dirty WHERE conversation IN (SELECT conversation FROM ah_reader_verified)",())?;
             tx.execute("DELETE FROM ah_reader_verified",())?;
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT h.publication FROM
                 ah_reader_build b CROSS JOIN ah_reader_head h ON h.conversation=b.conversation",())?;
             // This child-owned receipt also identifies old membership when a head row was lost.
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT w.publication
                 FROM ah_reader_build b CROSS JOIN ah_reader_serving w ON w.conversation=b.conversation",())?;
-            tx.execute("DELETE FROM ah_reader_serving WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
             let unchanged_awaiting = match prior_awaiting {
                 Some(n) if n > 0 => awaiting_in_batch(tx).ok().map(|removed| n - removed).filter(|n| *n >= 0),
                 known => known,
             };
-            tx.execute("DELETE FROM ah_reader_head WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
+            {
+                let mut select = tx.prepare("SELECT conversation FROM ah_reader_build")?;
+                let mut rows = select.query(())?;
+                while let Some(r) = rows.next()? {
+                    let id: String = r.get(0)?;
+                    for sql in [
+                        "DELETE FROM ah_reader_head WHERE conversation=?1",
+                        "DELETE FROM ah_reader_serving WHERE conversation=?1",
+                        "DELETE FROM ah_reader_dirty WHERE conversation=?1",
+                        "DELETE FROM ah_reader_parked WHERE conversation=?1",
+                    ] {
+                        tx.execute(sql, [id.as_str()])?;
+                    }
+                }
+            }
             tx.execute("INSERT INTO ah_reader_head(conversation,publication,current_source,input_digest,parent,parent_status,awaiting_rebuild,manifest,members,stamp)
                 SELECT b.conversation,b.publication,b.current_source,b.input_digest,
                 json_extract(m.descriptor,'$.parent_id'), json_extract(m.descriptor,'$.parent_status'), EXISTS(SELECT 1 FROM ah_reader_member x WHERE x.publication=b.publication AND x.version=''),b.manifest,b.members,b.stamp
@@ -313,7 +333,6 @@ impl Archive {
                 FROM ah_reader_build b CROSS JOIN ah_reader_head h ON h.publication=b.publication",())?;
             tx.execute("INSERT OR IGNORE INTO ah_reader_retired(publication) SELECT b.publication FROM ah_reader_build b
                 WHERE NOT EXISTS(SELECT 1 FROM ah_reader_head h WHERE h.publication=b.publication)",())?;
-            tx.execute("DELETE FROM ah_reader_dirty WHERE conversation IN (SELECT conversation FROM ah_reader_build)",())?;
             let mut awaiting = None;
             tx.report_reader_repair(|| {
                 let heads = match unchanged_awaiting {
@@ -511,9 +530,13 @@ impl Archive {
                 current = Some(elected.clone());
             }
             digest.update(batch.digest);
+            let more = batch.more;
             if let Some(owner) = owner {
                 let owner = owner.to_owned();
                 batch.write(super::ModelIo::Queued(self), &owner, cancel)?;
+            }
+            if !more {
+                break;
             }
         }
         Ok((current, hex::encode(digest.finalize())))

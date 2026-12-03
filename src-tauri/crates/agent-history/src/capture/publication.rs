@@ -1,6 +1,7 @@
 //! Track unprocessed transcript names while admitted capture streams its source projections.
 //! Only the existing durable dirty tickets participate in crash and cancellation recovery.
 use super::*;
+use crate::Harness;
 use std::collections::HashMap;
 use vault_store::{Db, params};
 
@@ -96,6 +97,14 @@ fn native_name(
     (!id.is_empty()).then_some(id)
 }
 
+pub(super) fn subagent_transcript(harness: Harness, file: &Artifact) -> Option<Artifact> {
+    if harness != Harness::ClaudeCode || !file.relative_path.contains("/subagents/") {
+        return None;
+    }
+    let stem = file.relative_path.strip_suffix(".meta.json")?;
+    Some(Artifact { relative_path: format!("{stem}.jsonl"), ..file.clone() })
+}
+
 enum Wait {
     Source(String),
     Name(String, String),
@@ -151,6 +160,15 @@ impl Pending {
             for planned in &mut inventory.files {
                 let file = &planned.artifact;
                 check_cancel(options)?;
+                // A child and its launch metadata contribute to the same reader head.
+                // Keep its native name pending until both inventory entries settle.
+                if let Some(transcript) = subagent_transcript(root.harness, file)
+                    && let Ok(sidecar) = source_identity(root, file)
+                    && let Some(name) = native_name(archive, root, &transcript, options)
+                {
+                    pending.add(root.harness.as_str(), &sidecar, name);
+                    inventory.tickets.push(sidecar);
+                }
                 if file.kind != ArtifactKind::Transcript {
                     continue;
                 }
@@ -208,8 +226,10 @@ impl Pending {
             .publication_gate
             .lock()
             .map_err(|_| Error::Integrity("publication lock".into()))?;
-        archive.publish_settled_reader_heads(&options.cancel, &mut |id, ticket| {
-            self.settled(archive, id, ticket)
+        archive.reader_publication_time.measure(|| {
+            archive.publish_settled_reader_heads(&options.cancel, &mut |id, ticket| {
+                self.settled(archive, id, ticket)
+            })
         })
     }
 

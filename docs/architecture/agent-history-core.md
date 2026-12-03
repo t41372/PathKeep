@@ -134,6 +134,8 @@ directory, reopens the file under its grant and validates the copy against the
 inspection. A mismatch or an intervening raw head discards the preparation and
 starts the ordinary retry loop. The coordinator commits each file and advances its progress. A publication worker
 starts a group within about two seconds of eligibility, even during the next file.
+For a Claude subagent, an inventoried `.meta.json` keeps the child pending
+until capture has processed its launch metadata as well as its transcript.
 Root completion, run completion and cancellation drain eligible heads. Interrupted
 runs recover from the source transactions’ durable tickets.
 

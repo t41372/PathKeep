@@ -11,9 +11,9 @@ type Ticket = (String, String);
 type Descriptor = (i64, String, String, String);
 
 const SMALL_SOURCE: &str = "SELECT s.revision_id,s.harness,s.source_root,s.relative_path
-                FROM ah_sessions s JOIN ah_reader_version v ON v.attempt=s.projection_id
+                FROM ah_sessions s INDEXED BY ah_sessions_conversation JOIN ah_reader_version v ON v.attempt=s.projection_id
                 WHERE s.conversation_id=?1 AND s.conversation_current=1 AND v.state='published'
-                AND (s.harness='claude-code' OR s.harness='codex') AND v.leaf_count=-1 AND v.records<=128
+                AND CASE s.harness WHEN 'claude-code' THEN 1 WHEN 'codex' THEN 1 ELSE 0 END=1 AND v.leaf_count=-1 AND v.records<=128
                 AND v.byte_len<=262144 AND v.pieces<=32 AND s.copy_of_source_id IS NULL
                 AND s.lineage_base_native_id IS NULL AND s.forked_from_native_id IS NULL
                 AND NOT EXISTS(SELECT 1 FROM ah_reader_head WHERE conversation=?1)

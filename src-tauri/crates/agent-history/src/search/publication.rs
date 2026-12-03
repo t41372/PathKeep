@@ -24,21 +24,24 @@ impl Archive {
                 (),
                 |r| Ok(r.get::<i64>(0)?),
             )?;
-            let changes = "SELECT session_id FROM ah_outbox WHERE seq>?2 AND seq<=?3";
-            let mut retire = String::from("UPDATE ah_search_source SET retired=?1 WHERE retired IS NULL");
-            let mut insert = String::from(
-                "INSERT INTO ah_search_source SELECT id,projection_id,conversation_id,harness,
-                CAST(v.format_version AS INTEGER),
-                ?1,NULL FROM ah_sessions s JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.state='published' WHERE (current_only=0 OR conversation_current=1)",
-            );
+            let insert = "INSERT INTO ah_search_source SELECT s.id,s.projection_id,s.conversation_id,s.harness,
+                CAST(v.format_version AS INTEGER),?1,NULL FROM ah_sessions s
+                JOIN ah_reader_version v ON v.attempt=s.projection_id AND v.state='published'
+                WHERE CASE WHEN s.current_only=0 THEN 1 ELSE s.conversation_current END=1";
             if rebuilt {
-                tx.execute(&retire, [epoch])?;
-                tx.execute(&insert, [epoch])?;
+                tx.execute("UPDATE ah_search_source SET retired=?1 WHERE retired IS NULL", [epoch])?;
+                tx.execute(insert, [epoch])?;
             } else {
-                retire.push_str(&format!(" AND source IN ({changes})"));
-                insert.push_str(&format!(" AND id IN ({changes})"));
-                tx.execute(&retire, params![epoch, previous, target])?;
-                tx.execute(&insert, params![epoch, previous, target])?;
+                let insert = format!("{insert} AND s.id=?2");
+                {
+                    let mut select = tx.prepare("SELECT DISTINCT session_id FROM ah_outbox WHERE seq>?1 AND seq<=?2")?;
+                    let mut rows = select.query(params![previous,target])?;
+                    while let Some(r) = rows.next()? {
+                        let id: String = r.get(0)?;
+                        tx.execute("UPDATE ah_search_source SET retired=?1 WHERE source=?2 AND retired IS NULL", params![epoch,id.as_str()])?;
+                        tx.execute(&insert, params![epoch,id])?;
+                    }
+                }
             }
             if rebuilt {
                 tx.execute(
@@ -65,15 +68,16 @@ impl Archive {
                 ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(ah_meta.value AS INTEGER)+?1 AS TEXT)",
                 [new_roots - old_roots],
             )?;
-            tx.execute(
-                "UPDATE ah_search_card SET retired=?1 WHERE id IN (SELECT id FROM ah_search_dirty) AND retired IS NULL",
-                [epoch],
-            )?;
-            tx.execute(
-                "INSERT INTO ah_search_card SELECT s.publication,s.id,s.root,s.parent,s.recent_key,?1,NULL
-                FROM ah_chat_summary s WHERE s.live=1 AND s.id IN (SELECT id FROM ah_search_dirty)",
-                [epoch],
-            )?;
+            {
+                let mut select = tx.prepare("SELECT id FROM ah_search_dirty")?;
+                let mut rows = select.query(())?;
+                while let Some(r) = rows.next()? {
+                    let id: String = r.get(0)?;
+                    tx.execute("UPDATE ah_search_card SET retired=?1 WHERE id=?2 AND retired IS NULL", params![epoch,id.as_str()])?;
+                    tx.execute("INSERT INTO ah_search_card SELECT publication,id,root,parent,recent_key,?1,NULL
+                        FROM ah_chat_summary WHERE id=?2 AND live=1", params![epoch,id])?;
+                }
+            }
             tx.execute("DELETE FROM ah_search_dirty", ())?;
             tx.execute("UPDATE ah_meta SET value=CAST(?1 AS TEXT) WHERE key='search_epoch'", [epoch])?;
             Ok(())
@@ -90,10 +94,17 @@ impl Archive {
                 return Err(crate::Error::Cancelled);
             }
             let removed = self.store.write(DB, Priority::Batch, move |s| {
-                s.execute(
-                    &format!("DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE retired IS NOT NULL LIMIT 256)"),
+                let rows = s.query(
+                    &format!("SELECT rowid FROM {table} WHERE retired IS NOT NULL LIMIT 256"),
                     (),
-                )
+                    |r| Ok(r.get::<i64>(0)?),
+                )?;
+                let count = rows.len();
+                let delete = format!("DELETE FROM {table} WHERE rowid=?1");
+                for row in rows {
+                    s.execute(&delete, [row])?;
+                }
+                Ok(count)
             })?;
             if removed < 256 {
                 return Ok(());

@@ -56,12 +56,9 @@ pub(super) fn capture_raw(
     ) {
         Ok(mut captured) => {
             let sibling = if !captured.unchanged
-                && source.harness == crate::Harness::ClaudeCode
-                && artifact.relative_path.contains("/subagents/")
-                && let Some(stem) = artifact.relative_path.strip_suffix(".meta.json")
+                && let Some(transcript) =
+                    super::publication::subagent_transcript(source.harness, artifact)
             {
-                let transcript =
-                    crate::Artifact { relative_path: format!("{stem}.jsonl"), ..artifact.clone() };
                 Some(super::source_identity(source, &transcript)?)
             } else {
                 None

@@ -1,6 +1,6 @@
 //! Live progress counts committed native units. Identity announcements come from
 //! the run-local unique insert. A first save has no known denominator.
-use agent_history::capture::BackupProgress;
+use agent_history::capture::{BackupPhaseTimes, BackupProgress};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -127,7 +127,7 @@ impl PhaseTimes {
             "file_found" => Some("raw_or_cached"),
             "raw_committed" => Some("projection"),
             "projection_staged" => Some("source_publication"),
-            "projection_published" => Some("membership"),
+            "projection_published" => None,
             "new-root" | "updated-root" | "new-child" => Some("between_files"),
             "index" | "finishing" => None,
             _ => return,
@@ -160,6 +160,7 @@ impl Progress {
         trigger: &str,
         end: Instant,
         bytes: u64,
+        native: BackupPhaseTimes,
         report: Option<&agent_history::capture::BackupReport>,
         totals: Option<&Value>,
     ) {
@@ -191,10 +192,10 @@ impl Progress {
             "agent backup trigger={trigger} files_found={found} visited={visited} captured={captured} \
              unchanged={unchanged} deferred={deferred} source_bytes_read={bytes} wall_s={wall:.3} \
              discovery_s={:.3} capture_s={capture:.3} raw_or_cached_s={:.3} projection_s={:.3} \
-             source_publication_s={:.3} membership_s={:.3} between_files_s={:.3} \
+             source_publication_s={:.3} membership_s={:.3} reader_publication_s={:.3} between_files_s={:.3} \
              index_s={:.3} finishing_s={:.3}",
             seconds("discovery"), seconds("raw_or_cached"), seconds("projection"),
-            seconds("source_publication"), seconds("membership"), seconds("between_files"),
+            seconds("source_publication"), native.membership.as_secs_f64(), native.reader_publication.as_secs_f64(), seconds("between_files"),
             seconds("index"), seconds("finishing"),
         );
     }

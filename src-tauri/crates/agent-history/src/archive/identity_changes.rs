@@ -17,6 +17,12 @@ pub(crate) enum MembershipRun {
     Rebuild,
 }
 
+/// A fresh projection switch already read the identity in its writer transaction.
+pub(crate) enum MembershipInput {
+    Lookup(Option<String>),
+    Published { prior: Option<String>, current: Option<(String, bool)> },
+}
+
 impl Archive {
     pub(crate) fn begin_identity_batch(&self) -> Result<()> {
         Ok(self.store.write(E, Priority::Batch, |tx| {
@@ -58,23 +64,13 @@ impl Archive {
         src: &str,
         revision: i64,
         changed: bool,
-        prior: Option<String>,
+        input: MembershipInput,
         cancel: &CancelToken,
     ) -> Result<Option<&'static str>> {
-        let identity = self.interpreted_identity(src, revision)?;
-        self.record_membership(run, src, revision, changed, prior, identity, cancel)
-    }
-
-    pub(crate) fn record_membership(
-        &self,
-        run: Option<i64>,
-        src: &str,
-        revision: i64,
-        changed: bool,
-        prior: Option<String>,
-        identity: Option<(String, bool)>,
-        cancel: &CancelToken,
-    ) -> Result<Option<&'static str>> {
+        let (prior, identity) = match input {
+            MembershipInput::Lookup(prior) => (prior, self.interpreted_identity(src, revision)?),
+            MembershipInput::Published { prior, current } => (prior, current),
+        };
         let source = src.to_owned();
         enum Observation {
             Recorded(Option<&'static str>),
@@ -151,8 +147,15 @@ pub(super) fn apply_batch(
     cancel: &CancelToken,
 ) -> vault_store::Result<(BTreeMap<(&'static str, String), u64>, bool)> {
     let copied = carry_state(tx, cancel)?;
-    tx.execute("UPDATE ah_identity_changes AS d SET known=1 WHERE known=0 AND old_id IS NOT NULL
-                AND EXISTS(SELECT 1 FROM ah_source_conversations c WHERE c.conversation_id=d.new_id)",())?;
+    let known = tx.query(
+        "SELECT d.rowid FROM ah_identity_changes d WHERE d.known=0 AND d.old_id IS NOT NULL
+        AND EXISTS(SELECT 1 FROM ah_source_conversations c WHERE c.conversation_id=d.new_id)",
+        (),
+        |r| Ok(r.get::<i64>(0)?),
+    )?;
+    for row in known {
+        tx.execute("UPDATE ah_identity_changes SET known=1 WHERE rowid=?1", [row])?;
+    }
     let mut events = BTreeMap::new();
     let mut after = String::new();
     loop {
@@ -256,10 +259,7 @@ fn carry_conversation(tx: &Session<'_>, x: &str, y: &str) -> vault_store::Result
     )?;
     // Y now denotes X's sources. Retain earlier receipts for Y as history,
     // then transfer the eligibility each import actually held for X.
-    tx.execute(
-        "UPDATE ah_import_conversations SET eligible=0 WHERE conversation_id=?1 AND eligible=1",
-        [y],
-    )?;
+    super::move_import::clear_eligibility(tx, y)?;
     tx.execute(
         "INSERT INTO ah_import_conversations(import_id,conversation_id,eligible)
          SELECT import_id,?2,eligible FROM ah_import_conversations WHERE conversation_id=?1

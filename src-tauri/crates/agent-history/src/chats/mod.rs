@@ -5,6 +5,7 @@ pub use attachments::AttachmentQuery;
 mod export;
 mod export_html;
 pub(crate) mod facts;
+pub(crate) mod family;
 mod info;
 pub(crate) mod inserts;
 mod resume;

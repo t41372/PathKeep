@@ -133,7 +133,14 @@ impl Archive {
         let settle = vault_store::CancelToken::new();
         let outcome = outcome.and_then(|observe| {
             if observe && !matches!(mode, Mode::Rebuild { .. }) {
-                self.observe_membership(None, source_id, raw.id, false, None, &settle)?;
+                self.observe_membership(
+                    None,
+                    source_id,
+                    raw.id,
+                    false,
+                    crate::archive::MembershipInput::Lookup(None),
+                    &settle,
+                )?;
             }
             if manual {
                 self.finish_identity_batch(

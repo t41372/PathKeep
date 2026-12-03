@@ -11,7 +11,7 @@ use chrono::{Datelike, NaiveDate};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use vault_store::{CancelToken, Db, Priority, Session, params};
 const HOUR: i64 = 3_600_000;
 const DB: Db = Db::AgentHistoryReadModel;
@@ -53,34 +53,54 @@ pub(crate) fn elapsed(spans: Vec<clock::Span>) -> Option<i64> {
 }
 
 /// Read the family's published intervals once when its membership or work changes.
-pub(crate) fn family_elapsed(tx: &Session<'_>, id: &str) -> vault_store::Result<i64> {
+pub(crate) fn family_elapsed(tx: &Session<'_>, family: &[String]) -> vault_store::Result<i64> {
     let mut spans = Vec::new();
-    tx.for_each(
-        "WITH RECURSIVE family(id) AS (SELECT ?1 UNION ALL
-        SELECT c.id FROM family f JOIN ah_chat_summary c ON c.parent=f.id AND c.live=1)
-        SELECT i.hour,i.data FROM family f CROSS JOIN ah_chat_summary c ON c.id=f.id AND c.live=1
-        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",
-        [id],
-        |r| {
-            let base = r.get::<i64>(0)? * HOUR;
-            let input: Input = postcard::from_bytes(&r.get::<Vec<u8>>(1)?).map_err(operation)?;
-            spans.extend(
-                input.spans.into_iter().map(|(s, e)| (base + i64::from(s), base + i64::from(e))),
-            );
-            Ok(())
-        },
-    )?;
+    for page in crate::chats::family::pages(family) {
+        tx.for_each(
+            "SELECT i.hour,i.data FROM json_each(?1) m CROSS JOIN ah_chat_summary c INDEXED BY ah_chat_id ON c.id=CAST(m.value AS TEXT) AND c.live=1
+             CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",
+            [page?],
+            |r| {
+                let base = r.get::<i64>(0)? * HOUR;
+                let input: Input =
+                    postcard::from_bytes(&r.get::<Vec<u8>>(1)?).map_err(operation)?;
+                spans.extend(
+                    input
+                        .spans
+                        .into_iter()
+                        .map(|(s, e)| (base + i64::from(s), base + i64::from(e))),
+                );
+                Ok(())
+            },
+        )?;
+    }
     Ok(elapsed(spans).unwrap_or(0))
 }
 
 pub(crate) fn switching(s: &Session<'_>) -> vault_store::Result<()> {
-    s.execute("WITH RECURSIVE changed(id) AS (
-        SELECT conversation FROM ah_reader_build UNION
-        SELECT c.id FROM changed JOIN ah_chat_summary c ON c.parent=changed.id AND c.live=1)
-        INSERT OR IGNORE INTO ah_insight_clock_dirty
-        SELECT i.hour FROM changed CROSS JOIN ah_chat_summary c ON c.id=changed.id AND c.live=1
-        CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication
-        UNION ALL SELECT i.hour FROM ah_reader_build b CROSS JOIN ah_insight_clock_input i ON i.publication=b.publication", ())?;
+    for sql in [
+        "INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_reader_build b
+         CROSS JOIN ah_insight_clock_input i ON i.publication=b.publication",
+        "INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM ah_reader_build b
+         CROSS JOIN ah_chat_summary c ON c.id=b.conversation AND c.live=1
+         CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",
+    ] {
+        s.execute(sql, ())?;
+    }
+    let branches = s.query(
+        "SELECT c.id FROM ah_reader_build b CROSS JOIN ah_chat_summary c
+        ON c.parent=b.conversation AND c.live=1",
+        (),
+        |r| Ok(r.get(0)?),
+    )?;
+    for page in crate::chats::family::pages(&crate::chats::family::members(s, branches)?) {
+        s.execute(
+            "INSERT OR IGNORE INTO ah_insight_clock_dirty SELECT i.hour FROM json_each(?1) m
+            CROSS JOIN ah_chat_summary c INDEXED BY ah_chat_id ON c.id=CAST(m.value AS TEXT) AND c.live=1
+            CROSS JOIN ah_insight_clock_input i ON i.publication=c.publication",
+            [page?],
+        )?;
+    }
     Ok(())
 }
 pub(crate) fn visibility(s: &Session<'_>, id: &str, trash: Option<i64>) -> vault_store::Result<()> {
@@ -97,22 +117,61 @@ struct Hour {
     runs: Vec<(u32, u32, i64)>,
     points: Vec<(u32, bool)>,
 }
+// Siblings contributing to one hour share the ancestry lookup.
+fn visible_parent(
+    tx: &Session<'_>,
+    mut parent: Option<String>,
+    cache: &mut BTreeMap<String, bool>,
+) -> vault_store::Result<bool> {
+    use vault_store::OptionalRow;
+    let mut path = BTreeSet::new();
+    let visible = loop {
+        let Some(id) = parent else { break false };
+        if let Some(found) = cache.get(&id) {
+            break *found;
+        }
+        if !path.insert(id.clone()) {
+            break false;
+        }
+        let row = tx
+            .query_one(
+                "SELECT c.root,c.parent FROM ah_chat_summary c LEFT JOIN ah_user_state u
+            ON u.conversation_id=c.id WHERE c.id=?1 AND c.live=1 AND u.trashed_at IS NULL",
+                [id],
+                |r| Ok((r.get::<i64>(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((root, next)) = row else { break false };
+        if root != 0 {
+            break true;
+        }
+        parent = next;
+    };
+    cache.extend(path.into_iter().map(|id| (id, visible)));
+    Ok(visible)
+}
+
 fn rebuild(s: &Session<'_>, hour: i64, cancel: &CancelToken) -> vault_store::Result<()> {
     let mut edges = BTreeMap::<u32, i64>::new();
     let mut points = BTreeMap::<u32, bool>::new();
-    s.for_each("SELECT i.data FROM ah_insight_clock_input i JOIN ah_chat_summary c ON c.publication=i.publication
-        LEFT JOIN ah_user_state u ON u.conversation_id=c.id WHERE i.hour=?1 AND c.live=1 AND u.trashed_at IS NULL AND
-        (c.root=1 OR EXISTS(WITH RECURSIVE ancestors(parent,root) AS (
-            SELECT c.parent,c.root UNION SELECT p.parent,p.root FROM ancestors a
-            JOIN ah_chat_summary p ON p.id=a.parent AND p.live=1
-            WHERE NOT EXISTS(SELECT 1 FROM ah_user_state m WHERE m.conversation_id=p.id AND m.trashed_at IS NOT NULL))
-            SELECT 1 FROM ancestors WHERE root=1))",[hour],|r|{
+    let mut visible = BTreeMap::new();
+    let mut select = s.prepare("SELECT i.data,c.root,c.parent FROM ah_insight_clock_input i JOIN ah_chat_summary c ON c.publication=i.publication
+        LEFT JOIN ah_user_state u ON u.conversation_id=c.id WHERE i.hour=?1 AND c.live=1 AND u.trashed_at IS NULL")?;
+    let mut rows = select.query([hour])?;
+    while let Some(r) = rows.next()? {
         cancel.check()?;
-        let input:Input=postcard::from_bytes(&r.get::<Vec<u8>>(0)?).map_err(operation)?;
-        for (s,e) in input.spans{*edges.entry(s).or_default()+=1;*edges.entry(e).or_default()-=1;}
-        for (t,known) in input.points{*points.entry(t).or_default()|=known;}
-        Ok(())
-    })?;
+        if r.get::<i64>(1)? == 0 && !visible_parent(s, r.get(2)?, &mut visible)? {
+            continue;
+        }
+        let input: Input = postcard::from_bytes(&r.get::<Vec<u8>>(0)?).map_err(operation)?;
+        for (s, e) in input.spans {
+            *edges.entry(s).or_default() += 1;
+            *edges.entry(e).or_default() -= 1;
+        }
+        for (t, known) in input.points {
+            *points.entry(t).or_default() |= known;
+        }
+    }
     let mut out = Hour::default();
     let (mut prev, mut count) = (0, 0);
     for (t, delta) in edges {

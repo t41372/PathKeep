@@ -215,6 +215,7 @@ impl Producer {
             &intent.trigger,
             ended,
             self.lease.source_bytes_read(),
+            self.lease.phase_times(),
             capture.as_ref().ok(),
             summary.as_ref().map(|detail| &detail["summary"]),
         );

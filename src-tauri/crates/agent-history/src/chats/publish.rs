@@ -167,6 +167,7 @@ pub(crate) fn stage_summary(
         let mut insight = crate::insights::Writer::new(publication, source, &mut own_spans);
         let mut displayed = Totals::default();
         let mut display_title = None;
+        let mut leading_attachments = false;
         input.visit(archive, 0..input.records, Some(&ownership), true, cancel, |row| {
             let entry = row.entry;
             let n = entry.locator.ordinal.0 as i64;
@@ -198,6 +199,7 @@ pub(crate) fn stage_summary(
                 } else {
                     n
                 };
+                leading_attachments |= display == -1;
                 tx.execute(
                     "INSERT INTO ah_chat_attachment VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                     params![
@@ -306,7 +308,11 @@ pub(crate) fn stage_summary(
             }
             turn(&mut tx, publication, source, t, &mut displayed, &mut display_title)?;
         }
-        tx.execute("UPDATE ah_chat_attachment SET display_ordinal=coalesce((SELECT min(ordinal) FROM ah_chat_turn WHERE publication=?1 AND source=?2),ordinal) WHERE publication=?1 AND source=?2 AND display_ordinal=-1", params![publication, source])?;
+        if leading_attachments {
+            tx.flush()?;
+            let (p, src) = (publication.to_owned(), source.to_owned());
+            archive.write(move |tx| super::attachments::place_leading(tx, &p, &src))?;
+        }
         if contributes {
             if let Some(mut original) = owned_parser {
                 if let Some(t) = original.turn.take() {
@@ -426,7 +432,12 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         "INSERT OR IGNORE INTO ah_search_dirty SELECT conversation FROM ah_reader_build",
         (),
     )?;
-    tx.execute("UPDATE ah_chat_clock SET publication=publication+1 WHERE id=1 AND EXISTS(SELECT 1 FROM ah_reader_build)",())?;
+    if !tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_build)", (), |r| {
+        Ok(r.get::<i64>(0)? != 0)
+    })? {
+        return Ok(());
+    }
+    tx.execute("UPDATE ah_chat_clock SET publication=publication+1 WHERE id=1", ())?;
     tx.execute("INSERT INTO ah_meta(key,value) SELECT 'cowork_epoch','1' WHERE EXISTS(
         SELECT 1 FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation
         WHERE (s.live=1 OR s.publication=b.publication) AND json_extract(s.detail,'$.cowork') IS NOT NULL)
@@ -434,9 +445,26 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
     tx.execute("INSERT OR IGNORE INTO ah_project_dirty SELECT s.folder FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation
         WHERE s.folder IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",())?;
     let parents=tx.query("SELECT DISTINCT s.parent FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation WHERE s.parent IS NOT NULL AND (s.live=1 OR s.publication=b.publication)",(),|r|Ok(r.get::<String>(0)?))?;
-    tx.execute("UPDATE ah_chat_summary SET live=0 WHERE publication IN (
-        SELECT s.publication FROM ah_reader_build b CROSS JOIN ah_chat_summary s ON s.id=b.conversation AND s.live=1)",())?;
-    tx.execute("UPDATE ah_chat_summary SET live=1 WHERE publication IN (SELECT publication FROM ah_reader_build)",())?;
+    {
+        let mut select = tx.prepare("SELECT conversation,publication FROM ah_reader_build")?;
+        let mut rows = select.query(())?;
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            let next: String = r.get(1)?;
+            let old = tx.query(
+                "SELECT publication FROM ah_chat_summary WHERE id=?1 AND live=1",
+                [id],
+                |r| Ok(r.get::<String>(0)?),
+            )?;
+            for publication in old {
+                tx.execute(
+                    "UPDATE ah_chat_summary SET live=0 WHERE publication=?1",
+                    [publication],
+                )?;
+            }
+            tx.execute("UPDATE ah_chat_summary SET live=1 WHERE publication=?1", [next])?;
+        }
+    }
     super::subagents::apply_launch_details(tx)?;
     let mut roots: BTreeSet<String> = parents.into_iter().collect();
     roots.extend(tx.query("SELECT b.conversation FROM ah_reader_build b WHERE EXISTS(SELECT 1 FROM ah_chat_summary c WHERE c.live=1 AND c.parent=b.conversation)",(),|r|Ok(r.get::<String>(0)?))?);
@@ -463,31 +491,39 @@ pub(crate) fn switch_summaries(tx: &Session<'_>) -> Result<()> {
         let mut own_time = None;
         let mut own_clock = None;
         let mut is_root = false;
-        tx.for_each("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT c.id FROM tree t JOIN ah_chat_summary c ON c.parent=t.id AND c.live=1)
-          SELECT s.id,s.own,s.root,coalesce(json_extract(s.detail,'$.branchChildren'),0) FROM tree JOIN ah_chat_summary s ON s.id=tree.id AND s.live=1",[id.as_str()],|r|{
-            branch_children+=r.get::<i64>(3)?;
-            let mut facts: Totals = serde_json::from_str(&r.get::<String>(1)?).map_err(operation)?;
-            if r.get::<String>(0)? == id {
-                own_time = facts.agent_ms;
-                own_clock = facts.clock_ms;
-                is_root = r.get::<i64>(2)? != 0;
-            } else {
-                children += 1;
-                facts.messages = 0;
-                facts.turns = 0;
-                facts.recorded_turns = 0;
-                facts.derived_turns = 0;
-                facts.unknown_duration_turns = 0;
-            }
-            total.merge(&facts);
-            Ok(())
-        })?;
+        let family = super::family::members(tx, vec![id.clone()])?;
+        for page in super::family::pages(&family) {
+            tx.for_each(
+                "SELECT s.id,s.own,s.root,coalesce(json_extract(s.detail,'$.branchChildren'),0)
+                FROM json_each(?1) m CROSS JOIN ah_chat_summary s INDEXED BY ah_chat_id ON s.id=CAST(m.value AS TEXT) AND s.live=1",
+                [page?],
+                |r| {
+                    branch_children += r.get::<i64>(3)?;
+                    let mut facts: Totals =
+                        serde_json::from_str(&r.get::<String>(1)?).map_err(operation)?;
+                    if r.get::<String>(0)? == id {
+                        own_time = facts.agent_ms;
+                        own_clock = facts.clock_ms;
+                        is_root = r.get::<i64>(2)? != 0;
+                    } else {
+                        children += 1;
+                        facts.messages = 0;
+                        facts.turns = 0;
+                        facts.recorded_turns = 0;
+                        facts.derived_turns = 0;
+                        facts.unknown_duration_turns = 0;
+                    }
+                    total.merge(&facts);
+                    Ok(())
+                },
+            )?;
+        }
         if !is_root {
             total.agent_ms = own_time;
         }
         total.clock_ms = if is_root && children > 0 {
             match total.agent_ms {
-                Some(ms) if ms > 0 => Some(crate::insights::work::family_elapsed(tx, &id)?),
+                Some(ms) if ms > 0 => Some(crate::insights::work::family_elapsed(tx, &family)?),
                 zero_or_unknown => zero_or_unknown,
             }
         } else {

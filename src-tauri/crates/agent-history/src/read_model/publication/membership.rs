@@ -6,11 +6,15 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use vault_store::{Session, params};
 
+/// Keep evidence and membership reads on the same bounded page, including expired members.
+pub(super) const MEMBERS_PER_PAGE: usize = 8;
+
 pub(super) type MemberRow = (String, String, String, i64, i64, i64, Option<String>, i64);
 pub(super) type LineRow = (String, i64, String, String, i64, i64, i64);
 #[derive(Default)]
 pub(super) struct Batch {
     after: Option<String>,
+    pub more: bool,
     members: Vec<MemberRow>,
     lines: Vec<LineRow>,
     dependencies: BTreeSet<String>,
@@ -119,8 +123,8 @@ pub(super) fn prepare(
             "SELECT
                  s.id,coalesce(v.token,''),s.revision_id,v.digest,v.byte_len,s.harness,s.source_root,s.relative_path,s.native_id,s.origin_mark,s.parser_version,
                  s.generation,s.copy_of_source_id,s.relation_json,coalesce(v.records,0),coalesce(v.selective,0),s.conversation_current,{parent},{fork},s.rollout_native_id,s.source_time,s.raw_head_current,coalesce(v.max_frame,0),v.format_version,s.parent_session_id,v.revision,v.source
-                 FROM ah_sessions s LEFT JOIN ah_reader_version v ON v.attempt=s.projection_id AND
-                 v.state='published' AND v.codec={CODEC} WHERE s.conversation_id=?1 AND s.id>?2 ORDER BY s.id LIMIT 8"
+                 FROM ah_sessions s INDEXED BY ah_sessions_conversation LEFT JOIN ah_reader_version v ON v.attempt=s.projection_id AND
+                 v.state='published' AND v.codec={CODEC} WHERE s.conversation_id=?1 AND s.id>?2 ORDER BY s.id LIMIT {MEMBERS_PER_PAGE}"
         ),
         params![id, after.as_str()],
         |r| {
@@ -174,6 +178,7 @@ pub(super) fn prepare(
     if members.is_empty() {
         return Ok(batch);
     }
+    batch.more = members.len() == MEMBERS_PER_PAGE;
     for (mut member, version, elected, retained) in members {
         batch.after = Some(member.source_id.clone());
         // Expiry removes this source from reader membership. Only retained sources can await rebuild.

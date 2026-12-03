@@ -164,7 +164,14 @@ impl Archive {
                         result?;
                     }
                 }
-                self.observe_membership(None, &source.id, revision, false, None, &options.cancel)?;
+                self.observe_membership(
+                    None,
+                    &source.id,
+                    revision,
+                    false,
+                    crate::archive::MembershipInput::Lookup(None),
+                    &options.cancel,
+                )?;
             }
             let Some(next) = page.next_cursor else { break };
             query.after = Some(next);

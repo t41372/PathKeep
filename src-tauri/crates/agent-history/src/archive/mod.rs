@@ -18,7 +18,7 @@ mod damage_tests;
 mod durability;
 mod generations;
 mod identity_changes;
-pub(crate) use identity_changes::MembershipRun;
+pub(crate) use identity_changes::{MembershipInput, MembershipRun};
 pub(crate) mod lifetime;
 mod lineage;
 mod maintenance;
@@ -97,6 +97,8 @@ pub struct Archive {
     pub(crate) initial_search: crate::search::InitialSearch,
     pub(crate) reader_finalization_pending: AtomicBool,
     /// Held by the single capture producer while sources are recording dirty tickets.
+    pub(crate) reader_publication_time: crate::capture::PhaseTimer,
+    pub(crate) membership_time: crate::capture::PhaseTimer,
     pub(crate) reader_capture_batch: Mutex<()>,
     pub(crate) antigravity_catalogues:
         Mutex<Option<crate::adapters::antigravity::catalogue::Catalogues>>,
@@ -211,6 +213,8 @@ impl Archive {
             initial_search: Default::default(),
             reader_finalization_pending: AtomicBool::new(false),
             reader_capture_batch: Mutex::new(()),
+            reader_publication_time: Default::default(),
+            membership_time: Default::default(),
             antigravity_catalogues: Mutex::default(),
             awaiting_reader_heads: Mutex::new(None),
             state_mirror_pending: AtomicBool::new(false),

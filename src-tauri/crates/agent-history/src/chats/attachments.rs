@@ -7,6 +7,32 @@ use serde_json::{Value, json};
 use std::io::Read;
 use vault_store::{Db, OptionalRow, params};
 
+/// Attach records that preceded the first turn to that turn, or to their own record.
+pub(super) fn place_leading(
+    tx: &vault_store::Session<'_>,
+    publication: &str,
+    source: &str,
+) -> vault_store::Result<()> {
+    let first: Option<i64> = tx.query_one(
+        "SELECT min(ordinal) FROM ah_chat_turn WHERE publication=?1 AND source=?2",
+        params![publication, source],
+        |r| Ok(r.get(0)?),
+    )?;
+    loop {
+        let rows = tx.query("SELECT rowid,ordinal FROM ah_chat_attachment WHERE publication=?1 AND source=?2 AND display_ordinal=-1 LIMIT 128",
+            params![publication, source], |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)))?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        for (row, ordinal) in rows {
+            tx.execute(
+                "UPDATE ah_chat_attachment SET display_ordinal=?1 WHERE rowid=?2",
+                params![first.unwrap_or(ordinal), row],
+            )?;
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AttachmentQuery {
