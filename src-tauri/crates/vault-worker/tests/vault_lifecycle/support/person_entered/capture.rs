@@ -24,12 +24,12 @@ fn write_transcripts(session: &VaultSession, sample: Sample) -> PathBuf {
         &sample.mark("older project"),
     );
     let root = root.canonicalize().unwrap();
-    let header = json!({"type":"session","id":sample.mark("future"),"version":if sample.second {998} else {999},"cwd":"/synthetic"});
-    let missing = json!({
-        "type":"message", "id":"missing",
-        "message":{"role":"bashExecution","fullOutputPath":"missing.txt","truncated":true}
+    // Exercise both the format-notice dismissal and the failed-save acknowledgement.
+    let header = json!({
+        "type":"session", "id":sample.mark("future"), "version":if sample.second {998} else {999},
+        "cwd":"/synthetic", "parentSession":"sessions/absent-parent.jsonl"
     });
-    std::fs::write(root.join("sessions/future.jsonl"), format!("{header}\n{missing}\n")).unwrap();
+    std::fs::write(root.join("sessions/future.jsonl"), format!("{header}\n")).unwrap();
     std::fs::write(
         root.join("sessions/unknown.jsonl"),
         b"{\"kind\":\"unknown-format\",\"body\":{}}\n",

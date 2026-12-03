@@ -1124,6 +1124,8 @@ PathKeep 只在確定時自動歸類；只是「可能」的，做成建議讓�
 | Cline            | 經典 task bundle 的 API conversation array；UI/context/task metadata 保留                                                       | API／UI 記錄不視為兩份新聊天；不宣稱覆蓋未知新儲存世代或全部 editor profile                                                                                                                                                                                    |
 | Roo Code         | 經典 task bundle 的 API conversation array 與 legacy fallback evidence                                                          | 不呼叫可能刪舊檔的 native loader；compaction／truncation evidence 保留，並非已重建每個原生 branch                                                                                                                                                              |
 
+Codex 的貼圖訊息在模型記錄和介面記錄各有一份。同一輪裡使用者文字相同的兩份只計一次，圖片標記與 Codex 加入的環境說明不計入使用者文字。閱讀器顯示動態工具的名稱、參數和結果，工具搜尋的查詢與找到的工具名稱，以及語音逐字稿的說話者與內容。程式碼審查讀取 Codex 寫下的最終助理訊息，其中包含說明與逐項發現。
+
 Antigravity 依子對話自己的 `trajectory_metadata_blob` 欄位 5 或類型為 6（`SUBAGENT_FORK`）的 `parent_references` 紀錄連到父對話。實機資料裡，`INVOKE_SUBAGENT` 結果點名的 12 個子對話，各自在欄位 5 記下了呼叫自己的父對話（12/12）。
 
 這是格式能力矩陣；測試結果與平台證據見 [交接紀錄](../architecture/research/agent-history/implementation-notes.md)。其他 harness 的調研不代表已有 adapter。完整來源、版本與已知坑見 [研究入口](../architecture/research/agent-history/README.md)。

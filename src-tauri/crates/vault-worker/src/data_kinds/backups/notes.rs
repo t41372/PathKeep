@@ -25,6 +25,20 @@ pub(super) fn detail(vault: &Vault, run: i64, after: i64) -> Result<Vec<(i64, Va
     })?)
 }
 
+/// Count the file conditions linked to this run, including those beyond the current page.
+pub(super) fn groups(vault: &Vault, run: i64) -> Result<Vec<Value>> {
+    Ok(vault.store().read(Db::AgentHistoryEvidence, move |s| {
+        s.query(
+            "SELECT n.tool,n.code,CASE WHEN n.code='attachment_not_retained' THEN o.detail END AS reason,COUNT(*) AS quantity
+             FROM ah_run_notes o JOIN ah_capture_notes n ON n.id=o.note_id
+             WHERE o.run_id=?1 AND n.code<>'source_changed_during_capture'
+             GROUP BY n.tool,n.code,reason ORDER BY n.tool,quantity DESC,n.code,reason",
+            [run], |r| Ok(json!({"tool":r.get::<String>(0)?, "code":r.get::<String>(1)?,
+                "detail":r.get::<Option<String>>(2)?, "count":r.get::<i64>(3)?.to_string()})),
+        )
+    })?)
+}
+
 pub(super) fn source(vault: &Vault, run: i64, root: String, row: &mut Value) -> Result<()> {
     let groups = vault.store().read(Db::AgentHistoryEvidence, move |s| {
         s.query(

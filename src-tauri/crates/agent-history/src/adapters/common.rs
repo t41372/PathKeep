@@ -134,6 +134,7 @@ pub(crate) fn record_issue(
     push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: Some(context.relative_path.clone()),
             ordinal: Some(ordinal),
@@ -146,7 +147,10 @@ pub(crate) fn record_issue(
 pub fn push_diagnostic(issues: &mut Vec<Diagnostic>, issue: Diagnostic) {
     if issue.omission() {
         let omitted = issue.detail.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(1);
-        add_omitted(issues, &issue.code, omitted, issue.ordinal);
+        let summary = add_omitted(issues, &issue.code, omitted, issue.ordinal);
+        for reason in issue.omitted_warnings {
+            summary.count_omitted_warning(&reason.code, reason.detail.as_deref(), reason.count);
+        }
         return;
     }
     let summary = issues.iter().position(Diagnostic::omission);
@@ -158,29 +162,41 @@ pub fn push_diagnostic(issues: &mut Vec<Diagnostic>, issue: Diagnostic) {
             issues.push(issue);
         }
     } else {
-        add_omitted(
+        let summary = add_omitted(
             issues,
             if issue.save_warning() { "capture_warnings_omitted" } else { "diagnostics_omitted" },
             1,
             issue.ordinal,
         );
+        if issue.save_warning() {
+            summary.count_omitted_warning(&issue.code, issue.group_detail(), 1);
+        }
     }
 }
 
-fn add_omitted(issues: &mut Vec<Diagnostic>, code: &str, omitted: u64, ordinal: Option<u64>) {
-    if let Some(summary) = issues.iter_mut().find(|issue| issue.code == code) {
+fn add_omitted<'a>(
+    issues: &'a mut Vec<Diagnostic>,
+    code: &str,
+    omitted: u64,
+    ordinal: Option<u64>,
+) -> &'a mut Diagnostic {
+    if let Some(index) = issues.iter().position(|issue| issue.code == code) {
+        let summary = &mut issues[index];
         // A prefix ending before the earliest omitted issue can still be complete.
         // A file-wide issue (no ordinal) keeps the conservative file-wide scope.
         summary.ordinal = summary.ordinal.zip(ordinal).map(|(a, b)| a.min(b));
         let previous = summary.detail.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         summary.detail = Some(previous.saturating_add(omitted).to_string());
+        summary
     } else {
         issues.push(Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: None,
             ordinal,
             detail: Some(omitted.to_string()),
         });
+        issues.last_mut().unwrap()
     }
 }
 
@@ -206,6 +222,7 @@ pub fn push_reference(
         push_diagnostic(
             issues,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: code.into(),
                 path: None,
                 ordinal: None,
@@ -400,6 +417,7 @@ fn path_issue(issues: &mut Vec<Diagnostic>, path: &Path, code: &str, detail: Opt
     push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: Some(path.to_string_lossy().into_owned()),
             ordinal: None,

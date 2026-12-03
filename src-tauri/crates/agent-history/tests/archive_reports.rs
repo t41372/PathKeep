@@ -46,6 +46,7 @@ fn report() -> ParseReport {
     ParseReport {
         event_count: 1,
         diagnostics: vec![Diagnostic {
+            omitted_warnings: Vec::new(),
             code: "unsupported_event".into(),
             path: Some("chat.jsonl".into()),
             ordinal: Some(0),

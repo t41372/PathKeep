@@ -112,10 +112,21 @@ pub struct Artifact {
 /// A content-free explanation of a coverage limitation, suitable for translation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
+    /// A bounded breakdown of a warning omission marker. Older markers only carry a total.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted_warnings: Vec<WarningReason>,
     pub code: String,
     pub path: Option<String>,
     pub ordinal: Option<u64>,
     pub detail: Option<String>,
+}
+
+/// Counts by cause survive merging bounded diagnostic samples from different producers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarningReason {
+    pub code: String,
+    pub detail: Option<String>,
+    pub count: u64,
 }
 
 /// Native grouping facts never replace the physical source's archive identity.

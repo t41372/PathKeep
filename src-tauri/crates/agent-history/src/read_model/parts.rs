@@ -94,9 +94,12 @@ pub(crate) fn single(kind: PartKind, text: &str) -> Vec<RecordPart> {
     parts
 }
 pub(crate) fn call(parts: &mut Vec<RecordPart>, value: &Value, field: &str) {
-    let mut text = value["name"].as_str().unwrap_or_default().to_owned();
+    named_call(parts, value["name"].as_str().unwrap_or_default(), value.get(field));
+}
+pub(crate) fn named_call(parts: &mut Vec<RecordPart>, name: &str, args: Option<&Value>) {
+    let mut text = name.to_owned();
     let mut arguments = None;
-    if let Some(args) = value.get(field) {
+    if let Some(args) = args {
         if !text.is_empty() {
             text.push('\n')
         }

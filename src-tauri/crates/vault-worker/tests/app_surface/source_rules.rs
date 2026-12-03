@@ -339,17 +339,9 @@ fn an_agent_partial_stays_partial_in_the_scheduled_attempt() {
     let mut cfg = load_config(&f.paths()).unwrap();
     cfg.capture_policy.browsing = KindState::Off;
     save_config(&ControlGate::acquire(&f.paths()), &cfg).unwrap();
-    // Pi writes the plain long spelling of its own folder. Windows can spell the
-    // temp folder with a short 8.3 name (`RUNNER~1`), which is not the folder
-    // that was approved.
-    let root = dunce::canonicalize(f.temp.path().join("chosen-pi")).unwrap();
-    let rows = [
-        json!({"type":"session","id":"scheduled","version":3,"cwd":"/project"}),
-        json!({"type":"message","id":"call","message":{"role":"bashExecution",
-            "command":"example","output":"short","truncated":true,
-            "fullOutputPath":root.join("missing-output.log")}}),
-    ];
-    write(&root.join("sessions/test.jsonl"), format!("{}\n{}\n", rows[0], rows[1]).as_bytes());
+    // The fork itself can be saved, but its declared parent transcript cannot.
+    let header = json!({"type":"session","id":"scheduled","version":3,"cwd":"/project","parentSession":"sessions/parent.jsonl"});
+    write(&f.temp.path().join("chosen-pi/sessions/test.jsonl"), format!("{header}\n").as_bytes());
     let session = f.session.clone();
     let _owner = vault_owner_ipc::Server::start(f.temp.path(), move |call, progress| {
         vault_worker::owner_requests::dispatch_with_session(call, progress, &session)

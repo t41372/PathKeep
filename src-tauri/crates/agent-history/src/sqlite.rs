@@ -318,6 +318,7 @@ fn capture_table(
         crate::adapters::common::push_diagnostic(
             &mut report.diagnostics,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: "sqlite_hidden_rowid_unavailable".into(),
                 path: None,
                 ordinal: None,

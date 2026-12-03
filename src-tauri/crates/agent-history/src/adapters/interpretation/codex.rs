@@ -27,6 +27,10 @@ pub(crate) fn injected(text: &str) -> bool {
     ]
     .iter()
     .any(|tag| s.starts_with(&format!("<{tag}>")) && s.contains(&format!("</{tag}>")))
+        || (s.starts_with("<user_action>")
+            && s.contains("<context>User initiated a review task")
+            && s.contains("<action>review</action>")
+            && s.trim_end().ends_with("</user_action>"))
         || (s.starts_with("# AGENTS.md instructions for ")
             && s.contains("\n<INSTRUCTIONS>")
             && s.contains("</INSTRUCTIONS>"))
@@ -39,15 +43,13 @@ fn image_envelope(blocks: &[Value]) -> bool {
     if open["type"] != "input_text"
         || image["type"] != "input_image"
         || close["type"] != "input_text"
-        || close["text"].as_str().map(str::trim) != Some("</image>")
+        || close["text"].as_str() != Some("</image>")
     {
         return false;
     }
-    open["text"].as_str().map(str::trim).is_some_and(|s| {
+    open["text"].as_str().is_some_and(|s| {
         s == "<image>"
-            || s.strip_prefix("<image name=")
-                .and_then(|name| name.strip_suffix('>'))
-                .is_some_and(|name| !name.is_empty() && !name.contains(['<', '>']))
+            || s.strip_prefix("<image name=").and_then(|name| name.strip_suffix('>')).is_some()
     })
 }
 
@@ -79,11 +81,6 @@ fn content(row: &mut RecordInterpretation, v: &Value, role: AuthoredClass, model
         }
         let b = &blocks[n];
         match b["type"].as_str() {
-            Some("input_text")
-                if model && role == User && b["text"].as_str().is_some_and(injected) =>
-            {
-                row.cold(n)
-            }
             Some("input_text") if model && role == User => row.text(n, role, &b["text"]),
             Some("output_text") if model && role == Agent => row.text(n, role, &b["text"]),
             Some("Text" | "text") if !model => row.text(n, role, &b["text"]),
@@ -156,11 +153,29 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                 row.cold(0);
             }
         }
+        (Some("realtime_item"), Some("realtime_session_started" | "realtime_session_closed")) => {
+            row.cold(0)
+        }
+        (Some("realtime_item"), Some("transcript_segment")) => match p["role"].as_str() {
+            Some("user") if child => row.cold(0),
+            Some("user") => row.text(0, User, &p["text"]),
+            Some("assistant") => row.text(0, Agent, &p["text"]),
+            _ => row.unknown(0),
+        },
         (Some("response_item"), Some("message")) => match p["role"].as_str() {
             Some("user") if child => row.cold_content(&p["content"]),
             Some("user") if p.get("source").is_some() || p.get("provenance").is_some() => {
                 // These model-item producer fields are outside the supported protocol.
                 row.ambiguous_content(&p["content"]);
+            }
+            Some("user")
+                if p["content"].as_array().is_some_and(|blocks| {
+                    blocks.iter().any(|b| {
+                        b["type"] == "input_text" && b["text"].as_str().is_some_and(injected)
+                    })
+                }) =>
+            {
+                row.cold_content(&p["content"]);
             }
             Some("user") => {
                 content(row, &p["content"], User, true);
@@ -196,6 +211,9 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                 "function_call_output"
                 | "custom_tool_call"
                 | "custom_tool_call_output"
+                | "tool_search_call"
+                | "tool_search_output"
+                | "configuration_update"
                 | "web_search_call"
                 | "image_generation_call"
                 | "compaction"
@@ -243,6 +261,9 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                     "FunctionCallOutput"
                     | "CommandExecution"
                     | "McpToolCall"
+                    | "DynamicToolCall"
+                    | "EnteredReviewMode"
+                    | "ExitedReviewMode"
                     | "Plan"
                     | "WebSearch"
                     | "ImageView"
@@ -315,7 +336,9 @@ impl UserInputs {
         emit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
     ) -> Result<()> {
         self.has_ui |= producer == Producer::Ui;
-        self.bytes = self.bytes.saturating_add(row.locator.length as usize);
+        // The pending queue owns classified spans, not the rollout's base64 images.
+        self.bytes += row.parts.capacity() * std::mem::size_of::<AuthoredPart>()
+            + row.parts.iter().filter_map(|p| p.text.as_ref()).map(String::capacity).sum::<usize>();
         if self.bytes > 16 * 1024 * 1024 || self.pending.len() >= 256 {
             self.limited = true;
         }
@@ -367,13 +390,9 @@ impl UserInputs {
                 continue;
             }
             let counterpart =
-                turn.pending.iter().enumerate().position(|(j, (other_turn, p, ui))| {
-                    let same_id =
-                        model.native_id.as_ref().zip(ui.native_id.as_ref()).map(|(a, b)| a == b);
+                turn.pending.iter().enumerate().position(|(j, (other_turn, p, _))| {
                     *p == Producer::Ui
                         && turn_id == other_turn
-                        && (same_id == Some(true)
-                            || (model.locator.ordinal.0.abs_diff(ui.locator.ordinal.0) == 1))
                         && !matched[j]
                         && fingerprints[i] == fingerprints[j]
                 });
@@ -467,15 +486,15 @@ fn span_hash(p: &AuthoredPart) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
-/// Hash each classified span separately so native block boundaries remain distinct.
+/// Legacy user_message flattens text inputs with no separator. IDs on the
+/// UI and model representations are independently generated.
 fn fingerprint(row: &RecordInterpretation) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
-    let mut spans = row.parts.iter().filter_map(span_hash);
-    let first = spans.next()?;
     let mut hash = Sha256::new();
-    hash.update(first);
-    for span in spans {
-        hash.update(span);
+    let mut texts = row.parts.iter().filter(|p| p.class == User).filter_map(|p| p.text.as_deref());
+    hash.update(texts.next()?.as_bytes());
+    for text in texts {
+        hash.update(text.as_bytes());
     }
     Some(hash.finalize().into())
 }

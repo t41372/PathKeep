@@ -86,6 +86,7 @@ impl Archive {
                         crate::adapters::common::push_diagnostic(
                             &mut issues,
                             Diagnostic {
+                                omitted_warnings: Vec::new(),
                                 code: "lineage_unresolved".into(),
                                 path: Some(path),
                                 ordinal: None,

@@ -282,6 +282,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 fn unresolved(reference: &Reference, reason: &str) -> Resolution {
     let category = if reference.kind == "lineage" { "lineage" } else { "attachment" };
     Resolution::Unresolved(Diagnostic {
+        omitted_warnings: Vec::new(),
         code: format!("{category}_{reason}"),
         // References can contain URL credentials or arbitrary malformed text.
         // Their exact values remain in encrypted ParseReport evidence, never in

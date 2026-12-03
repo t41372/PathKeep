@@ -387,7 +387,7 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
                 *runs.entry(sql.split_whitespace().collect::<Vec<_>>().join(" ")).or_default() += 1;
             }
             let mut runs = runs.into_iter().collect::<Vec<_>>();
-            runs.sort_by(|a, b| b.1.cmp(&a.1));
+            runs.sort_by_key(|row| std::cmp::Reverse(row.1));
             println!("ephemeral {db:?}: {} runs", runs.iter().map(|r| r.1).sum::<u64>());
             for (sql, n) in runs {
                 println!("  {n:7} {}", sql.chars().take(220).collect::<String>());

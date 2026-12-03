@@ -199,3 +199,113 @@ fn codex_pasted_image_reads_back_from_the_prompt_row() {
         json!([1, 2, 3])
     );
 }
+
+#[test]
+fn codex_rollout_preserves_authorship_and_reads_tools_review_and_speech() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("codex");
+    let archive = Archive::create_unencrypted(&dir.path().join("archive")).unwrap();
+    let record = |kind: &str, payload: Value| json!({"timestamp":native::TIME,"type":kind,"payload":payload});
+    let completed = |item: Value| {
+        record(
+            "event_msg",
+            json!({"type":"item_completed","thread_id":"chat","turn_id":"t","item":item}),
+        )
+    };
+    let image = "data:image/png;base64,AQID";
+    let mut context = native::codex_user("");
+    context["payload"]["content"] = json!([
+        {"type":"input_text","text":"<recommended_plugins>plugin</recommended_plugins>"},
+        {"type":"input_text","text":"Generated setup text"},
+        {"type":"input_text","text":"<environment_context>/work</environment_context>"}
+    ]);
+    let mut model = native::codex_user("");
+    model["payload"]["content"] = json!([
+        {"type":"input_text","text":"Read my image"},
+        {"type":"input_text","text":"<image name=[Image #1] path=\"/p/<photo>.png\">"},
+        {"type":"input_image","image_url":image},{"type":"input_text","text":"</image>"}
+    ]);
+    let review =
+        "Review explanation.\n\nReview comment:\n\n- Check the bounds — /p/a:1-1\n  Finding body.";
+    native::codex_rollout(
+        &root,
+        native::TIME,
+        "chat",
+        &[
+            native::codex_meta("chat", "/p"),
+            context,
+            record("turn_context", json!({"turn_id":"t"})),
+            model,
+            record(
+                "response_item",
+                json!({"type":"configuration_update","reasoning":{"effort":"high"}}),
+            ),
+            record("turn_context", json!({"turn_id":"t","model":"codex"})),
+            completed(
+                json!({"type":"UserMessage","id":"ui","content":[{"type":"text","text":"Read my image","text_elements":[]},{"type":"image","image_url":image}]}),
+            ),
+            completed(
+                json!({"type":"DynamicToolCall","id":"d","tool":"lookup","arguments":{"key":"needle"},
+            "content_items":[{"type":"inputText","text":"dynamic result"},{"type":"inputImage","imageUrl":image}],"duration":{"secs":0,"nanos":31000000},"success":true,"status":"completed"}),
+            ),
+            record(
+                "response_item",
+                json!({"type":"tool_search_call","arguments":{"query":"calendar","limit":2},"call_id":"s","execution":"client","status":"completed"}),
+            ),
+            record(
+                "response_item",
+                json!({"type":"tool_search_output","call_id":"s","execution":"client","status":"completed","tools":[{"type":"function","name":"calendar_find","description":"private tool prose"},{"type":"namespace","name":"functions","description":"","tools":[{"type":"function","name":"calendar_add"}]}]}),
+            ),
+            completed(
+                json!({"type":"EnteredReviewMode","id":"enter","target":{"type":"baseBranch","branch":"main"},"user_facing_hint":"review"}),
+            ),
+            completed(
+                json!({"type":"ExitedReviewMode","id":"exit","review_output":{"overall_explanation":"Review explanation.","overall_correctness":"patch is incorrect","overall_confidence_score":0.9,
+            "findings":[{"title":"Check the bounds","body":"Finding body.","confidence_score":0.9,"priority":1,"code_location":{"absolute_file_path":"/p/a","line_range":{"start":1,"end":1}}}]}}),
+            ),
+            record(
+                "response_item",
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":review}]}),
+            ),
+            record(
+                "realtime_item",
+                json!({"type":"realtime_session_started","id":"start","realtime_session_id":"rt"}),
+            ),
+            record(
+                "realtime_item",
+                json!({"type":"transcript_segment","id":"u","realtime_session_id":"rt","role":"user","text":"Spoken question"}),
+            ),
+            record(
+                "realtime_item",
+                json!({"type":"transcript_segment","id":"a","realtime_session_id":"rt","role":"assistant","text":"Spoken answer"}),
+            ),
+            record(
+                "realtime_item",
+                json!({"type":"realtime_session_closed","id":"end","realtime_session_id":"rt","outcome":"ended"}),
+            ),
+        ],
+    );
+    let report = archive
+        .backup(&[agent_history::SourceRoot { harness: Harness::Codex, root }], &Default::default())
+        .unwrap();
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    let id = &all(&archive)[0]["id"];
+    let prompts = rows(&archive, id, "prompts");
+    assert_eq!(prompts.iter().map(|p| &p["ordinal"]).collect::<Vec<_>>(), [&json!(3), &json!(14)]);
+    let visible = rows(&archive, id, "visible");
+    let at = |n: u64| visible.iter().find(|r| r["ordinal"] == n).unwrap();
+    assert_eq!(at(3)["sender"], "person");
+    assert_eq!(at(7)["operations"][0]["name"], "lookup");
+    assert!(at(7)["parts"][0]["text"].as_str().unwrap().contains("needle"));
+    assert_eq!(at(7)["parts"][1]["text"], "dynamic result");
+    assert_eq!(at(8)["operations"][0]["resultOrdinal"], 9);
+    assert!(at(8)["parts"][0]["text"].as_str().unwrap().contains("calendar"));
+    assert_eq!(at(9)["parts"][0]["text"], "calendar_find\ncalendar_add");
+    assert_eq!(at(7)["attachments"][0]["toolCallId"], "d");
+    assert_eq!(at(12)["parts"][0]["text"], review);
+    for (n, role, text) in [(14, "user", "Spoken question"), (15, "assistant", "Spoken answer")] {
+        assert_eq!(at(n)["role"], role);
+        assert_eq!(at(n)["parts"][0]["text"], text);
+    }
+    assert!(visible.iter().all(|r| !matches!(r["ordinal"].as_u64(), Some(4 | 10 | 11 | 13 | 16))));
+}

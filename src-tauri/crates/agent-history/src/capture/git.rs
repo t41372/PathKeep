@@ -28,6 +28,7 @@ pub(super) fn observe(folder: &Path) -> (Option<GitObservation>, Option<Diagnost
             (
                 None,
                 Some(Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: code.into(),
                     path: folder.to_str().map(str::to_owned),
                     ordinal: None,

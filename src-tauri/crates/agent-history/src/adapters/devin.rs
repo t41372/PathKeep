@@ -99,6 +99,7 @@ impl Adapter for Devin {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             _ => {
                 issues.push(Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: "source_capture_unavailable".into(),
                     path: Some(STORE.into()),
                     ordinal: None,
@@ -237,5 +238,11 @@ impl Adapter for Devin {
 }
 
 pub(crate) fn unsupported(code: &str, path: &str) -> Diagnostic {
-    Diagnostic { code: code.into(), path: Some(path.into()), ordinal: None, detail: None }
+    Diagnostic {
+        omitted_warnings: Vec::new(),
+        code: code.into(),
+        path: Some(path.into()),
+        ordinal: None,
+        detail: None,
+    }
 }

@@ -70,7 +70,7 @@ export interface WireNote {
 
 /** How often a run met one reason for one tool, over the whole run. */
 export interface WireReasonGroup {
-  tool: AgentTool
+  tool: AgentTool | null
   code: string
   detail: string | null
   count: string

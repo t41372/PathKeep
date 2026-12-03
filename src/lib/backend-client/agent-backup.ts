@@ -275,7 +275,8 @@ export interface RunNote {
  * its warnings and notes themselves come a page at a time.
  */
 export interface RunReasonGroup {
-  tool: AgentToolId
+  /** Null for a warning about the archive as a whole. */
+  tool: AgentToolId | null
   code: string
   /** Why an attachment wasn't kept, for `attachment_not_retained`; otherwise null. */
   detail: string | null

@@ -146,15 +146,17 @@ export function ReasonGroups({
         return (
           <li
             key={`${group.tool}-${group.code}-${group.detail}`}
-            data-reason-tool={group.tool}
+            data-reason-tool={group.tool ?? undefined}
             data-reason-code={group.code}
             className="flex items-baseline justify-between gap-3 px-3 py-2 text-[13px]"
           >
             <span>
-              {t('agentTasks.warnings.tool', {
-                tool: t(toolName(group.tool)),
-                text,
-              })}
+              {group.tool
+                ? t('agentTasks.warnings.tool', {
+                    tool: t(toolName(group.tool)),
+                    text,
+                  })
+                : text}
             </span>
             <span className="shrink-0 text-muted-foreground tabular">
               {format.number(wireNumber(group.count))}

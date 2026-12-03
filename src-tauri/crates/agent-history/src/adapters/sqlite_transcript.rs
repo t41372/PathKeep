@@ -179,6 +179,7 @@ impl SqliteTranscript {
                     common::push_diagnostic(
                         &mut framed.diagnostics,
                         Diagnostic {
+                            omitted_warnings: Vec::new(),
                             code: code.into(),
                             path: Some(context.relative_path.clone()),
                             ordinal: None,

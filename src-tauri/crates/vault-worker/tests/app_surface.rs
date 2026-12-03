@@ -469,3 +469,48 @@ mod source_rules;
 
 #[path = "app_surface/screen_gaps.rs"]
 mod screen_gaps;
+
+#[cfg(unix)]
+#[test]
+fn attachment_groups_cover_one_conversation_beyond_the_warning_sample_limit() {
+    use std::os::unix::fs::PermissionsExt;
+    use vault_worker::data_kinds::backups;
+
+    let f = Fixture::new(true);
+    let root = f.temp.path().join("codex");
+    let private = root.join("private");
+    let mut images = Vec::new();
+    for n in 0..140 {
+        let path = format!("private/{n}.png");
+        write(&root.join(&path), b"unreadable");
+        images.push(path);
+    }
+    images.push("deleted.png".into());
+    native::codex_rollout(
+        &root,
+        native::TIME,
+        "chat",
+        &[
+            native::codex_meta("chat", "/p"),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Compare these","local_images":images}}),
+        ],
+    );
+    let grant = outcomes::review(&f, &root, "codex");
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = std::fs::File::open(private.join("0.png")).is_err();
+    let (_, run) = outcomes::finished(&f, |e| {
+        backups::enable(&f.session, outcomes::enable_request(&grant), e)
+    });
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if denied {
+        assert_eq!(run["warnings"].as_array().unwrap().len(), 50);
+        assert_eq!(
+            run["warningGroups"],
+            json!([{"tool":"codex","code":"attachment_not_retained","detail":"authority_unavailable","count":"140"}])
+        );
+    }
+    assert_eq!(
+        run["noteGroups"],
+        json!([{"tool":"codex","code":"attachment_not_retained","detail":"missing","count":"1"}])
+    );
+}

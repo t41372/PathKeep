@@ -171,15 +171,22 @@ fn deepseek_object_digest(target: &str) -> Option<&str> {
 }
 
 pub(super) fn attachment_issue(issues: &mut Vec<Diagnostic>, reason: &str) {
-    common::push_diagnostic(
-        issues,
-        Diagnostic {
-            code: "attachment_not_retained".into(),
-            path: None,
-            ordinal: None,
-            detail: Some(reason.into()),
-        },
-    );
+    let issue = Diagnostic {
+        code: "attachment_not_retained".into(),
+        path: None,
+        ordinal: None,
+        detail: Some(reason.into()),
+        omitted_warnings: Vec::new(),
+    };
+    // This condition belongs to the referring file even if earlier references
+    // exhausted its diagnostic samples. Run-level CLI samples stay bounded.
+    if reason == "missing" {
+        if !issues.iter().any(Diagnostic::missing_attachment) {
+            issues.push(issue);
+        }
+    } else {
+        common::push_diagnostic(issues, issue);
+    }
 }
 
 fn outcome(

@@ -30,6 +30,9 @@ pub(crate) fn codex<'a>(
                 Some("UserMessage" | "AgentMessage" | "Reasoning") => None,
                 _ => item["call_id"].as_str().or(item["id"].as_str()),
             };
+            if item["type"] == "DynamicToolCall" {
+                blocks(&item["content_items"], true, call, &mut visit);
+            }
             blocks(&item["content"], true, call, &mut visit);
             blocks(&item["output"], true, call, &mut visit);
         }

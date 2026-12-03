@@ -113,6 +113,7 @@ pub(crate) fn records(
             common::push_diagnostic(
                 issues,
                 Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: code.into(),
                     path: Some(context.relative_path.clone()),
                     ordinal: Some(ordinal),
@@ -177,12 +178,11 @@ impl Classifier {
                 RecordContext::Codex => {
                     let p = &v["payload"];
                     let turn = p["turn_id"].as_str();
-                    if v["type"] == "session_meta"
-                        || v["type"] == "turn_context"
-                        || turn.is_some_and(|id| {
-                            self.codex_turn.as_deref().is_some_and(|prior| prior != id)
-                        })
-                    {
+                    let new_turn = match (self.codex_turn.as_deref(), turn) {
+                        (Some(previous), Some(current)) => previous != current,
+                        _ => v["type"] == "turn_context",
+                    };
+                    if v["type"] == "session_meta" || new_turn {
                         self.users.next_turn(visit)?;
                         self.codex_turn = turn.map(str::to_owned);
                     } else if self.codex_turn.is_none() {

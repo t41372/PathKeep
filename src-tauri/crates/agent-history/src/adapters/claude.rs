@@ -150,6 +150,7 @@ impl Adapter for ClaudeAdapter {
             common::push_diagnostic(
                 &mut diagnostics,
                 Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: "claude-mixed-origins".into(),
                     path: Some(context.relative_path.clone()),
                     ordinal: None,
@@ -161,6 +162,7 @@ impl Adapter for ClaudeAdapter {
             common::push_diagnostic(
                 &mut diagnostics,
                 Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: "claude-multiple-session-ids".into(),
                     path: Some(context.relative_path.clone()),
                     ordinal: None,

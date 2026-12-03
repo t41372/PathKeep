@@ -79,7 +79,7 @@ fn attachment_references_do_not_grant_access_outside_the_source_root() {
     case.equal(
         "missing attachment evidence is explicit",
         result["status"].clone(),
-        json!("partial"),
+        json!("complete"),
     );
     case.truth(
         "boundary or missing-file diagnostics are present",

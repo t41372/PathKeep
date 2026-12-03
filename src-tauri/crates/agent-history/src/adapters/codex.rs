@@ -247,7 +247,13 @@ pub(crate) fn is_rollout(path: &Path) -> bool {
 fn discovery_issue(issues: &mut Vec<Diagnostic>, code: &str) {
     common::push_diagnostic(
         issues,
-        Diagnostic { code: code.into(), path: None, ordinal: None, detail: None },
+        Diagnostic {
+            omitted_warnings: Vec::new(),
+            code: code.into(),
+            path: None,
+            ordinal: None,
+            detail: None,
+        },
     );
 }
 
@@ -281,6 +287,7 @@ impl<'a> ParseState<'a> {
         common::push_diagnostic(
             &mut self.issues,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: code.into(),
                 path: Some(self.context.relative_path.clone()),
                 ordinal,

@@ -137,6 +137,15 @@ pub(crate) fn record(
         let args = p["arguments"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
         call(name, p["call_id"].as_str(), args.as_ref().unwrap_or(&p["input"]));
     }
+    if kind == "response_item.tool_search_call" {
+        call("tool_search", p["call_id"].as_str(), &p["arguments"]);
+    }
+    let item = &p["item"];
+    if kind == "event_msg.item_completed.DynamicToolCall"
+        && let Some(name) = item["tool"].as_str()
+    {
+        call(name, item["id"].as_str(), &item["arguments"]);
+    }
     let mut result = |id: &Value,
                       status: Option<Status>,
                       duration: Option<&Value>,
@@ -181,9 +190,20 @@ pub(crate) fn record(
     }
     if matches!(
         kind,
-        "response_item.function_call_output" | "response_item.custom_tool_call_output"
+        "response_item.function_call_output"
+            | "response_item.custom_tool_call_output"
+            | "response_item.tool_search_output"
     ) {
         result(&p["call_id"], None, None, false);
+    }
+    if kind == "event_msg.item_completed.DynamicToolCall" {
+        let ok = item["success"].as_bool();
+        result(
+            &item["id"],
+            ok.map(|ok| if ok { Status::Ok } else { Status::Error }),
+            None,
+            ok == Some(false),
+        );
     }
     if deep && kind == "tool/result" {
         let m = &v["data"]["message"];

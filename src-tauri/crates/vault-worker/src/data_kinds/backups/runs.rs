@@ -274,6 +274,55 @@ fn show_member_file(issue: &mut Value) {
     }
 }
 
+/// Old receipts can still answer exactly when every warning was sampled.
+fn warning_groups(record: &Record) -> Vec<Value> {
+    use std::collections::BTreeMap;
+    let outcome = &record.report["captureOutcome"];
+    let Some(total) = outcome["warningCount"].as_u64() else { return vec![] };
+    let stored = outcome["warningGroups"].as_array();
+    let rows = stored.or_else(|| outcome["warnings"].as_array());
+    let mut counts = BTreeMap::new();
+    for row in rows.into_iter().flatten() {
+        let Some(code) = row["code"].as_str() else { return vec![] };
+        if code == "capture_warnings_omitted" {
+            return vec![];
+        }
+        let tool = row["tool"].as_str().or_else(|| {
+            let path = std::path::Path::new(row["path"].as_str()?);
+            record
+                .scope
+                .as_ref()?
+                .roots
+                .iter()
+                .find(|root| root.path == path)
+                .map(|root| root.tool.harness().as_str())
+        });
+        let detail = row["detail"].as_str().filter(|_| code == "attachment_not_retained");
+        let count = if stored.is_some() {
+            let Some(n) = row["count"].as_u64() else { return vec![] };
+            n
+        } else {
+            1
+        };
+        *counts.entry((tool, code, detail)).or_insert(0u64) += count;
+    }
+    if counts.values().sum::<u64>() != total {
+        return vec![];
+    }
+    let mut groups: Vec<_> = counts.into_iter().collect();
+    groups.sort_by_key(|((tool, code, detail), count)| {
+        (*tool, std::cmp::Reverse(*count), *code, *detail)
+    });
+    groups
+        .into_iter()
+        .map(|((tool, code, detail), count)| {
+            json!({
+                "tool":tool,"code":code,"detail":detail,"count":count.to_string()
+            })
+        })
+        .collect()
+}
+
 /// Return the detail for one public reference or legacy browsing ID.
 pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
     if let Some(public) = req.run_ref.strip_prefix("agent-history:") {
@@ -286,6 +335,10 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
         let mut cursor: DetailCursor = decode(req.detail_cursor.as_deref())?;
         if req.detail_cursor.is_some() && cursor.run != public {
             return Err(Refusal::InvalidCursor.into());
+        }
+        if req.detail_cursor.is_none() {
+            row["warningGroups"] = json!(warning_groups(&record));
+            row["noteGroups"] = json!(super::notes::groups(&vault, record.id)?);
         }
         cursor.run = public.to_owned();
         let skip = cursor.warnings;
@@ -315,6 +368,9 @@ pub fn get_run(session: &VaultSession, req: GetRun) -> Result<Value> {
             {
                 warning["rootId"] = json!(root.id);
                 warning["tool"] = json!(root.tool);
+            }
+            if let Some(fields) = warning.as_object_mut() {
+                fields.remove("omitted_warnings");
             }
             show_member_file(warning);
             if let Some(ordinal) = warning["ordinal"].as_u64() {

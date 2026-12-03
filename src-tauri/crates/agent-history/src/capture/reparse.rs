@@ -114,7 +114,7 @@ impl Archive {
             bytes: 0,
             run_id,
             issues: Vec::new(),
-            capture_outcome: None,
+            capture_outcome: manual.then(Default::default),
             warning_sources: Default::default(),
         };
         let outcome = reparse(
@@ -156,6 +156,20 @@ impl Archive {
         if !manual {
             return finished.map(|()| (report, observed));
         }
+        let finished = finished.and_then(|()| {
+            let issues = std::mem::take(&mut report.issues);
+            if issues.iter().any(|issue| !issue.missing_attachment()) {
+                report.status = "partial".into();
+            }
+            super::record_diagnostics(
+                self,
+                &source,
+                &super::plan::stored_root_identity(source.harness, &source.root)?,
+                Some(&artifact.relative_path),
+                &mut report,
+                issues,
+            )
+        });
         finish(self, source_id, report, finished).map(|report| (report, observed))
     }
 }
@@ -311,6 +325,7 @@ fn retained_reference(
         common::push_diagnostic(
             issues,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: "lineage_not_retained".into(),
                 path: None,
                 ordinal: None,
@@ -359,9 +374,6 @@ fn finish(
 ) -> Result<BackupReport> {
     match outcome {
         Ok(()) => {
-            if !report.issues.is_empty() {
-                report.status = "partial".into();
-            }
             let mut saved = serde_json::to_value(&report)?;
             saved["operation"] = serde_json::json!("reparse");
             saved["source_id"] = serde_json::json!(source_id);

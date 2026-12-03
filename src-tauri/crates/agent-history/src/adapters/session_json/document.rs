@@ -190,6 +190,7 @@ impl<'a> Document<'a> {
         push_diagnostic(
             &mut self.report.diagnostics,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: code.into(),
                 path: Some(self.context.relative_path.clone()),
                 ordinal,

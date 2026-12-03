@@ -89,6 +89,7 @@ fn discovery_issue(issues: &mut Vec<Diagnostic>, path: &Path, code: &str) {
     common::push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: Some(path.to_string_lossy().into_owned()),
             ordinal: None,

@@ -69,7 +69,13 @@ fn image_data(block: &Value) -> Option<(&str, Option<&str>)> {
             block["mimeType"].as_str().or_else(|| block.pointer("/source/media_type")?.as_str());
         return Some((data, mime));
     }
-    let url = block["image_url"].as_str()?.strip_prefix("data:")?;
+    let url = match block["type"].as_str() {
+        Some("inputImage") => &block["imageUrl"],
+        Some("inputAudio") => &block["audioUrl"],
+        _ => &block["image_url"],
+    }
+    .as_str()?
+    .strip_prefix("data:")?;
     let (header, data) = url.split_once(',')?;
     let media_type = header.strip_suffix(";base64")?.split(';').next().filter(|s| !s.is_empty());
     Some((data, media_type))
@@ -84,7 +90,11 @@ pub(crate) fn inline<'a>(
     let (mut top, mut nested) = (0, 0);
     crate::adapters::media::visit(harness, record, |block, is_nested, tool_call_id| {
         if !(matches!(block["type"].as_str(), Some("image" | "input_image"))
-            || is_nested && block["type"] == "output_image"
+            || is_nested
+                && matches!(
+                    block["type"].as_str(),
+                    Some("output_image" | "inputImage" | "inputAudio")
+                )
             || sqlite_transcript && crate::read_model::parts::media_block(block))
         {
             return;

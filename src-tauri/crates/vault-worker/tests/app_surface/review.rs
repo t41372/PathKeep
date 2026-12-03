@@ -24,11 +24,9 @@ pub(super) fn dismiss_notice(f: &Fixture, task: &Value, version: &str) -> Value 
 fn format_notices_and_failed_saves_are_acknowledged_independently() {
     let f = Fixture::new(true);
     let (root, _, _) = setup(&f);
-    // Two future formats plus one selected local output whose bytes are missing.
-    let file = root.join("sessions/one.jsonl");
-    pi(&file, "one", 1000);
-    use std::io::Write;
-    writeln!(std::fs::OpenOptions::new().append(true).open(file).unwrap(),"{}",json!({"type":"message","id":"m","message":{"role":"bashExecution","fullOutputPath":"missing.txt","truncated":true}})).unwrap();
+    // The fork's parent transcript is missing. Both format notices remain independently actionable.
+    let header = json!({"type":"session","id":"one","version":1000,"cwd":"/synthetic","parentSession":"sessions/parent.jsonl"});
+    write(&root.join("sessions/one.jsonl"), format!("{header}\n").as_bytes());
     pi(&root.join("sessions/two.jsonl"), "two", 1001);
     let (task, _) = start(&f);
     assert_eq!(task["state"], "partial", "{task}");

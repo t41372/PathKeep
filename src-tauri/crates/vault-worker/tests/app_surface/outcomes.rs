@@ -430,7 +430,9 @@ fn dismissing_the_versionless_notice_keeps_a_numbered_notice_from_the_same_tool(
 #[test]
 fn an_attachment_gone_before_the_backup_is_a_note_on_its_conversation() {
     let f = Fixture::new(true);
-    let folder = f.temp.path().join("codex");
+    // The folder as the system resolves it. macOS's temp folder is a link, and an attachment
+    // named through the link is taken for one outside the folder.
+    let folder = dunce::canonicalize(f.temp.path()).unwrap().join("codex");
     let here = folder.join("attachments/here.png");
     write(&here, b"an image that is still there");
     // As in the user's folders: a path relative to where Codex ran, and the file long gone.

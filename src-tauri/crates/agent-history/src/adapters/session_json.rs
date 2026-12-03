@@ -323,6 +323,7 @@ fn issue(issues: &mut Vec<Diagnostic>, context: &ParseContext, ordinal: Option<u
     common::push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: Some(context.relative_path.clone()),
             ordinal,

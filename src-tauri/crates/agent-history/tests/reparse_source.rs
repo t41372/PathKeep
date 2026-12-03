@@ -186,7 +186,7 @@ fn missing_retained_attachment_is_partial_and_does_not_read_new_live_file() {
     fs::create_dir_all(&fixture.root.root).unwrap();
     fs::write(&attachment, b"newlivefileneedlemustnotberead").unwrap();
     let result = fixture.archive.reparse_source(&source_id, &BackupOptions::default()).unwrap();
-    assert_eq!(result.status, "partial");
+    assert_eq!(result.status, "complete");
     assert_eq!(result.captured, 0);
     assert!(result.issues.iter().any(|issue| issue.code.contains("attachment")));
     let view = fixture.archive.session(&conversation(&fixture.archive, &source_id)).unwrap();

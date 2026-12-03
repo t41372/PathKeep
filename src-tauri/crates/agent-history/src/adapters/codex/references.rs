@@ -11,6 +11,11 @@ impl ParseState<'_> {
             Some("input_image" | "image" | "input_audio" | "audio") => {
                 self.remote_media(part, ordinal);
             }
+            Some("inputImage" | "inputAudio") => {
+                if let Some(url) = part["imageUrl"].as_str().or(part["audioUrl"].as_str()) {
+                    self.remote_url(url, ordinal);
+                }
+            }
             _ => {}
         });
     }
@@ -38,6 +43,7 @@ impl ParseState<'_> {
         common::push_diagnostic(
             &mut self.issues,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: "codex-remote-attachment-unavailable".into(),
                 path: None,
                 ordinal: Some(ordinal),

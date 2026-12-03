@@ -75,6 +75,7 @@ impl Adapter for PiAdapter {
                 common::push_diagnostic(
                     issues,
                     Diagnostic {
+                        omitted_warnings: Vec::new(),
                         code: "symlink_skipped".into(),
                         path: Some(candidate.to_string_lossy().into_owned()),
                         ordinal: None,
@@ -209,6 +210,7 @@ impl<'a> ParseState<'a> {
         common::push_diagnostic(
             &mut self.diagnostics,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: code.into(),
                 path: Some(self.context.relative_path.clone()),
                 ordinal,

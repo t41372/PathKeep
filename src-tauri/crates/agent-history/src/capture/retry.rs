@@ -172,6 +172,7 @@ pub(super) fn defer(
     };
     let detail = serde_json::json!({"subject":subject,"earlierCopyKept":kept});
     let issue = Diagnostic {
+        omitted_warnings: Vec::new(),
         code: item.code.into(),
         path,
         ordinal: None,

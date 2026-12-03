@@ -187,13 +187,16 @@ impl Archive {
         selected: &[SourceRoot],
         declared: &[SourceRoot],
         options: &BackupOptions,
-        issues: Vec<Diagnostic>,
+        unavailable: Vec<SaveWarning>,
     ) -> Result<BackupReport> {
         self.set_project_git(options.read_git);
         let mut capture_outcome = CaptureOutcome::default();
         // The owner rejected these selected directories before discovery could start.
-        for issue in &issues {
-            capture_outcome.warning(issue, None);
+        let mut issues = Vec::new();
+        for warning in unavailable {
+            capture_outcome
+                .warning(&warning.diagnostic, warning.root_id.as_deref().zip(warning.tool));
+            common::push_diagnostic(&mut issues, warning.diagnostic);
         }
         let mut report = BackupReport {
             status: "complete".into(),
@@ -217,6 +220,7 @@ impl Archive {
                 "interrupted"
             } else {
                 let issue = Diagnostic {
+                    omitted_warnings: Vec::new(),
                     code: "archive-publication-failed".into(),
                     path: None,
                     ordinal: None,
@@ -258,7 +262,7 @@ impl ReservedBackup {
         &self,
         run_id: i64,
         sources: &[SourceRoot],
-        unavailable: Vec<Diagnostic>,
+        unavailable: Vec<SaveWarning>,
     ) -> Result<BackupReport> {
         match normalize_sources(&self.archive, sources) {
             Ok(selected) => {
@@ -477,10 +481,17 @@ fn record_diagnostics(
     root: &str,
     file: Option<&str>,
     report: &mut BackupReport,
-    issues: Vec<Diagnostic>,
+    mut issues: Vec<Diagnostic>,
 ) -> Result<()> {
     if issues.is_empty() {
         return Ok(());
+    }
+    for issue in &mut issues {
+        if issue.path.is_none()
+            && (issue.missing_attachment() || issue.save_warning() && !issue.omission())
+        {
+            issue.path = file.map(str::to_owned);
+        }
     }
     report.capture_outcome.as_mut().expect("backup outcome").observe(
         archive,
@@ -832,6 +843,7 @@ fn issue(issues: &mut Vec<Diagnostic>, code: &str, path: Option<&str>) {
     common::push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: path.map(str::to_owned),
             ordinal: None,

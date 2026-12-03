@@ -18,7 +18,7 @@ pub(crate) fn native_event(record: Value, ordinal: u64) -> NativeEvent {
         (None, _) => outer.to_owned(),
     };
     let role = match native_type {
-        "message" => string(content, "role"),
+        "message" | "transcript_segment" => string(content, "role"),
         "UserMessage" | "user_message" => Some("user".into()),
         "AgentMessage"
         | "agent_message"
@@ -27,10 +27,13 @@ pub(crate) fn native_event(record: Value, ordinal: u64) -> NativeEvent {
         | "agent_reasoning"
         | "agent_reasoning_raw_content"
         | "function_call"
-        | "custom_tool_call" => Some("assistant".into()),
+        | "custom_tool_call"
+        | "tool_search_call" => Some("assistant".into()),
         "FunctionCallOutput"
         | "CommandExecution"
         | "McpToolCall"
+        | "DynamicToolCall"
+        | "tool_search_output"
         | "function_call_output"
         | "custom_tool_call_output"
         | "mcp_tool_call_end" => Some("tool".into()),
@@ -59,6 +62,17 @@ fn readable_text(kind: &str, value: &Value) -> String {
                 common::text(&value["content"])
             }
         }
+        "transcript_segment" => common::text(&value["text"]),
+        "tool_search_call" => common::text(&value["arguments"]["query"]),
+        "tool_search_output" => found_tools(&value["tools"]),
+        "DynamicToolCall" => value["content_items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|part| part["type"] == "inputText")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
         "user_message" => common::text(&value["message"]),
         "function_call" | "custom_tool_call" => {
             common::text(&value["arguments"]) + &common::text(&value["input"])
@@ -83,6 +97,25 @@ fn readable_text(kind: &str, value: &Value) -> String {
     }
 }
 
+// Search results carry full schemas, either directly or inside a namespace.
+fn found_tools(tools: &Value) -> String {
+    let mut names = Vec::new();
+    for tool in tools.as_array().into_iter().flatten() {
+        if tool["type"] == "namespace" {
+            names.extend(
+                tool["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|member| member["name"].as_str()),
+            );
+        } else if let Some(name) = tool["name"].as_str() {
+            names.push(name);
+        }
+    }
+    names.join("\n")
+}
+
 pub(super) fn event_time(record: &Value) -> Option<i64> {
     common::timestamp(&record["timestamp"])
         .or_else(|| common::timestamp(&record["payload"]["timestamp"]))
@@ -97,6 +130,21 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
         payload
     };
     match item["type"].as_str() {
+        Some("DynamicToolCall") => {
+            let mut result = Vec::new();
+            parts::named_call(
+                &mut result,
+                item["tool"].as_str().unwrap_or_default(),
+                item.get("arguments"),
+            );
+            parts::push(&mut result, PartKind::CallResult, event.text.clone());
+            result
+        }
+        Some("tool_search_call") => {
+            let mut result = Vec::new();
+            parts::named_call(&mut result, "tool_search", item["arguments"].get("query"));
+            result
+        }
         Some("function_call" | "custom_tool_call") => {
             let mut result = Vec::new();
             parts::call(

@@ -160,9 +160,14 @@ pub fn source_identity(source: &SourceRoot, artifact: &Artifact) -> Result<Strin
 /// Coverage for an unreadable root has an identity even when no artifacts can be listed.
 pub fn root_identity(source: &SourceRoot) -> Result<String> {
     let root = normalized_root(&source.root)?;
+    stored_root_identity(source.harness, &root)
+}
+
+/// Retained provenance already has a normalized root. Offline reparse must not probe it.
+pub(super) fn stored_root_identity(tool: Harness, root: &Path) -> Result<String> {
     Ok(identity(
         b"pathkeep-agent-root-v1",
-        &[source.harness.as_str().as_bytes(), path_text(&root)?.as_bytes()],
+        &[tool.as_str().as_bytes(), path_text(root)?.as_bytes()],
     ))
 }
 
@@ -216,6 +221,7 @@ fn issue(issues: &mut Vec<Diagnostic>, code: &str, path: &Path, detail: Option<S
     common::push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: path.to_str().map(str::to_owned),
             ordinal: None,

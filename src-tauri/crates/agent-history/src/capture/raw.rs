@@ -101,7 +101,16 @@ pub(super) fn capture_raw(
                 }
                 return Ok(Raw::Changing);
             }
-            archive.file_problem(report.run_id, source_id, "unavailable")?;
+            let reason = match error {
+                Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+                _ => "authority_unavailable",
+            };
+            if !(reference
+                && artifact.kind == crate::ArtifactKind::Attachment
+                && reason == "missing")
+            {
+                archive.file_problem(report.run_id, source_id, "unavailable")?;
+            }
             if !reference {
                 issue(
                     &mut report.issues,
@@ -109,10 +118,7 @@ pub(super) fn capture_raw(
                     Some(&artifact.relative_path),
                 );
             }
-            Ok(Raw::Unavailable(match error {
-                Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
-                _ => "authority_unavailable",
-            }))
+            Ok(Raw::Unavailable(reason))
         }
     }
 }

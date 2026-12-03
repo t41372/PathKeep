@@ -247,7 +247,13 @@ impl Adapter for Antigravity {
 }
 
 pub(crate) fn issue(path: &str, code: &str) -> Diagnostic {
-    Diagnostic { code: code.into(), path: Some(path.into()), ordinal: None, detail: None }
+    Diagnostic {
+        omitted_warnings: Vec::new(),
+        code: code.into(),
+        path: Some(path.into()),
+        ordinal: None,
+        detail: None,
+    }
 }
 
 fn file_issue(report: &mut ParseReport, context: &ParseContext, code: &str) {

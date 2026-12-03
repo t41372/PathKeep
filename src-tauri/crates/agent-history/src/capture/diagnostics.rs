@@ -55,12 +55,33 @@ impl Diagnostic {
             | "pi-local-output-limit"
             | "capture_warnings_omitted" => true,
             "attachment_not_retained" => {
-                matches!(
-                    self.detail.as_deref(),
-                    Some("missing" | "authority_unavailable" | "damaged")
-                )
+                matches!(self.detail.as_deref(), Some("authority_unavailable" | "damaged"))
             }
             _ => false,
+        }
+    }
+
+    pub(super) fn missing_attachment(&self) -> bool {
+        self.code == "attachment_not_retained" && self.detail.as_deref() == Some("missing")
+    }
+
+    pub(crate) fn group_detail(&self) -> Option<&str> {
+        self.detail.as_deref().filter(|_| self.code == "attachment_not_retained")
+    }
+
+    pub(crate) fn count_omitted_warning(&mut self, code: &str, detail: Option<&str>, count: u64) {
+        if let Some(group) = self
+            .omitted_warnings
+            .iter_mut()
+            .find(|g| g.code == code && g.detail.as_deref() == detail)
+        {
+            group.count += count;
+        } else {
+            self.omitted_warnings.push(crate::WarningReason {
+                code: code.into(),
+                detail: detail.map(str::to_owned),
+                count,
+            });
         }
     }
 
@@ -89,11 +110,19 @@ pub struct SaveWarning {
     pub tool: Option<Harness>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+struct WarningGroup {
+    tool: Option<Harness>,
+    #[serde(flatten)]
+    reason: crate::WarningReason,
+}
+
 /// Run-level counts separate failures to retain evidence from notes about its use.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureOutcome {
     pub warning_count: u64,
+    warning_groups: Vec<WarningGroup>,
     pub note_count: u64,
     pub new_note_count: u64,
     pub warnings: Vec<SaveWarning>,
@@ -128,11 +157,36 @@ impl CaptureOutcome {
             1
         };
         self.warning_count = self.warning_count.saturating_add(count);
+        let tool = scope.map(|(_, tool)| tool);
+        if issue.omission() {
+            for group in &issue.omitted_warnings {
+                self.add_group(tool, &group.code, group.detail.as_deref(), group.count);
+            }
+        } else {
+            self.add_group(tool, &issue.code, issue.group_detail(), 1);
+        }
         if self.warnings.len() < crate::adapters::common::DIAGNOSTIC_SAMPLES {
             self.warnings.push(SaveWarning {
                 diagnostic: issue.clone(),
                 root_id: scope.map(|(id, _)| id.to_owned()),
                 tool: scope.map(|(_, tool)| tool),
+            });
+        }
+    }
+
+    fn add_group(&mut self, tool: Option<Harness>, code: &str, detail: Option<&str>, count: u64) {
+        if let Some(group) = self.warning_groups.iter_mut().find(|g| {
+            g.tool == tool && g.reason.code == code && g.reason.detail.as_deref() == detail
+        }) {
+            group.reason.count += count;
+        } else {
+            self.warning_groups.push(WarningGroup {
+                tool,
+                reason: crate::WarningReason {
+                    code: code.into(),
+                    detail: detail.map(str::to_owned),
+                    count,
+                },
             });
         }
     }

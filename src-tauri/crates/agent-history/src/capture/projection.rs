@@ -101,8 +101,8 @@ pub(super) fn parser_version(
     supplement: Option<&str>,
 ) -> String {
     let parser = match harness {
-        crate::Harness::Antigravity => 9,
-        crate::Harness::ClaudeCode | crate::Harness::Codex => 8,
+        crate::Harness::Antigravity | crate::Harness::Codex => 9,
+        crate::Harness::ClaudeCode => 8,
         _ if crate::adapters::interpretation::supported(harness) => 7,
         _ => 4,
     };
@@ -174,6 +174,13 @@ pub(super) fn prepare(
     } else {
         archive.load_versioned_parse_report(revision, &parser_version)?
     };
+    // Earlier parsers kept only a total for warnings past the sample limit.
+    // Read those retained bytes again to supply this run's exact reason counts.
+    let cached = cached.filter(|r| {
+        !r.diagnostics
+            .iter()
+            .any(|d| d.code == "capture_warnings_omitted" && d.omitted_warnings.is_empty())
+    });
     // Old identity-less reports lack the physical count. Reparse only those
     // revisions to distinguish a wholly unread file from a mixed one.
     let cached = cached.filter(|r| {
@@ -326,6 +333,7 @@ fn failure(issues: &mut Vec<Diagnostic>, artifact: &Artifact, code: &str) {
     common::push_diagnostic(
         issues,
         Diagnostic {
+            omitted_warnings: Vec::new(),
             code: code.into(),
             path: Some(artifact.relative_path.clone()),
             ordinal: None,

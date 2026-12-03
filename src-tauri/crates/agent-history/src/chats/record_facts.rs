@@ -192,6 +192,7 @@ impl RecordFacts {
                     "response_item.message"
                         | "event_msg.user_message"
                         | "event_msg.item_completed.UserMessage"
+                        | "realtime_item.transcript_segment"
                 ),
                 "deepseek" => kind == "user/message" && v["data"]["source"]["kind"] == "user",
                 "claude-code" => {

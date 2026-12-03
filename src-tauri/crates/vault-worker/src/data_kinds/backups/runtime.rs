@@ -281,11 +281,16 @@ impl Producer {
         for root in &intent.scope.roots {
             if let Some(reason) = root.issue(vault) {
                 self.archive.root_outcome(run, &root.id, &root.source(), reason)?;
-                issues.push(agent_history::Diagnostic {
-                    code: reason.into(),
-                    path: Some(root.path.to_string_lossy().into_owned()),
-                    ordinal: None,
-                    detail: None,
+                issues.push(agent_history::capture::SaveWarning {
+                    root_id: Some(root.id.clone()),
+                    tool: Some(root.tool.harness()),
+                    diagnostic: agent_history::Diagnostic {
+                        omitted_warnings: Vec::new(),
+                        code: reason.into(),
+                        path: Some(root.path.to_string_lossy().into_owned()),
+                        ordinal: None,
+                        detail: None,
+                    },
                 });
             } else {
                 sources.push(root.source());

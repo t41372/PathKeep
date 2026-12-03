@@ -170,6 +170,7 @@ impl<'a> Projection<'a> {
         common::push_diagnostic(
             &mut self.issues,
             Diagnostic {
+                omitted_warnings: Vec::new(),
                 code: code.into(),
                 path: Some(self.context.relative_path.clone()),
                 ordinal,
