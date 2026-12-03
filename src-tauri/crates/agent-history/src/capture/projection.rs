@@ -26,6 +26,8 @@ pub(super) struct Prepared {
 }
 
 pub(super) struct Scan {
+    pub report_saved: bool,
+    pub first_line_complete: bool,
     pub report: ParseReport,
     max_frame: Option<u64>,
 }
@@ -38,12 +40,16 @@ pub(super) enum Mode {
 struct DecodedStream<R> {
     reader: R,
     digest: Option<sha2::Sha256>,
+    first_line_complete: bool,
 }
 
 impl<R: io::Read> io::Read for DecodedStream<R> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         use sha2::Digest;
         let n = self.reader.read(bytes)?;
+        if !self.first_line_complete {
+            self.first_line_complete = bytes[..n].contains(&b'\n');
+        }
         if let Some(hash) = &mut self.digest {
             hash.update(&bytes[..n]);
         }
@@ -78,20 +84,22 @@ pub(super) fn scan(
     use sha2::Digest;
     let stream = DecodedStream {
         reader: decoded,
+        first_line_complete: false,
         digest: (harness == crate::Harness::Codex).then(sha2::Sha256::new),
     };
     let mut input = BufReader::with_capacity(64 * 1024, stream);
     let mut report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
     // An encrypted body is kept as it is; nothing in it is read or framed.
-    let max_frame = if report.unknown_suffix.is_none() && report.identified_gap().is_none() {
-        io::copy(&mut input, &mut io::sink())?;
-        let stream = input.into_inner();
-        report.decoded_digest = stream.digest.map(|hash| hex::encode(hash.finalize()));
-        Some(stream.reader.max_frame_bytes)
-    } else {
-        None
-    };
-    Ok(Scan { report, max_frame })
+    let (max_frame, first_line_complete) =
+        if report.unknown_suffix.is_none() && report.identified_gap().is_none() {
+            io::copy(&mut input, &mut io::sink())?;
+            let stream = input.into_inner();
+            report.decoded_digest = stream.digest.map(|hash| hex::encode(hash.finalize()));
+            (Some(stream.reader.max_frame_bytes), stream.first_line_complete)
+        } else {
+            (None, false)
+        };
+    Ok(Scan { report, max_frame, report_saved: false, first_line_complete })
 }
 
 pub(super) fn parser_version(
@@ -169,7 +177,60 @@ pub(super) fn prepare(
         options.max_decoded_bytes,
         supplement.as_ref().map(|(_, digest)| digest.as_str()),
     );
-    let cached = if force {
+    let context = ParseContext {
+        relative_path: artifact.relative_path.clone(),
+        project_hint: artifact.project_hint.clone(),
+        max_record_bytes: options.max_record_bytes,
+    };
+    let mut prepared = if prepared.is_none()
+        && !force
+        && matches!(source.harness, crate::Harness::ClaudeCode | crate::Harness::Codex)
+        && let Some(bytes) = evidence.verified.filter(|bytes| bytes.len() <= 256 * 1024)
+        && evidence.committed.is_some()
+    {
+        let _permit = archive.jobs.enter_scan(&options.cancel)?;
+        super::preparation::scan_complete(bytes, source.harness, &context, options, || {
+            options.cancel.check().is_err()
+        })
+    } else {
+        prepared
+    };
+    if let Some(scan) = &mut prepared
+        && evidence.committed.is_some()
+        && evidence.verified.is_some_and(|bytes| bytes.len() <= 256 * 1024)
+        && scan.report.physical_records.is_some_and(|n| n <= 128)
+        && scan.report.complete
+        && scan
+            .report
+            .session
+            .as_ref()
+            .is_some_and(|m| !m.native_id.is_empty() && m.forked_from_session_id.is_none())
+        && let Some(frame) = scan.max_frame.filter(|n| *n <= 256 * 1024)
+    {
+        let job = crate::read_model::JobControl {
+            cancel: options.cancel.clone(),
+            max_decoded_bytes: options.max_decoded_bytes,
+            progress: None,
+        };
+        if !scan.report_saved {
+            archive.save_versioned_parse_report(revision, &parser_version, &scan.report)?;
+            scan.report_saved = true;
+        }
+        if let Some(attempt) = archive.stage_small_capture(
+            source_id,
+            &parser_version,
+            &context,
+            &job,
+            evidence,
+            frame,
+        )? {
+            return Ok(Preparation::Ready(Box::new(Prepared {
+                report: scan.report.clone(),
+                attempt: Some((attempt, ReaderStage::Ready)),
+            })));
+        }
+    }
+    let cached = if force || evidence.committed.is_some() {
         None
     } else {
         archive.load_versioned_parse_report(revision, &parser_version)?
@@ -196,7 +257,7 @@ pub(super) fn prepare(
     {
         return Ok(Preparation::Unreadable(cached.map(Box::new)));
     }
-    let mut attempt = archive.prepare_projection(source_id, revision, &parser_version, force)?;
+    let mut attempt = archive.prepare_at_input(source_id, evidence, &parser_version, force)?;
     if attempt.is_none() {
         if let Some(report) = cached {
             return Ok(Preparation::Ready(Box::new(Prepared { report, attempt: None })));
@@ -205,11 +266,6 @@ pub(super) fn prepare(
         // was saved. Rebuild under a fresh generation without exposing staged rows.
         attempt = archive.prepare_projection(source_id, revision, &parser_version, true)?;
     }
-    let context = ParseContext {
-        relative_path: artifact.relative_path.clone(),
-        project_hint: artifact.project_hint.clone(),
-        max_record_bytes: options.max_record_bytes,
-    };
     let read_error = Rc::new(RefCell::new(None));
     let mut refs = crate::archive::ReferenceBatch::new(archive, attempt.as_ref());
     let mut destination_error = None;
@@ -247,7 +303,7 @@ pub(super) fn prepare(
         return Err(error.into());
     }
     check_cancel(options)?;
-    let Scan { mut report, max_frame } = match parsed {
+    let Scan { mut report, max_frame, report_saved, .. } = match parsed {
         Ok(result) => result,
         Err(error) => {
             // The four framed adapters already returned native decode limits in
@@ -307,7 +363,9 @@ pub(super) fn prepare(
     }
     let staged = if let Some(attempt) = attempt {
         archive.save_projection_gaps(&attempt, &report)?;
-        archive.save_versioned_parse_report(revision, &parser_version, &report)?;
+        if !report_saved {
+            archive.save_versioned_parse_report(revision, &parser_version, &report)?;
+        }
         let job = crate::read_model::JobControl {
             cancel: options.cancel.clone(),
             max_decoded_bytes: options.max_decoded_bytes,

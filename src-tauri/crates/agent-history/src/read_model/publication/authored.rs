@@ -350,7 +350,7 @@ impl Builder {
         complete: bool,
         giant: bool,
         count: u64,
-    ) -> Result<u64> {
+    ) -> Result<(u64, i64, i64)> {
         let mut emitted = Vec::new();
         self.classifier.finish(complete, &mut |row| {
             emitted.push(row);
@@ -375,8 +375,8 @@ impl Builder {
         } else if self.display.len() > 0 {
             archive.discard_private_display(owner)?;
         }
-        self.facts.finish(archive, owner, count)?;
-        Ok(self.spans.len())
+        let (facts, checkpoints) = self.facts.finish(archive, owner, count)?;
+        Ok((self.spans.len(), facts, checkpoints))
     }
 }
 

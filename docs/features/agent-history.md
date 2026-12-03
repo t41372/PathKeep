@@ -293,6 +293,8 @@ E2E：`tests/e2e/agent-insights-1-report.spec.ts`、`-2-project.spec.ts`、`-3-z
 
 ### 3. 紀錄 `#/agent/chats`
 
+備份進度依檔案更新。成員已確定的對話約每兩秒一起出現在清單，讀完來源資料夾或取消備份時也會更新。
+
 紀錄清單和閱讀器已有桌面命令。清單依排序鍵翻頁，閱讀器依選定分支的顯示列、原始紀錄或提問目錄翻頁。兩個畫面的欄位、單位、範例和錯誤代碼見[視窗命令](../architecture/desktop-command-surface.md#conversation-list-and-reader)。專案篩選用的是專案的 id（§5，`list_agent_projects`），一個專案的對話包括你加進來的資料夾裡的。
 
 - **主要的事**：找到並打開一段對話。

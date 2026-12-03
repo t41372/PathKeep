@@ -30,6 +30,20 @@ fn descriptor(source_id: &str, source: &SourceRoot, artifact: &Artifact) -> Resu
     })
 }
 
+/// Capture uses this snapshot until the raw commit compares its expected head.
+pub(crate) struct Admission {
+    pub source: SourceInfo,
+    pub previous: Option<super::RevisionInfo>,
+    pub has_membership: bool,
+}
+
+enum AdmissionResult {
+    Recorded(Box<Admission>, bool),
+    Collision,
+    CheckSalvagedIdentity,
+    FencePromotion,
+}
+
 impl Archive {
     /// Registers discovery facts even when the source bytes are unchanged. References
     /// can introduce a file as metadata before its adapter recognizes a transcript.
@@ -40,7 +54,7 @@ impl Archive {
         source: &SourceRoot,
         artifact: &Artifact,
     ) -> Result<()> {
-        self.register_observation(source_id, source, artifact, None)
+        self.register_observation(source_id, source, artifact, None).map(drop)
     }
 
     /// Reserve the foreign-key owner for unpublished chunks without changing a live
@@ -76,88 +90,44 @@ impl Archive {
         source: &SourceRoot,
         artifact: &Artifact,
         run: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<Admission> {
         let desired = descriptor(source_id, source, artifact)?;
         let _publication = self
             .publication_gate
             .lock()
             .map_err(|_| Error::Integrity("archive publication lock was poisoned".into()))?;
-        let id = source_id.to_owned();
-        let known = self.store.read(Db::AgentHistoryEvidence, move |tx| read_source(tx, &id))?;
-        if let Some(known) = &known {
-            // Salvage can retain verified bytes whose descriptor page was lost.
-            // Only the original physical source identity may fill that blank.
-            let missing =
-                known.root.is_empty() && known.harness.is_empty() && known.relative_path.is_empty();
-            let matches = if missing {
-                crate::capture::source_identity(source, artifact)? == source_id
-            } else {
-                known.harness == desired.harness
-                    && known.root == desired.root
-                    && known.relative_path == desired.relative_path
-            };
-            if !matches {
-                return Err(Error::Integrity(
-                    "source identity was reused for a different source".into(),
-                ));
-            }
-            if desired.kind == "transcript"
-                && known.kind != "transcript"
-                && known.latest_revision_id.is_some()
-            {
-                // Coverage becomes conservative before this raw-only source gains
-                // a searchable role, including the unchanged-byte capture path.
-                self.set_coverage_locked(source_id, false)?;
-            }
-        }
-        let selected_retention = match &known {
-            Some(known)
-                if known.latest_revision_id.is_some()
-                    && kind_rank(&known.kind) >= kind_rank(&desired.kind) =>
-            {
-                known.retention.clone()
-            }
-            _ => desired.retention,
-        };
-        let selected_kind = match &known {
-            Some(known) if kind_rank(&known.kind) >= kind_rank(&desired.kind) => known.kind.clone(),
-            _ => desired.kind,
-        };
-        let reappeared =
-            self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-                tx.execute(
-                    "INSERT INTO ah_sources(id, harness, root, relative_path, kind, observed_at,
-                    retention) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET
-                    kind=excluded.kind, retention=excluded.retention, harness=excluded.harness,
-                    root=excluded.root,relative_path=excluded.relative_path",
-                    params![
-                        desired.id.as_str(),
-                        desired.harness,
-                        desired.root,
-                        desired.relative_path,
-                        selected_kind,
-                        desired.observed_at,
-                        selected_retention
-                    ],
-                )?;
-                if let Some(run) = run {
-                    let changed = super::observations::observation(
-                        tx,
-                        run,
-                        &desired.id,
-                        true,
-                        desired.observed_at,
-                    )?;
-                    super::capture_facts::visit_file(tx, run, &desired.id)?;
-                    Ok(changed)
-                } else {
-                    Ok(false)
+        let mut salvaged = false;
+        let mut fenced = false;
+        loop {
+            let descriptor = desired.clone();
+            let result =
+                self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+                    admit(tx, descriptor, run, salvaged, fenced)
+                })?;
+            match result {
+                AdmissionResult::Recorded(admission, reappeared) => {
+                    if reappeared {
+                        self.refresh_presence_locked(source_id.to_owned())?;
+                    }
+                    return Ok(*admission);
                 }
-            })?;
-        if reappeared {
-            self.refresh_presence_locked(source_id.to_owned())?;
+                AdmissionResult::Collision => {
+                    return Err(Error::Integrity(
+                        "source identity was reused for a different source".into(),
+                    ));
+                }
+                AdmissionResult::CheckSalvagedIdentity => {
+                    if crate::capture::source_identity(source, artifact)? != source_id {
+                        return Err(Error::Integrity("salvaged source identity mismatch".into()));
+                    }
+                    salvaged = true;
+                }
+                AdmissionResult::FencePromotion => {
+                    self.set_coverage_locked(source_id, false)?;
+                    fenced = true;
+                }
+            }
         }
-        Ok(())
     }
 
     /// Discovery emits the main transcripts before the audit. Only a saved main
@@ -207,6 +177,86 @@ impl Archive {
             })
         })?)
     }
+}
+
+fn admit(
+    tx: &vault_store::Session<'_>,
+    mut desired: SourceInfo,
+    run: Option<i64>,
+    salvaged: bool,
+    fenced: bool,
+) -> vault_store::Result<AdmissionResult> {
+    if let Some(known) = read_source(tx, &desired.id)? {
+        let missing =
+            known.root.is_empty() && known.harness.is_empty() && known.relative_path.is_empty();
+        if missing && !salvaged {
+            return Ok(AdmissionResult::CheckSalvagedIdentity);
+        }
+        if !missing
+            && (known.root != desired.root
+                || known.harness != desired.harness
+                || known.relative_path != desired.relative_path)
+        {
+            return Ok(AdmissionResult::Collision);
+        }
+        if !fenced
+            && desired.kind == "transcript"
+            && known.kind != "transcript"
+            && known.latest_revision_id.is_some()
+        {
+            return Ok(AdmissionResult::FencePromotion);
+        }
+        if kind_rank(&known.kind) >= kind_rank(&desired.kind) {
+            if known.latest_revision_id.is_some() {
+                desired.retention = known.retention;
+            }
+            desired.kind = known.kind;
+        }
+        desired.latest_revision_id = known.latest_revision_id;
+    }
+    tx.execute(
+        "INSERT INTO ah_sources(id,harness,root,relative_path,kind,observed_at,retention)
+         VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET
+         kind=excluded.kind,retention=excluded.retention,harness=excluded.harness,
+         root=excluded.root,relative_path=excluded.relative_path",
+        params![
+            desired.id.as_str(),
+            desired.harness.as_str(),
+            desired.root.as_str(),
+            desired.relative_path.as_str(),
+            desired.kind.as_str(),
+            desired.observed_at,
+            desired.retention.as_str()
+        ],
+    )?;
+    let changed = if let Some(run) = run {
+        let changed =
+            super::observations::observation(tx, run, &desired.id, true, desired.observed_at)?;
+        super::capture_facts::visit_file(tx, run, &desired.id)?;
+        changed
+    } else {
+        false
+    };
+    let previous = desired
+        .latest_revision_id
+        .map(|id| {
+            tx.query_one(
+                "SELECT id,source_id,digest,byte_len,captured_at,capture_format,bytes_retained
+         FROM ah_revisions WHERE id=?1 AND state='complete'",
+                [id],
+                super::revisions::map_revision,
+            )
+        })
+        .transpose()?;
+    let has_membership = tx.query_one(
+        "SELECT EXISTS(SELECT 1 FROM ah_source_conversations WHERE source_id=?1)",
+        [desired.id.as_str()],
+        |r| Ok(r.get::<i64>(0)? != 0),
+    )?;
+    Ok(AdmissionResult::Recorded(
+        Box::new(Admission { source: desired, previous, has_membership }),
+        changed,
+    ))
 }
 
 pub(super) fn read_source(

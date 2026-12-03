@@ -60,9 +60,8 @@ impl RootCapture<'_> {
     pub(super) fn drain_retries(
         &mut self,
         discovery: &Discovery,
-        pending: &mut publication::Pending,
+        pending: &publication_timer::Publisher<'_>,
     ) -> Result<()> {
-        let archive = self.archive;
         let options = self.options;
         while let Some((id, task)) = self.retries.waiting.pop_first() {
             check_cancel(options)?;
@@ -76,7 +75,7 @@ impl RootCapture<'_> {
                 self.retry_file(&id, task)?;
             }
             pending.finish(harness, &id);
-            pending.publish(archive, options)?;
+            pending.schedule()?;
         }
         Ok(())
     }

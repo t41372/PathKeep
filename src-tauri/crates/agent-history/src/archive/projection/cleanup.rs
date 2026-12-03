@@ -15,6 +15,31 @@ impl Archive {
         self.retire_source_view(source_id, true)
     }
 
+    /// Raw-only discovery needs no election if there is no projection to retire.
+    /// An older published or staged interpretation still takes the retirement path.
+    pub(crate) fn finish_raw_only(
+        &self,
+        id: &str,
+        complete: bool,
+        sibling: Option<String>,
+    ) -> Result<bool> {
+        let _gate = self
+            .publication_gate
+            .lock()
+            .map_err(|_| Error::Integrity("publication gate was poisoned".into()))?;
+        let id = id.to_owned();
+        Ok(self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
+            if current_projection_id(tx, &id)?.is_some() || work_attempt(tx, &id)?.is_some() {
+                return Ok(false);
+            }
+            if let Some(sibling) = sibling {
+                crate::read_model::publication::refresh(tx, &sibling, None)?;
+            }
+            super::coverage::write_status(tx, &id, Some((complete, false)), None, false)?;
+            Ok(true)
+        })?)
+    }
+
     pub(crate) fn retire_source_view(
         &self,
         source_id: &str,

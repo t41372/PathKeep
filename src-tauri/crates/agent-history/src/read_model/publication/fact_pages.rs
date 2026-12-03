@@ -70,7 +70,7 @@ impl Writer {
             checkpoints: batch.buffer(CHECKPOINTS, pages::META_BYTES),
             previous: None,
             claude_rows: Default::default(),
-            codex_fork: Default::default(),
+            codex_fork: super::codex_forks::Writer::new(batch),
             child,
             named: false,
             codex_program_rollout: None,
@@ -223,19 +223,11 @@ impl Writer {
         }
         Ok(())
     }
-    pub fn finish(mut self, a: &Archive, owner: &str, count: u64) -> Result<()> {
+    pub fn finish(mut self, a: &Archive, owner: &str, count: u64) -> Result<(i64, i64)> {
         self.codex_fork.finish(a, owner, count)?;
         self.records.flush(a, owner)?;
         self.checkpoints.flush(a, owner)?;
-        let owner = owner.to_owned();
-        let counts = (self.records.len() as i64, self.checkpoints.len() as i64);
-        a.store.write(DB, vault_store::Priority::Batch, move |tx| {
-            tx.execute(
-                "UPDATE ah_reader_version SET fact_count=?2,checkpoint_count=?3 WHERE token=?1",
-                params![owner, counts.0, counts.1],
-            )
-        })?;
-        Ok(())
+        Ok((self.records.len() as i64, self.checkpoints.len() as i64))
     }
 }
 
@@ -383,7 +375,7 @@ impl VersionInput {
     }
     pub(crate) fn visit(
         &self,
-        a: &Archive,
+        a: super::ModelIo<'_, '_>,
         range: std::ops::Range<u64>,
         ownership: Option<&Ownership>,
         references: bool,
@@ -394,7 +386,7 @@ impl VersionInput {
         let mut at = range.start;
         let owner = self.owner.clone();
         let candidates = ownership.map_or(0, Ownership::fork_candidates);
-        let mut reader = a.store.read(DB, move |tx| {
+        let mut reader = a.read(move |tx| {
             let mut reader = Reader::new(tx, owner, at)?;
             if candidates > 0 {
                 reader.fork_keys =
@@ -406,7 +398,7 @@ impl VersionInput {
         let (attempt, revision) = (self.projection, self.revision);
         while at < end {
             cancel.check()?;
-            let (next, returned, versions, rows) = a.store.read(DB, move |tx| {
+            let (next, returned, versions, rows) = a.read( move |tx| {
                 let (first, entries) =
                     pages::in_snapshot::<OutlineEntry>(tx, &reader.version, OUTLINE, at)?;
                 let next = end.min(first + entries.len() as u64);

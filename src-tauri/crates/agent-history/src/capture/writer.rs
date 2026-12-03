@@ -23,6 +23,8 @@ pub(super) struct Captured {
     verified: Option<Vec<u8>>,
     pub parsed: Option<Box<super::projection::Scan>>,
     pub complete: bool,
+    pub raw_view_finished: bool,
+    committed: Option<Box<(RevisionInfo, crate::archive::SourceInfo)>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -35,11 +37,17 @@ impl Captured {
             verified: None,
             parsed: None,
             complete: true,
+            raw_view_finished: false,
+            committed: None,
             diagnostics: vec![],
         }
     }
     pub fn input(&self) -> crate::archive::RevisionInput<'_> {
-        crate::archive::RevisionInput { id: self.revision_id, verified: self.verified.as_deref() }
+        crate::archive::RevisionInput {
+            id: self.revision_id,
+            verified: self.verified.as_deref(),
+            committed: self.committed.as_deref(),
+        }
     }
 }
 const VERIFIED_LIMIT: u64 = 16 * 1024 * 1024;
@@ -57,6 +65,7 @@ pub(super) fn capture(
     options: &BackupOptions,
     run: i64,
     input: Input,
+    admission: Option<&crate::archive::Admission>,
 ) -> std::result::Result<Captured, CaptureFailure> {
     use CaptureFailure::Source;
     check_cancel(options).map_err(Source)?;
@@ -76,6 +85,7 @@ pub(super) fn capture(
         return capture_database(archive, source_id, source, artifact, options, run, candidate);
     }
     let file = NativeCapture {
+        admission,
         archive,
         source_id,
         source,
@@ -87,7 +97,7 @@ pub(super) fn capture(
         codec: SliceCodec::for_path(&artifact.relative_path),
     };
     if let Some(prepared) = ahead
-        && archive.latest_revision(source_id).map_err(CaptureFailure::Destination)?.is_none()
+        && file.previous()?.is_none()
     {
         return file.copy_and_commit(prepared.snapshot, prepared.payloads, prepared.parsed);
     }
@@ -95,6 +105,7 @@ pub(super) fn capture(
 }
 
 struct NativeCapture<'a> {
+    admission: Option<&'a crate::archive::Admission>,
     archive: &'a Archive,
     source_id: &'a str,
     source: &'a SourceRoot,
@@ -109,6 +120,14 @@ struct NativeCapture<'a> {
 type CaptureResult<T> = std::result::Result<T, CaptureFailure>;
 
 impl NativeCapture<'_> {
+    fn previous(&self) -> CaptureResult<Option<RevisionInfo>> {
+        match self.admission {
+            Some(admission) => Ok(admission.previous.clone()),
+            None => {
+                self.archive.latest_revision(self.source_id).map_err(CaptureFailure::Destination)
+            }
+        }
+    }
     fn inspect_and_capture(&self) -> CaptureResult<Captured> {
         use CaptureFailure::{Destination, Source};
         let inspected = self
@@ -121,7 +140,7 @@ impl NativeCapture<'_> {
                 &|| self.options.cancel.check().is_err(),
             )
             .map_err(Source)?;
-        if let Some(previous) = self.archive.latest_revision(self.source_id).map_err(Destination)?
+        if let Some(previous) = self.previous()?
             && previous.digest == inspected.digest
             && previous.byte_len == inspected.byte_len
             && previous.capture_format == "native"
@@ -136,6 +155,8 @@ impl NativeCapture<'_> {
                 verified: None,
                 parsed: None,
                 complete: true,
+                raw_view_finished: false,
+                committed: None,
                 diagnostics: Vec::new(),
             });
         }
@@ -149,7 +170,11 @@ impl NativeCapture<'_> {
         parsed: Option<Box<super::projection::Scan>>,
     ) -> CaptureResult<Captured> {
         use CaptureFailure::{Destination, Source};
-        self.archive.set_coverage(self.source_id, false).map_err(Destination)?;
+        if let Some(admission) = self.admission {
+            self.archive.invalidate_admitted_source(&admission.source).map_err(Destination)?;
+        } else {
+            self.archive.set_coverage(self.source_id, false).map_err(Destination)?;
+        }
         #[cfg(test)]
         if let Some(observe) = &self.options.after_inspection {
             observe(&self.artifact.path);
@@ -195,11 +220,39 @@ impl NativeCapture<'_> {
         };
         let byte_len = sealed.byte_len;
         let staged_id = sealed.id;
+        let committed = self.admission.map(|admission| {
+            let mut source = admission.source.clone();
+            source.latest_revision_id = Some(staged_id);
+            Box::new((sealed.clone(), source))
+        });
         let mut verified = (self.retain_for_parser && byte_len <= VERIFIED_LIMIT)
             .then(|| Vec::with_capacity(byte_len as usize));
+        let mut parsed = parsed;
+        let report = parsed.as_mut().and_then(|scan| {
+            let metadata = scan.report.session.as_ref()?;
+            if metadata.native_id.is_empty()
+                || !scan.first_line_complete
+                || !scan.report.complete
+                || scan.report.identified_gap().is_some()
+            {
+                return None;
+            }
+            // Only the two lookahead adapters can supply this report. Neither uses a supplement.
+            let parser = super::projection::parser_version(
+                self.source.harness,
+                self.options.max_record_bytes as u64,
+                self.options.max_decoded_bytes,
+                None,
+            );
+            let encoded = crate::archive::EncodedReport::new(&parser, &scan.report).ok()?;
+            scan.report_saved = true;
+            Some(encoded)
+        });
         let outcome = self
             .archive
-            .verify_and_commit(
+            .commit_admitted(
+                self.admission,
+                report,
                 sealed,
                 proof,
                 true,
@@ -214,6 +267,8 @@ impl NativeCapture<'_> {
             parsed: parsed.filter(|_| outcome.revision_id == staged_id),
             verified: verified.filter(|_| outcome.revision_id == staged_id),
             complete: true,
+            raw_view_finished: false,
+            committed: committed.filter(|_| outcome.revision_id == staged_id),
             diagnostics: Vec::new(),
         })
     }
@@ -276,6 +331,8 @@ impl StagedDatabase<'_> {
             unchanged: outcome.unchanged,
             verified: None,
             parsed: None,
+            raw_view_finished: false,
+            committed: None,
             complete: self.report.complete,
             diagnostics: std::mem::take(&mut self.report.diagnostics),
         })

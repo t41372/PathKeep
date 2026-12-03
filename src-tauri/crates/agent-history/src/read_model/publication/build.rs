@@ -22,6 +22,79 @@ pub(super) fn key(id: &str) -> String {
     hex::encode(Sha256::digest(id.as_bytes()))
 }
 
+/// The final bounded page batch and its directory counts share the ready transaction.
+struct BuiltPages {
+    pending: Vec<pages::EncodedPiece>,
+    records: u64,
+    max_frame: u64,
+    format_version: Option<String>,
+    spans: u64,
+    facts: i64,
+    checkpoints: i64,
+    flat: Option<(Extents, bool)>,
+}
+impl BuiltPages {
+    fn ready(self, tx: &Session<'_>, token: &str) -> vault_store::Result<()> {
+        let (count, max_frame, format_version) =
+            (self.records, self.max_frame, self.format_version.clone());
+        self.insert(tx, token)?;
+        tx.execute(
+            "UPDATE ah_reader_version SET
+                 records=?2,selective=?3,state='ready',max_frame=?4,format_version=?5 WHERE
+                 token=?1",
+            params![
+                token,
+                count as i64,
+                i64::from(max_frame > REPLAY_LIMIT),
+                max_frame as i64,
+                format_version
+            ],
+        )?;
+        manifest::sign_version(tx, token)
+    }
+    fn insert(self, tx: &Session<'_>, owner: &str) -> vault_store::Result<()> {
+        require_staging(tx, owner)?;
+        pages::insert_pages(tx, owner, self.pending)?;
+        if let Some((e, duplicates)) = self.flat {
+            tx.execute("UPDATE ah_reader_version SET rank_pages=?2,visible_total=?3,nonempty_blocks=?4,
+                 lookup_pages=?5,postings=?6,leaf_count=-1,directory_pages=?5,duplicate_ids=?7 WHERE token=?1",
+                 params![owner,e.blocks as i64,e.visible as i64,e.nonempty as i64,e.lookup as i64,e.postings as i64,i64::from(duplicates)])?;
+        }
+        tx.execute(
+            "UPDATE ah_reader_version SET span_count=?2,fact_count=?3,checkpoint_count=?4,
+             pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",
+            params![owner, self.spans as i64, self.facts, self.checkpoints],
+        )?;
+        Ok(())
+    }
+}
+fn create_version(
+    tx: &Session<'_>,
+    parser: &ProjectionAttempt,
+    revision: &crate::archive::RevisionInfo,
+    record_limit: i64,
+    decoded_limit: i64,
+) -> vault_store::Result<String> {
+    let token: String = tx.query_one("SELECT lower(hex(randomblob(16)))", (), |r| Ok(r.get(0)?))?;
+    tx.execute(
+                "INSERT INTO ah_reader_version(token,attempt,source,revision,digest,byte_len,codec,renderer,records,selective,state,record_limit,decoded_limit,max_frame,format_version)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,0,'staging',?9,?10,0,NULL)",
+                params![
+                    token.clone(),
+                    parser.id,
+                    parser.source_id.as_str(),
+                    revision.id,
+                    revision.digest.as_str(),
+                    revision.byte_len as i64,
+                    CODEC,
+                    RENDERER,
+                    record_limit,
+                    decoded_limit
+                ],
+            )?;
+    Ok(token)
+}
+
 impl Entry {
     pub(super) fn interpret(
         locator: RecordLocator,
@@ -149,22 +222,26 @@ impl Archive {
     ) -> Result<()> {
         let _lease = self.jobs.track(&job.cancel)?;
         let expected_head = head.id;
-        let revision = self.revision(attempt.revision_id)?;
-        let source = self.source(&attempt.source_id)?;
+        let revision = head.for_revision(attempt.revision_id).revision(self)?;
+        let source = head.source(self, &attempt.source_id)?;
         if revision.source_id != source.id || source.latest_revision_id != Some(expected_head) {
             return Err(Error::StaleCursor);
         }
         let record_limit = context.max_record_bytes as i64;
         let decoded_limit = job.max_decoded_bytes.min(i64::MAX as u64) as i64;
-        let probe = attempt.clone();
-        let digest = revision.digest.clone();
-        let ready=self.store.read(DB,move|tx|{
-            require_work(tx,&probe)?;
-            tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_version WHERE attempt=?1 AND source=?2 AND revision=?3 AND digest=?4 AND state='ready')",
-                params![probe.id,probe.source_id,probe.revision_id,digest],|r|Ok(r.get::<i64>(0)?!=0))
-        })?;
-        if ready {
-            return Ok(());
+        // Low-level producers may have staged this version before the scan
+        // slot became busy. Publishing a ready version needs no decoder.
+        if head.committed.is_none() {
+            let probe = attempt.clone();
+            let digest = revision.digest.clone();
+            let ready=self.store.read(DB,move|tx| {
+                require_work(tx,&probe)?;
+                tx.query_one("SELECT EXISTS(SELECT 1 FROM ah_reader_version WHERE attempt=?1 AND source=?2 AND revision=?3 AND digest=?4 AND state='ready')",
+                    params![probe.id,probe.source_id,probe.revision_id,digest],|r|Ok(r.get::<i64>(0)?!=0))
+            })?;
+            if ready {
+                return Ok(());
+            }
         }
         let _guard = self.jobs.enter_scan(&job.cancel)?;
         let parser = attempt.clone();
@@ -185,30 +262,14 @@ impl Archive {
                     "reader build already in progress".into(),
                 )));
             }
-            let token: String =
-                tx.query_one("SELECT lower(hex(randomblob(16)))", (), |r| Ok(r.get(0)?))?;
-            tx.execute(
-                "INSERT INTO ah_reader_version(token,attempt,source,revision,digest,byte_len,codec,renderer,records,selective,state,record_limit,decoded_limit,max_frame,format_version)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,0,'staging',?9,?10,0,NULL)",
-                params![
-                    token.clone(),
-                    parser.id,
-                    parser.source_id,
-                    revision.id,
-                    revision.digest,
-                    revision.byte_len as i64,
-                    CODEC,
-                    RENDERER,
-                    record_limit,
-                    decoded_limit
-                ],
-            )?;
+            let token=create_version(tx,&parser,&revision,record_limit,decoded_limit)?;
             Ok(Some(token))
         })?;
         let Some(token) = token else { return Ok(()) };
-        let (count, max_frame, format_version) = match self.build_reader_pages(
-            &token,
-            attempt,
+        let built = match self.build_reader_pages(
+            Some(&token),
+            &attempt.source_id,
+            &attempt.parser_version,
             context,
             job,
             measured_frame,
@@ -223,38 +284,81 @@ impl Archive {
                 return Err(error);
             }
         };
-        self.store.write(DB, Priority::Batch, move |tx| {
-            require_staging(tx, &token)?;
-            tx.execute(
-                "UPDATE ah_reader_version SET
-                 records=?2,selective=?3,state='ready',max_frame=?4,format_version=?5 WHERE
-                 token=?1",
-                params![
-                    token.clone(),
-                    count as i64,
-                    i64::from(max_frame > REPLAY_LIMIT),
-                    max_frame as i64,
-                    format_version
-                ],
-            )?;
-            manifest::sign_version(tx, &token)
-        })?;
+        self.store.write(DB, Priority::Batch, move |tx| built.ready(tx, &token))?;
         Ok(())
     }
+    /// Encode ordinary flat transcripts before reserving an attempt or holding
+    /// the writer. A file that exceeds the page budget takes the streamed path.
+    pub(crate) fn stage_small_capture(
+        &self,
+        source_id: &str,
+        parser: &str,
+        context: &ParseContext,
+        job: &JobControl,
+        input: crate::archive::RevisionInput<'_>,
+        frame: u64,
+    ) -> Result<Option<ProjectionAttempt>> {
+        let revision = input.revision(self)?;
+        if revision.source_id != source_id {
+            return Err(Error::StaleCursor);
+        }
+        let _permit = self.jobs.enter_scan(&job.cancel)?;
+        let built = match self.build_reader_pages(
+            None,
+            source_id,
+            parser,
+            context,
+            job,
+            Some(frame),
+            input,
+        ) {
+            Ok(built) => built,
+            Err(Error::LimitExceeded(_)) => return Ok(None),
+            Err(error) if can_defer_reader_work(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let source = source_id.to_owned();
+        let parser = parser.to_owned();
+        let record = context.max_record_bytes as i64;
+        let decoded = job.max_decoded_bytes.min(i64::MAX as u64) as i64;
+        job.cancel.check()?;
+        Ok(self.store.write(DB, Priority::Batch, move |tx| {
+            let attempt = crate::archive::projection::allocate_attempt(
+                tx,
+                source,
+                revision.id,
+                parser,
+                false,
+            )?;
+            if let Some(attempt) = &attempt {
+                let owner = create_version(tx, attempt, &revision, record, decoded)?;
+                built.ready(tx, &owner)?;
+            }
+            Ok(attempt)
+        })?)
+    }
+
     fn build_reader_pages(
         &self,
-        token: &str,
-        attempt: &ProjectionAttempt,
+        owner: Option<&str>,
+        source_id: &str,
+        parser_version: &str,
         context: &ParseContext,
         job: &JobControl,
         measured_frame: Option<u64>,
         evidence: crate::archive::RevisionInput<'_>,
-    ) -> Result<(u64, u64, Option<String>)> {
-        let batch = pages::PageBatch::default();
+    ) -> Result<BuiltPages> {
+        // Detached builders bind their encoded pages to the allocated token only at insert.
+        let token = owner.unwrap_or_default();
+        let batch = if owner.is_some() {
+            pages::PageBatch::default()
+        } else {
+            pages::PageBatch::detached()
+        };
         let mut outline = batch.buffer(OUTLINE, pages::META_BYTES);
         let mut visibility = visible::Builder::new(&batch);
         let mut lookup = super::lookup::SortedRuns::default();
-        let unreadable = attempt.parser_version.starts_with("agent-history-unreadable/");
+        let unreadable = parser_version.starts_with("agent-history-unreadable/");
         let mut count = 0;
         let mut decoded_end = 0;
         let mut compressed = false;
@@ -270,9 +374,9 @@ impl Archive {
         let mut first_object = true;
         let mut previous = None;
         let mut run_start = 0;
-        let source = self.source(&attempt.source_id)?;
+        let source = evidence.source(self, source_id)?;
         let active_id = if RecordContext::new(source.harness.parse()?).unordered_nodes() {
-            self.load_versioned_parse_report(attempt.revision_id, &attempt.parser_version)?
+            self.load_versioned_parse_report(evidence.id, parser_version)?
                 .and_then(|r| r.session)
                 .and_then(|s| s.active_head)
         } else {
@@ -332,6 +436,9 @@ impl Archive {
                     if active_id.is_some() && entry.id == active_id {
                         active_ordinal = Some(n);
                     }
+                    if owner.is_none() && (tree || n >= 128) {
+                        return Err(Error::LimitExceeded("private transcript records".into()));
+                    }
                     if let Some(id) = &entry.id {
                         lookup.push(self, token, id, n * 2 + 1)?
                     }
@@ -357,7 +464,7 @@ impl Archive {
                 }
                 Err(Error::LimitExceeded(_))
                     if self
-                        .load_versioned_parse_report(attempt.revision_id, &attempt.parser_version)?
+                        .load_versioned_parse_report(evidence.id, parser_version)?
                         .and_then(|r| r.unknown_suffix)
                         .is_some_and(|s| {
                             s.resource_limited
@@ -385,32 +492,57 @@ impl Archive {
         let (blocks, visible, nonempty) = visibility.finish(self, token)?;
         outline.flush(self, token)?;
 
-        let owner = token.to_owned();
-        self.store.write(DB, Priority::Batch, move |tx| {
+        let mut extents = Extents {
+            records: count,
+            visible: visible as u64,
+            blocks: blocks as u64,
+            nonempty: nonempty as u64,
+            postings: 0,
+            lookup: 0,
+            directories: 0,
+            ambiguous: 0,
+        };
+        let flat = if !tree && count <= 128 {
+            lookup.flat_page(self, token, &batch, &mut extents)?
+        } else {
+            None
+        };
+        if flat.is_none() {
+            let token = owner.ok_or_else(|| Error::LimitExceeded("private lookup run".into()))?;
+            let owner = token.to_owned();
+            self.store.write(DB, Priority::Batch, move |tx| {
             tx.execute(
                 "UPDATE ah_reader_version SET rank_pages=?1,visible_total=?2,nonempty_blocks=?4,records=?5 WHERE token=?3",
                 params![blocks,visible,owner,nonempty,count as i64],
             )
         })?;
-        batch.flush(self, token)?;
-        lookup.finish(
-            self,
-            token,
-            job,
-            tree,
-            header,
-            super::lookup::Tips {
-                last_entry,
-                last_visible_orphan,
-                unique_ids,
-                active: active_ordinal,
-            },
-        )?;
-        let span_count = authored.finish(self, token, complete, max_frame > REPLAY_LIMIT, count)?;
-        batch.flush(self, token)?;
-        let owner = token.to_owned();
-        self.store.write(DB,Priority::Batch,move|tx|tx.execute("UPDATE ah_reader_version SET span_count=?2,pieces=(SELECT count(*) FROM ah_reader_page WHERE owner=?1) WHERE token=?1",params![owner,span_count as i64]))?;
-        Ok((count, max_frame, format_version))
+            batch.flush(self, token)?;
+            lookup.finish(
+                self,
+                token,
+                job,
+                tree,
+                header,
+                super::lookup::Tips {
+                    last_entry,
+                    last_visible_orphan,
+                    unique_ids,
+                    active: active_ordinal,
+                },
+            )?;
+        }
+        let (spans, facts, checkpoints) =
+            authored.finish(self, token, complete, max_frame > REPLAY_LIMIT, count)?;
+        Ok(BuiltPages {
+            pending: batch.take(),
+            records: count,
+            max_frame,
+            format_version,
+            spans,
+            facts,
+            checkpoints,
+            flat: flat.map(|duplicates| (extents, duplicates)),
+        })
     }
 
     /// Rebuild retained source pages before serving summaries derived by an older renderer.
@@ -586,9 +718,10 @@ impl Archive {
             require_staging(tx, &token)?;
             Ok(token)
         })?;
-        let (records, max_frame, format_version) = self.build_reader_pages(
-            &token,
-            attempt,
+        let built = self.build_reader_pages(
+            Some(&token),
+            &attempt.source_id,
+            &attempt.parser_version,
             &context,
             &job,
             None,
@@ -598,7 +731,8 @@ impl Archive {
         let staged = token.clone();
         let prior_source = attempt.source_id.clone();
         let previous=self.store.write(DB,Priority::Batch,move|tx|{
-            require_staging(tx,&staged)?;
+            let (records,max_frame,format_version)=(built.records,built.max_frame,built.format_version.clone());
+            built.insert(tx,&staged)?;
             tx.execute(
                 "UPDATE ah_reader_version SET records=?2,selective=?3,max_frame=?4,format_version=?5 WHERE token=?1",
                 params![staged,records as i64,i64::from(max_frame>REPLAY_LIMIT),max_frame as i64,format_version]

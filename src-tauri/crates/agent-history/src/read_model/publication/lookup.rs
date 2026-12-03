@@ -45,6 +45,41 @@ impl SortedRuns {
         self.entries.clear();
         Ok(())
     }
+    /// A flat transcript with less than one posting page has no parent edges
+    /// to resolve. Its lookup and directory use the same ordering as a merged run.
+    pub fn flat_page(
+        &mut self,
+        archive: &Archive,
+        owner: &str,
+        batch: &pages::PageBatch,
+        extents: &mut Extents,
+    ) -> Result<Option<bool>> {
+        if self.runs != 0 {
+            return Ok(None);
+        }
+        self.entries.sort_unstable();
+        self.entries.dedup();
+        let duplicates = self.entries.windows(2).any(|w| w[0].0 == w[1].0);
+        let mut postings = batch.buffer(LOOKUP, pages::META_BYTES);
+        let mut directory = batch.buffer(DIRECTORY, pages::META_BYTES);
+        for (id, position) in &self.entries {
+            let ordinal = position / 2;
+            if postings.len() == 0 {
+                directory.push(archive, owner, &(id, ordinal, 0u64))?;
+            }
+            postings.push(archive, owner, &(id, ordinal))?;
+        }
+        postings.flush(archive, owner)?;
+        directory.flush(archive, owner)?;
+        extents.postings = postings.len();
+        extents.lookup = directory.len();
+        extents.directories = directory.len();
+        let mut sealed = batch.buffer(EXTENTS, pages::META_BYTES);
+        sealed.push(archive, owner, extents)?;
+        sealed.flush(archive, owner)?;
+        Ok(Some(duplicates))
+    }
+
     pub fn finish(
         mut self,
         a: &Archive,

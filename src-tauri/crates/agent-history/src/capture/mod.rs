@@ -42,6 +42,7 @@ mod plan;
 mod preparation;
 mod projection;
 mod publication;
+mod publication_timer;
 mod readiness;
 #[cfg(test)]
 mod readiness_tests;
@@ -352,12 +353,15 @@ fn capture_sources(
         check_cancel(options)?;
         planned.push(publication::inventory(source, options)?);
     }
-    let mut pending = publication::Pending::plan(archive, sources, &mut planned, options)?;
+    let pending = publication::Pending::plan(archive, sources, &mut planned, options)?;
     antigravity::capture_metadata(archive, sources, &mut planned, options, report)?;
-    for (source, plan) in sources.iter().zip(planned) {
-        check_cancel(options)?;
-        capture_root(archive, source, plan, declared_roots, options, report, &mut pending)?;
-    }
+    publication_timer::Publisher::run(archive, options, pending, |publisher| {
+        for (source, plan) in sources.iter().zip(planned) {
+            check_cancel(options)?;
+            capture_root(archive, source, plan, declared_roots, options, report, publisher)?;
+        }
+        Ok(())
+    })?;
     for ((event, tool), count) in archive.finish_identity_batch(
         crate::archive::MembershipRun::Capture(report.run_id),
         &options.cancel,
@@ -395,7 +399,7 @@ fn capture_root(
     declared_roots: &[SourceRoot],
     options: &BackupOptions,
     report: &mut BackupReport,
-    pending: &mut publication::Pending,
+    pending: &publication_timer::Publisher<'_>,
 ) -> Result<()> {
     let publication::Inventory { discovery, files, mut issues, complete, tickets, state } = plan;
     let mut capture = RootCapture {
@@ -438,7 +442,7 @@ fn capture_root(
                 {
                     pending.finish(source.harness, &id);
                 }
-                pending.publish(archive, options)?;
+                pending.schedule()?;
                 if let Some(unit) = receipt {
                     notify_phase(options, unit, Some(source.harness));
                 }
@@ -470,7 +474,7 @@ fn capture_root(
     for id in tickets {
         pending.finish(source.harness, &id);
     }
-    pending.publish(archive, options)
+    pending.flush()
 }
 
 /// Keep the raw CLI samples bounded. Product status and note identities were
@@ -632,6 +636,9 @@ impl RootCapture<'_> {
     ) -> Result<Option<&'static str>> {
         let archive = self.archive;
         let options = self.options;
+        if captured.raw_view_finished && audit_role.is_none() {
+            return Ok(None);
+        }
         if audit_role == Some(ArtifactKind::Metadata) {
             let id = source_id.to_owned();
             archive.store.write(
@@ -733,7 +740,9 @@ impl RootCapture<'_> {
         }) {
             archive.file_problem(self.report.run_id, source_id, "unknownFormat")?;
         }
-        let prior = archive.published_identity(source_id)?;
+        let mut published = None;
+        let prior =
+            if prepared.attempt.is_none() { archive.published_identity(source_id)? } else { None };
         let complete = prepared.report.complete;
         let mut reference_changes = false;
         if !complete && prepared.report.diagnostics.is_empty() {
@@ -757,7 +766,7 @@ impl RootCapture<'_> {
             if let Some((attempt, reader)) = &prepared.attempt {
                 progress(options, source.harness, "projection_staged", source_id, &captured);
                 check_cancel(options)?;
-                archive.publish_staged(
+                published = Some(archive.publish_staged(
                     attempt,
                     metadata,
                     prepared.report.complete,
@@ -769,7 +778,7 @@ impl RootCapture<'_> {
                         ..Default::default()
                     },
                     captured.input(),
-                )?;
+                )?);
                 progress(options, source.harness, "projection_published", source_id, &captured);
             } else if let Some(projection_id) = archive.current_projection_id(source_id)? {
                 archive.update_projection_coverage(
@@ -784,6 +793,17 @@ impl RootCapture<'_> {
             }
         }
         if prepared.report.session.is_some_and(|m| !m.native_id.is_empty()) {
+            if let Some(identity) = published {
+                return archive.record_membership(
+                    Some(self.report.run_id),
+                    source_id,
+                    captured.revision_id,
+                    !captured.unchanged,
+                    identity.prior,
+                    identity.current,
+                    &options.cancel,
+                );
+            }
             return archive.observe_membership(
                 Some(self.report.run_id),
                 source_id,

@@ -38,12 +38,12 @@ fn candidate(row: &vault_store::Row) -> vault_store::Result<Candidate> {
 
 pub(super) fn choose(
     archive: &Archive,
+    source: &super::SourceInfo,
     conversation: &str,
     attempt: &ProjectionAttempt,
     key: &ConversationKey,
     metadata: &SessionMetadata,
 ) -> Result<Selection> {
-    let source = archive.source(&attempt.source_id)?;
     let native = crate::adapters::adapter(source.harness.parse()?);
     let incoming = Candidate {
         id: attempt.source_id.clone(),
@@ -194,6 +194,10 @@ fn select(archive: &Archive, mut candidates: Vec<Candidate>) -> Result<Selection
 }
 
 impl Selection {
+    pub(super) fn singleton(source: &str) -> Self {
+        Self { copies: vec![(source.into(), None)] }
+    }
+
     pub(super) fn publish(
         self,
         tx: &Session<'_>,

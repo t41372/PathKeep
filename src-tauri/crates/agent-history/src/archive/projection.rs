@@ -38,7 +38,20 @@ impl Archive {
         parser_version: &str,
         force: bool,
     ) -> Result<Option<ProjectionAttempt>> {
-        self.require_revision_source(source_id, revision)?;
+        self.prepare_at_input(source_id, revision.into(), parser_version, force)
+    }
+
+    pub(crate) fn prepare_at_input(
+        &self,
+        source_id: &str,
+        input: super::RevisionInput<'_>,
+        parser_version: &str,
+        force: bool,
+    ) -> Result<Option<ProjectionAttempt>> {
+        let revision = input.id;
+        if input.revision(self)?.source_id != source_id {
+            return Err(Error::InvalidInput("revision belongs to another source".into()));
+        }
         if parser_version.is_empty() || parser_version.len() > 256 {
             return Err(Error::InvalidInput("parser identity must contain 1..=256 bytes".into()));
         }
@@ -46,47 +59,7 @@ impl Archive {
         let parser_version = parser_version.to_owned();
         self.store
             .write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
-                let current = tx
-                    .query_one(
-                        "SELECT s.revision_id, s.parser_version FROM ah_sessions s WHERE s.id=?1 AND (
-                         EXISTS(SELECT 1 FROM ah_reader_version v WHERE v.attempt=s.projection_id AND v.codec=?2 AND v.renderer=?3 AND v.state='published')
-                         OR EXISTS(SELECT 1 FROM ah_reader_head h JOIN ah_reader_member m ON m.publication=h.publication
-                           WHERE h.conversation=s.conversation_id AND m.source=s.id AND m.version=''))",
-                        params![source_id.clone(),crate::read_model::publication::CODEC,crate::read_model::publication::RENDERER],
-                        |row| Ok((row.get::<i64>(0)?, row.get::<String>(1)?)),
-                    )
-                    .optional()?;
-                if !force && current == Some((revision, parser_version.clone())) {
-                    return Ok(None);
-                }
-                if let Some(previous) = work_attempt(tx, &source_id)? {
-                    retire(tx, &source_id, previous.id)?;
-                }
-                let previous = tx.query_one(
-                    "SELECT value FROM ah_meta WHERE key='next_projection_id'",
-                    (),
-                    |row| Ok(row.get::<String>(0)?),
-                )?;
-                let id = previous
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|id| *id >= 0)
-                    .and_then(|id| id.checked_add(1))
-                    .ok_or_else(|| {
-                        operation("projection identity counter is invalid or exhausted")
-                    })?;
-                tx.execute(
-                    "UPDATE ah_meta SET value=?1 WHERE key='next_projection_id'",
-                    [id.to_string()],
-                )?;
-                tx.execute(
-                    "INSERT INTO ah_projection_work(session_id, revision_id, projection_id,
-                    parser_version) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(session_id) DO UPDATE SET
-                    revision_id=excluded.revision_id, projection_id=excluded.projection_id,
-                    parser_version=excluded.parser_version",
-                    params![source_id.clone(), revision, id, parser_version.clone()],
-                )?;
-                Ok(Some(ProjectionAttempt { id, source_id, revision_id: revision, parser_version }))
+                allocate_attempt(tx, source_id, revision, parser_version, force)
             })
             .map_err(Into::into)
     }
@@ -139,13 +112,50 @@ impl Archive {
             })
             .map_err(Into::into)
     }
+}
 
-    fn require_revision_source(&self, source_id: &str, revision: i64) -> Result<()> {
-        if self.revision(revision)?.source_id != source_id {
-            return Err(Error::InvalidInput("revision belongs to another source".into()));
-        }
-        Ok(())
+pub(crate) fn allocate_attempt(
+    tx: &Session<'_>,
+    source_id: String,
+    revision: i64,
+    parser_version: String,
+    force: bool,
+) -> vault_store::Result<Option<ProjectionAttempt>> {
+    let current = tx
+                    .query_one(
+                        "SELECT s.revision_id, s.parser_version FROM ah_sessions s WHERE s.id=?1 AND (
+                         EXISTS(SELECT 1 FROM ah_reader_version v WHERE v.attempt=s.projection_id AND v.codec=?2 AND v.renderer=?3 AND v.state='published')
+                         OR EXISTS(SELECT 1 FROM ah_reader_head h JOIN ah_reader_member m ON m.publication=h.publication
+                           WHERE h.conversation=s.conversation_id AND m.source=s.id AND m.version=''))",
+                        params![source_id.clone(),crate::read_model::publication::CODEC,crate::read_model::publication::RENDERER],
+                        |row| Ok((row.get::<i64>(0)?, row.get::<String>(1)?)),
+                    )
+                    .optional()?;
+    if !force && current == Some((revision, parser_version.clone())) {
+        return Ok(None);
     }
+    if let Some(previous) = work_attempt(tx, &source_id)? {
+        retire(tx, &source_id, previous.id)?;
+    }
+    let previous =
+        tx.query_one("SELECT value FROM ah_meta WHERE key='next_projection_id'", (), |row| {
+            Ok(row.get::<String>(0)?)
+        })?;
+    let id = previous
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id >= 0)
+        .and_then(|id| id.checked_add(1))
+        .ok_or_else(|| operation("projection identity counter is invalid or exhausted"))?;
+    tx.execute("UPDATE ah_meta SET value=?1 WHERE key='next_projection_id'", [id.to_string()])?;
+    tx.execute(
+        "INSERT INTO ah_projection_work(session_id, revision_id, projection_id,
+                    parser_version) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(session_id) DO UPDATE SET
+                    revision_id=excluded.revision_id, projection_id=excluded.projection_id,
+                    parser_version=excluded.parser_version",
+        params![source_id.clone(), revision, id, parser_version.clone()],
+    )?;
+    Ok(Some(ProjectionAttempt { id, source_id, revision_id: revision, parser_version }))
 }
 
 pub(super) fn current_projection_id(

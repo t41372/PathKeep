@@ -28,6 +28,31 @@ fn serialize_id<S: Serializer>(value: &i64, serializer: S) -> std::result::Resul
     serializer.serialize_str(&value.to_string())
 }
 
+pub(crate) struct EncodedReport {
+    version: String,
+    json: String,
+}
+impl EncodedReport {
+    pub fn new(version: &str, report: &ParseReport) -> Result<Self> {
+        validate_parser_version(version)?;
+        Ok(Self { version: version.into(), json: encode(report)? })
+    }
+
+    pub(super) fn write(
+        self,
+        tx: &vault_store::Session<'_>,
+        revision: i64,
+    ) -> vault_store::Result<()> {
+        tx.execute(
+            "INSERT INTO ah_parse_reports(revision_id, parser_version, report_json)
+                    VALUES(?1, ?2, ?3) ON CONFLICT(revision_id, parser_version) DO UPDATE SET
+                    report_json=excluded.report_json",
+            params![revision, self.version, self.json],
+        )?;
+        Ok(())
+    }
+}
+
 impl Archive {
     /// Keeps parser upgrades independent even when they interpret identical raw bytes.
     pub fn save_versioned_parse_report(
@@ -36,18 +61,17 @@ impl Archive {
         parser_version: &str,
         report: &ParseReport,
     ) -> Result<()> {
-        self.revision(revision)?;
-        validate_parser_version(parser_version)?;
-        let parser_version = parser_version.to_owned();
-        let json = encode(report)?;
+        let encoded = EncodedReport::new(parser_version, report)?;
         self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
-            tx.execute(
-                "INSERT INTO ah_parse_reports(revision_id, parser_version, report_json)
-                    VALUES(?1, ?2, ?3) ON CONFLICT(revision_id, parser_version) DO UPDATE SET
-                    report_json=excluded.report_json",
-                params![revision, parser_version, json],
+            let complete = tx.query_one(
+                "SELECT EXISTS(SELECT 1 FROM ah_revisions WHERE id=?1 AND state='complete')",
+                [revision],
+                |r| Ok(r.get::<i64>(0)? != 0),
             )?;
-            Ok(())
+            if !complete {
+                return Err(crate::query::operation(Error::NotFound("complete revision".into())));
+            }
+            encoded.write(tx, revision)
         })?;
         Ok(())
     }

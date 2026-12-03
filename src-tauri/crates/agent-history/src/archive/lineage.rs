@@ -12,11 +12,11 @@ use vault_store::{Db, Priority, params};
 impl Archive {
     pub(super) fn prepare_lineage_boundaries(
         &self,
+        provenance: &super::SourceInfo,
         attempt: &ProjectionAttempt,
         relation: &SourceRelation,
         rollout: Option<&str>,
     ) -> Result<()> {
-        let provenance = self.source(&attempt.source_id)?;
         if let Some(base) = &relation.base_native_id {
             let base = base.clone();
             let harness = provenance.harness.clone();
@@ -36,7 +36,7 @@ impl Archive {
         }
         if let Some(rollout) = rollout {
             let rollout = rollout.to_owned();
-            let harness = provenance.harness;
+            let harness = provenance.harness.clone();
             let pending = self.store.read(Db::AgentHistoryReadModel, move |tx| {
                 tx.query(
                     "

@@ -1,5 +1,7 @@
 //! Responsibilities: drive the shipped CLI and retain synthetic E2E evidence.
 //! Not responsible for: emulating archives, parsers or source consistency.
+// Each integration test compiles its own subset of the shared fixtures.
+#[allow(dead_code)]
 pub mod fixtures;
 pub mod harness;
 pub mod native;
@@ -26,6 +28,7 @@ pub struct Case {
     checks: Vec<Value>,
 }
 
+#[allow(dead_code)]
 impl Case {
     pub fn new(name: &str) -> Self {
         let temp = tempfile::tempdir().expect("isolated E2E directory");
@@ -195,6 +198,7 @@ pub fn string<'a>(document: &'a Value, field: &str) -> &'a str {
     document[field].as_str().unwrap_or_else(|| panic!("missing {field}: {document}"))
 }
 
+#[allow(dead_code)]
 pub fn identifier(document: &Value, field: &str) -> String {
     match &document[field] {
         Value::String(value) => value.clone(),
@@ -209,6 +213,7 @@ pub fn write(path: &Path, bytes: &[u8]) {
 }
 
 /// Snapshot only the small synthetic source tree; archive scale is tested by the CLI.
+#[allow(dead_code)]
 pub fn source_state(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
     fn visit(root: &Path, result: &mut BTreeMap<PathBuf, (Vec<u8>, SystemTime)>) {
         for entry in fs::read_dir(root).unwrap() {
@@ -232,6 +237,7 @@ pub fn source_state(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
     result
 }
 
+#[allow(dead_code)]
 pub fn archive_contains(root: &Path, sentinel: &[u8]) -> bool {
     fs::read_dir(root).unwrap().any(|entry| {
         let entry = entry.unwrap();

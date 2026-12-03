@@ -89,6 +89,13 @@ impl Archive {
                 },
             )
         })?;
+        self.member_facts(members)
+    }
+
+    pub(super) fn member_facts(
+        &self,
+        members: Vec<(i64, String, String, String)>,
+    ) -> Result<HashMap<i64, Facts>> {
         let mut facts = self
             .facts(members.iter().map(|m| m.0).collect())
             .map_err(|e| self.recovery_error(Db::AgentHistoryEvidence, e))?;

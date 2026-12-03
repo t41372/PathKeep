@@ -45,6 +45,7 @@ pub mod salvage;
 mod schema;
 mod selection;
 mod sources;
+pub(crate) use sources::Admission;
 mod standalone;
 mod user_state;
 
@@ -55,6 +56,7 @@ pub use projection::ProjectionAttempt;
 pub use reader::RawReader;
 pub(crate) use reader::{expired_read, verify_retained};
 pub use reports::BackupRun;
+pub(crate) use reports::EncodedReport;
 pub(crate) use retained_input::{RetainedInput, RevisionInput};
 pub use retention::SLICE_BYTES;
 pub use revisions::{RevisionInfo, RevisionOutcome, SourceInfo};

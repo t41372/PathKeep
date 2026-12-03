@@ -136,6 +136,16 @@ impl Archive {
     ) -> Result<()> {
         let source = source.to_owned();
         Ok(self.store.write(Db::AgentHistoryEvidence, Priority::Batch, move |tx| {
+            let current = tx.query_one(
+                "SELECT latest_revision_id FROM ah_sources WHERE id=?1",
+                [source.as_str()],
+                |r| Ok(r.get::<Option<i64>>(0)?),
+            )?;
+            if current != Some(revision) {
+                return Err(crate::query::operation(crate::Error::SourceChanged(
+                    "source head changed during inspection".into(),
+                )));
+            }
             file_commit(tx, run, &source, revision, bytes, true)
         })?)
     }

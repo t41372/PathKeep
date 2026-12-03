@@ -1,14 +1,14 @@
 //! Buffer already reduced publication rows. Only statement execution holds the R writer.
-use crate::Archive;
-use vault_store::{Db, Error, Priority, Result, Value};
-pub(crate) struct Inserts<'a> {
-    archive: &'a Archive,
+use crate::read_model::publication::ModelIo;
+use vault_store::{Error, Result, Value};
+pub(crate) struct Inserts<'a, 'db> {
+    model: ModelIo<'a, 'db>,
     rows: Vec<(&'static str, Vec<Value>)>,
     bytes: usize,
 }
-impl<'a> Inserts<'a> {
-    pub fn new(archive: &'a Archive) -> Self {
-        Self { archive, rows: vec![], bytes: 0 }
+impl<'a, 'db> Inserts<'a, 'db> {
+    pub fn new(model: ModelIo<'a, 'db>) -> Self {
+        Self { model, rows: vec![], bytes: 0 }
     }
     pub fn execute<const N: usize, E>(
         &mut self,
@@ -40,7 +40,7 @@ impl<'a> Inserts<'a> {
         }
         let rows = std::mem::take(&mut self.rows);
         self.bytes = 0;
-        self.archive.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
+        self.model.write(move |tx| {
             for (sql, args) in rows {
                 tx.execute(sql, args)?;
             }

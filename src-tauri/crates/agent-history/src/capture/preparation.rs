@@ -61,12 +61,23 @@ fn prepare(
         max_record_bytes: options.max_record_bytes,
     };
     let _permit = archive.jobs.enter_scan(stop)?;
+    let parsed = scan_complete(&bytes, root.harness, &context, options, cancelled);
+    Ok(PreparedFile { snapshot, payloads: Some(payloads), parsed })
+}
+
+pub(super) fn scan_complete(
+    bytes: &[u8],
+    harness: Harness,
+    context: &ParseContext,
+    options: &BackupOptions,
+    cancelled: impl Fn() -> bool,
+) -> Option<Box<projection::Scan>> {
     // A parser that needs projection writes takes the ordinary coordinator path.
     // Abandon the speculative report as soon as either sink has work to do.
-    let parsed = projection::scan(
-        bytes.as_slice(),
-        root.harness,
-        &context,
+    projection::scan(
+        bytes,
+        harness,
+        context,
         options,
         options.max_decoded_bytes.min(LANE_BYTES),
         &mut |event| {
@@ -76,8 +87,7 @@ fn prepare(
     )
     .ok()
     .filter(|s| s.report.complete && s.report.unknown_suffix.is_none())
-    .map(Box::new);
-    Ok(PreparedFile { snapshot, payloads: Some(payloads), parsed })
+    .map(Box::new)
 }
 
 struct Lane {

@@ -94,8 +94,8 @@ impl Archive {
         frame: &mut dyn FnMut(TransportFrame) -> Result<()>,
     ) -> Result<ScanReport> {
         job.checkpoint(ReadPhase::Framing, 0)?;
-        let info = self.revision(evidence.id)?;
-        let source = self.source(&info.source_id)?;
+        let info = evidence.revision(self)?;
+        let source = evidence.source(self, &info.source_id)?;
         let harness: Harness = source.harness.parse()?;
         let transport = Transport::from_path(&source.relative_path);
         let owner = Arc::new(LocatorOwner::new(&info, transport == Transport::Zstd));

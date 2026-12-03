@@ -27,7 +27,7 @@ impl ReadingTimes {
     pub fn publish(
         mut self,
         publication: &str,
-        s: &mut crate::chats::inserts::Inserts<'_>,
+        s: &mut crate::chats::inserts::Inserts<'_, '_>,
     ) -> vault_store::Result<()> {
         self.messages.sort_unstable();
         self.settles.sort_unstable();

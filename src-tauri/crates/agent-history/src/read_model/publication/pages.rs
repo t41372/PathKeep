@@ -17,10 +17,11 @@ pub(super) struct PageBatch(std::rc::Rc<std::cell::RefCell<PendingPages>>);
 
 #[derive(Default)]
 struct PendingPages {
+    detached: bool,
     bytes: usize,
     pages: Vec<EncodedPiece>,
 }
-struct EncodedPiece {
+pub(super) struct EncodedPiece {
     family: i64,
     first: i64,
     part: i64,
@@ -30,6 +31,11 @@ struct EncodedPiece {
 }
 
 impl PageBatch {
+    pub fn detached() -> Self {
+        let batch = Self::default();
+        batch.0.borrow_mut().detached = true;
+        batch
+    }
     pub fn buffer(&self, family: i64, limit: usize) -> Buffer {
         Buffer { batch: Some(self.clone()), ..Buffer::new(family, limit) }
     }
@@ -37,6 +43,9 @@ impl PageBatch {
         let charge = piece.data.len();
         let mut pending = self.0.borrow_mut();
         if pending.bytes + charge > 512 * 1024 || pending.pages.len() >= 32 {
+            if pending.detached {
+                return Err(Error::LimitExceeded("private page batch".into()));
+            }
             drop(pending);
             self.flush(a, owner)?;
             pending = self.0.borrow_mut();
@@ -44,6 +53,9 @@ impl PageBatch {
         pending.bytes += charge;
         pending.pages.push(piece);
         Ok(())
+    }
+    pub fn take(&self) -> Vec<EncodedPiece> {
+        std::mem::take(&mut *self.0.borrow_mut()).pages
     }
     pub fn flush(&self, a: &Archive, owner: &str) -> Result<()> {
         let pending = std::mem::take(&mut *self.0.borrow_mut());
@@ -115,20 +127,28 @@ fn write_pages(a: &Archive, owner: &str, pages: Vec<EncodedPiece>) -> Result<()>
     let owner = owner.to_string();
     a.store.write(DB, Priority::Batch, move |tx| {
         super::build::require_staging(tx, &owner)?;
-        // A damaged compressed payload can survive under its original key.
-        // Repair that payload without rewriting healthy shared blobs.
-        let mut blobs = tx.prepare(
-            "INSERT INTO ah_reader_blob(hash,data) VALUES(?1,?2) ON CONFLICT(hash)
-                 DO UPDATE SET data=excluded.data WHERE ah_reader_blob.data<>excluded.data",
-        )?;
-        let mut insert = tx.prepare("INSERT INTO ah_reader_page VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
-        for EncodedPiece { family, first, part, len, hash, data } in pages {
-            let binding = binding(&owner, family, first, part, len, &hash);
-            blobs.execute(params![hash.clone(), data])?;
-            insert.execute(params![owner.clone(), family, first, part, len, hash, binding])?;
-        }
-        Ok(())
+        insert_pages(tx, &owner, pages)
     })?;
+    Ok(())
+}
+
+pub(super) fn insert_pages(
+    tx: &vault_store::Session<'_>,
+    owner: &str,
+    pages: Vec<EncodedPiece>,
+) -> vault_store::Result<()> {
+    // A damaged compressed payload can survive under its original key.
+    // Repair that payload without rewriting healthy shared blobs.
+    let mut blobs = tx.prepare(
+        "INSERT INTO ah_reader_blob(hash,data) VALUES(?1,?2) ON CONFLICT(hash)
+                 DO UPDATE SET data=excluded.data WHERE ah_reader_blob.data<>excluded.data",
+    )?;
+    let mut insert = tx.prepare("INSERT INTO ah_reader_page VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
+    for EncodedPiece { family, first, part, len, hash, data } in pages {
+        let binding = binding(owner, family, first, part, len, &hash);
+        blobs.execute(params![hash.clone(), data])?;
+        insert.execute(params![owner, family, first, part, len, hash, binding])?;
+    }
     Ok(())
 }
 

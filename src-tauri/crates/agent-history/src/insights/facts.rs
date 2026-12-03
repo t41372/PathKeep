@@ -187,7 +187,7 @@ impl<'a> Writer<'a> {
     }
     fn push(
         &mut self,
-        s: &mut crate::chats::inserts::Inserts<'_>,
+        s: &mut crate::chats::inserts::Inserts<'_, '_>,
         f: Fact,
     ) -> vault_store::Result<()> {
         let (lo, hi) = f.extent();
@@ -204,7 +204,7 @@ impl<'a> Writer<'a> {
     }
     pub fn turn(
         &mut self,
-        s: &mut crate::chats::inserts::Inserts<'_>,
+        s: &mut crate::chats::inserts::Inserts<'_, '_>,
         t: &Turn,
         reading: &mut ReadingTimes,
     ) -> vault_store::Result<()> {
@@ -295,7 +295,10 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
-    pub fn flush(&mut self, s: &mut crate::chats::inserts::Inserts<'_>) -> vault_store::Result<()> {
+    pub fn flush(
+        &mut self,
+        s: &mut crate::chats::inserts::Inserts<'_, '_>,
+    ) -> vault_store::Result<()> {
         if self.events.is_empty() {
             return Ok(());
         }

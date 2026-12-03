@@ -221,8 +221,14 @@ fn global_search_reports_lag_during_the_first_save() {
     let observed = files.clone();
     let options = BackupOptions {
         progress: Some(Arc::new(move |event| {
-            // The first conversation is published when capture reaches the second file.
+            // Hold the next file so the publication deadline expires during capture.
             if event.phase == "file_found" && observed.fetch_add(1, Ordering::Relaxed) == 1 {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                while reader.chat_counts(&Default::default()).unwrap()["savedRoots"] != 1
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
                 search(&reader, 1, 0);
             }
         })),

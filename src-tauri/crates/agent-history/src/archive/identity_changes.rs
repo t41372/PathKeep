@@ -62,30 +62,51 @@ impl Archive {
         cancel: &CancelToken,
     ) -> Result<Option<&'static str>> {
         let identity = self.interpreted_identity(src, revision)?;
+        self.record_membership(run, src, revision, changed, prior, identity, cancel)
+    }
+
+    pub(crate) fn record_membership(
+        &self,
+        run: Option<i64>,
+        src: &str,
+        revision: i64,
+        changed: bool,
+        prior: Option<String>,
+        identity: Option<(String, bool)>,
+        cancel: &CancelToken,
+    ) -> Result<Option<&'static str>> {
         let source = src.to_owned();
-        let old = self.store.read(E, move |tx| {
-            tx.query_one(
-            "SELECT conversation_id,revision_id FROM ah_source_conversations WHERE source_id=?1",
-            [source],|r|Ok((r.get::<String>(0)?,r.get::<i64>(1)?))).optional()
-        })?;
-        let source = src.to_owned();
-        if let Some((id, child)) = &identity
-            && old.as_ref().is_none_or(|(x, _)| x == id)
-        {
-            let id = id.clone();
-            let child = *child;
-            return Ok(self.store.write(E, Priority::Batch, move |tx|  {
+        enum Observation {
+            Recorded(Option<&'static str>),
+            Reassigned(String, i64),
+        }
+        let current = identity.clone();
+        let decision = self.store.write(E, Priority::Batch, move |tx| {
+            let old = tx.query_one(
+                "SELECT conversation_id,revision_id FROM ah_source_conversations WHERE source_id=?1",
+                [source.as_str()], |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)))
+                .optional()?;
+            if let Some((id, child)) = current
+                && old.as_ref().is_none_or(|(x,_)| x == &id)
+            {
                 if old.is_none() {
-                    // Only arrivals at an occupied ID can affect another
-                    // source's before-set. A first capture needs no staging row.
                     tx.execute("INSERT OR IGNORE INTO ah_identity_changes(src,new_id,revision,child,changed,continuation)
                         SELECT ?1,?2,?3,?4,0,0 WHERE EXISTS(
                             SELECT 1 FROM ah_source_conversations WHERE conversation_id=?2)",params![source.as_str(), id.as_str(), revision, i64::from(child)])?;
                 }
-                record_identity(tx, run, &source, revision, (&id, child), changed, prior.as_ref()==Some(&id))
-            })?);
-        }
-        let Some((old_id, old_revision)) = old else { return Ok(None) };
+                return record_identity(tx,run,&source,revision,(&id,child),changed,prior.as_ref()==Some(&id))
+                    .map(Observation::Recorded);
+            }
+            Ok(match old {
+                Some((id,rev)) => Observation::Reassigned(id,rev),
+                None => Observation::Recorded(None),
+            })
+        })?;
+        let (old_id, old_revision) = match decision {
+            Observation::Recorded(event) => return Ok(event),
+            Observation::Reassigned(id, rev) => (id, rev),
+        };
+        let source = src.to_owned();
         let previous = self.revision(old_revision)?;
         let current = self.revision(revision)?;
         if previous.source_id != src || current.source_id != src {

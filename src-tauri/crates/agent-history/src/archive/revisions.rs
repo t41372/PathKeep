@@ -141,11 +141,24 @@ impl Archive {
         proof: Option<crate::adapters::state::StateFormat>,
         complete: bool,
         attempt: Option<(i64, &vault_store::CancelToken)>,
+        verified: Option<&mut Vec<u8>>,
+    ) -> Result<RevisionOutcome> {
+        self.commit_admitted(None, None, info, proof, complete, attempt, verified)
+    }
+
+    pub(crate) fn commit_admitted(
+        &self,
+        admission: Option<&super::Admission>,
+        report: Option<super::EncodedReport>,
+        info: RevisionInfo,
+        proof: Option<crate::adapters::state::StateFormat>,
+        complete: bool,
+        attempt: Option<(i64, &vault_store::CancelToken)>,
         mut verified: Option<&mut Vec<u8>>,
     ) -> Result<RevisionOutcome> {
         let revision = info.id;
         let byte_len = info.byte_len;
-        let mut reader = RawReader::new(self, info.clone());
+        let mut reader = RawReader::sealing(self, info.clone())?;
         let digest = info.digest;
         let cancel = attempt.map(|(_, token)| token.clone()).unwrap_or_default();
         let run = attempt.map(|(id, _)| id);
@@ -162,8 +175,10 @@ impl Archive {
         }
         let source_id = info.source_id;
         let format = info.capture_format;
-        let source = self.source(&source_id)?;
-        let previous = self.latest_revision(&source_id)?;
+        let (source, previous) = match admission {
+            Some(admission) => (admission.source.clone(), admission.previous.clone()),
+            None => (self.source(&source_id)?, self.latest_revision(&source_id)?),
+        };
         let unchanged = previous
             .as_ref()
             .is_some_and(|previous| previous.digest == digest && previous.capture_format == format);
@@ -181,18 +196,12 @@ impl Archive {
             .publication_gate
             .lock()
             .map_err(|_| Error::Integrity("archive publication lock was poisoned".into()))?;
-        if self.latest_revision(&source_id)?.as_ref().map(|r| r.id)
-            != previous.as_ref().map(|r| r.id)
-        {
-            return Err(Error::SourceChanged(
-                "source head changed while its prefix was being verified".into(),
-            ));
-        }
+        let expected = previous.as_ref().map(|r| r.id);
         if source.kind == "transcript" && !unchanged {
             // Hot coverage commits first. A crash before the cold head changes is
             // conservative; the reverse order could falsely claim complete search
             // for bytes no parser has seen. Projection publication shares this lock.
-            self.set_coverage_locked(&source_id, false)?;
+            self.invalidate_source_locked(&source_id, true)?;
         }
         let state_format = proof.filter(|_| complete).map(|p| p.key());
         let reader_source = source_id.clone();
@@ -211,6 +220,9 @@ impl Archive {
                 [source_id.as_str()],
                 |row| Ok(row.get(0)?),
             )?;
+            if previous != expected {
+                return Ok(None);
+            }
             // A changed proven snapshot needs its own verified manifest, even on a
             // return to legacy bytes. The legacy revision must keep its NULL proof.
             let existing: Option<i64> = tx
@@ -265,6 +277,9 @@ impl Archive {
             } else {
                 Vec::new()
             };
+            if selected==revision && let Some(report)=report {
+                report.write(tx,revision)?;
+            }
             if let Some(run) = run {
                 super::capture_facts::file_commit(
                     tx,
@@ -275,8 +290,8 @@ impl Archive {
                     previous == Some(selected),
                 )?;
             }
-            Ok((RevisionOutcome { revision_id: selected, unchanged: previous == Some(selected) }, expired))
-        })?;
+            Ok(Some((RevisionOutcome { revision_id: selected, unchanged: previous == Some(selected) }, expired)))
+        })?.ok_or_else(|| Error::SourceChanged("source head changed while its prefix was being verified".into()))?;
         let retires_slices = prefix || !expired.is_empty();
         if !expired.is_empty() {
             let changed =

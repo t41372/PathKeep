@@ -13,12 +13,12 @@ pub(crate) fn leaf_key(source: &str, leaf: u64) -> String {
     format!("leaf/{source}/{leaf}")
 }
 pub(crate) fn line_facts(
-    archive: &Archive,
+    archive: super::ModelIo<'_, '_>,
     publication: &str,
     cancel: &vault_store::CancelToken,
 ) -> Result<()> {
     let p = publication.to_owned();
-    let lines = archive.store.read(super::DB, move |s| {
+    let lines = archive.read( move |s| {
         s.query("SELECT l.branch,l.source,l.version,l.records,l.first_visible,json_extract(m.descriptor,'$.copy_of')
          FROM ah_reader_line l LEFT JOIN ah_reader_member m ON m.publication=l.publication AND m.source=l.source
          WHERE l.publication=?1 ORDER BY l.branch,l.first_rank", [p], |r| {
@@ -42,7 +42,7 @@ pub(crate) fn line_facts(
         loop {
             cancel.check()?;
             let (p, src, v) = (publication.to_owned(), source.clone(), version.clone());
-            let (cursor, last, positions) = archive.store.read(super::DB, move |s| {
+            let (cursor, last, positions) = archive.read( move |s| {
                 let mirrors = s.query("SELECT ordinal FROM ah_chat_mirror WHERE publication=?1 AND source=?2 AND ordinal>?3 AND ordinal<?4 ORDER BY ordinal LIMIT 256", params![p, src, after, records], |r| {
                     Ok(r.get::<i64>(0)?)
                 })?;
@@ -70,7 +70,7 @@ pub(crate) fn line_facts(
         let producing = copy.unwrap_or(source);
         let p = publication.to_owned();
         let control = cancel.clone();
-        let (sum, unread) = archive.store.read(super::DB, move |s| {
+        let (sum, unread) = archive.read( move |s| {
             let mut sum = None;
             let unread = unread_in_range(s, &version, 0, records as u64)?;
             let owner = s.query_one("SELECT coalesce((SELECT ?1 FROM ah_reader_member WHERE publication=?1 AND source=?2),(SELECT h.publication FROM ah_sessions m JOIN ah_reader_head h ON h.conversation=m.conversation_id WHERE m.id=?2))", params![p, producing.as_str()], |r| {
@@ -199,29 +199,30 @@ impl Archive {
         if input.owner != version {
             return Err(crate::Error::StaleCursor);
         }
-        let mut writer = crate::chats::inserts::Inserts::new(self);
+        let mut writer = crate::chats::inserts::Inserts::new(super::ModelIo::Queued(self));
         let mut parser = Interpreter::new(harness, child, Default::default());
         let (mut unread, mut number, mut visible, mut added) = (0_i64, 0_i64, 0_i64, 0_i64);
         let mut total = None;
-        let mut save =
-            |writer: &mut crate::chats::inserts::Inserts<'_>, t: Turn| -> vault_store::Result<()> {
-                if let Some(n) = t.facts.tokens {
-                    total.get_or_insert_with(Tokens::default).add(n);
-                }
-                writer.execute(
-                    "INSERT INTO ah_chat_turn VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                    params![
-                        private.as_str(),
-                        key.as_str(),
-                        t.ordinal,
-                        t.last_ordinal,
-                        t.started_at,
-                        t.ended_at,
-                        t.footer_ordinal,
-                        t.wire().to_string()
-                    ],
-                )
-            };
+        let mut save = |writer: &mut crate::chats::inserts::Inserts<'_, '_>,
+                        t: Turn|
+         -> vault_store::Result<()> {
+            if let Some(n) = t.facts.tokens {
+                total.get_or_insert_with(Tokens::default).add(n);
+            }
+            writer.execute(
+                "INSERT INTO ah_chat_turn VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    private.as_str(),
+                    key.as_str(),
+                    t.ordinal,
+                    t.last_ordinal,
+                    t.started_at,
+                    t.ended_at,
+                    t.footer_ordinal,
+                    t.wire().to_string()
+                ],
+            )
+        };
         let mut before = i64::MAX;
         loop {
             let v = version.to_owned();
@@ -238,75 +239,82 @@ impl Archive {
                 let v = version.to_owned();
                 unread +=
                     self.store.read(super::DB, move |s| unread_in_range(s, &v, lo, lo + count))?;
-                input.visit(self, lo..lo + count, None, false, &job.cancel, |row| {
-                    let n = row.entry.locator.ordinal.0 as i64;
-                    let result_images = !row.obs.images.is_empty()
-                        && row.obs.images.iter().all(|i| i.tool_call_id.is_some());
-                    let prompt = if result_images {
-                        None
-                    } else if child {
-                        row.obs.assignment.as_deref()
-                    } else {
-                        row.prompt.as_deref()
-                    };
-                    let reduced = parser.reduce(
-                        n,
-                        &row.entry.kind,
-                        row.entry.role.as_deref(),
-                        row.entry.timestamp,
-                        prompt,
-                        &row.obs.facts,
-                        row.sample.as_ref(),
-                    );
-                    if let Some(t) = reduced.finished {
-                        save(&mut writer, t)?;
-                    }
-                    let ordinary = row.entry.visible;
-                    let extra = !ordinary
-                        && ((!child && row.prompt.is_some())
-                            || !row.obs.images.is_empty()
-                            || row.obs.facts.notice.is_some());
-                    if extra {
-                        writer.execute(
-                            "INSERT INTO ah_chat_insert_rank VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                            params![
-                                private.as_str(),
-                                key.as_str(),
-                                visible,
-                                visible - added,
-                                added + 1,
-                                source,
-                                n
-                            ],
-                        )?;
-                        added += 1;
-                    }
-                    if ordinary || extra {
-                        if reduced.sender == Some(Sender::Person)
-                            && let Some(prompt) = parser
-                                .turn
-                                .as_ref()
-                                .filter(|t| t.ordinal == n)
-                                .and_then(|t| t.prompt.as_deref())
-                        {
+                input.visit(
+                    super::ModelIo::Queued(self),
+                    lo..lo + count,
+                    None,
+                    false,
+                    &job.cancel,
+                    |row| {
+                        let n = row.entry.locator.ordinal.0 as i64;
+                        let result_images = !row.obs.images.is_empty()
+                            && row.obs.images.iter().all(|i| i.tool_call_id.is_some());
+                        let prompt = if result_images {
+                            None
+                        } else if child {
+                            row.obs.assignment.as_deref()
+                        } else {
+                            row.prompt.as_deref()
+                        };
+                        let reduced = parser.reduce(
+                            n,
+                            &row.entry.kind,
+                            row.entry.role.as_deref(),
+                            row.entry.timestamp,
+                            prompt,
+                            &row.obs.facts,
+                            row.sample.as_ref(),
+                        );
+                        if let Some(t) = reduced.finished {
+                            save(&mut writer, t)?;
+                        }
+                        let ordinary = row.entry.visible;
+                        let extra = !ordinary
+                            && ((!child && row.prompt.is_some())
+                                || !row.obs.images.is_empty()
+                                || row.obs.facts.notice.is_some());
+                        if extra {
                             writer.execute(
-                                "INSERT INTO ah_chat_prompt VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                                "INSERT INTO ah_chat_insert_rank VALUES(?1,?2,?3,?4,?5,?6,?7)",
                                 params![
                                     private.as_str(),
                                     key.as_str(),
-                                    number,
-                                    source,
-                                    n,
                                     visible,
-                                    prompt
+                                    visible - added,
+                                    added + 1,
+                                    source,
+                                    n
                                 ],
                             )?;
-                            number += 1;
+                            added += 1;
                         }
-                        visible += 1;
-                    }
-                    Ok(())
-                })?;
+                        if ordinary || extra {
+                            if reduced.sender == Some(Sender::Person)
+                                && let Some(prompt) = parser
+                                    .turn
+                                    .as_ref()
+                                    .filter(|t| t.ordinal == n)
+                                    .and_then(|t| t.prompt.as_deref())
+                            {
+                                writer.execute(
+                                    "INSERT INTO ah_chat_prompt VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                                    params![
+                                        private.as_str(),
+                                        key.as_str(),
+                                        number,
+                                        source,
+                                        n,
+                                        visible,
+                                        prompt
+                                    ],
+                                )?;
+                                number += 1;
+                            }
+                            visible += 1;
+                        }
+                        Ok(())
+                    },
+                )?;
             }
         }
         if let Some(t) = parser.turn.take() {

@@ -40,23 +40,48 @@ pub(super) fn capture_raw(
     input: writer::Input,
     retry: bool,
 ) -> Result<Raw> {
-    if !retry {
-        archive.register_observation(source_id, source, artifact, Some(report.run_id))?;
-    }
+    let admission = (!retry)
+        .then(|| archive.register_observation(source_id, source, artifact, Some(report.run_id)))
+        .transpose()?;
     let reference = matches!(input, writer::Input::Reference);
-    match writer::capture(archive, source_id, source, artifact, options, report.run_id, input) {
-        Ok(captured) => {
+    match writer::capture(
+        archive,
+        source_id,
+        source,
+        artifact,
+        options,
+        report.run_id,
+        input,
+        admission.as_ref(),
+    ) {
+        Ok(mut captured) => {
+            let sibling = if !captured.unchanged
+                && source.harness == crate::Harness::ClaudeCode
+                && artifact.relative_path.contains("/subagents/")
+                && let Some(stem) = artifact.relative_path.strip_suffix(".meta.json")
+            {
+                let transcript =
+                    crate::Artifact { relative_path: format!("{stem}.jsonl"), ..artifact.clone() };
+                Some(super::source_identity(source, &transcript)?)
+            } else {
+                None
+            };
+            if !reference
+                && matches!(
+                    artifact.kind,
+                    crate::ArtifactKind::Attachment | crate::ArtifactKind::Metadata
+                )
+                && let Some(admission) = &admission
+                && admission.source.kind != "transcript"
+                && !admission.has_membership
+            {
+                captured.raw_view_finished =
+                    archive.finish_raw_only(source_id, captured.complete, sibling.clone())?;
+            }
             if !captured.unchanged {
-                if source.harness == crate::Harness::ClaudeCode
-                    && artifact.relative_path.contains("/subagents/")
-                    && let Some(stem) = artifact.relative_path.strip_suffix(".meta.json")
+                if !captured.raw_view_finished
+                    && let Some(id) = sibling
                 {
-                    // Metadata can arrive in a later backup, after the transcript was published.
-                    let transcript = crate::Artifact {
-                        relative_path: format!("{stem}.jsonl"),
-                        ..artifact.clone()
-                    };
-                    let id = super::source_identity(source, &transcript)?;
                     archive.store.write(
                         vault_store::Db::AgentHistoryReadModel,
                         vault_store::Priority::Batch,

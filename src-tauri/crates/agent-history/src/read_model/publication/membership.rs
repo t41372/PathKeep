@@ -21,10 +21,15 @@ impl Batch {
     pub fn last(&self) -> Option<&str> {
         self.after.as_deref()
     }
-    pub fn write(self, archive: &crate::Archive, owner: &str, cancel: &CancelToken) -> Result<()> {
+    pub fn write(
+        self,
+        archive: super::ModelIo<'_, '_>,
+        owner: &str,
+        cancel: &CancelToken,
+    ) -> Result<()> {
         let publication = owner.to_owned();
         let members = self.members;
-        archive.store.write(DB, vault_store::Priority::Batch, move |tx| {
+        archive.write(move |tx| {
             let mut insert =
                 tx.prepare("INSERT INTO ah_reader_member VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
             for row in members {
@@ -55,7 +60,7 @@ impl Batch {
                 return Ok(());
             }
             let publication = owner.to_owned();
-            archive.store.write(DB, vault_store::Priority::Batch, move |tx| {
+            archive.write(move |tx| {
                 let mut insert =
                     tx.prepare("INSERT INTO ah_reader_line VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)")?;
                 for row in rows {

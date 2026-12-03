@@ -48,39 +48,8 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-// Interpolate the measured quantiles in log space. Scale the body to its byte
-// budget after reserving one outsized file. Small smoke runs still have ten per tool.
-fn targets(tool: Harness, mb: u64) -> Vec<u64> {
-    let (population, share, anchors, outlier): (_, _, &[(f64, f64)], _) = match tool {
-        Harness::ClaudeCode => (
-            8131.,
-            14.4,
-            &[
-                (0., 8.),
-                (0.5, 252.),
-                (0.9, 2700.),
-                (1. - 264. / 8131., 10_000.),
-                (0.99, 24_000.),
-                (1., 48_000.),
-            ][..],
-            300.,
-        ),
-        _ => (2665., 3.1, &[(0., 8.), (0.5, 244.), (0.9, 1600.), (1., 22_000.)][..], 45.),
-    };
-    let count = (population * mb as f64 / 17_500.).round().max(10.) as usize;
-    let budget = mb as f64 * MB as f64 * share / 17.5;
-    let largest = (outlier * MB as f64 * mb as f64 / 2000.)
-        .min(if tool == Harness::Codex { 109. } else { 526. } * MB as f64);
-    let mut sizes = Vec::new();
-    for rank in 0..count - 1 {
-        let q = rank as f64 / (count - 1) as f64;
-        let pair = anchors.windows(2).find(|p| q <= p[1].0).unwrap();
-        let ((lo, a), (hi, b)) = (pair[0], pair[1]);
-        sizes.push(a * (b / a).powf((q - lo) / (hi - lo)));
-    }
-    let scale = (budget - largest) / sizes.iter().sum::<f64>();
-    sizes.into_iter().map(|v| (v * scale) as u64).chain([largest as u64]).collect()
-}
+mod corpus;
+use corpus::generate;
 
 struct Session {
     tool: Harness,
@@ -88,6 +57,9 @@ struct Session {
     path: PathBuf,
     rng: text::Rng,
     turn: usize,
+    launches: usize,
+    first_launch: usize,
+    agent: Option<(String, String)>,
 }
 
 impl Session {
@@ -99,7 +71,16 @@ impl Session {
         } else {
             format!("projects/-synthetic-project-{}/{id}.jsonl", index % 16)
         };
-        Self { tool: root.harness, id, path: root.root.join(relative), rng, turn: 0 }
+        Self {
+            tool: root.harness,
+            id,
+            path: root.root.join(relative),
+            rng,
+            turn: 0,
+            launches: 0,
+            first_launch: 0,
+            agent: None,
+        }
     }
 
     // Native envelopes follow the real_shape fixtures. Most bytes are command output.
@@ -142,6 +123,16 @@ impl Session {
                 let mut value = json!({"type":role,"sessionId":self.id,"uuid":format!("{}-{seq}",self.id),
                     "parentUuid":seq.checked_sub(1).map(|i| format!("{}-{i}",self.id)),
                     "timestamp":stamp,"cwd":"/synthetic/backup-speed","message":{"role":role,"content":content}});
+                if n == 1 && self.turn == 0 && self.launches > 0 {
+                    value["message"]["content"].as_array_mut().unwrap().extend(
+                        (self.first_launch..self.first_launch+self.launches).map(|id|
+                            json!({"type":"tool_use","id":format!("launch-{id}"),"name":"Agent","input":{"prompt":"inspect module"}})));
+                }
+                if let Some((parent, agent)) = &self.agent {
+                    value["sessionId"] = json!(parent);
+                    value["agentId"] = json!(agent);
+                    value["isSidechain"] = json!(true);
+                }
                 if n == 2 {
                     value["toolUseResult"] =
                         json!({"stdout":result,"stderr":"","interrupted":false});
@@ -297,9 +288,17 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
     })?;
     let run = archive.start_backup_run()?;
     println!("begin first pid={}", std::process::id());
+    let cpu = cpu_seconds()?;
     let start = Instant::now();
     let report = lease.execute(run, &roots, vec![])?;
     let wall = start.elapsed().as_secs_f64();
+    let (user, system) = cpu_seconds()?;
+    println!(
+        "cpu user_s={:.3} system_s={:.3} files/s={:.3}",
+        user - cpu.0,
+        system - cpu.1,
+        report.captured as f64 / wall
+    );
     println!(
         "first wall_s={wall:.3} transcript_bytes={bytes} transcripts={transcripts} MB/s={:.3} captured={} unchanged={} revision_bytes={} issues={} status={}",
         bytes as f64 / MB as f64 / wall,
@@ -369,15 +368,10 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
     // jobs a file sends says as much about speed there as the time measured here does.
     for db in dbs {
         let m = store.metrics(db);
-        let files = report.captured.max(1) as f64;
+        let rates = job_rates(m.read_jobs, m.write_jobs, report.captured);
         println!(
-            "jobs {db:?}: reads={} writes={} per_saved_file reads={:.1} writes={:.1} passive_checkpoints={} truncate_checkpoints={}",
-            m.read_jobs,
-            m.write_jobs,
-            m.read_jobs as f64 / files,
-            m.write_jobs as f64 / files,
-            m.passive_checkpoints,
-            m.truncate_checkpoints
+            "jobs {db:?}: reads={} writes={} per_saved_file {rates} passive_checkpoints={} truncate_checkpoints={}",
+            m.read_jobs, m.write_jobs, m.passive_checkpoints, m.truncate_checkpoints
         );
     }
     if census {
@@ -425,37 +419,24 @@ fn measure(base: &Path) -> Result<()> {
     }
     let roots = [Harness::ClaudeCode, Harness::Codex]
         .map(|harness| SourceRoot { harness, root: base.join(harness.as_str()) });
-    let mut files = Vec::new();
+    let corpus = generate(&roots, mb)?;
+    let mut files = corpus.transcripts;
     let mut largest_file = (0, 0);
     let mut largest_bytes = 0;
-    for (tool, root) in roots.iter().enumerate() {
-        let mut group = Vec::new();
+    for (tool, group) in files.iter().enumerate() {
         let mut sizes = Vec::new();
-        let targets = targets(root.harness, mb);
-        let targets_count = targets.len();
-        for (i, target) in targets.into_iter().enumerate() {
-            let target = if i + 1 == targets_count
-                && root.harness == Harness::ClaudeCode
-                && env::var_os("BACKUP_SPEED_LARGE").is_some()
-            {
-                526 * MB
-            } else {
-                target
-            };
-            let mut session = Session::new(root, i);
-            session.create(target)?;
-            let bytes = fs::metadata(&session.path)?.len();
+        for (i, file) in group.iter().enumerate() {
+            let bytes = fs::metadata(&file.path)?.len();
             if bytes > largest_bytes {
                 largest_bytes = bytes;
                 largest_file = (tool, i);
             }
             sizes.push(bytes);
-            group.push(session);
         }
         sizes.sort_unstable();
         println!(
             "{} files={} bytes={} p50={} p90={} p99={} max={} over_10MB={}",
-            root.harness.as_str(),
+            roots[tool].harness.as_str(),
             sizes.len(),
             sizes.iter().sum::<u64>(),
             sizes[sizes.len() / 2],
@@ -464,9 +445,8 @@ fn measure(base: &Path) -> Result<()> {
             sizes.last().unwrap(),
             sizes.iter().filter(|&&s| s > 10 * MB).count()
         );
-        files.push(group);
     }
-    let (archive, _) = encrypted_archive(&base.join("encrypted"))?;
+    let (archive, store) = encrypted_archive(&base.join("encrypted"))?;
     let append_largest = env::var_os("BACKUP_SPEED_APPEND_LARGEST").is_some();
     let stages: &[&str] = if append_largest {
         &["first", "append-largest", "append-largest", "append-largest"]
@@ -477,14 +457,16 @@ fn measure(base: &Path) -> Result<()> {
         if stage == "append-largest" {
             files[largest_file.0][largest_file.1].append()?;
         }
+        let mut changed = 0;
         if stage == "changed" {
             for (root, group) in roots.iter().zip(&mut files) {
                 let original = group.len();
-                for i in 0..10 {
-                    group[i * original / 10].append()?;
+                for i in 0..10.min(original) {
+                    group[i * original / 10.min(original)].append()?;
                     let mut new = Session::new(root, original + i);
                     new.create(244_000)?;
                     group.push(new);
+                    changed += 2;
                 }
             }
         }
@@ -513,16 +495,32 @@ fn measure(base: &Path) -> Result<()> {
         // archive and its warm caches stay open across all three calls, as in one session.
         let _ = fs::write("/proc/self/clear_refs", "5");
         println!("begin {stage} pid={}", std::process::id());
+        let roles = [vault_store::Db::AgentHistoryEvidence, vault_store::Db::AgentHistoryReadModel];
+        let before = roles.map(|db| store.metrics(db));
+        let cpu = cpu_seconds()?;
         let start = Instant::now();
         let report = lease.execute(run, &roots, vec![])?;
         let wall = start.elapsed().as_secs_f64();
         let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
         let rss = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap_or("VmHWM: n/a");
-        let source = sizes.iter().sum::<u64>();
+        let (user, system) = cpu_seconds()?;
+        println!("cpu user_s={:.3} system_s={:.3}", user - cpu.0, system - cpu.1);
+        for (db, before) in roles.into_iter().zip(before) {
+            let after = store.metrics(db);
+            let (r, w) = (after.read_jobs - before.read_jobs, after.write_jobs - before.write_jobs);
+            let rates = job_rates(r, w, report.captured);
+            println!(
+                "jobs {db:?}: reads={r} writes={w} per_saved_file {rates} passive_checkpoints={} truncate_checkpoints={}",
+                after.passive_checkpoints - before.passive_checkpoints,
+                after.truncate_checkpoints - before.truncate_checkpoints
+            );
+        }
+        let source = sizes.iter().sum::<u64>() + corpus.other_bytes;
+        let file_count = sizes.len() as u64 + corpus.other_files;
         println!(
             "{stage} wall_s={wall:.3} source_bytes={source} MB/s={:.3} files/s={:.3} {rss} captured={} unchanged={} revision_bytes={} status={}",
             source as f64 / MB as f64 / wall,
-            sizes.len() as f64 / wall,
+            file_count as f64 / wall,
             report.captured,
             report.unchanged,
             report.bytes,
@@ -538,17 +536,40 @@ fn measure(base: &Path) -> Result<()> {
             );
         }
         let expected = match stage {
-            "first" => sizes.len() as u64,
-            "changed" => 40,
+            "first" => file_count,
+            "changed" => changed,
             "append-largest" => 1,
             _ => 0,
         };
         if report.status != "complete"
             || report.captured != expected
-            || report.unchanged != sizes.len() as u64 - expected
+            || report.unchanged != file_count - expected
         {
             return Err(format!("unexpected capture outcome: {:?}", report.issues).into());
         }
     }
     Ok(())
+}
+
+fn job_rates(reads: u64, writes: u64, saved: u64) -> String {
+    if saved == 0 {
+        return "reads=n/a writes=n/a".into();
+    }
+    format!("reads={:.3} writes={:.3}", reads as f64 / saved as f64, writes as f64 / saved as f64)
+}
+
+#[cfg(unix)]
+fn cpu_seconds() -> io::Result<(f64, f64)> {
+    let mut usage = std::mem::MaybeUninit::uninit();
+    // SAFETY: getrusage initializes the pointed-to rusage on success.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let usage = unsafe { usage.assume_init() };
+    let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    Ok((seconds(usage.ru_utime), seconds(usage.ru_stime)))
+}
+#[cfg(not(unix))]
+fn cpu_seconds() -> io::Result<(f64, f64)> {
+    Ok((f64::NAN, f64::NAN))
 }

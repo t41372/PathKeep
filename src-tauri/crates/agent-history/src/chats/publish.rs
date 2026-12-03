@@ -3,7 +3,6 @@
 use super::facts::{Interpreter, Sender, Tokens, Totals, Turn};
 use super::inserts::Inserts;
 use crate::{
-    Archive,
     query::operation,
     read_model::publication::{
         SourceMember,
@@ -11,8 +10,6 @@ use crate::{
         fact_pages::{self, VersionInput},
     },
 };
-use vault_store::Db;
-const DB: Db = Db::AgentHistoryReadModel;
 use serde_json::json;
 use std::collections::BTreeSet;
 use vault_store::{OptionalRow, Result, Session, params};
@@ -24,7 +21,7 @@ pub(super) fn order_key(value: Option<i64>, id: &str) -> String {
     }
 }
 fn turn(
-    tx: &mut Inserts<'_>,
+    tx: &mut Inserts<'_, '_>,
     publication: &str,
     source: &str,
     t: Turn,
@@ -65,7 +62,7 @@ fn turn(
 /// Operations alone stay the bare array they always were. A message also says
 /// who sent it: `{"sender", "operations"?}`.
 fn annotate_row(
-    tx: &mut Inserts<'_>,
+    tx: &mut Inserts<'_, '_>,
     publication: &str,
     source: &str,
     ordinal: i64,
@@ -86,7 +83,7 @@ fn annotate_row(
 }
 
 pub(crate) fn stage_summary(
-    archive: &Archive,
+    archive: crate::read_model::publication::ModelIo<'_, '_>,
     id: &str,
     publication: &str,
     current: &str,
@@ -94,7 +91,7 @@ pub(crate) fn stage_summary(
 ) -> crate::Result<()> {
     let (p, key) = (publication.to_owned(), current.to_owned());
     let ((harness, folder, native_title, mut started, mut last), members) =
-        archive.store.read(DB, move |tx| {
+        archive.read( move |tx| {
             let summary = tx.query_one("SELECT harness,project_path,title,created_at,updated_at FROM ah_sessions WHERE id=?1", [key], |r| {
                 Ok((
                     r.get::<String>(0)?,
@@ -129,7 +126,7 @@ pub(crate) fn stage_summary(
         let source = m.source_id.as_str();
         let (p, src) = (publication.to_owned(), source.to_owned());
         let member = m.clone();
-        let (input, initial) = archive.store.read(DB, move |tx| {
+        let (input, initial) = archive.read(move |tx| {
             let input = VersionInput::member(tx, &p, &src)?;
             let initial = if member.harness == "codex" {
                 fact_pages::initial_counter(tx, &p, &member)?
@@ -140,7 +137,7 @@ pub(crate) fn stage_summary(
         })?;
         if harness == "pi" {
             input.variants(
-                archive,
+                archive.archive()?,
                 |n, id, parent, tip| {
                     tx.execute(
                         "INSERT INTO ah_chat_variant VALUES(?1,?2,?3,?4,?5,?6)",
@@ -329,9 +326,7 @@ pub(crate) fn stage_summary(
         {
             tx.flush()?;
             let (p, src) = (publication.to_owned(), source.to_owned());
-            let at = archive
-                .store
-                .read(DB, move |s| {
+            let at = archive.read( move |s| {
                     s.query_one("SELECT started FROM ah_chat_turn WHERE publication=?1 AND source=?2 AND json_extract(facts,'$.prompt') IS NOT NULL ORDER BY ordinal LIMIT 1", params![p, src], |r| Ok(r.get::<Option<i64>>(0)?))
                         .optional()
                 })?

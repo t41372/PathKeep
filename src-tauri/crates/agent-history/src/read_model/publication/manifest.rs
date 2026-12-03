@@ -30,62 +30,79 @@ impl Archive {
         current: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
-        let mut hash = Sha256::new();
-        for field in [conversation, owner, input, current.unwrap_or("")] {
-            hash.update((field.len() as u64).to_le_bytes());
-            hash.update(field);
-        }
-        for (table, key_column, offset, columns) in [
-            (
-                "ah_reader_member",
-                "source",
-                None,
-                "source,version,descriptor,records,complete,attachments,reason,visible,stamp",
-            ),
-            (
-                "ah_reader_line",
-                "branch",
-                Some("first_rank"),
-                "branch,first_rank,version,source,records,first_visible,visible,stamp",
-            ),
-            ("ah_reader_dependency", "target", None, "target"),
-            ("ah_reader_route", "target", None, "target"),
-        ] {
-            hash.update(table.as_bytes());
-            let rank = offset.unwrap_or("CAST(0 AS INTEGER)");
-            let mut after = String::new();
-            let mut last_rank = -1i64;
-            let sql = format!(
-                "SELECT {key_column},{rank},{columns} FROM {table}
+        publication_manifest(
+            super::ModelIo::Queued(self),
+            conversation,
+            owner,
+            input,
+            current,
+            cancel,
+        )
+    }
+}
+pub(super) fn publication_manifest(
+    io: super::ModelIo<'_, '_>,
+    conversation: &str,
+    owner: &str,
+    input: &str,
+    current: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<Vec<u8>> {
+    let mut hash = Sha256::new();
+    for field in [conversation, owner, input, current.unwrap_or("")] {
+        hash.update((field.len() as u64).to_le_bytes());
+        hash.update(field);
+    }
+    for (table, key_column, offset, columns) in [
+        (
+            "ah_reader_member",
+            "source",
+            None,
+            "source,version,descriptor,records,complete,attachments,reason,visible,stamp",
+        ),
+        (
+            "ah_reader_line",
+            "branch",
+            Some("first_rank"),
+            "branch,first_rank,version,source,records,first_visible,visible,stamp",
+        ),
+        ("ah_reader_dependency", "target", None, "target"),
+        ("ah_reader_route", "target", None, "target"),
+    ] {
+        hash.update(table.as_bytes());
+        let rank = offset.unwrap_or("CAST(0 AS INTEGER)");
+        let mut after = String::new();
+        let mut last_rank = -1i64;
+        let sql = format!(
+            "SELECT {key_column},{rank},{columns} FROM {table}
                 WHERE publication=?1 AND ({key_column},{rank})>(?2,?3)
                 ORDER BY {key_column},{rank} LIMIT 128"
-            );
-            loop {
-                cancel.check().map_err(|_| Error::Cancelled)?;
-                let key = owner.to_owned();
-                let cursor = after.clone();
-                let query = sql.clone();
-                let batch = self.store.read(DB, move |tx| {
-                    tx.query(&query, params![key, cursor, last_rank], |r| {
-                        let mut row_hash = Sha256::new();
-                        for i in 2..r.column_count() {
-                            vault_store::hash_value(&mut row_hash, r.get_value(i)?);
-                        }
-                        Ok((r.get::<String>(0)?, r.get::<i64>(1)?, row_hash.finalize()))
-                    })
-                })?;
-                if batch.is_empty() {
-                    break;
-                }
-                for (name, n, record) in batch {
-                    after = name;
-                    last_rank = n;
-                    hash.update(record);
-                }
+        );
+        loop {
+            cancel.check().map_err(|_| Error::Cancelled)?;
+            let key = owner.to_owned();
+            let cursor = after.clone();
+            let query = sql.clone();
+            let batch = io.read(move |tx| {
+                tx.query(&query, params![key, cursor, last_rank], |r| {
+                    let mut row_hash = Sha256::new();
+                    for i in 2..r.column_count() {
+                        vault_store::hash_value(&mut row_hash, r.get_value(i)?);
+                    }
+                    Ok((r.get::<String>(0)?, r.get::<i64>(1)?, row_hash.finalize()))
+                })
+            })?;
+            if batch.is_empty() {
+                break;
+            }
+            for (name, n, record) in batch {
+                after = name;
+                last_rank = n;
+                hash.update(record);
             }
         }
-        Ok(hash.finalize().to_vec())
     }
+    Ok(hash.finalize().to_vec())
 }
 
 pub(super) fn stamp<T: Serialize>(

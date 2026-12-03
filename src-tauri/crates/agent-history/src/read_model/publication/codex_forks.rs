@@ -23,6 +23,7 @@ pub(super) struct Fork {
 /// keep them provisionally until the boundary is reached or EOF proves it absent.
 #[derive(Default)]
 pub(super) struct Writer {
+    batch: pages::PageBatch,
     fork: Option<Fork>,
     own_start: Option<u64>,
     tentative: Vec<(u64, Key)>,
@@ -30,6 +31,9 @@ pub(super) struct Writer {
 }
 
 impl Writer {
+    pub fn new(batch: &pages::PageBatch) -> Self {
+        Self { batch: batch.clone(), ..Default::default() }
+    }
     pub fn observe(&mut self, a: &Archive, owner: &str, event: &NativeEvent) -> Result<()> {
         let row = &event.payload;
         let p = &row["payload"];
@@ -40,7 +44,7 @@ impl Writer {
                 self.fork = Some(Fork { native_origin: origin.into(), time, keys: 0 });
                 self.own_start = p["subagent_history_start_ordinal"].as_u64();
                 if self.own_start.is_none() {
-                    self.keys = Some(pages::Buffer::new(FORK_KEYS, pages::META_BYTES));
+                    self.keys = Some(self.batch.buffer(FORK_KEYS, pages::META_BYTES));
                 }
             }
             return Ok(());
@@ -69,13 +73,13 @@ impl Writer {
             && self.own_start.is_none_or(|n| n >= count)
         {
             let mut keys =
-                self.keys.unwrap_or_else(|| pages::Buffer::new(FORK_KEYS, pages::META_BYTES));
+                self.keys.unwrap_or_else(|| self.batch.buffer(FORK_KEYS, pages::META_BYTES));
             for row in self.tentative {
                 keys.push(a, owner, &row)?;
             }
             keys.flush(a, owner)?;
             fork.keys = keys.len();
-            let mut header = pages::Buffer::new(FORK_INFO, pages::META_BYTES);
+            let mut header = self.batch.buffer(FORK_INFO, pages::META_BYTES);
             header.push(a, owner, &fork)?;
             header.flush(a, owner)?;
         }

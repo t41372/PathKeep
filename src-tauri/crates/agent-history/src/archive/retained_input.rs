@@ -13,16 +13,31 @@ use std::{
 pub(crate) struct RevisionInput<'a> {
     pub id: i64,
     pub verified: Option<&'a [u8]>,
+    pub committed: Option<&'a (super::RevisionInfo, super::SourceInfo)>,
 }
 impl From<i64> for RevisionInput<'_> {
     fn from(id: i64) -> Self {
-        Self { id, verified: None }
+        Self { id, verified: None, committed: None }
     }
 }
 impl<'a> RevisionInput<'a> {
     pub fn for_revision(self, id: i64) -> Self {
         if self.id == id { self } else { id.into() }
     }
+    pub fn revision(self, archive: &Archive) -> Result<super::RevisionInfo> {
+        match self.committed {
+            Some((info, _)) => Ok(info.clone()),
+            None => archive.revision(self.id),
+        }
+    }
+
+    pub fn source(self, archive: &Archive, id: &str) -> Result<super::SourceInfo> {
+        match self.committed {
+            Some((_, source)) if source.id == id => Ok(source.clone()),
+            _ => archive.source(id),
+        }
+    }
+
     pub fn open(self, archive: &Archive, job: Option<&JobControl>) -> Result<Box<dyn Read + 'a>> {
         if let Some(bytes) = self.verified {
             return Ok(Box::new(io::Cursor::new(bytes)));

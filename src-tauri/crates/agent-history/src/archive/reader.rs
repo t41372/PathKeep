@@ -44,6 +44,7 @@ pub struct RawReader {
     digest: Sha256,
     verified: bool,
     failed: bool,
+    sealed: Option<std::collections::VecDeque<Slice>>,
     scan: Option<JobControl>,
 }
 
@@ -78,6 +79,28 @@ impl RawReader {
         Self::from_evidence(archive.store.clone(), archive.jobs.clone(), info)
     }
 
+    /// A sealing revision still owns its private manifest. Fetch a bounded set of
+    /// encoded chunks in one snapshot, then verify each hash and EOF off the worker.
+    pub(super) fn sealing(archive: &Archive, info: RevisionInfo) -> Result<Self> {
+        let id = info.id;
+        let small = info.byte_len <= 4 * CHUNK_BYTES as u64;
+        let mut reader = Self::new(archive, info);
+        if small {
+            reader.sealed=archive.store.read(Db::AgentHistoryEvidence,move|tx|{
+                let eligible=tx.query_one("SELECT state='sealing' AND bytes_retained=1 AND next_ordinal<=4
+                    FROM ah_revisions WHERE id=?1",[id],|r|Ok(r.get::<i64>(0)?!=0))?;
+                if !eligible { return Ok(None); }
+                let rows=tx.query("SELECT m.chunk_hash,c.data,m.byte_len,c.codec,m.byte_offset
+                     FROM ah_revision_chunks m CROSS JOIN ah_chunks c WHERE m.revision_id=?1 AND c.hash=m.chunk_hash
+                     AND length(c.data)<=?2 ORDER BY m.ordinal LIMIT 5",
+                     params![id,(2*CHUNK_BYTES) as i64],|r|
+                     Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+                Ok(Some(rows.into()))
+            })?;
+        }
+        Ok(reader)
+    }
+
     fn from_evidence(
         store: Arc<Store>,
         jobs: Arc<super::lifetime::Jobs>,
@@ -93,6 +116,7 @@ impl RawReader {
             digest: Sha256::new(),
             verified: false,
             failed: false,
+            sealed: None,
             scan: None,
         }
     }
@@ -135,16 +159,17 @@ impl RawReader {
     fn load_chunk(&mut self) -> io::Result<bool> {
         if self.read_bytes == self.info.byte_len {
             let revision = self.info.id;
-            let retained = self
-                .store
-                .read(Db::AgentHistoryEvidence, move |tx| {
-                    tx.query_one(
-                        "SELECT bytes_retained FROM ah_revisions WHERE id=?1",
-                        [revision],
-                        |row| Ok(row.get::<i64>(0)? != 0),
-                    )
-                })
-                .map_err(io::Error::other)?;
+            let retained = self.sealed.is_some()
+                || self
+                    .store
+                    .read(Db::AgentHistoryEvidence, move |tx| {
+                        tx.query_one(
+                            "SELECT bytes_retained FROM ah_revisions WHERE id=?1",
+                            [revision],
+                            |row| Ok(row.get::<i64>(0)? != 0),
+                        )
+                    })
+                    .map_err(io::Error::other)?;
             if !retained {
                 return Err(expired());
             }
@@ -164,9 +189,14 @@ impl RawReader {
         // completed storage and verification blocks before the first native byte is released.
         const FETCH: usize = 256 * 1024;
         let observed = self.scan.as_ref().is_some_and(|job| job.progress.is_some());
-        let (hash, data, length, codec, start) = loop {
-            self.slice_progress(ReadPhase::FetchingSlice, 0, None)?;
-            let loaded = self
+        let (hash, data, length, codec, start) = if let Some(slices) = &mut self.sealed {
+            slices.pop_front().filter(|s| s.4 == position).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "sealed manifest has a gap")
+            })?
+        } else {
+            loop {
+                self.slice_progress(ReadPhase::FetchingSlice, 0, None)?;
+                let loaded = self
             .store
             .read(Db::AgentHistoryEvidence, move |tx| {
                 let (retained, manifest) = tx.query_one(
@@ -201,41 +231,42 @@ impl RawReader {
                     io::Error::other(error)
                 }
             })?;
-            let (hash, mut data, length, codec, start) = loaded.ok_or_else(expired)?;
-            let mut more = observed && data.len() == FETCH;
-            let mut retargeted = false;
-            while more {
-                self.slice_progress(ReadPhase::FetchingSlice, data.len(), None)?;
-                let key = hash.clone();
-                let offset = data.len() as i64 + 1;
-                let next = self
-                    .store
-                    .read(Db::AgentHistoryEvidence, move |tx| {
-                        tx.query_one(
-                            "SELECT substr(data,?2,?3) FROM ah_chunks WHERE hash=?1",
-                            params![key, offset, FETCH as i64],
-                            |r| Ok(r.get::<Vec<u8>>(0)?),
-                        )
-                        .optional()
-                    })
-                    .map_err(io::Error::other)?;
-                let Some(piece) = next else {
-                    // Retention can retarget a shared prefix between two bounded reads.
-                    // Re-resolve its manifest; a genuinely missing slice fails that lookup.
-                    retargeted = true;
-                    break;
-                };
-                more = piece.len() == FETCH;
-                data.extend(piece);
-                if data.len() > 2 * CHUNK_BYTES {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "oversized stored slice",
-                    ));
+                let (hash, mut data, length, codec, start) = loaded.ok_or_else(expired)?;
+                let mut more = observed && data.len() == FETCH;
+                let mut retargeted = false;
+                while more {
+                    self.slice_progress(ReadPhase::FetchingSlice, data.len(), None)?;
+                    let key = hash.clone();
+                    let offset = data.len() as i64 + 1;
+                    let next = self
+                        .store
+                        .read(Db::AgentHistoryEvidence, move |tx| {
+                            tx.query_one(
+                                "SELECT substr(data,?2,?3) FROM ah_chunks WHERE hash=?1",
+                                params![key, offset, FETCH as i64],
+                                |r| Ok(r.get::<Vec<u8>>(0)?),
+                            )
+                            .optional()
+                        })
+                        .map_err(io::Error::other)?;
+                    let Some(piece) = next else {
+                        // Retention can retarget a shared prefix between two bounded reads.
+                        // Re-resolve its manifest; a genuinely missing slice fails that lookup.
+                        retargeted = true;
+                        break;
+                    };
+                    more = piece.len() == FETCH;
+                    data.extend(piece);
+                    if data.len() > 2 * CHUNK_BYTES {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "oversized stored slice",
+                        ));
+                    }
                 }
-            }
-            if !retargeted {
-                break (hash, data, length, codec, start);
+                if !retargeted {
+                    break (hash, data, length, codec, start);
+                }
             }
         };
         self.slice_progress(ReadPhase::FetchingSlice, data.len(), Some(data.len() as u64))?;

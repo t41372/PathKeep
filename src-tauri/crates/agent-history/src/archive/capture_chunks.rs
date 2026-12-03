@@ -57,7 +57,7 @@ impl Payload {
     pub fn prepare(archive: &Archive, bytes: Vec<u8>, codec: SliceCodec) -> Result<Self> {
         let hash = hex::encode(Sha256::digest(&bytes));
         let length = bytes.len() as i64;
-        let reuse = if codec == SliceCodec::Zstd {
+        let reuse = if codec == SliceCodec::Zstd && bytes.len() >= 256 * 1024 {
             let key = hash.clone();
             archive.store.read(Db::AgentHistoryEvidence, move |tx| present(tx, &key))?
         } else {

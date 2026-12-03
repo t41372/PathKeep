@@ -132,8 +132,10 @@ inspect, hash, and prepare eligible slices and parses in memory. Workers write
 nothing. The coordinator takes results in discovery order, checks the selected
 directory, reopens the file under its grant and validates the copy against the
 inspection. A mismatch or an intervening raw head discards the preparation and
-starts the ordinary retry loop. Every write, event and publication belongs to
-the coordinator. Settled conversations become visible per file.
+starts the ordinary retry loop. The coordinator commits each file and advances its progress. A publication worker
+starts a group within about two seconds of eligibility, even during the next file.
+Root completion, run completion and cancellation drain eligible heads. Interrupted
+runs recover from the source transactions’ durable tickets.
 
 Admission registers the source, records the sighting and tallies the visit in
 one evidence transaction. Up to two 4 MiB slices attach together. The first

@@ -241,6 +241,7 @@ impl Archive {
             if dirty.is_empty() {
                 break;
             }
+            let mut eligible = Vec::new();
             for (id, ticket) in dirty {
                 cancel.check().map_err(|_| Error::Cancelled)?;
                 cursor.clone_from(&id);
@@ -253,7 +254,18 @@ impl Archive {
                     self.discard_abandoned_heads()?;
                     prepared = true;
                 }
-                parked |= self.prepare_decision(id, ticket, cancel)?;
+                eligible.push((id, ticket));
+            }
+            if settled.is_some() {
+                for group in eligible.chunks(8) {
+                    for (id, ticket) in self.stage_small_heads(group.to_vec(), cancel)? {
+                        parked |= self.prepare_decision(id, ticket, cancel)?;
+                    }
+                }
+            } else {
+                for (id, ticket) in eligible {
+                    parked |= self.prepare_decision(id, ticket, cancel)?;
+                }
             }
         }
         cancel.check().map_err(|_| Error::Cancelled)?;
@@ -456,28 +468,19 @@ impl Archive {
         })?;
         let (current, digest) = self.prepare_membership(id, Some(&token), &mut resolver, cancel)?;
         if let Some(source) = &current {
-            crate::chats::stage_summary(self, id, &token, source, cancel)?;
+            crate::chats::stage_summary(super::ModelIo::Queued(self), id, &token, source, cancel)?;
             let job =
                 crate::read_model::JobControl { cancel: cancel.clone(), ..Default::default() };
             self.prepare_extra_walks(&token, &job)?;
-            super::line_facts::line_facts(self, &token, cancel)?;
+            super::line_facts::line_facts(super::ModelIo::Queued(self), &token, cancel)?;
             self.selected_leaf_facts(&token, current.as_ref().unwrap(), None, &job)?;
         }
         let manifest =
             self.publication_manifest(id, &token, &digest, current.as_deref(), cancel)?;
         let id = id.to_owned();
-        self.store.write(DB,Priority::Batch,move|tx|{
-                    if current.is_some(){super::supplement::build(tx,&token)?;super::stage_prompts(tx,&token)?;}
-                    let members=tx.query_one("SELECT count(*) FROM ah_reader_member WHERE publication=?1",[token.as_str()],|r|Ok(r.get::<i64>(0)?))?;
-                    let stamp=if let Some(current)=current.as_ref(){
-                        let (parent,status,awaiting)=tx.query_one("SELECT json_extract(descriptor,'$.parent_id'),json_extract(descriptor,'$.parent_status'),
-                            EXISTS(SELECT 1 FROM ah_reader_member x WHERE x.publication=?1 AND x.version='') FROM ah_reader_member
-                            WHERE publication=?1 AND source=?2",params![token.clone(),current.as_str()],|r|Ok((r.get::<Option<String>>(0)?,r.get::<String>(1)?,r.get::<i64>(2)?)))?;
-                        Some(manifest::stamp(&token,"head",&(&id,current,&digest,parent,status,awaiting,members,&manifest))?)
-                    }else{None};
-                    tx.execute("UPDATE ah_reader_build SET input_digest=?1,current_source=?2,manifest=?3,members=?4,stamp=?5 WHERE publication=?6",
-                        params![digest,current,manifest,members,stamp,token])
-                })?;
+        self.store.write(DB, Priority::Batch, move |tx| {
+            seal_build(tx, id, token, digest, current, manifest)
+        })?;
         Ok(())
     }
     fn prepare_membership(
@@ -510,11 +513,44 @@ impl Archive {
             digest.update(batch.digest);
             if let Some(owner) = owner {
                 let owner = owner.to_owned();
-                batch.write(self, &owner, cancel)?;
+                batch.write(super::ModelIo::Queued(self), &owner, cancel)?;
             }
         }
         Ok((current, hex::encode(digest.finalize())))
     }
+}
+
+pub(super) fn seal_build(
+    tx: &Session<'_>,
+    id: String,
+    token: String,
+    digest: String,
+    current: Option<String>,
+    manifest: Vec<u8>,
+) -> vault_store::Result<u64> {
+    if current.is_some() {
+        super::supplement::build(tx, &token)?;
+        super::stage_prompts(tx, &token)?;
+    }
+    let members = tx.query_one(
+        "SELECT count(*) FROM ah_reader_member WHERE publication=?1",
+        [token.as_str()],
+        |r| Ok(r.get::<i64>(0)?),
+    )?;
+    let stamp = if let Some(current) = current.as_ref() {
+        let (parent,status,awaiting)=tx.query_one("SELECT json_extract(descriptor,'$.parent_id'),json_extract(descriptor,'$.parent_status'),
+                            EXISTS(SELECT 1 FROM ah_reader_member x WHERE x.publication=?1 AND x.version='') FROM ah_reader_member
+                            WHERE publication=?1 AND source=?2",params![token.clone(),current.as_str()],|r|Ok((r.get::<Option<String>>(0)?,r.get::<String>(1)?,r.get::<i64>(2)?)))?;
+        Some(manifest::stamp(
+            &token,
+            "head",
+            &(&id, current, &digest, parent, status, awaiting, members, &manifest),
+        )?)
+    } else {
+        None
+    };
+    tx.execute("UPDATE ah_reader_build SET input_digest=?1,current_source=?2,manifest=?3,members=?4,stamp=?5 WHERE publication=?6",
+                        params![digest,current,manifest,members,stamp,token])
 }
 
 pub(crate) fn expire_versions(

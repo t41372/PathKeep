@@ -84,7 +84,18 @@ fn settled_families_are_listed_while_capture_continues() {
                         return;
                     }
                     let expected = seen.lock().unwrap();
-                    let page = reader.chat_list(&Default::default()).unwrap();
+                    // Hold the next file at admission: the timer must still publish the
+                    // settled prefix while the producer is occupied with that file.
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                    let page = loop {
+                        let page = reader.chat_list(&Default::default()).unwrap();
+                        if page["items"].as_array().unwrap().len() >= expected.len()
+                            || std::time::Instant::now() >= deadline
+                        {
+                            break page;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    };
                     let visible = page["items"]
                         .as_array()
                         .unwrap()

@@ -19,7 +19,7 @@ impl Archive {
         input: super::RevisionInput<'_>,
         metadata: &SessionMetadata,
     ) -> Result<ConversationKey> {
-        let source = self.source(source_id)?;
+        let source = input.source(self, source_id)?;
         let error = Rc::new(RefCell::new(None));
         let raw = RetainedInput { reader: input.open(self, None)?, error: error.clone() };
         let first = common::decoded_reader(Box::new(raw), &source.relative_path)

@@ -15,6 +15,29 @@ impl Archive {
             .map_err(|_| Error::Integrity("publication gate was poisoned".into()))?;
         self.set_coverage_locked(source_id, complete)
     }
+    pub(crate) fn invalidate_admitted_source(
+        &self,
+        source: &crate::archive::SourceInfo,
+    ) -> Result<()> {
+        let _gate = self
+            .publication_gate
+            .lock()
+            .map_err(|_| Error::Integrity("publication gate was poisoned".into()))?;
+        self.invalidate_source_locked(&source.id, source.kind == "transcript")
+    }
+
+    pub(in crate::archive) fn invalidate_source_locked(
+        &self,
+        id: &str,
+        affects: bool,
+    ) -> Result<()> {
+        let source = id.to_owned();
+        self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
+            write_status(tx, &source, Some((false, affects)), Some(false), false)
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn set_coverage_locked(&self, source_id: &str, complete: bool) -> Result<()> {
         let affects = match self.source(source_id) {
             Ok(source) => source.kind == "transcript",
@@ -42,9 +65,7 @@ impl Archive {
                 write_status(tx, &source_id, Some((true, affects)), None, false)
             })?;
         } else {
-            self.store.write(Db::AgentHistoryReadModel, Priority::Batch, move |tx| {
-                write_status(tx, &source_id, Some((false, affects)), Some(false), false)
-            })?;
+            self.invalidate_source_locked(&source_id, affects)?;
         }
         Ok(())
     }

@@ -6,7 +6,7 @@ use super::{
     codex_forks::{Fork, Key},
     fact_pages::{CopyBoundary, VersionInput},
 };
-use crate::{Archive, Result};
+use crate::Result;
 use std::collections::HashSet;
 use vault_store::{CancelToken, Session};
 
@@ -45,7 +45,7 @@ pub(crate) struct Ownership {
 
 impl Ownership {
     pub fn resolve(
-        a: &Archive,
+        a: super::ModelIo<'_, '_>,
         m: &SourceMember,
         input: &VersionInput,
         cancel: &CancelToken,
@@ -60,25 +60,23 @@ impl Ownership {
         };
         if m.harness == "codex" {
             let owner = input.owner.clone();
-            if let Some(fork) = a.store.read(super::DB, move |tx| Fork::load(tx, &owner))? {
+            if let Some(fork) = a.read(move |tx| Fork::load(tx, &owner))? {
                 let job =
                     crate::read_model::JobControl { cancel: cancel.clone(), ..Default::default() };
                 ownership.local = Inherited::CodexFork {
                     candidates: fork.keys,
-                    origin: fork.origin_keys(a, &job)?,
+                    origin: fork.origin_keys(a.archive()?, &job)?,
                 };
                 return Ok(ownership);
             }
         }
         if let Some(id) = m.fork_id.clone() {
-            ownership.origins = a.store.read(super::DB, move |tx| fork_origins(tx, &id))?;
+            ownership.origins = a.read(move |tx| fork_origins(tx, &id))?;
         }
         match m.harness.as_str() {
             "codex" | "pi" => {
                 let version = input.owner.clone();
-                let boundary = a
-                    .store
-                    .read(super::DB, move |tx| super::fact_pages::copy_boundary(tx, &version))?;
+                let boundary = a.read(move |tx| super::fact_pages::copy_boundary(tx, &version))?;
                 ownership.local = match boundary {
                     // The file says where its own history starts; no origin is needed.
                     Some(CopyBoundary::CodexOrdinal(n)) if n < input.records => {
@@ -101,7 +99,7 @@ impl Ownership {
             "deepseek" => {
                 let version = input.owner.clone();
                 let (after, unresolved_seed) =
-                    a.store.read(super::DB, move |tx| super::fact_pages::seed_cut(tx, &version))?;
+                    a.read(move |tx| super::fact_pages::seed_cut(tx, &version))?;
                 if after >= 0 {
                     ownership.local = Inherited::Ordinals(0..after as u64 + 1);
                 }
