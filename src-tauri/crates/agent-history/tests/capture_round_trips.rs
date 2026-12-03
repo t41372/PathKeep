@@ -8,6 +8,8 @@
 //! of about 51,700 files on an M5 Max); a statement opens an ephemeral table, a new temporary
 //! file on disk, once per file; the work per file grows with how many subagents its
 //! conversation has.
+// Each test file uses a few of the shared builders.
+#[allow(dead_code)]
 mod support;
 
 use agent_history::{
@@ -115,7 +117,9 @@ struct Run {
 
 fn first_backup(subagents: usize, census: bool) -> Run {
     let dir = tempfile::tempdir().unwrap();
-    let (claude, codex) = (dir.path().join("claude"), dir.path().join("codex"));
+    // The grant names the folder as the system resolves it (macOS's temp folder is a link).
+    let base = dir.path().canonicalize().unwrap();
+    let (claude, codex) = (base.join("claude"), base.join("codex"));
     let written = corpus(&claude, &codex, subagents);
     let roots = [
         SourceRoot { harness: Harness::ClaudeCode, root: claude },
