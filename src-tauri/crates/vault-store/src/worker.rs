@@ -6,7 +6,7 @@
 //! Tests: concurrency, opening, admission.
 use crate::{
     Db, Error, Metrics, Priority, Result, Session,
-    checkpoint::Gate,
+    checkpoint::{Gate, READER_DRAIN, Schedule},
     engine::{Engine, Settings},
     migration::Plan,
     queue::{Next, Queue},
@@ -19,14 +19,7 @@ use std::{
         mpsc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
-
-/// How long a writer that wants to truncate the WAL keeps new readers out while the readers
-/// already inside finish. Reads are short (`Store::read`), so they normally leave within it.
-/// One that does not must not hold up every other read: the writer lets readers in again and
-/// truncates later.
-const READER_DRAIN: Duration = Duration::from_millis(50);
 
 type Reply = Box<dyn FnOnce() + Send>;
 type Job = Box<dyn FnOnce(&Engine, Option<&Gate>, Option<&Gate>) -> Reply + Send>;
@@ -165,9 +158,10 @@ impl Workers {
                     .map_err(|e| e.at_file(db, crate::OpenStage::Migrate, &write_settings.path))?;
                     let stamped = crate::opening::conversation_role(db)
                         && crate::pair::ticket(&engine.session(true))?.is_some();
-                    Ok((engine, id, stamped))
+                    let schedule = Schedule::new(&engine, &write_settings.path)?;
+                    Ok((engine, id, stamped, schedule))
                 });
-                let (engine, id, stamped) = match opened {
+                let (engine, id, stamped, mut schedule) = match opened {
                     Ok(engine) => engine,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -177,21 +171,16 @@ impl Workers {
                 if ready_tx.send(Ok((engine.database.clone(), id, stamped))).is_err() {
                     return;
                 }
-                let mut dirty = true;
                 loop {
-                    let mut completion = None;
-                    match writer.next() {
-                        Next::Job(priority, job) => {
+                    match writer.next(schedule.deadline()) {
+                        Next::Job(job) => {
                             let reply =
                                 job(&engine, write_scratch.as_deref(), write_archive.as_deref());
-                            dirty = true;
-                            if priority == Priority::Batch && !quarantine.load(Ordering::Acquire) {
-                                crate::checkpoint::run(&engine, false, &metrics);
-                            }
-                            completion = Some(reply);
+                            // A reader holding a snapshot can itself be waiting for this commit.
+                            reply();
+                            schedule.job_finished();
                         }
-                        // Some reader was the last to leave. That may have been a while ago,
-                        // with others inside since: the gate knows, and is asked below.
+                        Next::Maintenance if !schedule.due() => continue,
                         Next::Maintenance => {}
                         Next::Closed => {
                             if !quarantine.load(Ordering::Acquire)
@@ -202,31 +191,7 @@ impl Workers {
                             break;
                         }
                     }
-                    // No guard while a read the writer already waited for is still running:
-                    // once per long read is enough.
-                    if dirty
-                        && !quarantine.load(Ordering::Acquire)
-                        && writer.pending() == (0, 0)
-                        && let Some(guard) = gate.reserve_truncate()
-                    {
-                        // Acknowledgement belongs to COMMIT, not to maintenance.
-                        // In particular, an active reader may depend on this reply.
-                        if let Some(reply) = completion.take() {
-                            reply();
-                        }
-                        if guard.wait_for_readers(READER_DRAIN) {
-                            dirty = !crate::checkpoint::run(&engine, true, &metrics);
-                        } else {
-                            // A read is running long. Its snapshot pins the WAL whatever this
-                            // thread does, so waiting on gains nothing and would keep every
-                            // other read, and the next write, waiting with it. Dropping the
-                            // guard lets readers in again.
-                            metrics.lock().unwrap().truncates_put_off += 1;
-                        }
-                    }
-                    if let Some(reply) = completion {
-                        reply();
-                    }
+                    schedule.service(&engine, &gate, &quarantine, &metrics);
                 }
             },
         )?);
@@ -277,8 +242,8 @@ impl Workers {
                             return;
                         }
                         loop {
-                            match queue.next() {
-                                Next::Job(_, job) => {
+                            match queue.next(None) {
+                                Next::Job(job) => {
                                     let guard = gate.enter();
                                     let reply =
                                         job(&engine, scratch.as_deref(), archive.as_deref());

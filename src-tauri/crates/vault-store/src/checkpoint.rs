@@ -1,4 +1,4 @@
-//! Responsibilities: coordinate reader admission with idle WAL truncation and record results.
+//! Responsibilities: coordinate reader admission with WAL truncation and record results.
 //! Not responsible for: automatic checkpoint tuning or interrupting statements.
 //! Failure modes: TRUNCATE races new readers; reader completion fails to wake an idle
 //! writer; busy checkpoint is reported as success; WAL grows across short reads; a read that
@@ -10,6 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod schedule;
+pub(crate) use schedule::Schedule;
+
+/// Short reads normally drain in 50 ms. A longer snapshot must let other work proceed.
+pub(crate) const READER_DRAIN: Duration = Duration::from_millis(50);
+
 /// Operational measurements distinguish a completed commit from later maintenance.
 #[derive(Clone, Debug, Default)]
 pub struct Metrics {
@@ -17,7 +23,7 @@ pub struct Metrics {
     pub batch_pending: usize,
     pub passive_checkpoints: u64,
     pub truncate_checkpoints: u64,
-    /// Idle truncates the writer put off because a read was still running when it had waited
+    /// Scheduled truncates the writer put off because a read was still running when it had waited
     /// long enough. The reads inside at one wait cost one, however many writes come while
     /// they run.
     pub truncates_put_off: u64,
@@ -71,7 +77,7 @@ impl Gate {
         s.inside.push(entry);
         ReadGuard(self, entry)
     }
-    // Reserve admission only while the writer is idle. Existing short readers
+    // Reserve admission between writer jobs. Existing short readers
     // finish normally; new readers wait for this checkpoint, never for a batch, and
     // never for a reader that is still running (`TruncateGuard::wait_for_readers`).
     /// `None` while a reader the writer has already given up waiting for is still inside.
@@ -119,10 +125,11 @@ impl Drop for ReadGuard<'_> {
     fn drop(&mut self) {
         let mut s = self.0.state.lock().unwrap();
         s.inside.retain(|entry| *entry != self.1);
-        let last = s.inside.is_empty();
+        let wake = s.inside.is_empty()
+            || (self.1 <= s.given_up && s.inside.iter().all(|entry| *entry > s.given_up));
         self.0.changed.notify_all();
         drop(s);
-        if last {
+        if wake {
             (self.0.wake)();
         }
     }

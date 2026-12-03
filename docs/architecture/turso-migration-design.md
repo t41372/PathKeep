@@ -78,11 +78,11 @@
 
 **Checkpoint：**
 
-- 每個批次之後做 PASSIVE。
-- 寫入佇列空下來，而且讀取都結束時，做 TRUNCATE。
-  - 為了等到「讀取都結束」，writer 先擋住新的讀取，再等進行中的讀取離開。這一等最多 50 ms：短讀取在這之內都會結束。有一條讀取跑得久而等不到時，writer 放行新的讀取，改在最後一條讀取離開時再做。那次等的時候在裡面的讀取，只要還有一條沒走，writer 就不再擋第二次：不管是之後又有寫入，還是它聽說有別的讀取走了（那個通知可能是它忙的時候留下的）。這條規則記在閘門裡（`vault-store/src/checkpoint.rs` 的 `Gate`），writer 的迴圈只問閘門。`Metrics::truncates_put_off` 數 writer 放棄了幾次，測試靠它判斷，不量時間。
-  - 所以跑得久的讀取只會延後 TRUNCATE（它的 snapshot 本來就讓 WAL 截不掉），不會讓別的讀取或後面的寫入等它。延後的期間 WAL 會隨寫入長大：Turso 的 PASSIVE 不會讓 WAL 從頭寫起（量過：100 批都沒截時，WAL 就是整個匯入的大小），要等那條讀取結束才截掉。2026-11-13 以前這一等沒有上限：一條跑了幾小時的語句，加上任何一次寫入，讓 Archive 與 Intelligence 的所有讀取跟著等了幾小時（`vault-store/tests/admission.rs`）。
-- 不依賴自動 checkpoint 的設定，0.8.1 會忽略它。
+- 每個資料庫的 writer 在工作結束後看一次 `-wal` 檔長。扣掉 32 bytes 檔頭，每個 frame 佔一頁加 24 bytes；開啟時讀一次 `PRAGMA main.page_size`。自上次 checkpoint 累積 1,000 個 frame 就做 TRUNCATE（4 KiB 頁時檔長為 4,120,032 bytes）。兩種優先級共用門檻，有下一個工作排隊時也會截。呼叫端在 COMMIT 後就收到回覆。
+- 最後一個工作結束後滿 1 秒仍沒有新工作，而且 WAL 裡還有 frame，也做 TRUNCATE。短暫清空佇列或讀取結束都不會重設閒置計時。空 WAL（含只剩檔頭）不用 checkpoint。
+- TRUNCATE 前由 `checkpoint.rs` 的 `Gate` 擋住新讀取，最多等 50 ms。還有讀取沒走就放行，記一次 `Metrics::truncates_put_off`，做 PASSIVE 把可以寫回的頁寫回。當時在裡面的讀取都離開才重新嘗試 TRUNCATE；這段期間每再長 1,000 個 frame 可以再做一次 PASSIVE。這一等設上限，是因為 2026-11-13 以前它沒有上限：一條跑了幾小時的語句加上任何一次寫入，讓 Archive 與 Intelligence 的所有讀取跟著等了幾小時（`vault-store/tests/admission.rs`）。
+- Turso 0.8.3 的 PASSIVE 會寫回頁面，WAL 仍接著長；TRUNCATE 才會把它截短。正常寫入時峰值取決於門檻和跨過門檻的那個交易，長讀取固定住 snapshot 時可以更大。`vault-store/tests/wal.rs` 在 Linux 上量到 2,000 次逐次等回覆的小寫入峰值 4,120,032 bytes，短讀取並行的 100 批匯入峰值 4,354,872 bytes。閒置探針在最後一次寫入後 1,000 ms 觀察到空 WAL。決策見 [writer checkpoint trade-off](writer-checkpoint-tradeoff.md)。
+- 啟動時的分批遷移、快照等維護操作與關閉資料庫各有自己的 checkpoint 邊界。排程不依賴 Turso 的自動 checkpoint 設定；0.8.3 仍會忽略 `wal_autocheckpoint`。
 
 **Migration：**
 

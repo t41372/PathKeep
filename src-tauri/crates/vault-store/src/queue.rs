@@ -6,6 +6,7 @@ use crate::{Error, Result};
 use std::{
     collections::VecDeque,
     sync::{Condvar, Mutex},
+    time::Instant,
 };
 
 /// Interactive work is always chosen before the next pending batch.
@@ -21,7 +22,7 @@ struct State<T> {
     wake: bool,
 }
 pub(crate) enum Next<T> {
-    Job(Priority, T),
+    Job(T),
     Maintenance,
     Closed,
 }
@@ -66,17 +67,12 @@ impl<T> Queue<T> {
         self.changed.notify_all();
         Ok(())
     }
-    pub fn next(&self) -> Next<T> {
+    pub fn next(&self, deadline: Option<Instant>) -> Next<T> {
         let mut s = self.state.lock().unwrap();
         loop {
-            let job = s
-                .interactive
-                .pop_front()
-                .map(|j| (Priority::Interactive, j))
-                .or_else(|| s.batch.pop_front().map(|j| (Priority::Batch, j)));
-            if let Some((p, j)) = job {
+            if let Some(job) = s.interactive.pop_front().or_else(|| s.batch.pop_front()) {
                 self.changed.notify_all();
-                return Next::Job(p, j);
+                return Next::Job(job);
             }
             if s.closed {
                 return Next::Closed;
@@ -85,7 +81,16 @@ impl<T> Queue<T> {
                 s.wake = false;
                 return Next::Maintenance;
             }
-            s = self.changed.wait(s).unwrap();
+            s = match deadline {
+                Some(end) => {
+                    let left = end.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Next::Maintenance;
+                    }
+                    self.changed.wait_timeout(s, left).unwrap().0
+                }
+                None => self.changed.wait(s).unwrap(),
+            };
         }
     }
     pub fn pending(&self) -> (usize, usize) {
@@ -111,18 +116,18 @@ mod tests {
         let q = Arc::new(Queue::new(2));
         q.push(Priority::Batch, 1).unwrap();
         q.push(Priority::Interactive, 2).unwrap();
-        assert!(matches!(q.next(), Next::Job(Priority::Interactive, 2)));
+        assert!(matches!(q.next(None), Next::Job(2)));
         let blocked = q.clone();
         let task = thread::spawn(move || blocked.push(Priority::Batch, 3));
         q.close();
         assert!(task.join().unwrap().is_err());
-        assert!(matches!(q.next(), Next::Job(Priority::Batch, 1)));
-        assert!(matches!(q.next(), Next::Closed));
+        assert!(matches!(q.next(None), Next::Job(1)));
+        assert!(matches!(q.next(None), Next::Closed));
     }
     #[test]
     fn maintenance_notification_is_not_lost() {
         let q = Queue::<()>::new(1);
         q.wake();
-        assert!(matches!(q.next(), Next::Maintenance));
+        assert!(matches!(q.next(None), Next::Maintenance));
     }
 }

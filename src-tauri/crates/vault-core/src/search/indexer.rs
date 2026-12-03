@@ -381,7 +381,7 @@ impl Worker {
         }
         // Includes a crash after publication but before pruning. Once pruned through `after`
         // there is nothing left to remove, and the poll runs ten times a second: a write that
-        // deletes nothing still makes the archive writer checkpoint and keep readers out.
+        // deletes nothing would still be a commit on the archive writer, ten times a second.
         if self.pruned != Some(after) {
             self.acknowledge(after)?;
         }

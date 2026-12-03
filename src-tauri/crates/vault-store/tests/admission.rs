@@ -143,9 +143,12 @@ fn the_checkpoint_put_off_for_a_long_read_runs_once_that_read_ends() {
 fn later_writes_do_not_keep_readers_out_again_for_the_same_long_read() {
     let (_dir, store) = open();
     let (release, held) = hold_reader(&store, Db::Archive, "SELECT count(*) FROM visits");
+    // Let the first write reach its idle checkpoint while the snapshot is pinned.
+    support::insert(&store, 2).unwrap();
+    wait_until_put_off(&store, 1);
     // A write is served only once the writer is done with the one before it, waiting for
     // readers included. So by the last of these, every earlier one that waited has been counted.
-    for id in 2..23 {
+    for id in 3..23 {
         support::insert(&store, id).unwrap();
     }
     let put_off = store.metrics(Db::Archive).truncates_put_off;
@@ -165,7 +168,7 @@ fn word_of_a_reader_that_left_earlier_does_not_bring_a_second_wait() {
         worker
             .write(Db::Archive, Priority::Batch, move |tx| {
                 tx.execute(
-                    "INSERT INTO visits(id,url,title,visited_at) VALUES (2,'https://example.test','page',2)",
+                    "INSERT INTO visits(id,url,title,visited_at) VALUES (2,'https://example.test',zeroblob(4200000),2)",
                     (),
                 )?;
                 writing_tx.send(()).unwrap();
@@ -177,7 +180,8 @@ fn word_of_a_reader_that_left_earlier_does_not_bring_a_second_wait() {
     writing_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     // A short read ends with nobody else inside, which the writer is told and hears later.
     assert_eq!(support::count(&store), 1);
-    // By then this read is inside, and stays.
+    // This read is inside when the write crosses the size threshold. The writer therefore
+    // waits for it before consuming the earlier notification.
     let (release, held) = hold_reader(&store, Db::Archive, "SELECT count(*) FROM visits");
     finish_tx.send(()).unwrap();
     write.join().unwrap();
@@ -187,10 +191,14 @@ fn word_of_a_reader_that_left_earlier_does_not_bring_a_second_wait() {
     for id in 3..6 {
         support::insert(&store, id).unwrap();
     }
-    let put_off = store.metrics(Db::Archive).truncates_put_off;
+    let metrics = store.metrics(Db::Archive);
     release.send(()).unwrap();
     held.join().unwrap();
-    assert_eq!(put_off, 1, "the writer waited again for the read it had given up on");
+    assert_eq!(metrics.passive_checkpoints, 1, "backfill once for the threshold crossed");
+    assert_eq!(
+        metrics.truncates_put_off, 1,
+        "the writer waited again for the read it had given up on"
+    );
 }
 
 #[test]
