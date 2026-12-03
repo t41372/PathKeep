@@ -394,12 +394,16 @@ test('a browser the system refuses is named on Home and in Backup, and both clea
       await expect(sources.getByRole('button', { name: 'Grant' })).toBeVisible()
     }
     // Both chosen Chrome profiles stay listed and say why; Firefox is read.
+    // The browser's own row holds its profiles' rows, so it is left out.
     for (const profile of ['Personal', 'Work']) {
-      const row = sources.getByRole('listitem').filter({
-        has: page.getByRole('switch', {
-          name: `Back up Google Chrome ${profile}`,
-        }),
-      })
+      const row = sources
+        .getByRole('listitem')
+        .filter({
+          has: page.getByRole('switch', {
+            name: `Back up Google Chrome ${profile}`,
+          }),
+        })
+        .filter({ hasNot: page.getByRole('list') })
       await expect(row).toContainText(
         mac
           ? 'macOS keeps this history from PathKeep until it has Full Disk Access.'
