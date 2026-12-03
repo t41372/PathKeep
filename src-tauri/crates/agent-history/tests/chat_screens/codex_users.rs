@@ -393,18 +393,35 @@ const AGENTS: &str = "# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nUse tab
 const ENVIRONMENT: &str = "<environment_context>/p</environment_context>";
 const PLUGINS: &str = "<recommended_plugins>Fixture</recommended_plugins>";
 
+/// A model input message that holds only blocks Codex wrote is the text the
+/// tool added, shown as the same blocks are in a message written before
+/// Codex labelled them.
 fn context_without_provenance(blocks: &[&str], kinds: &[&str]) {
-    let blocks: Vec<_> = blocks.iter().map(|s| text(s)).collect();
-    read(
+    let records: Vec<_> = blocks.iter().map(|s| text(s)).collect();
+    let visible = read(
         "0.167.1",
         &[
             started(TURN),
-            model(&blocks, labels(TURN, kinds, &[])),
+            model(&records, labels(TURN, kinds, &[])),
             completed(TURN, "My request", ""),
         ],
         &["My request"],
         0,
     );
+    let tool: Vec<String> = visible
+        .iter()
+        .filter(|r| r["sender"] == "tool")
+        .map(|r| {
+            r["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["kind"] == "text")
+                .filter_map(|p| p["text"].as_str())
+                .collect()
+        })
+        .collect();
+    assert_eq!(tool, [blocks.concat()]);
 }
 
 #[test]

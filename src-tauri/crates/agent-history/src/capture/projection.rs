@@ -110,7 +110,7 @@ pub(super) fn parser_version(
     supplement: Option<&str>,
 ) -> String {
     let parser = match harness {
-        crate::Harness::Codex => 12,
+        crate::Harness::Codex => 13,
         crate::Harness::Antigravity => 9,
         crate::Harness::ClaudeCode => 8,
         _ if crate::adapters::interpretation::supported(harness) => 7,

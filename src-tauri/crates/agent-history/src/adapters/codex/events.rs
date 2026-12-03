@@ -183,8 +183,13 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
             let mut parts = parts::content(&item["content"], PartKind::Text);
             if item["role"] == "user"
                 && let Some(labels) = super::user_content::InputLabels::read(item)
+                && !(0..item["content"].as_array().map_or(0, Vec::len))
+                    .all(|n| labels.part(n) == super::user_content::InputPart::Context)
             {
                 // A single model message can contain both supplied and generated text.
+                // Codex's blocks are left out of the person's message. A message of
+                // only Codex's blocks is shown whole, as the text the tool added, the
+                // same as a message written before Codex labelled its blocks.
                 use super::user_content::InputPart;
                 parts.retain_mut(|part| {
                     let Some(n) = part.block else { return false };
