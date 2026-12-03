@@ -309,6 +309,50 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
         report.issues.len(),
         report.status
     );
+    // What the backup could not save, by code and by the kind of place, never the place:
+    // folder names other than the tools' own become `*`, and paths in details `<path>`.
+    let mut issues = BTreeMap::<String, u64>::new();
+    let warnings = report.capture_outcome.iter().flat_map(|o| &o.warnings).map(|w| &w.diagnostic);
+    for (kind, issue) in
+        report.issues.iter().map(|i| ("issue", i)).chain(warnings.map(|w| ("warning", w)))
+    {
+        const KNOWN: [&str; 7] = [
+            "projects",
+            "subagents",
+            "tool-results",
+            "workflows",
+            "sessions",
+            "archived_sessions",
+            "uploads",
+        ];
+        let shape = issue.path.as_deref().map_or("-".to_owned(), |path| {
+            let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+            let last = parts.len().saturating_sub(1);
+            parts
+                .iter()
+                .enumerate()
+                .map(|(i, part)| match (i == last, part.rsplit_once('.')) {
+                    _ if KNOWN.contains(part) => (*part).to_owned(),
+                    (true, Some((_, ext))) if ext.len() <= 8 => format!("*.{ext}"),
+                    _ => "*".to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        });
+        let detail = issue.detail.as_deref().map_or(String::new(), |d| {
+            d.split_whitespace()
+                .map(|w| if w.contains(['/', '\\']) { "<path>" } else { w })
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(160)
+                .collect()
+        });
+        *issues.entry(format!("{kind} {} | {shape} | {detail}", issue.code)).or_default() += 1;
+    }
+    for (issue, n) in &issues {
+        println!("{n:6} {issue}");
+    }
     // On a busy computer a small job costs mostly the wait for its thread, so the number of
     // jobs a file sends says as much about speed there as the time measured here does.
     for db in dbs {
