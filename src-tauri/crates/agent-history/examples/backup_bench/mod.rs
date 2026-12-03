@@ -353,6 +353,18 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
     for (issue, n) in &issues {
         println!("{n:6} {issue}");
     }
+    // Every note the run counted, by tool and code; the samples above stop at 128.
+    let run = report.run_id;
+    let notes = store.read(vault_store::Db::AgentHistoryEvidence, move |s| {
+        s.query(
+            "SELECT tool,code,sum(seen) FROM ah_run_note_counts WHERE run_id=?1 GROUP BY tool,code",
+            [run],
+            |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?, r.get::<i64>(2)?)),
+        )
+    })?;
+    for (tool, code, seen) in notes {
+        println!("{seen:6} note {tool} {code}");
+    }
     // On a busy computer a small job costs mostly the wait for its thread, so the number of
     // jobs a file sends says as much about speed there as the time measured here does.
     for db in dbs {
