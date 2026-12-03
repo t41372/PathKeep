@@ -232,7 +232,13 @@ export function codexDesktopTasksScene(ctx) {
   )
   const w = word(c)
   const thread = uuid7(c.random, c.start)
-  const base = { thread, cwd: c.cwd, model: MODELS.codex[0], desktop: true }
+  const base = {
+    thread,
+    cwd: c.cwd,
+    model: MODELS.codex[0],
+    desktop: true,
+    labels: true,
+  }
   // Codex Desktop saves a pasted image in the system's temporary folder,
   // which the system empties; the model input keeps the bytes.
   const png = screenshot()

@@ -389,12 +389,18 @@ test('a screenshot pasted into Codex, its temporary file gone, drawn from the co
   const scene = fixture().agents.scenes.codexDesktopTasks
   const chat = await savedChat(agentChat(scene.conversation))
   await openChat(page, chat.id)
-  await readerRow(page, scene.pasted.prompt)
-  const said = transcript(page).locator('[data-sender="person"]', {
-    hasText: scene.pasted.prompt,
-  })
-  await expect(said).toHaveCount(1)
-  const image = said.locator('img')
+  const row = await readerRow(page, scene.pasted.prompt)
+  // Once, as the person wrote it: no image delimiters, no second copy.
+  await expect(
+    transcript(page).locator('[data-sender="person"]', {
+      hasText: scene.pasted.prompt,
+    }),
+  ).toHaveCount(1)
+  await expect(row.locator('[data-sender="person"]')).toHaveText(
+    scene.pasted.prompt,
+  )
+  const image = row.locator('img')
+  await expect(image).toHaveCount(1)
   await expect(image).toBeVisible()
   await expect
     .poll(() =>
@@ -404,7 +410,7 @@ test('a screenshot pasted into Codex, its temporary file gone, drawn from the co
       ]),
     )
     .toEqual([scene.pasted.width, scene.pasted.height])
-  await expect(said).not.toContainText(/doesn’t have it|didn’t keep it/)
+  await expect(row).not.toContainText(/doesn’t have it|didn’t keep it/)
   await testInfo.attach('the screenshot pasted into Codex', {
     body: await page.screenshot(),
     contentType: 'image/png',

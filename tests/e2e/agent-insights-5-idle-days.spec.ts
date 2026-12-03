@@ -26,7 +26,8 @@
  *   one, since Codex timed every task;
  * - the reader gives one turn per task, each with one footer and Codex's
  *   time, and the message sent mid-task as the person's, in that task's
- *   turn.
+ *   turn; the context Codex labels as its own (AGENTS.md and the
+ *   environment) is the tool's.
  * Changes nothing in the archive; the saved range is put back.
  */
 import { expect, test } from '@playwright/test'
@@ -158,10 +159,20 @@ test('Agent work time leaves out the idle days between a Codex Desktop conversat
     const sent = scene.turns.flatMap((turn) => turn.prompts)
     const said = personRows(rows)
     expect(said.map(rowText), 'every message the person’s').toEqual(sent)
+    // Codex labels the project's AGENTS.md and the environment as its own,
+    // in one message with no other metadata.
+    const context = toolRows(rows).map(rowText)
     expect(
-      toolRows(rows).map(rowText),
+      context,
       'the context Codex gave the model at each task is the tool’s',
-    ).toContainEqual(expect.stringMatching(/^<environment_context>/))
+    ).toContainEqual(
+      expect.stringMatching(
+        /^# AGENTS\.md instructions[^]*<environment_context>/,
+      ),
+    )
+    expect(
+      said.map(rowText).filter((text) => text.includes('AGENTS.md')),
+    ).toEqual([])
     const perTurn = new Map<number | null, number>()
     for (const row of said)
       perTurn.set(row.turnOrdinal, (perTurn.get(row.turnOrdinal) ?? 0) + 1)

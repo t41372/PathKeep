@@ -308,8 +308,9 @@ export function codexTurns(base, turns, state) {
  * them at some task starts, before the person's message); then
  * `task.events`; then `token_count` and `task_complete`, or
  * `turn_aborted` and the `<turn_aborted>` item when `task.end.aborted`.
- * The model input messages say who wrote each block, as Codex does from
- * 0.150.
+ * With `base.labels`, the model input messages say who wrote each block,
+ * as Codex does from 0.150, and the context starts with the project's
+ * AGENTS.md; without it they are written as before 0.150.
  *
  * `task.startedAt` is a whole second (Codex's `started_at`). Every other
  * time is in seconds after it: `settings` are before 0 (a number, or
@@ -379,6 +380,7 @@ export function codexDesktopTask(base, task, state) {
       turn_attribution: 'user',
     }),
   )
+  const environment = `<environment_context>\n  <cwd>${base.cwd}</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <shell>zsh</shell>\n</environment_context>`
   if (task.context) {
     out.rows.push(
       message(
@@ -397,31 +399,36 @@ export function codexDesktopTask(base, task, state) {
         role: 'developer',
         tools: ['codex_apps'],
       }),
-      // The project's AGENTS.md and the environment, in one message Codex
-      // labels as its own, with no other metadata.
-      row(0, 'response_item', {
-        type: 'message',
-        role: 'user',
-        ...labelled(
-          [
-            {
-              type: 'input_text',
-              text: `# AGENTS.md instructions for ${base.cwd}\n\n<INSTRUCTIONS>\n${AGENTS_MD}\n</INSTRUCTIONS>`,
-            },
-            {
-              type: 'input_text',
-              text: `<environment_context>\n  <cwd>${base.cwd}</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <shell>zsh</shell>\n</environment_context>`,
-            },
-          ],
-          ['agents_md.instructions', 'environments.environment_context'],
-          turnId,
-          time(0),
-        ),
-      }),
+      base.labels
+        ? // The project's AGENTS.md and the environment, in one message
+          // Codex labels as its own, with no other metadata.
+          row(0, 'response_item', {
+            type: 'message',
+            role: 'user',
+            ...labelled(
+              [
+                {
+                  type: 'input_text',
+                  text: `# AGENTS.md instructions for ${base.cwd}\n\n<INSTRUCTIONS>\n${AGENTS_MD}\n</INSTRUCTIONS>`,
+                },
+                {
+                  type: 'input_text',
+                  text: environment,
+                },
+              ],
+              ['agents_md.instructions', 'environments.environment_context'],
+              turnId,
+              time(0),
+            ),
+          })
+        : message(0, 'user', environment),
       row(0, 'world_state', {
         full: true,
         state: {
-          agents_md: { directory: base.cwd, text: AGENTS_MD },
+          agents_md: {
+            directory: base.cwd,
+            text: base.labels ? AGENTS_MD : '',
+          },
           apps_instructions: '',
           cloud_skills: [],
           collaboration_mode: {
@@ -467,7 +474,7 @@ export function codexDesktopTask(base, task, state) {
           time(event.at),
           state.random,
           out,
-          { labels: true, pasted: event.pasted },
+          { labels: base.labels, pasted: event.pasted },
         ),
       )
     } else if (event.say !== undefined) {
