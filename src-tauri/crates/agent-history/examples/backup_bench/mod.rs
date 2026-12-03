@@ -283,7 +283,7 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
         grants.insert(r.root.clone(), directory_identity(&directory_handle(&r.root)?)?);
     }
     let lease = archive.reserve_backup(BackupOptions {
-        approved_directories: Some(grants),
+        approved_directories: Some(grants.clone()),
         ..Default::default()
     })?;
     let run = archive.start_backup_run()?;
@@ -374,6 +374,24 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
             m.read_jobs, m.write_jobs, m.passive_checkpoints, m.truncate_checkpoints
         );
     }
+    // The same folders again, untouched: what a scheduled backup costs when nothing changed.
+    // Files settle their unchanged facts only once their change time is past two seconds.
+    drop(lease);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let lease = archive.reserve_backup(BackupOptions {
+        approved_directories: Some(grants.clone()),
+        ..Default::default()
+    })?;
+    let run = archive.start_backup_run()?;
+    let start = Instant::now();
+    let again = lease.execute(run, &roots, vec![])?;
+    println!(
+        "unchanged wall_s={:.3} captured={} unchanged={} status={}",
+        start.elapsed().as_secs_f64(),
+        again.captured,
+        again.unchanged,
+        again.status
+    );
     if census {
         for db in dbs {
             let mut runs = BTreeMap::<String, u64>::new();
