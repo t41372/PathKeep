@@ -23,6 +23,9 @@
  * - a conversation only PathKeep still has says so, cannot be continued,
  *   and has no file to show in the file manager;
  * - a pasted screenshot is drawn from the saved bytes at its own size;
+ *   one pasted into Codex Desktop, whose temporary file is gone, is drawn
+ *   from the copy Codex sent the model, under the prompt shown once, and
+ *   is not said to be missing;
  * - a conversation whose working folder is gone says so in Continue and
  *   in the info panel;
  * - "Open full page" opens it at its own address with the outline, with
@@ -39,6 +42,7 @@ import {
   openHistory,
   reader,
   readerMenu,
+  readerRow,
   readerTitle,
   savedChat,
   transcript,
@@ -377,6 +381,34 @@ test('a pasted screenshot, drawn from the bytes PathKeep saved', async ({
       ]),
     )
     .toEqual([scene.image.width, scene.image.height])
+})
+
+test('a screenshot pasted into Codex, its temporary file gone, drawn from the conversation', async ({
+  page,
+}, testInfo) => {
+  const scene = fixture().agents.scenes.codexDesktopTasks
+  const chat = await savedChat(agentChat(scene.conversation))
+  await openChat(page, chat.id)
+  await readerRow(page, scene.pasted.prompt)
+  const said = transcript(page).locator('[data-sender="person"]', {
+    hasText: scene.pasted.prompt,
+  })
+  await expect(said).toHaveCount(1)
+  const image = said.locator('img')
+  await expect(image).toBeVisible()
+  await expect
+    .poll(() =>
+      image.evaluate((element) => [
+        (element as HTMLImageElement).naturalWidth,
+        (element as HTMLImageElement).naturalHeight,
+      ]),
+    )
+    .toEqual([scene.pasted.width, scene.pasted.height])
+  await expect(said).not.toContainText(/doesn’t have it|didn’t keep it/)
+  await testInfo.attach('the screenshot pasted into Codex', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
 })
 
 test('a conversation whose working folder was deleted', async ({ page }) => {

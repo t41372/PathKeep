@@ -422,6 +422,11 @@ export interface CodexDesktopTasksScene {
   summedMs: number
   /** How many of `turns` the tool recorded. */
   recordedTurns: number
+  /**
+   * The message with a pasted screenshot: its bytes are in the model input
+   * only, and the temporary file Codex saved it to is gone.
+   */
+  pasted: { prompt: string; bytes: number; width: number; height: number }
 }
 
 /** Tokens in the four kinds PathKeep counts (`agent-history.md` §1.7). */

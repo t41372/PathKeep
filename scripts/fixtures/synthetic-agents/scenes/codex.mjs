@@ -2,12 +2,15 @@
  * Responsibilities: the Codex scenes: a thread continued over three rollouts
  * after two reverts, an archived thread, a rollout with a line cut off in
  * the middle, and a Codex Desktop thread of three tasks days apart with the
- * Agent work time it holds.
+ * Agent work time it holds, its context labelled as Codex's and a
+ * screenshot pasted from a temporary file that is gone.
  * Not responsible for: the rollout format (formats/codex.mjs).
  */
 
+import os from 'node:os'
+import path from 'node:path'
 import { MODELS, TEMPLATES, turnsFrom } from '../bank.mjs'
-import { dayAt, jsonl, uuid7 } from '../basics.mjs'
+import { dayAt, hex, jsonl, uuid7 } from '../basics.mjs'
 import { begin, count, finish, unreadWord, word } from '../context.mjs'
 import {
   codexDesktopTask,
@@ -17,6 +20,7 @@ import {
   writeCodex,
   writeCodexRollout,
 } from '../formats/codex.mjs'
+import { SCREENSHOT, screenshot } from '../screenshot.mjs'
 
 /** A Codex thread that was reverted twice, leaving three rollout files. */
 export function codexResumedScene(ctx) {
@@ -229,6 +233,14 @@ export function codexDesktopTasksScene(ctx) {
   const w = word(c)
   const thread = uuid7(c.random, c.start)
   const base = { thread, cwd: c.cwd, model: MODELS.codex[0], desktop: true }
+  // Codex Desktop saves a pasted image in the system's temporary folder,
+  // which the system empties; the model input keeps the bytes.
+  const png = screenshot()
+  const pastedAt = path.join(
+    os.tmpdir(),
+    `codex-clipboard-${hex(c.random, 12)}.png`,
+  )
+  const printed = 'Leave the names off the printed list.'
   c.state.totals = {}
   const added = (file) => `Success. Updated the following files:\nA ${file}\n`
   const tests = (...names) =>
@@ -338,7 +350,7 @@ export function codexDesktopTasksScene(ctx) {
         },
         // Sent while the task still ran, a minute after the tests had
         // finished: it stays in the task's turn.
-        { at: 395, prompt: 'Leave the names off the printed list.' },
+        { at: 395, prompt: printed, pasted: [{ path: pastedAt, png }] },
         {
           at: 417,
           shell: "rg -n '@media print' styles.css",
@@ -438,5 +450,6 @@ export function codexDesktopTasksScene(ctx) {
     agentWorkMs: unionMs(turns),
     summedMs: turns.reduce((sum, turn) => sum + turn.durationMs, 0),
     recordedTurns: turns.filter((turn) => turn.source === 'recorded').length,
+    pasted: { prompt: printed, bytes: png.length, ...SCREENSHOT },
   }
 }

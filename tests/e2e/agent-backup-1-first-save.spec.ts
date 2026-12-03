@@ -34,7 +34,9 @@
  *   the details have no "Left for the next backup"; the
  *   run's row and the header count them; the run's details list both in
  *   plain words and say the files are saved as they are; each tool's
- *   source row counts its notes and, unfolded, names them.
+ *   source row counts its notes and, unfolded, names them;
+ * - the Codex Desktop conversation, whose context Codex labels as its own
+ *   and whose pasted screenshot's temporary file is gone, leaves no note.
  */
 import { expect, test } from '@playwright/test'
 import { unlockIfLocked } from './support/app'
@@ -208,6 +210,15 @@ test('a first save from the off page, with two tools and no .git, leaves notes a
   )
   expect(cutOff.map((note) => note.code)).toContain('malformed_record')
   expect(cutOff.every((note) => note.tool === 'codex')).toBe(true)
+  // Codex Desktop's own context and a screenshot whose temporary file is
+  // gone: the conversation holds the picture, so nothing is worth a note.
+  expect(
+    detail.notes
+      .filter((note) =>
+        noteIsAbout(note, fixture().agents.scenes.codexDesktopTasks.file),
+      )
+      .map((note) => [note.code, note.detail]),
+  ).toEqual([])
   expect(detail.formatNotices ?? []).toEqual([])
   // Nothing asks for a look.
   expect(

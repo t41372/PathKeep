@@ -79,13 +79,57 @@ export function codexMeta(base, at, extra = {}) {
   }
 }
 
+/** The project instructions Codex Desktop reads from AGENTS.md. */
+export const AGENTS_MD = 'Keep plots.csv the only data file.'
+
+/**
+ * Codex's note of who wrote each block of a model input message, which it
+ * writes from 0.150: one kind per block, no other metadata.
+ */
+function labelled(content, kinds, turnId, at) {
+  return {
+    content,
+    internal_chat_message_metadata_passthrough: {
+      content_item_kinds: kinds,
+      create_time: Math.floor(at / 1000),
+      turn_id: turnId,
+    },
+  }
+}
+
 /**
  * The person's message, which Codex records twice: as a model input item
- * and as a completed `UserMessage`. It counts once.
+ * and as a completed `UserMessage`. It counts once. With `labels`, the
+ * model input item says who wrote each block, as Codex Desktop does.
+ * Each of `pasted` (`{ path, png }`) is a screenshot pasted into the
+ * message: the model input carries its bytes between Codex's image
+ * delimiters, the `UserMessage` only the path Codex saved it to in the
+ * system's temporary folder.
  */
-function promptRows(base, turnId, text, at, random, out) {
+function promptRows(
+  base,
+  turnId,
+  text,
+  at,
+  random,
+  out,
+  { labels = false, pasted = [] } = {},
+) {
   out.firstUserMessage ??= text
   out.user += 1
+  const content = [{ type: 'input_text', text }]
+  const kinds = ['user.text']
+  pasted.forEach(({ png }, index) => {
+    content.push(
+      { type: 'input_text', text: `<image name=[Image #${index + 1}]>` },
+      {
+        type: 'input_image',
+        image_url: `data:image/png;base64,${png.toString('base64')}`,
+      },
+      { type: 'input_text', text: '</image>' },
+    )
+    kinds.push('user.text', 'user.image', 'user.text')
+  })
   return [
     {
       timestamp: iso(at),
@@ -93,7 +137,7 @@ function promptRows(base, turnId, text, at, random, out) {
       payload: {
         type: 'message',
         role: 'user',
-        content: [{ type: 'input_text', text }],
+        ...(labels ? labelled(content, kinds, turnId, at) : { content }),
       },
     },
     {
@@ -106,7 +150,10 @@ function promptRows(base, turnId, text, at, random, out) {
         item: {
           type: 'UserMessage',
           id: `item_${hex(random, 16)}`,
-          content: [{ type: 'text', text, text_elements: [] }],
+          content: [
+            { type: 'text', text, text_elements: [] },
+            ...pasted.map(({ path }) => ({ type: 'local_image', path })),
+          ],
         },
         completed_at_ms: at,
       },
@@ -261,12 +308,15 @@ export function codexTurns(base, turns, state) {
  * them at some task starts, before the person's message); then
  * `task.events`; then `token_count` and `task_complete`, or
  * `turn_aborted` and the `<turn_aborted>` item when `task.end.aborted`.
+ * The model input messages say who wrote each block, as Codex does from
+ * 0.150.
  *
  * `task.startedAt` is a whole second (Codex's `started_at`). Every other
  * time is in seconds after it: `settings` are before 0 (a number, or
  * `{ at, serviceTier }` for a record that also names the service tier),
  * each event has an `at`, and `task.end.at` is `completed_at`. Events
- * are `{ at, prompt }` (a message from the person), `{ at, say, final }`
+ * are `{ at, prompt, pasted }` (a message from the person, `pasted` as in
+ * `promptRows`), `{ at, say, final }`
  * (a reply),
  * `{ at, shell, output, took }` (a shell call, its output `took` seconds
  * later) and `{ at, patch, lines, output, took }` (apply_patch adding a
@@ -347,15 +397,31 @@ export function codexDesktopTask(base, task, state) {
         role: 'developer',
         tools: ['codex_apps'],
       }),
-      message(
-        0,
-        'user',
-        `<environment_context>\n  <cwd>${base.cwd}</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <shell>zsh</shell>\n</environment_context>`,
-      ),
+      // The project's AGENTS.md and the environment, in one message Codex
+      // labels as its own, with no other metadata.
+      row(0, 'response_item', {
+        type: 'message',
+        role: 'user',
+        ...labelled(
+          [
+            {
+              type: 'input_text',
+              text: `# AGENTS.md instructions for ${base.cwd}\n\n<INSTRUCTIONS>\n${AGENTS_MD}\n</INSTRUCTIONS>`,
+            },
+            {
+              type: 'input_text',
+              text: `<environment_context>\n  <cwd>${base.cwd}</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <shell>zsh</shell>\n</environment_context>`,
+            },
+          ],
+          ['agents_md.instructions', 'environments.environment_context'],
+          turnId,
+          time(0),
+        ),
+      }),
       row(0, 'world_state', {
         full: true,
         state: {
-          agents_md: { directory: base.cwd, text: '' },
+          agents_md: { directory: base.cwd, text: AGENTS_MD },
           apps_instructions: '',
           cloud_skills: [],
           collaboration_mode: {
@@ -401,6 +467,7 @@ export function codexDesktopTask(base, task, state) {
           time(event.at),
           state.random,
           out,
+          { labels: true, pasted: event.pasted },
         ),
       )
     } else if (event.say !== undefined) {
