@@ -965,7 +965,7 @@
     - 測速工具的合成資料沒有子代理資料夾與 `.meta.json`，每 100 MB 只有約 46 個檔案（真實資料約 126 個），所以之前在合成資料上量不出來。真實資料的形狀（只有數量）：610 段主對話，228 段帶子代理，子代理共 7,562 個（每段中位數 5，最多 987），每個子代理一個 `.meta.json`，另有約 3,000 個工具結果檔；Codex 2,941 個對話檔，中位數 282 KB。
     - 檢查點規則改成看 WAL 大小與閒置之後：存取恢復把隔離解除時，如果 writer 已經睡了、之後也沒有工作進來，WAL 要等下一個工作才會截掉。
     - 排程備份（只有 22–28 個檔案有變動）每次讀了約 23.6 GB 的來源、花 15–20 分鐘：判斷「沒變」時幾乎把每個檔案重讀一遍。
-    - 第一次備份裡一條 `UPDATE ah_chat_summary SET insight_first_usage=(SELECT min(...) FROM ah_insight_page WHERE publication=?1) ...` 跑了 369 秒，之後每次排程備份 37–41 秒。
+    - 第一次備份裡一條 `UPDATE ah_chat_summary SET insight_first_usage=(SELECT min(...) FROM ah_insight_page WHERE publication=?1) ...` 跑了 369 秒，之後每次排程備份 37–41 秒。原因還沒找到（2026-12-03）：它的三個子查詢和 UPDATE 本身都按 publication 走主鍵；20 萬筆洞察頁、4,000 筆摘要的實驗裡整條不到 1 毫秒；摘要表上沒有洞察欄位的索引。長語句的提醒只量這條語句執行的時間。下一個 dev 版的真實備份要看：這條提醒還出不出現，以及摘要行裡分開的 `reader_publication_s` / `membership_s`。
     - 下一步：Codex 先調查每個檔案的讀寫怎麼合併、哪些工作隨對話變大而變多，提方案；合成資料照上面的形狀生成；守門測試看次數（每檔讀寫次數、ephemeral 次數、checkpoint 次數），不看時間，Linux 上也抓得到。
 
 - [ ] **WORK-LINUX-TOUCH-BAND** — Linux 沒有標題列時，觸控仍用 20 像素的調整大小邊（2026-11-30）
