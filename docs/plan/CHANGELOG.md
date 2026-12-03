@@ -3408,3 +3408,5 @@ Move imports preserve local Agent conversations, saved text locators, site overr
   - 成員與版本頁的查詢改走對話索引，備份不再開暫存表（之前 276 次）。987 個子代理時每檔 CPU 約 12 → 6 毫秒，預設語料第一次備份 102 → 96 秒；摘要行把讀取頭發布和成員分開計時。
   - 沒變的檔案：看檔案系統的身分、大小、修改時間與變更時間判斷，不再整個重讀，也不再每次每檔留一列（用戶的排程備份每次讀約 23.6 GB、每小時多約 18 MB 的紀錄）。預設語料 2,468 個沒變的檔案 10.0 → 1.3 秒，讀 2,012 MB → 0。
 - E2E：agent 那一串 154 過、2 失敗，都是測試本身的。first-save 數 Notes 裡所有列表項，新的次數表也算進去了；run-reasons 以為 Codex 讀得完整，但前面的格式通知測試留下一個 PathKeep 還讀不了的 Codex 檔，之後每次備份 Codex 都是那個狀態。改成數備註本身，Codex 跟前一次備份比。
+- 供應鏈稽核擋下合併（Claude）：wasmtime / wasmtime-wasi 48.0.8 → 48.0.10（48 線最後一版，修 RUSTSEC-2026-0566 到 0573、0587），url 2.5.9（0592），cookie 0.18.3（Dependabot），pin-project-lite 0.2.19（0.2.1–0.2.18 全被撤下）。chrono、chrono-tz 被列為不再維護（沒有漏洞），rmcp 與 schemars 也帶進來，先列進允許清單並寫明理由，我們自己的改寫記成 `WORK-CHRONO-TO-JIFF`；wasmtime 升 51 記在 `WORK-DEPS-LATEST`。clippy（全部 feature）與 code-mode 沙盒測試通過。
+- 用戶的 dev 版排程備份 12:36 起失敗（`keychain-key-missing`）：每小時的排程跑的是 `/Applications` 裡 12/2 的舊版，鑰匙圈也沒有這份 dev 存檔能用的密碼；之前成功是因為當時開著一個已解鎖的 app。新版裝進 `/Applications`，舊版留在交接資料夾。兩個版本輪流備份同一份存檔會互相重解析（解析世代比的是相等），所以之後的 dev 版都裝在同一個位置。鑰匙圈「拒絕」也被報成「沒有」記成 `WORK-KEYCHAIN-REFUSED-VS-MISSING`。
