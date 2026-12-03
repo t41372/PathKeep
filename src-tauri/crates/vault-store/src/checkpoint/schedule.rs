@@ -28,12 +28,17 @@ pub(crate) struct Schedule {
 }
 
 impl Schedule {
-    fn frames(&self) -> io::Result<u64> {
+    fn length(&self) -> io::Result<u64> {
         match fs::metadata(&self.wal) {
-            Ok(meta) => Ok(meta.len().saturating_sub(WAL_HEADER_SIZE as u64) / self.frame_bytes),
+            Ok(meta) => Ok(meta.len()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
             Err(error) => Err(error),
         }
+    }
+
+    #[cfg(test)]
+    fn frames(&self) -> io::Result<u64> {
+        Ok(self.length()?.saturating_sub(WAL_HEADER_SIZE as u64) / self.frame_bytes)
     }
 
     pub(crate) fn new(engine: &Engine, db: &Path) -> Result<Self> {
@@ -82,22 +87,27 @@ impl Schedule {
             self.deferred = false;
             return;
         }
-        let frames = match self.frames() {
-            Ok(frames) => frames,
+        let length = match self.length() {
+            Ok(length) => length,
             Err(error) => {
                 metrics.lock().unwrap().last_checkpoint_error = Some(Arc::new(error.into()));
                 self.deadline = Some(Instant::now() + IDLE_GRACE);
                 return;
             }
         };
-        if frames == 0 {
+        if length == 0 {
             self.deadline = None;
             self.deferred = false;
             self.last_checkpoint = 0;
             return;
         }
+        let frames = length.saturating_sub(WAL_HEADER_SIZE as u64) / self.frame_bytes;
+        // A write that changed nothing still leaves the WAL's header (opening an archive makes
+        // such writes). There is nothing to backfill, so it goes now rather than after the idle
+        // grace: an archive opened and left alone keeps its files as they were.
+        let header_only = frames == 0;
         let grown = frames.saturating_sub(self.last_checkpoint) >= CHECKPOINT_FRAMES;
-        if !grown && !idle && !self.deferred {
+        if !grown && !idle && !self.deferred && !header_only {
             return;
         }
         if let Some(guard) = gate.reserve_truncate() {

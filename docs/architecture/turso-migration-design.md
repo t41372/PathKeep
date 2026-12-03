@@ -79,7 +79,8 @@
 **Checkpoint：**
 
 - 每個資料庫的 writer 在工作結束後看一次 `-wal` 檔長。扣掉 32 bytes 檔頭，每個 frame 佔一頁加 24 bytes；開啟時讀一次 `PRAGMA main.page_size`。自上次 checkpoint 累積 1,000 個 frame 就做 TRUNCATE（4 KiB 頁時檔長為 4,120,032 bytes）。兩種優先級共用門檻，有下一個工作排隊時也會截。呼叫端在 COMMIT 後就收到回覆。
-- 最後一個工作結束後滿 1 秒仍沒有新工作，而且 WAL 裡還有 frame，也做 TRUNCATE。短暫清空佇列或讀取結束都不會重設閒置計時。空 WAL（含只剩檔頭）不用 checkpoint。
+- 最後一個工作結束後滿 1 秒仍沒有新工作，而且 WAL 裡還有 frame，也做 TRUNCATE。短暫清空佇列或讀取結束都不會重設閒置計時。空 WAL 不用 checkpoint。
+- 工作結束時 WAL 只剩檔頭（沒有 frame）就馬上做 TRUNCATE，不等閒置。沒改到任何東西的寫入交易也會留下檔頭，開啟存檔時就有這種寫入（把中斷的備份標成中斷、清掉已處理的搜尋待辦，平常都沒有東西可改）。沒有東西要寫回，所以不花成本；打開而沒動過的存檔，檔案就跟打開前一樣（`vault_lifecycle` 的損毀存檔測試逐檔比對）。
 - TRUNCATE 前由 `checkpoint.rs` 的 `Gate` 擋住新讀取，最多等 50 ms。還有讀取沒走就放行，記一次 `Metrics::truncates_put_off`，做 PASSIVE 把可以寫回的頁寫回。當時在裡面的讀取都離開才重新嘗試 TRUNCATE；這段期間每再長 1,000 個 frame 可以再做一次 PASSIVE。這一等設上限，是因為 2026-11-13 以前它沒有上限：一條跑了幾小時的語句加上任何一次寫入，讓 Archive 與 Intelligence 的所有讀取跟著等了幾小時（`vault-store/tests/admission.rs`）。
 - Turso 0.8.3 的 PASSIVE 會寫回頁面，WAL 仍接著長；TRUNCATE 才會把它截短。正常寫入時峰值取決於門檻和跨過門檻的那個交易，長讀取固定住 snapshot 時可以更大。`vault-store/tests/wal.rs` 在 Linux 上量到 2,000 次逐次等回覆的小寫入峰值 4,120,032 bytes，短讀取並行的 100 批匯入峰值 4,354,872 bytes。閒置探針在最後一次寫入後 1,000 ms 觀察到空 WAL。決策見 [writer checkpoint trade-off](writer-checkpoint-tradeoff.md)。
 - 啟動時的分批遷移、快照等維護操作與關閉資料庫各有自己的 checkpoint 邊界。排程不依賴 Turso 的自動 checkpoint 設定；0.8.3 仍會忽略 `wal_autocheckpoint`。
