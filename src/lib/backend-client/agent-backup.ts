@@ -270,6 +270,18 @@ export interface RunNote {
   isNew: boolean
 }
 
+/**
+ * How often one run met one reason for one tool, counted over the whole run:
+ * its warnings and notes themselves come a page at a time.
+ */
+export interface RunReasonGroup {
+  tool: AgentToolId
+  code: string
+  /** Why an attachment wasn't kept, for `attachment_not_retained`; otherwise null. */
+  detail: string | null
+  count: WireCount
+}
+
 /** A source's notes from its last run, one entry per code. */
 export interface SourceNoteGroup {
   code: string
@@ -320,6 +332,13 @@ export interface ArchiveRunDetail extends ArchiveRun {
   warnings?: RunWarning[]
   /** Conversation runs: the notes, a page at a time with the warnings. */
   notes?: RunNote[]
+  /** Conversation runs, first page: what it couldn't save, by tool and reason. */
+  warningGroups?: RunReasonGroup[]
+  /**
+   * Conversation runs, first page: its notes the same way. What was left for
+   * the next backup is not among them.
+   */
+  noteGroups?: RunReasonGroup[]
   /** Conversation runs: whether `.git` was read. */
   readGit?: boolean
   roots?: RunRoot[]

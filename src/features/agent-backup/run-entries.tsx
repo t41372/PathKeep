@@ -1,9 +1,10 @@
 /**
  * The entries of one conversation backup's details: what it could not save
  * (warnings), what it left for the next backup because it kept changing
- * (deferred), and the notes it left on files it did save. Each entry is in
- * plain words, with its tool, its file and its code for anyone who needs
- * to look further. Format notices are `format-notice-card.tsx`.
+ * (deferred), and the notes it left on files it did save, with how often
+ * each reason came up over the whole run. Each entry is in plain words,
+ * with its tool, its file and its code for anyone who needs to look
+ * further. Format notices are `format-notice-card.tsx`.
  *
  * Not responsible for: which entries a run has or paging them
  * (`agent-run-sheet.tsx`).
@@ -11,9 +12,11 @@
 import type {
   DeferredCapture,
   RunNote,
+  RunReasonGroup,
   RunWarning,
 } from '@/lib/backend-client/agent-backup'
-import { useI18n } from '@/lib/i18n'
+import { useFormat, useI18n } from '@/lib/i18n'
+import { wireNumber } from '@/lib/queries/agent-backup'
 import { toolName } from '@/features/data-kinds/tools'
 import { deferredText, noteText, warningText } from './words'
 
@@ -114,5 +117,51 @@ export function NoteEntry({ note }: { note: RunNote }) {
       code={note.code}
       isNew={note.isNew}
     />
+  )
+}
+
+/**
+ * How often each reason came up for each tool over the whole run. The
+ * entries under it are a sample, a page at a time, so only this says how
+ * many there were.
+ */
+export function ReasonGroups({
+  groups,
+  kind,
+}: {
+  groups: RunReasonGroup[]
+  kind: 'warning' | 'note'
+}) {
+  const { t } = useI18n()
+  const format = useFormat()
+  if (groups.length === 0) return null
+  return (
+    <ul
+      aria-label={t('agentBackup.run.reasons')}
+      className="flex flex-col divide-y rounded-lg border"
+    >
+      {groups.map((group) => {
+        const text =
+          kind === 'warning' ? warningText(t, group, true) : noteText(t, group)
+        return (
+          <li
+            key={`${group.tool}-${group.code}-${group.detail}`}
+            data-reason-tool={group.tool}
+            data-reason-code={group.code}
+            className="flex items-baseline justify-between gap-3 px-3 py-2 text-[13px]"
+          >
+            <span>
+              {t('agentTasks.warnings.tool', {
+                tool: t(toolName(group.tool)),
+                text,
+              })}
+            </span>
+            <span className="shrink-0 text-muted-foreground tabular">
+              {format.number(wireNumber(group.count))}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

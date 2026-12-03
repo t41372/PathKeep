@@ -152,6 +152,8 @@ export interface AgentConversation {
    * format the tool writes today.
    */
   formatVersion?: number
+  /** The path of the pasted image its first prompt names and that is gone. */
+  goneImage?: string
   /**
    * Records of a kind no reader knows that `changeAgentFormat` appended:
    * their lines in the file (0-based) and their types (the record type, or
@@ -901,12 +903,14 @@ export function appendAgentTurns(
  * that tool already uses. With `formatVersion` (pi only), its header names
  * that session format version, as a newer pi would write it; its words are
  * then in `unreadWords`, since a reader that does not know the format may
- * not show them.
+ * not show them. With `goneImage` (Codex only), its first prompt carries an
+ * image pasted as that path, which is not there, as when the system has
+ * emptied the temporary folder Codex keeps pasted images in.
  */
 export function addAgentConversation(
   agents: SyntheticAgents,
   tool: AgentTool,
-  options?: { project?: string; formatVersion?: number },
+  options?: { project?: string; formatVersion?: number; goneImage?: string },
 ): SyntheticAgents
 
 /**

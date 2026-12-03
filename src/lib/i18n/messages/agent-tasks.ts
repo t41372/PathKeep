@@ -126,6 +126,10 @@ export const agentTasks = defineMessages({
         'A link or a special file. PathKeep doesn’t follow links or copy special files, so anything behind it isn’t saved.',
       attachment:
         'An attachment it points to wasn’t copied (outside the folder, on the network, or past the size limit).',
+      attachmentMissing:
+        'An attachment it points to was already gone when PathKeep read it, so there was nothing to copy.',
+      attachmentOutside:
+        'An attachment it points to is outside the folders PathKeep reads, so it wasn’t copied.',
       lineage:
         'Which conversation it continues isn’t clear yet; it will be put in place once it is.',
       other: 'Saved with a note from the backup.',
@@ -303,6 +307,10 @@ export const agentTasks = defineMessages({
         '链接或特殊文件。PathKeep 不跟随链接，也不复制特殊文件，所以它后面的东西没有存下。',
       attachment:
         '它指向的附件没有复制（在文件夹外面、在网络上，或者超过大小上限）。',
+      attachmentMissing:
+        '它指向的附件在 PathKeep 读到时已经不在了，没有东西可以复制。',
+      attachmentOutside:
+        '它指向的附件在 PathKeep 读取的文件夹外面，所以没有复制。',
       lineage: '还不清楚它接着哪一段对话；弄清楚后会放到对的位置。',
       other: '存下了，备份留下一条备注。',
       isNew: '新',
@@ -471,6 +479,10 @@ export const agentTasks = defineMessages({
         '連結或特殊檔案。PathKeep 不跟隨連結，也不複製特殊檔案，所以它後面的東西沒有存下。',
       attachment:
         '它指向的附件沒有複製（在資料夾外面、在網路上，或超過大小上限）。',
+      attachmentMissing:
+        '它指向的附件在 PathKeep 讀到時已經不在了，沒有東西可以複製。',
+      attachmentOutside:
+        '它指向的附件在 PathKeep 讀取的資料夾外面，所以沒有複製。',
       lineage: '還不清楚它接著哪一段對話；弄清楚後會放到對的位置。',
       other: '存下了，備份留下一則備註。',
       isNew: '新',

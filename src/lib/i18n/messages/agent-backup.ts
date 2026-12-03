@@ -251,6 +251,11 @@ export const agentBackup = defineMessages({
       no: 'No',
       tools: 'By tool',
       folders: 'Folders',
+      foldersMissed_one:
+        'PathKeep didn’t read {count} of its {total} folders; the folder list below says why.',
+      foldersMissed_other:
+        'PathKeep didn’t read {count} of its {total} folders; the folder list below says why.',
+      reasons: 'By reason',
       warnings: 'Not saved',
       noWarnings: 'Everything it read was saved.',
       noWarningsDeferred:
@@ -522,6 +527,11 @@ export const agentBackup = defineMessages({
       no: '否',
       tools: '每个工具',
       folders: '文件夹',
+      foldersMissed_one:
+        '它的 {total} 个文件夹里有 {count} 个 PathKeep 没有读到，原因写在下面的文件夹列表里。',
+      foldersMissed_other:
+        '它的 {total} 个文件夹里有 {count} 个 PathKeep 没有读到，原因写在下面的文件夹列表里。',
+      reasons: '按原因',
       warnings: '没存下来的',
       noWarnings: '读到的都存下了。',
       noWarningsDeferred: '除了留到下次备份的，读到的都存下了。',
@@ -792,6 +802,11 @@ export const agentBackup = defineMessages({
       no: '否',
       tools: '每個工具',
       folders: '資料夾',
+      foldersMissed_one:
+        '它的 {total} 個資料夾裡有 {count} 個 PathKeep 沒有讀到，原因寫在下面的資料夾清單裡。',
+      foldersMissed_other:
+        '它的 {total} 個資料夾裡有 {count} 個 PathKeep 沒有讀到，原因寫在下面的資料夾清單裡。',
+      reasons: '按原因',
       warnings: '沒存下來的',
       noWarnings: '讀到的都存下了。',
       noWarningsDeferred: '除了留到下次備份的，讀到的都存下了。',

@@ -268,6 +268,7 @@ export default defineConfig({
         'agent-backup-7-locales.spec.ts',
         'agent-backup-8-format-notice.spec.ts',
         'agent-backup-9-replaced-folder.spec.ts',
+        'agent-backup-9-run-reasons.spec.ts',
       ],
       'change',
     ),

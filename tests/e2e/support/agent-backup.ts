@@ -68,9 +68,21 @@ export interface WireNote {
   isNew: boolean
 }
 
+/** How often a run met one reason for one tool, over the whole run. */
+export interface WireReasonGroup {
+  tool: AgentTool
+  code: string
+  detail: string | null
+  count: string
+}
+
 export interface WireRunDetail extends WireRun {
   readGit?: boolean
-  perTool?: { tool: AgentTool; availability: string }[]
+  perTool?: {
+    tool: AgentTool
+    availability: string
+    rootOutcomes?: Record<string, string>
+  }[]
   roots?: {
     rootId: string
     tool: AgentTool
@@ -81,6 +93,9 @@ export interface WireRunDetail extends WireRun {
   /** Comes a page at a time with the notes. */
   deferred?: WireDeferred[]
   notes?: WireNote[]
+  /** First page only. */
+  warningGroups?: WireReasonGroup[]
+  noteGroups?: WireReasonGroup[]
   nextCursor?: string
 }
 

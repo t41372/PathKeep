@@ -6,7 +6,8 @@
  * backup because it kept changing while it was read (with whether an
  * earlier copy is kept; such a run still succeeded), the format versions it
  * met that PathKeep cannot read yet, and the notes it left on files it saved
- * (a run with only notes succeeded, and says so), a page at a time; with
+ * (a run with only notes succeeded, and says so), a page at a time, with
+ * how often each reason came up over the whole run; with
  * Try again and Dismiss from the run's own task, so an attempt from before
  * a restart or yesterday can still be retried. A run of the
  * browsing ledger (work on the whole archive, or an old numeric link) opens
@@ -42,9 +43,14 @@ import { RunSheet } from '@/features/backup/run-sheet'
 import { RunResultIcon } from './recent-runs'
 import { useRunParam } from './run-param'
 import { RunFormatNotices } from './format-notice-card'
-import { DeferredEntry, NoteEntry, WarningEntry } from './run-entries'
+import {
+  DeferredEntry,
+  NoteEntry,
+  ReasonGroups,
+  WarningEntry,
+} from './run-entries'
 import { useTaskControl } from './use-task-control'
-import { availabilityText, runTook, taskName } from './words'
+import { availabilityText, runTook, taskName, toolOutcomeLines } from './words'
 
 const resultWords: Record<string, MessageKey> = {
   running: 'agentBackup.run.result.running',
@@ -226,9 +232,11 @@ function Detail({
                 className="flex flex-col gap-1 px-3 py-2.5"
               >
                 <ToolBadge id={tool.tool} />
-                <span className="text-xs text-muted-foreground">
-                  {availabilityText(t, tool.availability)}
-                </span>
+                {toolOutcomeLines(t, tool).map((line) => (
+                  <span key={line} className="text-xs text-muted-foreground">
+                    {line}
+                  </span>
+                ))}
                 {wireNumber(tool.deferredCount) > 0 && (
                   <span className="text-xs text-muted-foreground tabular">
                     {t('agentBackup.runs.deferred', {
@@ -267,6 +275,7 @@ function Detail({
         <h3 className="font-medium">
           {t(counted ? 'agentBackup.run.warnings' : 'agentBackup.run.notes')}
         </h3>
+        <ReasonGroups groups={detail.warningGroups ?? []} kind="warning" />
         {(detail.warnings?.length ?? 0) === 0 ? (
           <p className="text-muted-foreground">
             {t(
@@ -341,6 +350,7 @@ function Detail({
           <p className="text-muted-foreground">
             {t('agentBackup.run.notesBody')}
           </p>
+          <ReasonGroups groups={detail.noteGroups ?? []} kind="note" />
           <ul className="flex flex-col gap-1.5">
             {detail.notes!.map((note, index) => (
               <NoteEntry

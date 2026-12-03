@@ -18,6 +18,7 @@ import type {
   DeferredCapture,
   FormatNotice,
   KindTask,
+  RunTool,
   SourceAvailability,
   ToolProgress,
 } from '@/lib/backend-client/agent-backup'
@@ -110,6 +111,42 @@ export function availabilityText(
   return key
     ? t(key)
     : t('agentTasks.availability.other', { code: availability })
+}
+
+/** Outcomes of files inside a folder that was read, worst first. */
+const FILE_OUTCOMES: SourceAvailability[] = [
+  'unreadable',
+  'unknown-format',
+  'changing',
+]
+
+/**
+ * How a tool fared in one run, as sentences. When its folders ended
+ * differently, it says how many folders weren't read (the folder list says
+ * why) and what happened to files in the ones that were, instead of only
+ * that some were read and some weren't.
+ */
+export function toolOutcomeLines(
+  t: Translator,
+  tool: Pick<RunTool, 'availability' | 'rootOutcomes'>,
+) {
+  const outcomes = Object.entries(tool.rootOutcomes ?? {})
+    .map(([state, n]) => [state, wireNumber(n)] as const)
+    .filter(([, n]) => n > 0)
+  if (tool.availability !== 'partial' || outcomes.length < 2)
+    return [availabilityText(t, tool.availability)]
+  const total = outcomes.reduce((sum, [, n]) => sum + n, 0)
+  const missed = outcomes
+    .filter(
+      ([state]) => state !== 'available' && !FILE_OUTCOMES.includes(state),
+    )
+    .reduce((sum, [, n]) => sum + n, 0)
+  const lines = FILE_OUTCOMES.filter((state) =>
+    outcomes.some(([s]) => s === state),
+  ).map((state) => availabilityText(t, state))
+  if (missed > 0)
+    lines.unshift(t('agentBackup.run.foldersMissed', { count: missed, total }))
+  return lines
 }
 
 /**
@@ -288,6 +325,12 @@ export function noteText(
   note: { code: string; detail?: string | null },
 ) {
   const key = noteKey(note.code)
+  if (note.code === 'attachment_not_retained') {
+    if (note.detail === 'missing')
+      return t('agentTasks.notes.attachmentMissing')
+    if (note.detail === 'outside_roots')
+      return t('agentTasks.notes.attachmentOutside')
+  }
   if (
     key === 'agentTasks.notes.format' &&
     note.detail &&

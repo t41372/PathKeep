@@ -199,18 +199,50 @@ export function appendAgentTurns(agents, key, { turns = 1 } = {}) {
 }
 
 /**
+ * Adds an image pasted as `path` to a rollout's first prompt, in both copies
+ * Codex writes: the one sent to the model holds the image between the labels
+ * Codex puts around it (codex-rs/protocol/src/models.rs,
+ * `local_image_open_tag_text_with_path`), the one the app shows names the
+ * file.
+ */
+function pasteImage(rows, path) {
+  const sent = rows.find(
+    (r) => r.type === 'response_item' && r.payload.role === 'user',
+  )
+  const shown = rows.find(
+    (r) => r.type === 'event_msg' && r.payload.item?.type === 'UserMessage',
+  )
+  sent.payload.content.push(
+    { type: 'input_text', text: `<image name=[Image #1] path="${path}">` },
+    // A 1×1 transparent PNG: the image as it was when it was sent.
+    {
+      type: 'input_image',
+      image_url:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    },
+    { type: 'input_text', text: '</image>' },
+  )
+  shown.payload.item.content.push({ type: 'local_image', path })
+}
+
+/**
  * Writes a new conversation for `tool` late on the day before `now`, with a
  * unique word, as a tool does when a new session starts between two backups.
+ * With `goneImage` (Codex only), its first prompt carries an image pasted as
+ * that path, which is not there: Codex keeps pasted images in the system's
+ * temporary folder, which the system empties after a few days.
  */
 export function addAgentConversation(
   agents,
   tool,
-  { project, formatVersion } = {},
+  { project, formatVersion, goneImage } = {},
 ) {
   if (!AGENT_TOOLS.includes(tool)) throw new Error(`unknown agent tool ${tool}`)
   // Only pi names its format version in each session file.
   if (formatVersion !== undefined && tool !== 'pi')
     throw new Error(`${tool} sessions carry no format version of their own`)
+  if (goneImage !== undefined && tool !== 'codex')
+    throw new Error('only Codex conversations are written with a gone image')
   const ctx = reopen(agents)
   const taken = new Set(
     [...agents.conversations, ...agents.removed].map((c) => c.key),
@@ -229,7 +261,12 @@ export function addAgentConversation(
   if (fitting.length === 0)
     throw new Error(`the conversation bank has nothing for ${chosen}`)
   const template = pick(random, fitting)
-  if (formatVersion === undefined) {
+  if (goneImage !== undefined) {
+    WRITERS.codex(c, turnsFrom(template.turns, word(c)), {
+      edit: (rows) => pasteImage(rows, goneImage),
+    })
+    ctx.conversations.at(-1).goneImage = goneImage
+  } else if (formatVersion === undefined) {
     WRITERS[tool](c, turnsFrom(template.turns, word(c)))
   } else {
     // A reader that does not know the format may not show its text.
