@@ -2,56 +2,13 @@
 //! Repeated prompts are paired by occurrence, never deduplicated by term.
 use super::*;
 use crate::Result;
+use crate::adapters::codex::user_content::{InputLabels, InputPart, image_envelope, injected};
 use AuthoredClass::{Agent, Cold, Thinking, User};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Producer {
-    Model,
-    Ui,
-}
-
-pub(crate) fn injected(text: &str) -> bool {
-    let s = text.trim_start();
-    [
-        "environment_context",
-        "turn_aborted",
-        "external_codex_apps_open_page",
-        "recommended_plugins",
-        "permissions",
-        "permissions instructions",
-        "developer_instructions",
-        "user_instructions",
-        "hook_context",
-        "skill",
-        "subagent_notification",
-    ]
-    .iter()
-    .any(|tag| s.starts_with(&format!("<{tag}>")) && s.contains(&format!("</{tag}>")))
-        || (s.starts_with("<user_action>")
-            && s.contains("<context>User initiated a review task")
-            && s.contains("<action>review</action>")
-            && s.trim_end().ends_with("</user_action>"))
-        || (s.starts_with("# AGENTS.md instructions for ")
-            && s.contains("\n<INSTRUCTIONS>")
-            && s.contains("</INSTRUCTIONS>"))
-}
-
-/// A literal tag typed by a person is text. Only the native triple around
-/// an actual image block proves these two model-input spans are delimiters.
-fn image_envelope(blocks: &[Value]) -> bool {
-    let [open, image, close, ..] = blocks else { return false };
-    if open["type"] != "input_text"
-        || image["type"] != "input_image"
-        || close["type"] != "input_text"
-        || close["text"].as_str() != Some("</image>")
-    {
-        return false;
-    }
-    open["text"].as_str().is_some_and(|s| {
-        s == "<image>"
-            || s.strip_prefix("<image name=").and_then(|name| name.strip_suffix('>')).is_some()
-    })
-}
+mod user_images;
+mod user_inputs;
+use user_images::Images;
+pub(super) use user_inputs::{Producer, UserInputs};
 
 fn content(row: &mut RecordInterpretation, v: &Value, role: AuthoredClass, model: bool) {
     let Some(blocks) = v.as_array() else { return row.invalid(0) };
@@ -164,6 +121,55 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
         },
         (Some("response_item"), Some("message")) => match p["role"].as_str() {
             Some("user") if child => row.cold_content(&p["content"]),
+            Some("user") if let Some(labels) = InputLabels::read(p) => {
+                let Some(blocks) = p["content"].as_array() else {
+                    row.invalid(0);
+                    return None;
+                };
+                let mut supplied = false;
+                let mut media = false;
+                let mut fallback = Vec::new();
+                for (n, block) in blocks.iter().enumerate() {
+                    match labels.part(n) {
+                        InputPart::Text => {
+                            supplied = true;
+                            row.text(n, User, &block["text"]);
+                        }
+                        InputPart::LegacyText => {
+                            fallback.push(n);
+                            row.text(n, User, &block["text"]);
+                        }
+                        InputPart::Media => {
+                            supplied = true;
+                            media = true;
+                            row.cold(n);
+                        }
+                        InputPart::LegacyMedia => {
+                            media = true;
+                            row.cold(n);
+                        }
+                        InputPart::Context => row.cold(n),
+                        InputPart::Unknown => row.unknown(n),
+                    }
+                }
+                row.media_only_prompt = media
+                    && !row.parts.iter().any(|p| p.text.as_ref().is_some_and(|s| !s.is_empty()));
+                if supplied {
+                    let images = if media {
+                        Images::prepared(blocks, Some(&labels))
+                    } else {
+                        Default::default()
+                    };
+                    return Some(Producer::Labeled { images, fallback, media });
+                }
+                return (!fallback.is_empty()).then(|| {
+                    Producer::Model(if media {
+                        Images::prepared(blocks, Some(&labels))
+                    } else {
+                        Default::default()
+                    })
+                });
+            }
             Some("user") if p.get("source").is_some() || p.get("provenance").is_some() => {
                 // These model-item producer fields are outside the supported protocol.
                 row.ambiguous_content(&p["content"]);
@@ -181,7 +187,11 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                 content(row, &p["content"], User, true);
                 // Fully injected model records need no corroboration and cannot
                 // exhaust the pending-user budget.
-                return row.parts.iter().any(|p| p.class == User).then_some(Producer::Model);
+                return row.parts.iter().any(|p| p.class == User).then(|| {
+                    let blocks =
+                        p["content"].as_array().expect("user spans come from a content array");
+                    Producer::Model(Images::prepared(blocks, None))
+                });
             }
             Some("assistant") => content(row, &p["content"], Agent, true),
             Some("developer" | "system" | "tool") => row.cold_content(&p["content"]),
@@ -239,7 +249,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                     })
                 }));
             row.text(0, User, &p["message"]);
-            return Some(Producer::Ui);
+            return Some(Producer::Ui(Default::default()));
         }
         (Some("event_msg"), Some("agent_message")) => row.text(0, Agent, &p["message"]),
         (Some("event_msg"), Some("agent_reasoning" | "agent_reasoning_raw_content")) => {
@@ -253,7 +263,7 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
                     content(row, &item["content"], User, false);
                     row.media_only_prompt &=
                         item.get("source").is_none() && item.get("provenance").is_none();
-                    return Some(Producer::Ui);
+                    return Some(Producer::Ui(Images::displayed(&item["content"])));
                 }
                 Some("AgentMessage") => content(row, &item["content"], Agent, false),
                 Some("Reasoning") => reasoning(row, item, true),
@@ -319,110 +329,6 @@ pub(super) fn classify(row: &mut RecordInterpretation, v: &Value, child: bool) -
     None
 }
 
-#[derive(Default)]
-pub(super) struct UserInputs {
-    pending: Vec<(u64, Producer, RecordInterpretation)>,
-    turn: u64,
-    bytes: usize,
-    limited: bool,
-    has_ui: bool,
-}
-
-impl UserInputs {
-    pub fn push(
-        &mut self,
-        producer: Producer,
-        mut row: RecordInterpretation,
-        emit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
-    ) -> Result<()> {
-        self.has_ui |= producer == Producer::Ui;
-        // The pending queue owns classified spans, not the rollout's base64 images.
-        self.bytes += row.parts.capacity() * std::mem::size_of::<AuthoredPart>()
-            + row.parts.iter().filter_map(|p| p.text.as_ref()).map(String::capacity).sum::<usize>();
-        if self.bytes > 16 * 1024 * 1024 || self.pending.len() >= 256 {
-            self.limited = true;
-        }
-        if self.limited {
-            for (_, p, mut r) in self.pending.drain(..) {
-                if p == Producer::Model {
-                    withhold(&mut r, true);
-                    r.outcome = Outcome::ResourceLimited;
-                }
-                emit(r)?;
-            }
-            if producer == Producer::Model {
-                withhold(&mut row, true);
-                row.outcome = Outcome::ResourceLimited;
-            }
-            return emit(row);
-        }
-        self.pending.push((self.turn, producer, row));
-        Ok(())
-    }
-    pub fn next_turn(
-        &mut self,
-        emit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
-    ) -> Result<()> {
-        self.turn += 1;
-        // Until a UI producer is observed, response-only rollouts and a preamble
-        // of injected model input are indistinguishable. EOF settles that case.
-        if self.has_ui || self.limited {
-            let has_ui = self.has_ui;
-            self.finish(true, emit)?;
-            self.has_ui = has_ui;
-        }
-        Ok(())
-    }
-
-    pub fn finish(
-        &mut self,
-        complete: bool,
-        emit: &mut dyn FnMut(RecordInterpretation) -> Result<()>,
-    ) -> Result<()> {
-        let mut turn = std::mem::take(self);
-        // Match each native message at most once. The queue has a fixed upper bound.
-        let fingerprints: Vec<_> =
-            turn.pending.iter().map(|(_, _, row)| fingerprint(row)).collect();
-        let mut matched = vec![false; turn.pending.len()];
-        for i in 0..turn.pending.len() {
-            let (turn_id, producer, model) = &turn.pending[i];
-            if *producer != Producer::Model || !model.parts.iter().any(|p| p.class == User) {
-                continue;
-            }
-            let counterpart =
-                turn.pending.iter().enumerate().position(|(j, (other_turn, p, _))| {
-                    *p == Producer::Ui
-                        && turn_id == other_turn
-                        && !matched[j]
-                        && fingerprints[i] == fingerprints[j]
-                });
-            if let Some(j) = counterpart {
-                matched[j] = true;
-                withhold(&mut turn.pending[j].2, false);
-            } else if turn.has_ui || !complete {
-                withhold(&mut turn.pending[i].2, true);
-            }
-        }
-        for (_, _, row) in turn.pending {
-            emit(row)?;
-        }
-        Ok(())
-    }
-}
-
-fn withhold(row: &mut RecordInterpretation, uncertain: bool) {
-    row.media_only_prompt = false;
-    for p in &mut row.parts {
-        if p.class == User {
-            p.class = Cold;
-            p.text = None;
-            if uncertain {
-                row.outcome = Outcome::Opaque;
-            }
-        }
-    }
-}
-
 /// Native response items can be followed by a UI copy. Bind only adjacent
 /// observations of the same role, compatible ID and complete authored parts.
 #[derive(Default)]
@@ -483,18 +389,5 @@ fn span_hash(p: &AuthoredPart) -> Option<[u8; 32]> {
         _ => return None,
     }]);
     hash.update(text.as_bytes());
-    Some(hash.finalize().into())
-}
-
-/// Legacy user_message flattens text inputs with no separator. IDs on the
-/// UI and model representations are independently generated.
-fn fingerprint(row: &RecordInterpretation) -> Option<[u8; 32]> {
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
-    let mut texts = row.parts.iter().filter(|p| p.class == User).filter_map(|p| p.text.as_deref());
-    hash.update(texts.next()?.as_bytes());
-    for text in texts {
-        hash.update(text.as_bytes());
-    }
     Some(hash.finalize().into())
 }

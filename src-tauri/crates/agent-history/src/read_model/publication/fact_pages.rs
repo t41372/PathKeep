@@ -196,7 +196,7 @@ impl Writer {
         }
         obs.images = attachments::inline(harness, v, sqlite_transcript)
             .into_iter()
-            .map(|i| i.typed())
+            .filter_map(|i| i.display_descriptor())
             .collect();
         obs.filename = v
             .pointer("/attachment/filename")

@@ -65,7 +65,7 @@ pub(super) fn scan(
     context: &ParseContext,
     options: &BackupOptions,
     decode_limit: u64,
-    emit: &mut dyn FnMut(crate::NativeEvent) -> Result<()>,
+    references: &mut dyn FnMut(u64, Vec<crate::Reference>) -> Result<()>,
     observe: &mut dyn FnMut(crate::adapters::interpretation::RecordInterpretation) -> Result<()>,
 ) -> Result<Scan> {
     let restart = Cell::new(None);
@@ -88,7 +88,8 @@ pub(super) fn scan(
         digest: (harness == crate::Harness::Codex).then(sha2::Sha256::new),
     };
     let mut input = BufReader::with_capacity(64 * 1024, stream);
-    let mut report = adapter(harness).parse_with_records(&mut input, context, emit, observe)?;
+    let mut report =
+        adapter(harness).parse_for_capture(&mut input, context, references, observe)?;
     // An encrypted body is kept as it is; nothing in it is read or framed.
     let (max_frame, first_line_complete) =
         if report.unknown_suffix.is_none() && report.identified_gap().is_none() {
@@ -109,7 +110,8 @@ pub(super) fn parser_version(
     supplement: Option<&str>,
 ) -> String {
     let parser = match harness {
-        crate::Harness::Antigravity | crate::Harness::Codex => 9,
+        crate::Harness::Codex => 12,
+        crate::Harness::Antigravity => 9,
         crate::Harness::ClaudeCode => 8,
         _ if crate::adapters::interpretation::supported(harness) => 7,
         _ => 4,
@@ -282,9 +284,9 @@ pub(super) fn prepare(
             &context,
             options,
             options.max_decoded_bytes,
-            &mut |event| {
+            &mut |ordinal, references| {
                 check_cancel(options)?;
-                if let Err(error) = refs.observe(event.ordinal, event.references) {
+                if let Err(error) = refs.observe(ordinal, references) {
                     destination_error = Some(error);
                     return Err(Error::Integrity("reference destination write failed".into()));
                 }

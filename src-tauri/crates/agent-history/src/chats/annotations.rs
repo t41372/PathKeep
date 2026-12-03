@@ -54,7 +54,12 @@ pub(super) fn annotate(
             FROM wanted w JOIN ah_chat_attachment a ON a.publication=?1 AND a.source=?3 AND a.display_ordinal=w.n");
         tx.for_each(&refs,args.clone(),|r|{
             let reason=r.get::<Option<String>>(5)?;
-            attachments.entry((source.to_owned(),r.get::<i64>(0)?)).or_default().push(json!({"sourceId":source,"ordinal":r.get::<i64>(1)?,"key":r.get::<String>(2)?,"name":r.get::<Option<String>>(3)?,"kind":r.get::<Option<String>>(4)?,"availability":if reason.is_some(){"missing"}else{"retained"},"reason":reason}));
+            let key = r.get::<String>(2)?;
+            let kind = r.get::<Option<String>>(4)?;
+            let availability = if reason.is_some() { "missing" } else if key.starts_with("inline-") { "inline" } else { "retained" };
+            let mut chip = json!({"sourceId":source,"ordinal":r.get::<i64>(1)?,"key":key,"name":r.get::<Option<String>>(3)?,"kind":kind,"availability":availability,"reason":reason});
+            if availability == "inline" { chip["mimeType"] = json!(kind); }
+            attachments.entry((source.to_owned(),r.get::<i64>(0)?)).or_default().push(chip);
             Ok(())
         })?;
         let banners=format!("WITH wanted(n) AS (VALUES {values}) SELECT a.display_ordinal,a.ordinal,a.code,a.tone,a.at

@@ -49,14 +49,15 @@ pub struct AttachmentQuery {
 pub(crate) struct InlineAttachment<'a> {
     key: String,
     tool_call_id: Option<&'a str>,
+    display: bool,
     data: &'a str,
     mime: Option<&'a str>,
 }
 #[derive(Default, Debug, PartialEq, Clone, serde::Serialize, Deserialize)]
 pub(crate) struct Descriptor {
     pub(crate) tool_call_id: Option<String>,
-    key: String,
-    mime: Option<String>,
+    pub(crate) key: String,
+    pub(crate) mime: Option<String>,
     bytes: u64,
 }
 impl Descriptor {
@@ -69,13 +70,13 @@ impl Descriptor {
     }
 }
 impl InlineAttachment<'_> {
-    pub(crate) fn typed(&self) -> Descriptor {
-        Descriptor {
+    pub(crate) fn display_descriptor(&self) -> Option<Descriptor> {
+        self.display.then(|| Descriptor {
             key: self.key.clone(),
             tool_call_id: self.tool_call_id.map(str::to_owned),
             mime: self.mime.map(str::to_owned),
             bytes: self.size() as u64,
-        }
+        })
     }
     fn size(&self) -> usize {
         (self.data.len() / 4) * 3
@@ -114,7 +115,7 @@ pub(crate) fn inline<'a>(
 ) -> Vec<InlineAttachment<'a>> {
     let mut images = Vec::new();
     let (mut top, mut nested) = (0, 0);
-    crate::adapters::media::visit(harness, record, |block, is_nested, tool_call_id| {
+    let mut collect = |block: &'a Value, is_nested, tool_call_id, display| {
         if !(matches!(block["type"].as_str(), Some("image" | "input_image"))
             || is_nested
                 && matches!(
@@ -131,11 +132,38 @@ pub(crate) fn inline<'a>(
         images.push(InlineAttachment {
             key: format!("{prefix}-{index}"),
             tool_call_id,
+            display,
             data,
             mime,
         });
         *index += 1;
-    });
+    };
+    let p = &record["payload"];
+    if harness == "codex"
+        && record["type"] == "response_item"
+        && p["type"] == "message"
+        && p["role"] == "user"
+        && let Some(labels) = crate::adapters::codex::user_content::InputLabels::read(p)
+    {
+        // Issue every native key in its original position, including hidden media.
+        // Previously published attachment locators must still read the same bytes.
+        for (n, block) in p["content"].as_array().into_iter().flatten().enumerate() {
+            collect(
+                block,
+                false,
+                None,
+                matches!(
+                    labels.part(n),
+                    crate::adapters::codex::user_content::InputPart::Media
+                        | crate::adapters::codex::user_content::InputPart::LegacyMedia
+                ),
+            );
+        }
+    } else {
+        crate::adapters::media::visit(harness, record, |block, nested, call| {
+            collect(block, nested, call, true)
+        });
+    }
     images
 }
 impl Archive {

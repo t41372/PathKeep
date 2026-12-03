@@ -782,3 +782,9 @@ fn classified_prompt_names_the_chat_after_reopen_and_rebuild() {
 
 #[path = "chat_screens/prompt_rule.rs"]
 mod prompt_rule;
+
+#[path = "chat_screens/codex_users.rs"]
+mod codex_users;
+
+#[path = "chat_screens/codex_pasted.rs"]
+mod codex_pasted;

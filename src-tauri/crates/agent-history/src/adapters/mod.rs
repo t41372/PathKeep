@@ -148,6 +148,22 @@ pub trait Adapter: Send + Sync {
     ) -> crate::Result<ParseReport> {
         self.parse(input, context, emit)
     }
+    /// Stream reference occurrences that still require capture. Some native UI
+    /// paths can only be resolved after a later record confirms the same input.
+    fn parse_for_capture(
+        &self,
+        input: &mut dyn BufRead,
+        context: &ParseContext,
+        references: &mut dyn FnMut(u64, Vec<Reference>) -> crate::Result<()>,
+        observe: &mut dyn FnMut(interpretation::RecordInterpretation) -> crate::Result<()>,
+    ) -> crate::Result<ParseReport> {
+        self.parse_with_records(
+            input,
+            context,
+            &mut |e| references(e.ordinal, e.references),
+            observe,
+        )
+    }
 }
 
 /// A single registry prevents discovery and parsing from choosing different readers.

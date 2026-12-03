@@ -6,7 +6,14 @@ use serde_json::Value;
 
 impl ParseState<'_> {
     pub(super) fn media(&mut self, value: &Value, ordinal: u64) {
+        let ui_input =
+            value["type"] == "event_msg" && value["payload"]["item"]["type"] == "UserMessage";
         crate::adapters::media::codex(value, |part, _, _| match part["type"].as_str() {
+            Some("local_image" | "local_audio") if ui_input => {
+                if let Some(path) = part["path"].as_str() {
+                    self.native_input_path(path);
+                }
+            }
             Some("local_image" | "local_audio") => self.local_reference(part, "path"),
             Some("input_image" | "image" | "input_audio" | "audio") => {
                 self.remote_media(part, ordinal);
@@ -18,6 +25,19 @@ impl ParseState<'_> {
             }
             _ => {}
         });
+    }
+
+    /// These occurrences are still present on the native event. Only the
+    /// unfulfilled ones enter the capture report and its occurrence index.
+    pub(super) fn native_input_path(&mut self, path: &str) {
+        if self.native_events && path.len() <= common::REFERENCE_TARGET_BYTES {
+            self.event_references.push(Reference {
+                kind: "attachment".into(),
+                target: path.into(),
+                end_byte_offset: None,
+                end_ordinal_exclusive: None,
+            });
+        }
     }
 
     pub(super) fn remote_media(&mut self, part: &Value, ordinal: u64) {

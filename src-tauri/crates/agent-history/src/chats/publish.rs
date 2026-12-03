@@ -180,6 +180,16 @@ pub(crate) fn stage_summary(
                     "INSERT INTO ah_chat_mirror VALUES(?1,?2,?3,?4)",
                     params![publication, source, n, first as i64],
                 )?;
+                if harness == "codex" && kind == "response_item.message" && role == Some("user") && first > n as u64 {
+                    // Local-image UI inputs can point at temporary paths. Route
+                    // each inline chip back to the prepared model row that owns its bytes.
+                    for image in &obs.images {
+                        tx.execute(
+                            "INSERT INTO ah_chat_attachment VALUES(?1,?2,?3,?4,?5,NULL,?6,NULL)",
+                            params![publication, source, first as i64, n, image.key.as_str(), image.mime.as_deref()],
+                        )?;
+                    }
+                }
                 // A Claude resume physically replays a row, including its attachments.
                 if harness == "claude-code" {
                     return Ok(());
@@ -194,7 +204,11 @@ pub(crate) fn stage_summary(
                 parser.reduce(n, kind, role, time, prompt, facts, sample)
             });
             for (key, name, display_kind, reason) in row.refs {
-                let display = if kind == "attachment" {
+                let ui_file = harness == "codex" && display_kind.as_deref() == Some("attachment")
+                    && matches!(kind.as_str(), "event_msg.item_completed.UserMessage" | "event_msg.user_message");
+                let display = if ui_file {
+                    obs.mirror_of.map_or(n, |original| original as i64)
+                } else if kind == "attachment" {
                     parser.turn.as_ref().map_or(-1, |t| t.ordinal)
                 } else {
                     n

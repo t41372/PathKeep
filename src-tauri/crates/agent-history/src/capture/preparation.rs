@@ -80,8 +80,8 @@ pub(super) fn scan_complete(
         context,
         options,
         options.max_decoded_bytes.min(LANE_BYTES),
-        &mut |event| {
-            if cancelled() || !event.references.is_empty() { Err(Error::Cancelled) } else { Ok(()) }
+        &mut |_, references| {
+            if cancelled() || !references.is_empty() { Err(Error::Cancelled) } else { Ok(()) }
         },
         &mut |row| if cancelled() || row.outcome.unread() { Err(Error::Cancelled) } else { Ok(()) },
     )

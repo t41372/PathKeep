@@ -165,6 +165,8 @@ impl Classifier {
             outcome,
             parts: vec![],
             media_only_prompt: false,
+            user_mirror: None,
+            codex_input_files: Vec::new(),
             delivers_queued_prompt: false,
             native_id: None,
             parent_id: None,
@@ -176,8 +178,19 @@ impl Classifier {
         if let Some(v) = value {
             match version {
                 RecordContext::Codex => {
+                    row.codex_input_files =
+                        crate::adapters::codex::input_files::InputFile::in_record(v);
                     let p = &v["payload"];
-                    let turn = p["turn_id"].as_str();
+                    let turn = p["turn_id"].as_str().or_else(|| {
+                        (v["type"] == "response_item"
+                            && p["type"] == "message"
+                            && p["role"] == "user")
+                            .then(|| {
+                                p.pointer("/internal_chat_message_metadata_passthrough/turn_id")?
+                                    .as_str()
+                            })
+                            .flatten()
+                    });
                     let new_turn = match (self.codex_turn.as_deref(), turn) {
                         (Some(previous), Some(current)) => previous != current,
                         _ => v["type"] == "turn_context",

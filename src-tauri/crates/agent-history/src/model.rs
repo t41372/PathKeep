@@ -176,7 +176,8 @@ impl Default for SessionMetadata {
 /// One native object plus searchable facts; payload retains unknown fields/types.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NativeEvent {
-    /// Transient occurrence evidence streams to the projection without growing ParseReport.
+    /// Original reference occurrences. Capture uses the adapter’s settled occurrences
+    /// so a UI path already supplied by the conversation does not become a file lookup.
     #[serde(skip)]
     pub references: Vec<Reference>,
     pub ordinal: u64,

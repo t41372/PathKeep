@@ -184,7 +184,8 @@ impl Archive {
         job: &JobControl,
     ) -> Result<Value> {
         let (version, _) = self.member_version(h, source)?;
-        let record = self.evidence_record(&version, ordinal, job)?;
+        let mut record = self.evidence_record(&version, ordinal, job)?;
+        self.filter_fallback_parts(&version, std::iter::once((ordinal, &mut record.parts)), job)?;
         Ok(json!(record.parts.into_iter().map(|p|{
             use crate::read_model::PartKind::*;
             json!({"kind":match p.kind { Text=>"text",Thinking=>"thinking",CallInput=>"callInput",CallResult=>"callResult"},"text":p.text})

@@ -20,6 +20,9 @@ pub struct RecordPart {
     /// Native block before the display walk skips empty or opaque siblings.
     #[serde(skip)]
     pub(crate) block: Option<usize>,
+    /// Mixed Codex input can contain a legacy block whose authorship is settled later in the rollout.
+    #[serde(skip)]
+    pub(crate) needs_user_span: bool,
     /// Start of the serialized argument within a call's display text.
     #[serde(skip)]
     pub(crate) arguments: Option<usize>,
@@ -35,7 +38,7 @@ pub struct Omitted {
 
 impl RecordPart {
     pub fn new(kind: PartKind, text: String) -> Self {
-        Self { kind, text, omitted: None, block: Some(0), arguments: None }
+        Self { kind, text, needs_user_span: false, omitted: None, block: Some(0), arguments: None }
     }
 }
 

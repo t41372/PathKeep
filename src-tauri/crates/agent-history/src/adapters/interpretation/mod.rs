@@ -4,7 +4,7 @@ mod antigravity;
 mod claude;
 pub(crate) use claude::queued_prompt;
 mod codex;
-pub(crate) use codex::injected as codex_injected;
+pub(crate) use crate::adapters::codex::user_content::injected as codex_injected;
 mod deepseek;
 mod pi;
 mod queued_prompts;
@@ -123,6 +123,10 @@ pub struct RecordInterpretation {
     pub parts: Vec<AuthoredPart>,
     /// A human message made entirely of native media has no authored text span.
     pub(crate) media_only_prompt: bool,
+    /// Physical counterpart and indices of inline images needed on its reader row.
+    pub(crate) user_mirror: Option<(u64, Vec<usize>)>,
+    /// UI path occurrences that still need file resolution after message pairing.
+    pub(crate) codex_input_files: Vec<crate::adapters::codex::input_files::InputFile>,
     pub(crate) delivers_queued_prompt: bool,
     pub native_id: Option<String>,
     pub parent_id: Option<String>,

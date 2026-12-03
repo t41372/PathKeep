@@ -181,6 +181,18 @@ pub(crate) fn parts(event: &NativeEvent) -> Vec<RecordPart> {
             if !item["content"].is_null() =>
         {
             let mut parts = parts::content(&item["content"], PartKind::Text);
+            if item["role"] == "user"
+                && let Some(labels) = super::user_content::InputLabels::read(item)
+            {
+                // A single model message can contain both supplied and generated text.
+                use super::user_content::InputPart;
+                parts.retain_mut(|part| {
+                    let Some(n) = part.block else { return false };
+                    let kind = labels.part(n);
+                    part.needs_user_span = kind == InputPart::LegacyText;
+                    matches!(kind, InputPart::Text | InputPart::LegacyText)
+                });
+            }
             if item["type"] == "agent_message" {
                 // The classifier takes this envelope's message field.
                 for part in &mut parts {

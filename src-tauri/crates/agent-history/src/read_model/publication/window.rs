@@ -82,6 +82,11 @@ impl Window {
                             Ok(())
                         },
                     )?;
+                    a.filter_fallback_parts(
+                        &owner,
+                        rows.iter_mut().map(|r| (r.ordinal.0, &mut r.parts)),
+                        &budget,
+                    )?;
                     budget.max_decoded_bytes -= work;
                     rows
                 }
