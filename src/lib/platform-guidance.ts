@@ -9,7 +9,6 @@
  * - `SupportedPlatform`
  * - `normalizePlatform`
  * - `macosFullDiskAccessSettingsUrl`
- * - `hasSafariAccessIssue`
  * - `browserDiscoveryState`
  * - `needsSchedulerReview`
  *
@@ -100,20 +99,6 @@ export function browserDiscoveryState(
   if (issue != null && issue !== '') return 'discovery-error'
   if (profileCount === 0) return 'empty'
   return 'ok'
-}
-
-/**
- * Returns whether safari access issue.
- *
- * This helper should stay small, explicit, and easy to test because multiple routes rely on it as a shared contract.
- */
-export function hasSafariAccessIssue(profiles: BrowserProfile[]) {
-  return profiles.some(
-    (profile) =>
-      profile.browserFamily === 'safari' &&
-      (hasBrowserProfileAccessIssue(profile) ||
-        (!profile.historyExists && Boolean(profile.historyPath))),
-  )
 }
 
 /**

@@ -12,7 +12,10 @@ import { dateKeyIn, dayAsUtcDate, daysBetween } from '@/lib/time-zone'
 import { useI18n } from './context'
 import type { Translator } from './runtime'
 
-const cache = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>()
+const cache = new Map<
+  string,
+  Intl.NumberFormat | Intl.DateTimeFormat | Intl.ListFormat
+>()
 
 function numberFormat(locale: string, options: Intl.NumberFormatOptions = {}) {
   const key = `n|${locale}|${JSON.stringify(options)}`
@@ -29,6 +32,16 @@ function dateFormat(locale: string, options: Intl.DateTimeFormatOptions) {
   let format = cache.get(key) as Intl.DateTimeFormat | undefined
   if (!format) {
     format = new Intl.DateTimeFormat(locale, options)
+    cache.set(key, format)
+  }
+  return format
+}
+
+function listFormat(locale: string) {
+  const key = `l|${locale}`
+  let format = cache.get(key) as Intl.ListFormat | undefined
+  if (!format) {
+    format = new Intl.ListFormat(locale, { type: 'conjunction' })
     cache.set(key, format)
   }
   return format
@@ -128,6 +141,8 @@ export function createFormatters(
   }
   return {
     number: (value: number) => numberFormat(locale).format(value),
+    /** "Chrome, Edge, and Firefox"; "Chrome、Edge和Firefox". */
+    list: (items: string[]) => listFormat(locale).format(items),
     compact: (value: number) =>
       numberFormat(locale, {
         notation: 'compact',

@@ -1,31 +1,34 @@
 /**
  * Browsing history's pane in the sources step: the browser profiles the
- * snapshot discovered, each with its history file's size. Explains Safari's
- * Full Disk Access and lets the user check again after granting it; a
- * profile that becomes readable then is left for the user to tick.
+ * snapshot discovered, each with its history file's size. Names every browser
+ * the system refuses and how to allow it (macOS: Full Disk Access, one switch
+ * for all of them; elsewhere the folders' permissions), and lets the user
+ * check again; a profile that becomes readable then is left for the user to
+ * tick.
  *
  * Not responsible for saving the selection (the page does, on Continue) or
  * the pane's header and list (`source-pane.tsx`).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ScanSearch, ShieldAlert, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { appClient } from '@/lib/backend-client/app'
 import { supportClient } from '@/lib/backend-client/support'
 import { BrowserIcon } from '@/lib/browser-icons'
+import { refusedBrowsers, sourceList } from '@/features/backup/source-list'
 import { cn } from '@/lib/cn'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
 import {
   browserDiscoveryState,
-  hasSafariAccessIssue,
   isBrowserProfileReadable,
   macosFullDiskAccessSettingsUrl,
 } from '@/lib/platform-guidance'
 import { queryKeys } from '@/lib/query'
 import { useSnapshot } from '@/lib/queries/app'
+import { isMacOsHost } from '@/lib/runtime'
 import type { BrowserProfile } from '@/lib/types'
 import { listedProfiles } from './draft'
 import { InlineError } from './inline-error'
@@ -58,6 +61,7 @@ export function BrowserSources({
   onFilter: (filter: string) => void
 }) {
   const { t } = useI18n()
+  const format = useFormat()
   const snapshot = useSnapshot()
   const recheck = useRecheck()
   const [openFailed, setOpenFailed] = useState<string | null>(null)
@@ -66,9 +70,12 @@ export function BrowserSources({
     snapshot.browserDiscoveryIssue,
     profiles.length,
   )
-  const needsAccess =
-    discovery === 'full-disk-access' ||
-    hasSafariAccessIssue(snapshot.browserProfiles)
+  const refused = useMemo(
+    () => refusedBrowsers(sourceList(snapshot, undefined)),
+    [snapshot],
+  )
+  const mac = isMacOsHost()
+  const needsAccess = discovery === 'full-disk-access' || refused.length > 0
   const chosen = new Set(selected)
   const items = profiles.map((profile) => ({
     id: profile.profileId,
@@ -150,10 +157,21 @@ export function BrowserSources({
           <ShieldAlert className="mt-0.5 size-[18px] shrink-0 text-brand" />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-sm font-medium">
-              {t('onboarding.browsers.fullDiskAccess.title')}
+              {mac && refused.length === 0
+                ? t('onboarding.browsers.fullDiskAccess.titleUnnamed')
+                : t(
+                    mac
+                      ? 'onboarding.browsers.fullDiskAccess.title'
+                      : 'onboarding.browsers.denied.title',
+                    { browsers: format.list(refused) },
+                  )}
             </span>
             <span className="text-[13px] leading-normal text-muted-foreground">
-              {t('onboarding.browsers.fullDiskAccess.body')}
+              {t(
+                mac
+                  ? 'onboarding.browsers.fullDiskAccess.body'
+                  : 'onboarding.browsers.denied.body',
+              )}
             </span>
             {openFailed && (
               <InlineError
@@ -169,9 +187,11 @@ export function BrowserSources({
             )}
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">
-            <Button size="sm" onClick={() => void openSettings()}>
-              {t('onboarding.browsers.fullDiskAccess.open')}
-            </Button>
+            {mac && (
+              <Button size="sm" onClick={() => void openSettings()}>
+                {t('onboarding.browsers.fullDiskAccess.open')}
+              </Button>
+            )}
             {recheckButton}
           </div>
         </div>

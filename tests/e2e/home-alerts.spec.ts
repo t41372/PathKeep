@@ -24,11 +24,27 @@
  *   the kind under Problems and lists each kind's result under the wake; a
  *   wake where both backed up clears it.
  *
+ * - A browser the system won't let PathKeep read is named, whichever it is
+ *   and however many others are read: Chrome's folder closed while Firefox
+ *   is read (before, only Safari was ever named, and only when no browser
+ *   was found). Home names Google Chrome and leads to Backup, whose notice
+ *   names it with the way to allow it (macOS: Full Disk Access; elsewhere
+ *   its folder, named under each chosen profile). Once it can be read again,
+ *   a rescan clears both. Not checked where the account reads folders closed
+ *   to it (root).
+ *
  * Leaves the password in the keychain: the restart project reopens the
  * archive from it. Removes the wakes it records, so the ledger is as the
  * first test left it.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { fixture } from './support/fixture'
@@ -330,4 +346,76 @@ test('a kind that needs a look after an automatic backup is named, and another k
   }
   await openHome(page)
   await expect(alerts(page)).toHaveCount(0)
+})
+
+test('a browser the system refuses is named on Home and in Backup, and both clear once it can be read', async ({
+  page,
+}) => {
+  const chrome = fixture().chromeUserDataRoot
+  const mode = statSync(chrome).mode & 0o777
+  const mac = process.platform === 'darwin'
+  const sources = page
+    .getByRole('heading', { name: 'Sources' })
+    .locator('xpath=ancestor::section[1]')
+  const notice = sources.getByText(
+    mac
+      ? 'Allow Full Disk Access to back up Google Chrome'
+      : 'PathKeep can’t read Google Chrome',
+    { exact: true },
+  )
+  const refusedAlert = alerts(page)
+    .getByRole('listitem')
+    .filter({ hasText: 'PathKeep can’t read Google Chrome' })
+  chmodSync(chrome, 0o000)
+  try {
+    let closed = true
+    try {
+      readdirSync(chrome)
+      closed = false
+    } catch {
+      // Closed to this account, as intended.
+    }
+    test.skip(
+      !closed,
+      'This account reads folders closed to it (root), so access can’t be refused here.',
+    )
+
+    await openHome(page)
+    await expect(refusedAlert).toContainText(
+      mac
+        ? 'until you give it Full Disk Access'
+        : 'The system doesn’t let PathKeep open their folders',
+    )
+    await expect(alerts(page)).not.toContainText('Safari')
+    await refusedAlert.getByRole('link', { name: 'Open Backup' }).click()
+    await expect(page).toHaveURL(/#\/browsing\/backup$/)
+    await expect(notice).toBeVisible()
+    if (mac) {
+      await expect(sources.getByRole('button', { name: 'Grant' })).toBeVisible()
+    }
+    // Both chosen Chrome profiles stay listed and say why; Firefox is read.
+    for (const profile of ['Personal', 'Work']) {
+      const row = sources.getByRole('listitem').filter({
+        has: page.getByRole('switch', {
+          name: `Back up Google Chrome ${profile}`,
+        }),
+      })
+      await expect(row).toContainText(
+        mac
+          ? 'macOS keeps this history from PathKeep until it has Full Disk Access.'
+          : `PathKeep isn’t allowed to read ${chrome}.`,
+      )
+    }
+    await expect(
+      sources.getByRole('switch', { name: 'Back up Firefox default-release' }),
+    ).toBeChecked()
+  } finally {
+    chmodSync(chrome, mode)
+  }
+
+  // Readable again: a rescan finds Chrome, and nothing names it any more.
+  await sources.getByRole('button', { name: 'Rescan' }).first().click()
+  await expect(notice).toBeHidden()
+  await openHome(page)
+  await expect(refusedAlert).toBeHidden()
 })

@@ -18,9 +18,11 @@
  */
 import { useMemo } from 'react'
 import { scheduleIssueText } from '@/features/backup/schedule-copy'
-import { useI18n } from '@/lib/i18n'
+import { refusedBrowsers, sourceList } from '@/features/backup/source-list'
+import { useFormat, useI18n } from '@/lib/i18n'
 import { browserDiscoveryState } from '@/lib/platform-guidance'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
+import { isMacOsHost } from '@/lib/runtime'
 import { spaceBackupPath, type SpaceWithPagesId } from '@/lib/spaces'
 import { useScheduleStatus } from '@/lib/queries/schedule'
 
@@ -43,6 +45,7 @@ export function useHomeAlerts(
   space: SpaceWithPagesId = 'browsing',
 ): HomeAlert[] {
   const { t } = useI18n()
+  const format = useFormat()
   const snapshot = useSnapshot()
   const schedule = useScheduleStatus()
   const { mutate: saveConfig } = useSaveConfig()
@@ -79,14 +82,34 @@ export function useHomeAlerts(
             snapshot.browserProfiles.length,
           )
         : null
-    if (discovery === 'full-disk-access' || discovery === 'discovery-error') {
-      const key =
-        discovery === 'full-disk-access' ? 'fullDiskAccess' : 'discoveryError'
+    // Browsers the system refuses: a chosen profile, or a folder whose
+    // profiles couldn't even be listed. One left out on purpose isn't named.
+    const refused =
+      space === 'browsing'
+        ? refusedBrowsers(sourceList(snapshot, undefined), { chosenOnly: true })
+        : []
+    if (discovery === 'full-disk-access' || refused.length > 0) {
+      const mac = isMacOsHost()
+      const key = mac ? 'fullDiskAccess' : 'browsersDenied'
       alerts.push({
-        id: `discovery:${discovery}`,
+        id: 'discovery:refused',
         tone: 'warning',
-        title: t(`home.alerts.${key}.title`),
+        title:
+          mac && refused.length === 0
+            ? t('home.alerts.fullDiskAccess.titleUnnamed')
+            : t(`home.alerts.${key}.title`, {
+                browsers: format.list(refused),
+              }),
         detail: t(`home.alerts.${key}.detail`),
+        action: openBackup,
+      })
+    }
+    if (discovery === 'discovery-error') {
+      alerts.push({
+        id: 'discovery:discovery-error',
+        tone: 'warning',
+        title: t('home.alerts.discoveryError.title'),
+        detail: t('home.alerts.discoveryError.detail'),
         action: openBackup,
       })
     }
@@ -131,5 +154,5 @@ export function useHomeAlerts(
       }
     }
     return alerts
-  }, [t, snapshot, schedule.data, saveConfig, space])
+  }, [t, format, snapshot, schedule.data, saveConfig, space])
 }

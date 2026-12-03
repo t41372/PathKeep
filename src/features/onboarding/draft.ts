@@ -27,6 +27,7 @@ import {
   browserDiscoveryState,
   isBrowserProfileReadable,
 } from '@/lib/platform-guidance'
+import { refusedBrowsers, sourceList } from '@/features/backup/source-list'
 import type { AppSnapshot, BrowserProfile } from '@/lib/types'
 
 export const steps = [
@@ -138,15 +139,16 @@ export function initialDraft(snapshot: AppSnapshot): Draft {
 }
 
 /**
- * Whether browsing history has a source here: a history file, or Safari
- * that macOS hides (it counts as found; the sources step explains it).
+ * Whether browsing history has a source here: a history file, or a browser
+ * the system hides (it counts as found; the sources step explains it).
  */
 export function browsingFound(snapshot: AppSnapshot) {
   const listed = listedProfiles(snapshot.browserProfiles).length
   return (
     listed > 0 ||
     browserDiscoveryState(snapshot.browserDiscoveryIssue, listed) ===
-      'full-disk-access'
+      'full-disk-access' ||
+    refusedBrowsers(sourceList(snapshot, undefined)).length > 0
   )
 }
 

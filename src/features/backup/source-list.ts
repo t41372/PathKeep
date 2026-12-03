@@ -6,9 +6,10 @@
  *
  * Responsibilities: each row's status from the snapshot (the backend's
  * availability for a selected profile, the profile's own access facts for
- * one that isn't), grouping by browser, and which scan problems at a
- * browser's folders no listed profile explains (those show as a quiet line
- * under that browser, never as an app-wide warning).
+ * one that isn't), grouping by browser, which scan problems at a
+ * browser's folders no listed profile explains (a quiet line under that
+ * browser), and which browsers the system refuses (`refusedBrowsers`), the
+ * one list every screen that warns about access names.
  * Not responsible for: drawing (`sources-card.tsx`) or changing the
  * selection. Nothing here adds or drops a saved selection.
  */
@@ -33,8 +34,6 @@ export interface SourceItem {
   profileId: string
   browserName: string
   profileName: string
-  /** Safari's refusal is lifted in Full Disk Access; other browsers name the folder. */
-  safari: boolean
   selected: boolean
   status: SourceStatus
   /** The folder PathKeep may not read, when the scan says which (`needsPermission`). */
@@ -127,7 +126,6 @@ export function sourceList(
       profileId: profile.profileId,
       browserName: profile.browserName,
       profileName: profile.profileName,
-      safari: profile.browserFamily === 'safari',
       selected: isSelected,
       status,
       folder: profile.profilePath || null,
@@ -168,7 +166,6 @@ export function sourceList(
         saved.get(profileId)?.lastKnownDisplayName ??
         stat?.profileName ??
         profileId.slice(profileId.indexOf(':') + 1),
-      safari: key === 'safari',
       selected: true,
       status,
       folder,
@@ -184,4 +181,35 @@ export function sourceList(
   }
 
   return { browsers: [...browsers.values()], withoutHistory }
+}
+
+/**
+ * The browsers the system won't let PathKeep read, by name, in list order:
+ * one with a refused profile, or with a refused folder no row explains.
+ *
+ * Why this exists: macOS refuses every browser alike without Full Disk
+ * Access, not only Safari. A screen that names one browser, or none, leaves
+ * the others looking absent while they go unsaved (2026-12-02: Chrome, Edge
+ * and Firefox missing, the warning naming Safari).
+ *
+ * `chosenOnly` leaves out a listed profile the user hasn't chosen: one left
+ * out on purpose is no reason to warn. A refused folder still counts,
+ * because nothing in it could be chosen.
+ */
+export function refusedBrowsers(
+  list: SourceList,
+  { chosenOnly = false }: { chosenOnly?: boolean } = {},
+): string[] {
+  return list.browsers
+    .filter(
+      (browser) =>
+        browser.items.some(
+          (item) =>
+            item.status === 'needsPermission' && (!chosenOnly || item.selected),
+        ) ||
+        browser.issues.some(
+          (issue) => issue.code === 'source-permission-denied',
+        ),
+    )
+    .map((browser) => browser.browserName)
 }

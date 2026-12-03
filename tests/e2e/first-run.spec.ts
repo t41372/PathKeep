@@ -7,21 +7,37 @@
  * Proves: the first backup archives exactly the visits in the chosen
  * profiles (no profile counted twice, none dropped), the archive really is
  * encrypted with the key stored, and the browsers' own files are untouched.
+ * A browser whose folder the system refuses is named on the browsers step
+ * while the others are listed (macOS: Full Disk Access, elsewhere the
+ * folder), and is found by Check again once it can be read. Not checked
+ * where the account reads folders closed to it (root).
  * Agent conversations, found and so ticked at first, stay off once
  * unticked, with none of their choices written.
  * Home, opened while the first Insights build waits, says it is working them
  * out instead of showing empty cards, and fills in once the build has run.
  */
+import { chmodSync, readdirSync, statSync } from 'node:fs'
 import { expect, test, type Locator } from '@playwright/test'
 import {
   archivedVisits,
   backend,
   browserFileHashes,
   expectCount,
+  fixture,
   parseCount,
 } from './support/fixture'
 
 const PASSWORD = 'correct horse battery'
+
+/** Whether this account is kept out of a folder closed to it (root is not). */
+function refused(folder: string) {
+  try {
+    readdirSync(folder)
+    return false
+  } catch {
+    return true
+  }
+}
 
 test('onboarding sets up an encrypted archive and backs up the chosen browsers', async ({
   page,
@@ -33,37 +49,63 @@ test('onboarding sets up an encrypted archive and backs up the chosen browsers',
   // machine's speed.
   await setBackgroundWork(false)
 
-  await page.goto('/')
-  await expect(
-    page.getByRole('heading', {
-      name: 'Keep what gets deleted automatically',
-    }),
-  ).toBeVisible()
-  await page.getByRole('button', { name: 'Get started' }).click()
+  // Firefox's profiles folder is closed to PathKeep at first, the way macOS
+  // closes every browser's without Full Disk Access: the browsers step names
+  // Firefox while Chrome is listed, and finds it once it can be read.
+  const firefox = fixture().firefoxProfilesRoot
+  const firefoxMode = statSync(firefox).mode & 0o777
+  chmodSync(firefox, 0o000)
+  const refusable = refused(firefox)
+  if (!refusable) chmodSync(firefox, firefoxMode)
+  try {
+    await page.goto('/')
+    await expect(
+      page.getByRole('heading', {
+        name: 'Keep what gets deleted automatically',
+      }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Get started' }).click()
 
-  // Browsing history only. The fixture's Agent tool folders make Agent
-  // conversations start ticked; every project after this one expects them
-  // off, so they are unticked here (onboarding-agent.spec chooses them).
-  await expect(
-    page.getByRole('heading', { name: 'What should PathKeep keep?' }),
-  ).toBeVisible()
-  const agentKind = page.getByRole('checkbox', {
-    name: 'Agent conversations',
-    exact: true,
-  })
-  await expect(agentKind).toBeChecked()
-  await agentKind.click()
-  await expect(agentKind).not.toBeChecked()
-  await expect(
-    page.getByRole('checkbox', { name: 'Browsing history', exact: true }),
-  ).toBeChecked()
-  await page.getByRole('button', { name: 'Continue' }).click()
+    // Browsing history only. The fixture's Agent tool folders make Agent
+    // conversations start ticked; every project after this one expects them
+    // off, so they are unticked here (onboarding-agent.spec chooses them).
+    await expect(
+      page.getByRole('heading', { name: 'What should PathKeep keep?' }),
+    ).toBeVisible()
+    const agentKind = page.getByRole('checkbox', {
+      name: 'Agent conversations',
+      exact: true,
+    })
+    await expect(agentKind).toBeChecked()
+    await agentKind.click()
+    await expect(agentKind).not.toBeChecked()
+    await expect(
+      page.getByRole('checkbox', { name: 'Browsing history', exact: true }),
+    ).toBeChecked()
+    await page.getByRole('button', { name: 'Continue' }).click()
 
+    await expect(
+      page.getByRole('heading', { name: 'Here’s what PathKeep found' }),
+    ).toBeVisible()
+    if (refusable) {
+      const notice = page.getByText(
+        process.platform === 'darwin'
+          ? 'Allow Full Disk Access to back up Firefox'
+          : 'PathKeep can’t read Firefox',
+        { exact: true },
+      )
+      await expect(notice).toBeVisible()
+      await expect(page.getByText('Google Chrome').first()).toBeVisible()
+      chmodSync(firefox, firefoxMode)
+      await page.getByRole('button', { name: 'Check again' }).click()
+      await expect(notice).toBeHidden()
+      await expect(page.getByText('default-release').first()).toBeVisible()
+    }
+  } finally {
+    chmodSync(firefox, firefoxMode)
+  }
   // Browsers: keep the two Chrome profiles and Firefox. The Firefox forks
   // point at the same synthetic profile, so they must stay unchecked.
-  await expect(
-    page.getByRole('heading', { name: 'Here’s what PathKeep found' }),
-  ).toBeVisible()
   const want = [
     /Google Chrome\s*Personal/,
     /Google Chrome\s*Work/,

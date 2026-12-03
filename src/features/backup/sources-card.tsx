@@ -1,7 +1,7 @@
 /**
  * Sources: every browser profile PathKeep discovered, and every saved choice
  * it didn't find this time, with a switch to include it in backups. Also
- * where a missing Safari permission or a failed scan is explained.
+ * where browsers the system refuses, or a failed scan, are explained.
  *
  * Profiles are grouped by browser (the user's choice, 2026-10-12): a browser
  * with one profile is one row; one with several has a row of its own (how
@@ -12,9 +12,11 @@
  *
  * A chosen profile that isn't here any more stays under its browser by its
  * last known name and can be switched off, not on; one PathKeep may not read
- * says so (Safari: Full Disk Access; others: the folder). A folder of a
+ * says so (macOS: Full Disk Access; elsewhere: the folder). A folder of a
  * browser the scan couldn't read, that no row explains, is one quiet line
- * under that browser. Which rows and lines there are is decided in
+ * under that browser. Every browser the system refuses is named in one notice
+ * at the top, with the way to allow it: on macOS Full Disk Access lifts the
+ * refusal for all of them at once. Which rows and lines there are is decided in
  * `source-list.ts`; nothing here changes the saved choice except a switch.
  *
  * Switching off the last browser while browsing history is the only kind
@@ -46,9 +48,11 @@ import { useFormat, useI18n, type Translator } from '@/lib/i18n'
 import { browserDiscoveryState } from '@/lib/platform-guidance'
 import { queryKeys } from '@/lib/query'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
+import { isMacOsHost } from '@/lib/runtime'
 import type { BrowserDiscoveryIssue } from '@/lib/types'
 import { openFullDiskAccess } from './full-disk-access'
 import {
+  refusedBrowsers,
   sourceList,
   type BrowserSources,
   type SourceItem,
@@ -97,13 +101,17 @@ function useRescan() {
 }
 
 /** The line under a row's name when its status needs saying. */
-function detailOf(t: Translator, item: SourceItem): string | null {
+function detailOf(
+  t: Translator,
+  item: SourceItem,
+  mac: boolean,
+): string | null {
   switch (item.status) {
     case 'notFound':
       // Unchosen ones sit in the group whose hint says it.
       return item.selected ? t('backup.sources.detail.notFound') : null
     case 'needsPermission':
-      if (item.safari) return t('backup.sources.detail.fullDiskAccess')
+      if (mac) return t('backup.sources.detail.fullDiskAccess')
       return item.folder
         ? t('backup.sources.detail.denied', { folder: item.folder })
         : t('backup.sources.detail.deniedNoFolder')
@@ -169,11 +177,9 @@ function SourceRow({
 }) {
   const { t } = useI18n()
   const format = useFormat()
-  const rescan = useRescan()
   const { status } = item
-  const canGrant = status === 'needsPermission' && item.safari
   const name = `${item.browserName} ${item.profileName}`
-  const detail = detailOf(t, item)
+  const detail = detailOf(t, item, isMacOsHost())
 
   return (
     <li className="border-t first:border-t-0">
@@ -234,27 +240,6 @@ function SourceRow({
             </span>
           )}
         </div>
-        {canGrant && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              void openFullDiskAccess(t('backup.sources.grantFailed'))
-            }
-          >
-            {t('backup.sources.grant')}
-          </Button>
-        )}
-        {canGrant && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={rescan.isPending}
-            onClick={() => rescan.mutate()}
-          >
-            {t('backup.sources.checkAgain')}
-          </Button>
-        )}
         <Badge
           variant="secondary"
           className={cn(
@@ -419,42 +404,34 @@ function UnreadBrowser({ browser }: { browser: BrowserSources }) {
   )
 }
 
-function DiscoveryNotice({
-  kind,
-}: {
-  kind: 'full-disk-access' | 'discovery-error' | 'empty'
-}) {
+/**
+ * Names every browser the system refuses, with the way to allow them: on
+ * macOS one switch (Full Disk Access) for all; elsewhere the folders, named in
+ * the lines under each browser. With no names (macOS refused the scan itself),
+ * it speaks of the browsers in general.
+ */
+function AccessNotice({ browsers }: { browsers: string[] }) {
   const { t } = useI18n()
+  const format = useFormat()
   const rescan = useRescan()
-  const key =
-    kind === 'full-disk-access'
-      ? 'fullDiskAccess'
-      : kind === 'empty'
-        ? 'empty'
-        : 'error'
-  const Icon =
-    kind === 'empty'
-      ? ScanSearch
-      : kind === 'full-disk-access'
-        ? ShieldAlert
-        : TriangleAlert
+  const mac = isMacOsHost()
+  const key = mac ? 'fullDiskAccess' : 'denied'
   return (
     <div className="flex items-start gap-3 border-t px-5 py-4 first:border-t-0">
-      <Icon
-        className={cn(
-          'mt-0.5 size-4 shrink-0',
-          kind === 'empty' ? 'text-muted-foreground' : 'text-brand',
-        )}
-      />
+      <ShieldAlert className="mt-0.5 size-4 shrink-0 text-brand" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm font-medium">
-          {t(`backup.sources.notice.${key}.title`)}
+          {mac && browsers.length === 0
+            ? t('backup.sources.notice.fullDiskAccess.titleUnnamed')
+            : t(`backup.sources.notice.${key}.title`, {
+                browsers: format.list(browsers),
+              })}
         </span>
         <span className="text-[13px] text-muted-foreground">
           {t(`backup.sources.notice.${key}.body`)}
         </span>
       </div>
-      {kind === 'full-disk-access' && (
+      {mac && (
         <Button
           size="sm"
           variant="outline"
@@ -471,9 +448,40 @@ function DiscoveryNotice({
         disabled={rescan.isPending}
         onClick={() => rescan.mutate()}
       >
-        {kind === 'full-disk-access'
-          ? t('backup.sources.checkAgain')
-          : t('backup.sources.rescan')}
+        {mac ? t('backup.sources.checkAgain') : t('backup.sources.rescan')}
+      </Button>
+    </div>
+  )
+}
+
+function DiscoveryNotice({ kind }: { kind: 'discovery-error' | 'empty' }) {
+  const { t } = useI18n()
+  const rescan = useRescan()
+  const key = kind === 'empty' ? 'empty' : 'error'
+  const Icon = kind === 'empty' ? ScanSearch : TriangleAlert
+  return (
+    <div className="flex items-start gap-3 border-t px-5 py-4 first:border-t-0">
+      <Icon
+        className={cn(
+          'mt-0.5 size-4 shrink-0',
+          kind === 'empty' ? 'text-muted-foreground' : 'text-brand',
+        )}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm font-medium">
+          {t(`backup.sources.notice.${key}.title`)}
+        </span>
+        <span className="text-[13px] text-muted-foreground">
+          {t(`backup.sources.notice.${key}.body`)}
+        </span>
+      </div>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={rescan.isPending}
+        onClick={() => rescan.mutate()}
+      >
+        {t('backup.sources.rescan')}
       </Button>
     </div>
   )
@@ -498,10 +506,12 @@ export function SourcesCard() {
     snapshot.browserProfiles.length,
   )
 
-  const { browsers, withoutHistory } = useMemo(
+  const list = useMemo(
     () => sourceList(snapshot, stats.data),
     [snapshot, stats.data],
   )
+  const { browsers, withoutHistory } = list
+  const refused = useMemo(() => refusedBrowsers(list), [list])
   const rows: RowProps = {
     statById,
     statsState,
@@ -544,10 +554,15 @@ export function SourcesCard() {
         </Button>
       </header>
       <ul className="border-t">
-        {discovery === 'full-disk-access' || discovery === 'discovery-error' ? (
-          <DiscoveryNotice kind={discovery} />
-        ) : null}
-        {discovery === 'empty' && <DiscoveryNotice kind="empty" />}
+        {(discovery === 'full-disk-access' || refused.length > 0) && (
+          <AccessNotice browsers={refused} />
+        )}
+        {discovery === 'discovery-error' && (
+          <DiscoveryNotice kind="discovery-error" />
+        )}
+        {discovery === 'empty' && refused.length === 0 && (
+          <DiscoveryNotice kind="empty" />
+        )}
         {browsers.map((browser) =>
           browser.items.length === 0 ? (
             <UnreadBrowser key={browser.browserName} browser={browser} />

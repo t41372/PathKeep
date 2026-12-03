@@ -12,10 +12,18 @@ export const home = defineMessages({
       openSecurity: 'Open Security settings',
       openSchedule: 'Open schedule settings',
       scheduleFallback: 'Automatic backup needs attention',
+      /** Browsers macOS won't let PathKeep read; `titleUnnamed` when it can't say which. */
       fullDiskAccess: {
-        title: 'Safari’s history can’t be read',
+        title: 'PathKeep can’t read {browsers}',
+        titleUnnamed: 'PathKeep can’t read your browsers',
         detail:
-          'macOS keeps Safari’s history from PathKeep until you give it Full Disk Access. Until then Safari is not backed up.',
+          'macOS keeps their history from PathKeep until you give it Full Disk Access. Until then it isn’t backed up.',
+      },
+      /** Browsers whose folders the system won't let PathKeep open (not macOS). */
+      browsersDenied: {
+        title: 'PathKeep can’t read {browsers}',
+        detail:
+          'The system doesn’t let PathKeep open their folders, so their history isn’t backed up. Backup names the folders.',
       },
       discoveryError: {
         title: 'PathKeep couldn’t look for your browsers',
@@ -117,9 +125,15 @@ export const home = defineMessages({
       openSchedule: '打开排程设置',
       scheduleFallback: '自动备份需要处理',
       fullDiskAccess: {
-        title: '读不到 Safari 的历史',
+        title: '读不到 {browsers} 的历史',
+        titleUnnamed: '读不到浏览器的历史',
         detail:
-          '在你给 PathKeep 完全磁盘访问权限之前，macOS 不让它读 Safari 的历史，这期间 Safari 不会被备份。',
+          '在你给 PathKeep 完全磁盘访问权限之前，macOS 不让它读这些历史，这期间它们不会被备份。',
+      },
+      browsersDenied: {
+        title: '读不到 {browsers} 的历史',
+        detail:
+          '系统不让 PathKeep 打开它们的文件夹，所以这些历史不会被备份。备份页会列出是哪些文件夹。',
       },
       discoveryError: {
         title: 'PathKeep 找不到你的浏览器',
@@ -219,9 +233,15 @@ export const home = defineMessages({
       openSchedule: '打開排程設定',
       scheduleFallback: '自動備份需要處理',
       fullDiskAccess: {
-        title: '讀不到 Safari 的歷史',
+        title: '讀不到 {browsers} 的歷史',
+        titleUnnamed: '讀不到瀏覽器的歷史',
         detail:
-          '在你給 PathKeep 完整磁碟取用權限之前，macOS 不讓它讀 Safari 的歷史，這段期間 Safari 不會被備份。',
+          '在你給 PathKeep 完整磁碟取用權限之前，macOS 不讓它讀這些歷史，這段期間它們不會被備份。',
+      },
+      browsersDenied: {
+        title: '讀不到 {browsers} 的歷史',
+        detail:
+          '系統不讓 PathKeep 打開它們的資料夾，所以這些歷史不會被備份。備份頁會列出是哪些資料夾。',
       },
       discoveryError: {
         title: 'PathKeep 找不到你的瀏覽器',

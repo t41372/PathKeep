@@ -153,13 +153,20 @@ export const onboarding = defineMessages({
     browsers: {
       needsPermission: 'needs permission',
       historySize: 'History file: {size}',
+      /** macOS refuses one or more browsers; `titleUnnamed` when it can't say which. */
       fullDiskAccess: {
-        title: 'Safari needs Full Disk Access',
-        body: 'Open System Settings → Privacy & Security and add PathKeep. You can skip this; Safari will be left out for now.',
+        title: 'Allow Full Disk Access to back up {browsers}',
+        titleUnnamed: 'Allow Full Disk Access to back up your browsers',
+        body: 'Open System Settings → Privacy & Security → Full Disk Access and add PathKeep. You can skip this; until then they’re left out.',
         open: 'Open Settings',
         openFailed: 'Could not open System Settings',
         recheck: 'Check again',
         recheckFailed: 'Could not check again',
+      },
+      /** Elsewhere the system refuses a browser's folder; there is no one switch for it. */
+      denied: {
+        title: 'PathKeep can’t read {browsers}',
+        body: 'The system doesn’t let PathKeep open their folders. Change their permissions and check again, or skip this; until then they’re left out.',
       },
     },
     storage: {
@@ -494,12 +501,17 @@ export const onboarding = defineMessages({
       needsPermission: '需要权限',
       historySize: '历史文件：{size}',
       fullDiskAccess: {
-        title: 'Safari 需要“完全磁盘访问权限”',
-        body: '打开系统设置 → 隐私与安全性，把 PathKeep 加进去。不给也可以，会先跳过 Safari。',
+        title: '允许“完全磁盘访问权限”，才能备份 {browsers}',
+        titleUnnamed: '允许“完全磁盘访问权限”，才能备份你的浏览器',
+        body: '打开系统设置 → 隐私与安全性 → 完全磁盘访问权限，把 PathKeep 加进去。不给也可以，在那之前会先跳过它们。',
         open: '打开设置',
         openFailed: '无法打开系统设置',
         recheck: '重新检查',
         recheckFailed: '重新检查失败',
+      },
+      denied: {
+        title: 'PathKeep 读不到 {browsers}',
+        body: '系统不让 PathKeep 打开它们的文件夹。改好权限后重新检查，或者先跳过，在那之前不会备份它们。',
       },
     },
     storage: {
@@ -814,12 +826,17 @@ export const onboarding = defineMessages({
       needsPermission: '需要權限',
       historySize: '歷史檔案：{size}',
       fullDiskAccess: {
-        title: 'Safari 需要「完整磁碟取用權限」',
-        body: '打開系統設定 → 隱私權與安全性，把 PathKeep 加進去。不給也可以，會先跳過 Safari。',
+        title: '允許「完整磁碟取用權限」，才能備份 {browsers}',
+        titleUnnamed: '允許「完整磁碟取用權限」，才能備份你的瀏覽器',
+        body: '打開系統設定 → 隱私權與安全性 → 完整磁碟取用權限，把 PathKeep 加進去。不給也可以，在那之前會先跳過它們。',
         open: '打開設定',
         openFailed: '無法打開系統設定',
         recheck: '重新檢查',
         recheckFailed: '重新檢查失敗',
+      },
+      denied: {
+        title: 'PathKeep 讀不到 {browsers}',
+        body: '系統不讓 PathKeep 打開它們的資料夾。改好權限後重新檢查，或者先跳過，在那之前不會備份它們。',
       },
     },
     storage: {

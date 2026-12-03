@@ -49,7 +49,7 @@ export const backup = defineMessages({
         notFound:
           'Not found on this computer. What was saved from it stays in the archive.',
         fullDiskAccess:
-          'PathKeep isn’t allowed to read Safari’s history. Grant Full Disk Access, then check again.',
+          'macOS keeps this history from PathKeep until it has Full Disk Access.',
         denied: 'PathKeep isn’t allowed to read {folder}.',
         deniedNoFolder: 'PathKeep isn’t allowed to read its folder.',
         unchecked: 'PathKeep couldn’t check it this time.',
@@ -62,9 +62,16 @@ export const backup = defineMessages({
           'PathKeep couldn’t read {folder}, so profiles there may be missing from this list.',
       },
       notice: {
+        /** macOS refuses one or more browsers: Full Disk Access lifts it for all of them. */
         fullDiskAccess: {
-          title: 'Safari needs Full Disk Access',
-          body: 'macOS keeps Safari’s history private until you allow PathKeep in System Settings → Privacy & Security → Full Disk Access.',
+          title: 'Allow Full Disk Access to back up {browsers}',
+          titleUnnamed: 'Allow Full Disk Access to back up your browsers',
+          body: 'macOS keeps their history from PathKeep until you add it in System Settings → Privacy & Security → Full Disk Access. Until then it isn’t backed up.',
+        },
+        /** Elsewhere the system refuses a browser's folder, named in the lines below. */
+        denied: {
+          title: 'PathKeep can’t read {browsers}',
+          body: 'The system doesn’t let PathKeep open their folders, named below, so their history isn’t backed up. Change the folders’ permissions, then scan again.',
         },
         empty: {
           title: 'No browsers found',
@@ -276,7 +283,7 @@ export const backup = defineMessages({
       detail: {
         notFound: '这台电脑上找不到它。已经保存的内容仍在存档里。',
         fullDiskAccess:
-          'PathKeep 没有权限读取 Safari 的历史记录。授予完全磁盘访问权限后，再检查一次。',
+          '在 PathKeep 获得完全磁盘访问权限之前，macOS 不让它读取这份历史记录。',
         denied: 'PathKeep 没有权限读取 {folder}。',
         deniedNoFolder: 'PathKeep 没有权限读取它的文件夹。',
         unchecked: 'PathKeep 这次没能检查它。',
@@ -289,8 +296,13 @@ export const backup = defineMessages({
       },
       notice: {
         fullDiskAccess: {
-          title: 'Safari 需要完全磁盘访问权限',
-          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中允许 PathKeep 之前，macOS 不会让它读取 Safari 的历史记录。',
+          title: '允许完全磁盘访问权限，才能备份 {browsers}',
+          titleUnnamed: '允许完全磁盘访问权限，才能备份你的浏览器',
+          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中加入 PathKeep 之前，macOS 不让它读取这些历史记录，它们也不会被备份。',
+        },
+        denied: {
+          title: 'PathKeep 读不到 {browsers}',
+          body: '系统不让 PathKeep 打开它们的文件夹（见下方），所以这些历史记录不会被备份。改好文件夹的权限后，再扫描一次。',
         },
         empty: {
           title: '没有找到浏览器',
@@ -498,7 +510,7 @@ export const backup = defineMessages({
       detail: {
         notFound: '這台電腦上找不到它。已經儲存的內容仍在存檔裡。',
         fullDiskAccess:
-          'PathKeep 沒有權限讀取 Safari 的歷史記錄。授予「完整磁碟取用權限」後，再檢查一次。',
+          '在 PathKeep 取得「完整磁碟取用權限」之前，macOS 不讓它讀取這份歷史記錄。',
         denied: 'PathKeep 沒有權限讀取 {folder}。',
         deniedNoFolder: 'PathKeep 沒有權限讀取它的資料夾。',
         unchecked: 'PathKeep 這次沒能檢查它。',
@@ -511,8 +523,13 @@ export const backup = defineMessages({
       },
       notice: {
         fullDiskAccess: {
-          title: 'Safari 需要完整磁碟取用權限',
-          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」允許 PathKeep 之前，macOS 不會讓它讀取 Safari 的歷史記錄。',
+          title: '允許「完整磁碟取用權限」，才能備份 {browsers}',
+          titleUnnamed: '允許「完整磁碟取用權限」，才能備份你的瀏覽器',
+          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」加入 PathKeep 之前，macOS 不讓它讀取這些歷史記錄，它們也不會被備份。',
+        },
+        denied: {
+          title: 'PathKeep 讀不到 {browsers}',
+          body: '系統不讓 PathKeep 打開它們的資料夾（見下方），所以這些歷史記錄不會被備份。改好資料夾的權限後，再掃描一次。',
         },
         empty: {
           title: '找不到瀏覽器',

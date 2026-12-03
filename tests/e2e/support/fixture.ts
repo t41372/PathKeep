@@ -30,6 +30,8 @@ interface Fixture {
   files: Record<ProfileId, string>
   /** Chrome's user data folder: one folder per profile, named in `Local State`. */
   chromeUserDataRoot: string
+  /** Firefox's `Profiles` folder (`CHB_FIREFOX_PROFILES_DIR`). */
+  firefoxProfilesRoot: string
   /** The fake home the app finds every Agent tool folder under (`CHB_AGENT_TOOLS_HOME`). */
   agents: SyntheticAgents
   /** Folders the backend runs against; `osSandbox` stands in for launchd / Task Scheduler. */
