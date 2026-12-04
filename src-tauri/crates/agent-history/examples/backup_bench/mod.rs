@@ -4,7 +4,7 @@
 
 use agent_history::{
     Archive, Harness, SourceRoot,
-    capture::{BackupOptions, directory_handle, directory_identity},
+    capture::{BackupOptions, directory_handle, directory_identity, normalized_root},
 };
 use serde_json::{Value, json};
 use std::{
@@ -280,7 +280,7 @@ fn measure_folders(base: &Path, source: &Path) -> Result<()> {
     }
     let mut grants = BTreeMap::new();
     for r in &roots {
-        grants.insert(r.root.clone(), directory_identity(&directory_handle(&r.root)?)?);
+        grants.insert(normalized_root(&r.root)?, directory_identity(&directory_handle(&r.root)?)?);
     }
     let lease = archive.reserve_backup(BackupOptions {
         approved_directories: Some(grants.clone()),
@@ -497,7 +497,10 @@ fn measure(base: &Path) -> Result<()> {
         let observer = timing.clone();
         let mut grants = BTreeMap::new();
         for r in &roots {
-            grants.insert(r.root.clone(), directory_identity(&directory_handle(&r.root)?)?);
+            grants.insert(
+                normalized_root(&r.root)?,
+                directory_identity(&directory_handle(&r.root)?)?,
+            );
         }
         let lease = archive.reserve_backup(BackupOptions {
             approved_directories: Some(grants),
