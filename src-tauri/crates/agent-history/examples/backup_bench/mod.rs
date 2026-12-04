@@ -588,7 +588,20 @@ fn cpu_seconds() -> io::Result<(f64, f64)> {
     let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
     Ok((seconds(usage.ru_utime), seconds(usage.ru_stime)))
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn cpu_seconds() -> io::Result<(f64, f64)> {
-    Ok((f64::NAN, f64::NAN))
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: the pseudo-handle of the current process is always valid, and each pointer names
+    // one FILETIME that the call fills.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), created, exited, kernel, user) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // FILETIME counts 100-nanosecond intervals.
+    let seconds = |t: &FILETIME| {
+        ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 1e7
+    };
+    Ok((seconds(user), seconds(kernel)))
 }

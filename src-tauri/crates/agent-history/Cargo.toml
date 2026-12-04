@@ -55,3 +55,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Globalization", "Win32_St
 
 [dev-dependencies]
 vault-store = { path = "../vault-store", features = ["test-page-accounting"] }
+
+# The backup bench reads its own CPU time on Windows.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
