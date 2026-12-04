@@ -13,6 +13,14 @@ on:
           - macos
           - linux
           - windows
+          - bench
+      bench_mb:
+        description: >-
+          bench only - megabytes of generated conversations for the agent backup bench, run on
+          Windows and on Linux
+        required: false
+        default: '500'
+        type: string
       release_lint_only:
         description: Windows only - only the release build's lint (bun run lint:rust:release)
         required: false
@@ -153,3 +161,80 @@ jobs:
       - name: Lint the release build
         if: inputs.rust_tests == ''
         run: bun run lint:rust:release
+
+  # The agent backup bench on generated conversations, on Windows and on Linux machines of the
+  # same size, so a cost only Windows has shows as the gap between the two. Windows runs three
+  # times: Defender as the machine came, real-time scanning switched on, and the bench folder
+  # excluded from scanning. No user data is involved: the bench writes its own conversations.
+  bench-linux:
+    if: inputs.platform == 'bench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Build the bench
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml -p agent-history --example backup_speed
+      - name: Run the bench
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench"
+          BACKUP_SPEED_BASE="$RUNNER_TEMP/bench" src-tauri/target/release/examples/backup_speed | tee linux.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backup-bench-linux
+          path: linux.log
+
+  bench-windows:
+    if: inputs.platform == 'bench'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Build the bench
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml -p agent-history --example backup_speed
+      - name: Run with Defender as the machine came
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled | Format-List | Tee-Object windows-as-found.log
+          $env:BACKUP_SPEED_BASE = New-Item -ItemType Directory "$env:RUNNER_TEMP\bench-as-found"
+          src-tauri\target\release\examples\backup_speed.exe | Tee-Object -Append windows-as-found.log
+      - name: Run with real-time scanning on
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Continue
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled | Format-List | Tee-Object windows-scanning.log
+          $env:BACKUP_SPEED_BASE = New-Item -ItemType Directory "$env:RUNNER_TEMP\bench-scanning"
+          src-tauri\target\release\examples\backup_speed.exe | Tee-Object -Append windows-scanning.log
+      - name: Run with the bench folder excluded from scanning
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          $env:BACKUP_SPEED_BASE = New-Item -ItemType Directory "$env:RUNNER_TEMP\bench-excluded"
+          Add-MpPreference -ExclusionPath $env:BACKUP_SPEED_BASE -ErrorAction Continue
+          Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | Tee-Object windows-excluded.log
+          src-tauri\target\release\examples\backup_speed.exe | Tee-Object -Append windows-excluded.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: backup-bench-windows
+          path: windows-*.log
