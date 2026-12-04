@@ -438,9 +438,10 @@ fn an_attachment_gone_before_the_backup_is_a_note_on_its_conversation() {
     // As in the user's folders: a path relative to where Codex ran, and the file long gone.
     let gone = "shot.png";
     let thread = "10000000-0000-4000-8000-000000000001";
+    // Codex names a rollout by its start time with dashes; Windows refuses `:` in file names.
     let rollout = native::codex_rollout(
         &folder,
-        native::TIME,
+        "2026-11-10T12-00-00",
         thread,
         &[
             native::codex_meta(thread, "/synthetic/work"),
