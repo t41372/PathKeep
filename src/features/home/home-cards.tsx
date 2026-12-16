@@ -105,7 +105,9 @@ export function TrendCard() {
               tickLine={false}
               axisLine={false}
               interval={6}
-              padding={{ left: 14, right: 14 }}
+              // Half of the widest date ("11月17日"), which is centred on
+              // its point, has to fit beside the first one.
+              padding={{ left: 24, right: 24 }}
               tickFormatter={(value: string) =>
                 format.day(value, { month: 'short', day: 'numeric' })
               }
@@ -177,9 +179,11 @@ export function OnThisDayCard() {
                 </span>
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="leading-snug font-medium">
-                    {entry.summary ||
-                      entry.topDomains.slice(0, 2).join('、') ||
-                      entry.date}
+                    {entry.topDomains.length > 0
+                      ? t('home.onThisDay.mostly', {
+                          site: entry.topDomains[0],
+                        })
+                      : entry.date}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {t('home.onThisDay.meta', {

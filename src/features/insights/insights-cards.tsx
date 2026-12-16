@@ -89,7 +89,7 @@ export function KpiRow({ scope }: { scope: Scope }) {
       <KpiTile
         label={t('insights.kpi.activeTime')}
         metric={compared(data?.activeTimeMs)}
-        value={formatDuration(data?.activeTimeMs?.value ?? 0, t, format)}
+        {...formatDuration(data?.activeTimeMs?.value ?? 0, t, format)}
         hint={hint}
         loading={loading}
         updating={updating}

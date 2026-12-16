@@ -8,7 +8,9 @@
  * fixture by hand, and the chart's axis shows what each bar covers: days for
  * up to 90 days, weeks for a year, months for all time (the fixture spans
  * three years). All time shows the archive's total visits with no comparison,
- * since there is no previous period. Each card's ⓘ says how much it looked
+ * since there is no previous period. In every language, range and at both the
+ * window's first size and its smallest, the numbers at the top can be read
+ * whole: neither a number nor its change is cut off. Each card's ⓘ says how much it looked
  * at, in what that card counts: cards that look at the same searches share a
  * number, the one that looks only at searches that reached a site has its
  * own, and all time's comes with its snapshot. A custom range from a link
@@ -43,12 +45,14 @@ import {
 import { siteOf as site } from './support/public-suffix'
 import { kindOf } from './support/site-kinds'
 import { unlockIfLocked } from './support/app'
+import { inLanguage } from './support/language'
 import {
   searchFamilies,
   searchTrails,
   searchWords,
 } from './support/search-words'
 import { searchFor } from './support/search-box'
+import { expectWholeText } from './support/whole-text'
 
 const compact = new Intl.NumberFormat('en', {
   notation: 'compact',
@@ -254,6 +258,83 @@ test('Insights opens on all time, and every range shows the archive’s numbers'
     await expectScreenIntact(page)
   }
 })
+
+for (const { language, numbers } of [
+  {
+    language: 'en',
+    numbers: [
+      'Page visits',
+      'Distinct sites',
+      'Searches',
+      'Active time',
+      'New sites',
+      'Deep dives',
+      'Pages reopened',
+    ],
+  },
+  {
+    language: 'zh-TW',
+    numbers: [
+      '頁面瀏覽',
+      '不同網站',
+      '搜尋次數',
+      '活躍時間',
+      '新網站',
+      '深入瀏覽',
+      '重新打開的頁面',
+    ],
+  },
+  {
+    language: 'zh-CN',
+    numbers: [
+      '页面浏览',
+      '不同网站',
+      '搜索次数',
+      '活跃时间',
+      '新网站',
+      '深入浏览',
+      '重新打开的页面',
+    ],
+  },
+] as const) {
+  test(`the numbers at the top are whole in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(180_000)
+    const tiles = page.getByRole('group', {
+      name: new RegExp(`^(${numbers.join('|')})$`),
+    })
+    await inLanguage(page, language, async () => {
+      // The size the window opens at, and the smallest it can be.
+      for (const [width, height] of [
+        [1480, 960],
+        [1080, 760],
+      ]) {
+        await page.setViewportSize({ width, height })
+        for (const range of ['all', 'y1', 'd90', 'd30', 'd7']) {
+          // A fresh page: switching keeps the last range's numbers up meanwhile.
+          await page.goto('about:blank')
+          await page.goto(`/#/browsing/insights?range=${range}`)
+          // Over all time every site is new, so there is no tile for that.
+          await expect(tiles).toHaveCount(
+            numbers.length - (range === 'all' ? 1 : 0),
+          )
+          for (const tile of await tiles.all())
+            await expect(tile).toHaveAttribute('aria-busy', 'false', {
+              timeout: 60_000,
+            })
+          const at = `${range}, ${width} wide`
+          if (range === 'y1')
+            await testInfo.attach(`${language}, ${at}`, {
+              body: await page.getByRole('main').screenshot(),
+              contentType: 'image/png',
+            })
+          await test.step(at, () => expectWholeText(tiles))
+        }
+      }
+    })
+  })
+}
 
 test('a custom range and one browser profile count only their visits', async ({
   page,

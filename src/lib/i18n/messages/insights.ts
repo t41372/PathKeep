@@ -134,8 +134,8 @@ export const insights = defineMessages({
       reopened: 'Pages reopened',
       reopenedDetail: 'Pages opened again on more than one day',
       vsPrevious: 'Compared with the previous {days} days',
-      hours: '{value} h',
-      minutes: '{value} min',
+      hours: 'h',
+      minutes: 'min',
     },
     daily: {
       title: 'Browsing over time',
@@ -622,8 +622,8 @@ export const insights = defineMessages({
       reopened: '重新打开的页面',
       reopenedDetail: '在不止一天又打开过的页面',
       vsPrevious: '与前 {days} 天相比',
-      hours: '{value} 小时',
-      minutes: '{value} 分钟',
+      hours: '小时',
+      minutes: '分钟',
     },
     daily: {
       title: '浏览走势',
@@ -1104,8 +1104,8 @@ export const insights = defineMessages({
       reopened: '重新打開的頁面',
       reopenedDetail: '在不止一天又打開過的頁面',
       vsPrevious: '與前 {days} 天相比',
-      hours: '{value} 小時',
-      minutes: '{value} 分鐘',
+      hours: '小時',
+      minutes: '分鐘',
     },
     daily: {
       title: '瀏覽走勢',

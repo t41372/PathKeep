@@ -9,6 +9,8 @@
  *   day before the fixture began says it has no visits. A day inside the
  *   fixture with no visits reopened no pages.
  *   The day's top site leads to History filtered to that site and day.
+ *   The hours under its chart are whole in every language, on the 12-hour
+ *   clock, which takes the most room: none runs past the chart's edge.
  * - Insights' Top sites row opens the site view, whose 30-day visit total,
  *   days visited and most visited page equal the fixture's.
  * - A Frequent searches chip opens the search view: how often it was
@@ -50,8 +52,10 @@ import {
   fixture,
   parseCount,
 } from './support/fixture'
+import { inLanguage } from './support/language'
 import { siteOf } from './support/public-suffix'
 import { searchFamilies } from './support/search-words'
+import { expectWholeText } from './support/whole-text'
 
 const JOB_TIMEOUT = 60_000
 
@@ -109,6 +113,44 @@ const card = (page: Page, title: string): Locator =>
   page
     .getByRole('heading', { name: title, exact: true })
     .locator('xpath=ancestor::section[1]')
+
+for (const { language, title, hours } of [
+  {
+    language: 'en',
+    title: 'By hour',
+    hours: ['12 AM', '6 AM', '12 PM', '6 PM'],
+  },
+  {
+    language: 'zh-TW',
+    title: '按小時',
+    hours: ['上午12時', '上午6時', '下午12時', '下午6時'],
+  },
+  {
+    language: 'zh-CN',
+    title: '按小时',
+    hours: ['上午12时', '上午6时', '下午12时', '下午6时'],
+  },
+] as const) {
+  test(`a day's hours are whole in ${language}`, async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('pathkeep-clock-preference', 'h12')
+    })
+    await inLanguage(page, language, async () => {
+      await page.goto(
+        `/#/browsing/insights/day/${localDateKey(startOfDayDaysAgo(3))}`,
+      )
+      const chart = card(page, title)
+      await expect(chart.locator('svg text')).toHaveText([...hours], {
+        timeout: JOB_TIMEOUT,
+      })
+      await testInfo.attach(`a day's hours in ${language}`, {
+        body: await chart.screenshot(),
+        contentType: 'image/png',
+      })
+      await expectWholeText(chart.locator('svg'))
+    })
+  })
+}
 
 test('a day from the Home heatmap matches the fixture, then opens History', async ({
   page,

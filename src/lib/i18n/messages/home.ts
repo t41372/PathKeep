@@ -84,6 +84,7 @@ export const home = defineMessages({
     onThisDay: {
       title: 'On this day',
       subtitle: 'What you were reading on {date}',
+      mostly: 'Mostly browsing {site}',
       meta: '{visits} · {domains}',
       empty:
         'Nothing from this date in earlier years yet. Come back next year.',
@@ -193,6 +194,7 @@ export const home = defineMessages({
     onThisDay: {
       title: '往年今日',
       subtitle: '{date}，你在看什么',
+      mostly: '主要在看 {site}',
       meta: '{visits} · {domains}',
       empty: '往年的今天还没有记录。明年再来看看。',
     },
@@ -301,6 +303,7 @@ export const home = defineMessages({
     onThisDay: {
       title: '往年今日',
       subtitle: '{date}，你在看什麼',
+      mostly: '主要在看 {site}',
       meta: '{visits} · {domains}',
       empty: '往年的今天還沒有記錄。明年再來看看。',
     },

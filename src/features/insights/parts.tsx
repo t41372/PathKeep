@@ -48,9 +48,11 @@ export function ListSkeleton({
   )
 }
 
+/** One number: what it counts, the number, and how it changed under it. */
 export function KpiTile({
   label,
   value,
+  unit,
   metric,
   hint,
   loading,
@@ -60,6 +62,8 @@ export function KpiTile({
 }: {
   label: string
   value: ReactNode
+  /** Set smaller after the number: the tiles are narrow. */
+  unit?: string
   /** Adds the change against the previous period when the backend has one. */
   metric?: KpiMetric
   /** What the change is compared against, shown on hover. */
@@ -89,30 +93,34 @@ export function KpiTile({
     >
       <span className="text-[13px] text-muted-foreground">{label}</span>
       {loading ? (
-        <Skeleton className="my-1 h-6 w-24" />
+        <>
+          <Skeleton className="my-1 h-6 w-24" />
+          {hint && <Skeleton className="my-0.5 h-3 w-12" />}
+        </>
       ) : (
-        <span className="flex items-baseline gap-2">
-          <span className="truncate text-[22px] font-semibold tabular">
+        <>
+          <span className="text-[22px] font-semibold tabular">
             {value}
+            {unit && <span className="text-[13px] font-medium"> {unit}</span>}
+            {updating && (
+              <Spinner
+                className="ml-2 inline-block size-3 align-middle text-muted-foreground"
+                aria-label={t('insights.status.updating')}
+              />
+            )}
           </span>
-          {updating && (
-            <Spinner
-              className="size-3 shrink-0 self-center text-muted-foreground"
-              aria-label={t('insights.status.updating')}
-            />
-          )}
           {change != null && Number.isFinite(change) && (
             <span
               title={hint}
               className={cn(
-                'text-xs tabular',
+                'self-start text-xs tabular',
                 change >= 0 ? 'text-green' : 'text-muted-foreground',
               )}
             >
               {format.percent(change / 100, true)}
             </span>
           )}
-        </span>
+        </>
       )}
       {detail && !loading && (
         <span className="truncate text-xs text-muted-foreground">{detail}</span>

@@ -178,7 +178,7 @@ function DayContent({ date }: { date: string }) {
         />
         <KpiTile
           label={t('insights.kpi.activeTime')}
-          value={formatDuration(
+          {...formatDuration(
             data?.digestSummary.activeTimeMs.value ?? 0,
             t,
             format,
@@ -354,6 +354,9 @@ function HoursCard({ date }: { date: string }) {
             tickLine={false}
             axisLine={false}
             interval={5}
+            // Half of the widest hour ("上午12時"), which is centred on its
+            // bar, has to fit beside the first one.
+            padding={{ left: 14, right: 14 }}
             className="font-mono"
           />
           <EvilBarChart.Tooltip />

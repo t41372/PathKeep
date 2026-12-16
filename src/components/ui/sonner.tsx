@@ -35,8 +35,9 @@ const Toaster = ({ toastOptions, ...props }: ToasterProps) => {
           pointerEvents: 'auto',
         } as React.CSSProperties
       }
-      // Names, in the user's language, the close button a toast that stays
-      // until it is closed shows.
+      // Names, in the user's language, the area the toasts appear in and the
+      // close button a toast that stays until it is closed shows.
+      containerAriaLabel={t('common.notifications')}
       toastOptions={{
         closeButtonAriaLabel: t('common.close'),
         ...toastOptions,

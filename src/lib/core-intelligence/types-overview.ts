@@ -127,8 +127,6 @@ export interface OnThisDayEntry {
   topDomains: string[]
   /** More of that day's sites, through the top-sites read for that date. */
   topDomainsNextCursor: string | null
-  /** Human-readable summary, e.g. "在研究 Tauri v2 文檔" */
-  summary?: string | null
   /** Deep dive sessions on that day */
   deepDiveSessions: number
 }

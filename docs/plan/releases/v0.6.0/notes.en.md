@@ -38,6 +38,8 @@ On Windows, this version sets automatic backup to start on battery power and to 
 - When nothing matches the exact words and PathKeep looks for similar spellings, the screen says so right away, and you can stop or change the words; results found that way are marked as similar spellings.
 - Without Full Disk Access on macOS, onboarding, Backup's sources and Home name every browser the system keeps PathKeep out of, not only Safari.
 - Home's backup status follows the last browsing backup that finished: a partial, failed or interrupted run no longer reads as fine, and the last complete backup is named under it.
+- With a time range chosen, the numbers at the top of Insights show whole. Before, one that did not fit read "1.…". How much each changed is now on a line under it.
+- Home's "On this day" no longer shows an English sentence in a Chinese interface. The first label under Home's 30-day chart and under a day's hourly chart is no longer cut off.
 - Remember in the system keychain on the unlock screen and the setting are now the same thing. Before, Settings could say the key wasn't remembered while every launch still unlocked on its own.
 - On Windows, restoring from a safety copy, exporting or importing a move file, and turning encryption on or off failed in v0.5.0. This is fixed. Updating the In-app model on Windows no longer fails because its files are in use.
 - On Windows and Linux, every screen, including onboarding, lock, start-up and recovery, has the window buttons and can be dragged. KDE Plasma on Wayland no longer shows a second title bar.
