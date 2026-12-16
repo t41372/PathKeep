@@ -7,7 +7,8 @@
 //! - Clear the archive key and AI provider keys from the system keychain.
 //! - Find an installed automatic backup (preview) and remove it through the scheduler's own remove
 //!   path (execute). The plan is taken while the config still exists; the removal runs last.
-//! - Finish a wipe that a crash cut short, before anything else touches the app root.
+//! - Settle a wipe that a crash or a failure cut short, before anything else touches the app root:
+//!   undone if it had not moved everything out yet, finished if it had.
 //!
 //! ## Not responsible for
 //! - Which files are removed, the preview, locking and the crash marker:
@@ -15,13 +16,13 @@
 //! - The in-memory session key held by the desktop shell; the Tauri layer drops it.
 
 use crate::{
-    context::load_unlocked_config, intelligence::cancel_model_download,
+    context::load_unlocked_config, intelligence::cancel_model_download_for_wipe,
     schedule::native_schedule_interval_hours,
 };
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
 use vault_core::{
-    AppConfig, ProjectPaths, SchedulePlan, WipeOutsideState, WipePreview, WipeReport,
+    AppConfig, ProjectPaths, SchedulePlan, SettledWipe, WipeOutsideState, WipePreview, WipeReport,
 };
 use vault_platform::{
     ScheduleParameters, keyring_clear_database_key, keyring_clear_provider_api_key, keyring_status,
@@ -52,10 +53,11 @@ pub fn preview_data_wipe() -> Result<WipePreview> {
 ///
 /// Afterwards the app reports itself not initialized, so the shell routes to onboarding. An
 /// installed automatic backup is removed last; if that fails the files are still gone and the
-/// report carries the error.
+/// report carries the error. An error before everything is moved out leaves the archive where it
+/// was, closed: `close_store` has run, and the session opens it again as after a lock.
 pub fn wipe_all_data(
     confirmation: &str,
-    close_store: impl FnOnce() -> Result<()>,
+    close_store: impl Fn() -> Result<()>,
 ) -> Result<WipeReport> {
     if confirmation != WIPE_CONFIRMATION_WORD {
         anyhow::bail!(
@@ -64,12 +66,15 @@ pub fn wipe_all_data(
     }
     let _running = crate::foreground_work::begin(crate::ForegroundWork::DataWipe);
     let paths = vault_core::project_paths()?;
-    let config = load_unlocked_config(&paths)?;
-    let schedule = installed_schedule(&paths, &config).map(|installed| installed.plan);
-    let outside = WipeOutsideState::from_config(&config, schedule);
+    load_unlocked_config(&paths)?;
     let report = vault_core::wipe_all_data(
         &paths,
-        &outside,
+        // Read by the wipe once it holds the control's gate, so a provider or a schedule added
+        // just before is on the list.
+        |config| {
+            let schedule = installed_schedule(&paths, config).map(|installed| installed.plan);
+            Ok(WipeOutsideState::from_config(config, schedule))
+        },
         || {
             stop_background_work(&paths, true)?;
             close_store()
@@ -81,26 +86,67 @@ pub fn wipe_all_data(
     Ok(report)
 }
 
-/// Finishes a wipe that was cut short. Returns whether there was one to finish.
+/// Settles a wipe that was cut short. Returns whether there was one to settle.
 ///
-/// Runs at launch and before archive initialization, so onboarding can never reopen a
-/// half-deleted archive. The user confirmed the wipe when it started.
+/// Runs at launch, before archive initialization and before every install, so onboarding never
+/// opens a half-deleted archive and nothing is installed into a folder a pending wipe would act
+/// on. The user confirmed the wipe when it started.
 pub fn finish_interrupted_data_wipe() -> Result<bool> {
     let paths = vault_core::project_paths()?;
     if !vault_core::data_wipe_interrupted(&paths) {
         return Ok(false);
     }
-    log::warn!(target: "pathkeep::data_wipe", "finishing a data wipe that was interrupted");
-    let report = vault_core::finish_interrupted_data_wipe(
-        &paths,
-        || stop_background_work(&paths, false),
-        clear_keychain,
-        |plan| remove_schedule(&paths, plan),
-    )?;
-    if let Some(report) = &report {
-        log_schedule_outcome(report);
+    vault_core::admission::inspect(&paths.app_root)?;
+    anyhow::ensure!(
+        !legacy_wipe_needs_confirmation(&paths),
+        "archive-wipe-confirmation-required: confirm the unfinished deletion"
+    );
+    settle_interrupted_wipe(&paths)
+}
+
+/// Released 0.5 markers do not bind the deletion to this folder.
+pub fn legacy_wipe_needs_confirmation(paths: &ProjectPaths) -> bool {
+    !paths.config_path.exists()
+        && paths.artifact_path(vault_layout::ArtifactId::WipeIntent).is_file()
+}
+
+pub fn confirm_interrupted_wipe(confirmation: &str) -> Result<bool> {
+    let paths = vault_core::project_paths()?;
+    vault_core::admission::inspect(&paths.app_root)?;
+    anyhow::ensure!(
+        legacy_wipe_needs_confirmation(&paths) && confirmation == WIPE_CONFIRMATION_WORD,
+        "archive-wipe-confirmation-required: confirm the unfinished deletion"
+    );
+    settle_interrupted_wipe(&paths)
+}
+
+fn settle_interrupted_wipe(paths: &ProjectPaths) -> Result<bool> {
+    if !vault_core::data_wipe_interrupted(paths) {
+        return Ok(false);
     }
-    Ok(report.is_some())
+    log::warn!(target: "pathkeep::data_wipe", "settling a data wipe that was cut short");
+    let settled = vault_core::finish_interrupted_data_wipe(
+        paths,
+        || stop_background_work(paths, false),
+        clear_keychain,
+        |plan| remove_schedule(paths, plan),
+    )?;
+    match &settled {
+        Some(SettledWipe::Finished(report)) => {
+            log::info!(target: "pathkeep::data_wipe", "finished the data wipe");
+            log_schedule_outcome(report);
+        }
+        Some(SettledWipe::RolledBack) => log::warn!(
+            target: "pathkeep::data_wipe",
+            "undid the data wipe: it had not moved everything out yet, and nothing was deleted"
+        ),
+        Some(SettledWipe::Discarded) => log::warn!(
+            target: "pathkeep::data_wipe",
+            "dropped a data wipe record that does not match this archive; nothing was deleted"
+        ),
+        None => {}
+    }
+    Ok(settled.is_some())
 }
 
 /// The installed automatic backup, as the scheduler sees it.
@@ -173,7 +219,7 @@ fn stop_background_work(paths: &ProjectPaths, archive_open: bool) -> Result<()> 
         // Workers still stop at their next config check; this only makes it sooner.
         log::warn!(target: "pathkeep::data_wipe", "could not ask running jobs to stop: {error:#}");
     }
-    cancel_model_download();
+    cancel_model_download_for_wipe(paths);
     vault_core::request_cancel_all_ai_chat_runs();
 
     let deadline = Instant::now() + WORKER_STOP_TIMEOUT;

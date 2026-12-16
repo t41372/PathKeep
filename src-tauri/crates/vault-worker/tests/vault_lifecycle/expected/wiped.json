@@ -1,0 +1,27 @@
+{
+  "files": ["archive/.pk-archive-write.lock", "archive/.pk-owner.lock"],
+  "markers": {
+    "discardedgeneration": [],
+    "pkagentdenim": [],
+    "pkagenthistoryivory": [],
+    "pkarchiveamber": [],
+    "pkaskhazel": [],
+    "pkcheckpointgold": [],
+    "pkevidencebirch": [],
+    "pkintelligencecoral": [],
+    "pkreadmodeljade": [],
+    "pksearchelm": [],
+    "pktextfuchsia": [],
+    "targetagent": [],
+    "targetagenthistory": [],
+    "targetarchive": [],
+    "targetevidence": [],
+    "targetintelligence": [],
+    "targetreadmodel": []
+  },
+  "logical": null,
+  "databaseHeaders": {},
+  "configMode": null,
+  "plaintextGapFamilies": [],
+  "unknown": []
+}

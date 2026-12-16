@@ -1,4 +1,4 @@
-//! Failure modes: the wrong owner is used, a claim loses its cursor, cancellation becomes success, or current provider settings replace a queued snapshot.
+//! Failure modes: the wrong owner is used, a de-leased worker keeps building, cancellation becomes success, or current provider settings replace a queued snapshot.
 //! Worker-side AI queue and assistant/search orchestration.
 //!
 //! ## Responsibilities
@@ -48,7 +48,8 @@ use vault_core::{
 };
 
 // Claims and physical index cleanup share one owner; a queued replacement never writes early.
-static INDEX_EXECUTION: vault_core::ai::SemanticWorkGate = vault_core::ai::SemanticWorkGate::new();
+pub(crate) static INDEX_EXECUTION: vault_core::ai::SemanticWorkGate =
+    vault_core::ai::SemanticWorkGate::new();
 
 type IndexJobEndedListener = Box<dyn Fn(vault_core::AiIndexJobEndedEvent) + Send + Sync>;
 static INDEX_JOB_ENDED_LISTENER: OnceLock<IndexJobEndedListener> = OnceLock::new();
@@ -86,72 +87,32 @@ pub(crate) fn start_ai_job_control(
     ))
 }
 
-/// Persists the resumable backfill watermark into the running index job's payload.
+/// Keeps an index build's progress in its job's payload, where Settings reads it.
 ///
-/// vault-core's embed loop calls [`record`](vault_core::IndexBackfillLedger::record) after each
-/// chunk's vectors are durably written; this writes the cursor + a progress summary back into the
-/// `ai_jobs` row so a worker restart resumes from `next_history_id` instead of re-embedding the
-/// whole archive (02 §C.6 R1). It opens a fresh connection per call (cheap, bounded) so it never
-/// has to share the drain loop's connection across the async embed boundary.
-struct IndexCursorLedger {
+/// vault-core tells it at each step of the build. A build that stops goes on from the index's
+/// own files the next time, so the payload holds only what the screen shows. It opens a write
+/// per call so it never shares the drain loop's connection across the async build.
+struct IndexProgressLedger {
     vault: vault_core::Vault,
     job_id: i64,
 }
 
-impl vault_core::IndexBackfillLedger for IndexCursorLedger {
+impl vault_core::IndexBuildLedger for IndexProgressLedger {
     fn job_id(&self) -> Option<i64> {
         Some(self.job_id)
     }
 
-    fn record(&self, progress: vault_core::IndexBackfillProgress) -> Result<()> {
-        let cursor = ai_queue::IndexBackfillCursor {
-            next_history_id: progress.next_history_id,
-            embedded_so_far: progress.embedded_so_far,
-            updated_so_far: progress.updated_so_far,
-            // The determinate scan denominator (Change 1): the backfill reports the captured max on a
-            // fresh build and 0 on a resume; `persist_index_cursor` preserves the stored value on 0.
-            scan_target: progress.scan_target,
-            // The honest embed-progress denominator (total candidate pages), same capture/preserve
-            // contract as `scan_target`.
-            embed_target: progress.embed_target,
-            ..Default::default()
-        };
-        let summary = format!("Embedded {} row(s) so far.", progress.embedded_so_far);
-        match ai_queue::persist_index_cursor(&self.vault, self.job_id, &cursor, Some(&summary))? {
-            // A reclaimed lease (the stale-sweep moved this row out of `running`) means another
-            // worker now owns the job. We MUST abort here so this de-leased worker stops embedding +
-            // appending to the vector store while the new owner also writes it: the Err
-            // propagates up through the embed loop's `?`, ending this run before the next chunk.
-            ai_queue::CursorPersistOutcome::LeaseLost => anyhow::bail!(
-                "index job {} lost its queue lease (reclaimed by another worker); aborting backfill",
+    fn record(&self, progress: vault_core::IndexBuildProgress, saved: bool) -> Result<()> {
+        match ai_queue::persist_index_progress(&self.vault, self.job_id, progress, saved)? {
+            // The stale sweep moved the row out of `running`: another worker owns the job now.
+            // The build stops at its next step instead of writing beside the new owner.
+            ai_queue::ProgressPersistOutcome::LeaseLost => anyhow::bail!(
+                "index job {} lost its queue lease (reclaimed by another worker); stopping the build",
                 self.job_id
             ),
-            ai_queue::CursorPersistOutcome::Persisted
-            | ai_queue::CursorPersistOutcome::NotIndexJob => Ok(()),
+            ai_queue::ProgressPersistOutcome::Persisted
+            | ai_queue::ProgressPersistOutcome::NotIndexJob => Ok(()),
         }
-    }
-}
-
-/// Resolves the backfill resume watermark from a claimed job's payload.
-///
-/// An index payload carries the persisted cursor; any other payload (defensive — only index jobs
-/// reach the index path) starts from the beginning.
-fn index_start_history_id(payload: &ai_queue::AiJobPayload) -> i64 {
-    match payload {
-        ai_queue::AiJobPayload::Index { cursor, .. } => cursor.next_history_id,
-        _ => 0,
-    }
-}
-
-/// Resolves the cumulative count of pages already embedded by this build from a claimed job's payload.
-///
-/// Seeds the backfill's running total so a reclaim continues the persisted `embedded_so_far` instead of
-/// restarting it at this session's partial count (which would collapse the progress bar on resume). A
-/// non-index payload starts at 0.
-fn index_start_embedded(payload: &ai_queue::AiJobPayload) -> u64 {
-    match payload {
-        ai_queue::AiJobPayload::Index { cursor, .. } => cursor.embedded_so_far,
-        _ => 0,
     }
 }
 
@@ -198,6 +159,14 @@ fn execute_claimed_index_job(
     // the persisted outcome boundary: a preflight failure must not strand the row in `running`.
     let mut cleanup_warnings = Vec::new();
     let result = (|| {
+        // Turning semantic search off ends its builds. One can still be here: from a backup that
+        // was ending meanwhile, or in an archive a restore put in place.
+        if !request.clear_only
+            && let Err(off) = ensure_ai_capability_enabled(config, AiCapability::SemanticIndex)
+        {
+            ai_queue::cancel_ai_job(vault, claimed.id)?;
+            return Err(vault_core::AiRunCancelled::new(off.to_string()).into());
+        }
         let pair = vault_core::semantic_index::chosen(config);
         let payload_pair = match &claimed.payload {
             ai_queue::AiJobPayload::Index { request, model: Some(model), .. } => {
@@ -217,10 +186,6 @@ fn execute_claimed_index_job(
         }
         let provider = selected_embedding_provider_runtime(config, request.provider_id.as_deref())?;
         let runtime = tokio_runtime()?;
-        // Resume from the persisted backfill watermark so a restart never re-embeds from scratch, and
-        // seed the cumulative embedded count so the progress bar keeps climbing across the reclaim.
-        let start_history_id = index_start_history_id(&claimed.payload);
-        let start_embedded = index_start_embedded(&claimed.payload);
         let run_control = start_ai_job_control(vault, claimed.id);
         let state = vault_core::semantic_index::load_state(&vault.with_config(config.clone()))?;
         let kept: Vec<(String, String)> = state
@@ -230,25 +195,16 @@ fn execute_claimed_index_job(
             .map(|pair| (pair.provider_id, pair.model))
             .collect();
         let control: Arc<dyn vault_core::AiRunControl> = run_control.clone();
-        // Retired generations and their isolated provenance can be reclaimed independently.
-        // Paused/queued lineages remain owned until their jobs end.
-        if let Err(error) = vault_core::collect_index_generations(vault, true) {
+        if let Err(error) = vault_core::forget_unconfigured_indexes(vault, &kept, Some(&control)) {
             cleanup_warnings.push(format!("{error:#}"));
         }
-        if let Err(error) =
-            runtime.block_on(vault_core::forget_unconfigured_indexes(vault, &kept, Some(&control)))
-        {
-            cleanup_warnings.push(format!("{error:#}"));
-        }
-        let ledger: Arc<dyn vault_core::IndexBackfillLedger> =
-            Arc::new(IndexCursorLedger { vault: vault.clone(), job_id: claimed.id });
+        let ledger: Arc<dyn vault_core::IndexBuildLedger> =
+            Arc::new(IndexProgressLedger { vault: vault.clone(), job_id: claimed.id });
         let result = runtime.block_on(build_ai_index_with_control(
             vault,
             &provider,
             request,
             Some(run_control.clone()),
-            start_history_id,
-            start_embedded,
             Some(ledger),
         ));
         run_control.shutdown();
@@ -258,8 +214,7 @@ fn execute_claimed_index_job(
     let outcome = match result {
         Ok(mut report) => {
             report.job_id = Some(claimed.id);
-            let summary =
-                vault_core::ai::index_success_summary(report.indexed_items, report.updated_items);
+            let summary = vault_core::ai::index_success_summary(report.pages, report.made);
             let stopped = mark_successful_ai_job_or_cancelled(
                 vault,
                 claimed.id,
@@ -278,8 +233,7 @@ fn execute_claimed_index_job(
                         .chain(state.serving)
                         .map(|p| (p.provider_id, p.model))
                         .collect::<Vec<_>>();
-                    tokio_runtime()?
-                        .block_on(vault_core::forget_unconfigured_indexes(vault, &kept, None))
+                    vault_core::forget_unconfigured_indexes(vault, &kept, None)
                 })();
                 if let Err(error) = cleanup {
                     cleanup_warnings.push(format!("{error:#}"));
@@ -317,11 +271,6 @@ fn execute_claimed_index_job(
             Err(error)
         }
     };
-    // Every ended attempt retries collection, including cancellation and service pauses.
-    // Active paused jobs retain their source lineage; readers retain their leased generation.
-    if let Err(error) = vault_core::collect_index_generations(vault, true) {
-        cleanup_warnings.push(format!("{error:#}"));
-    }
     for warning in cleanup_warnings {
         if let Err(error) = ai_queue::fail_index_cleanup(vault, claimed.id, &warning) {
             log::warn!(
@@ -472,6 +421,16 @@ pub(crate) fn drain_one_ai_queue_job(
     Ok(true)
 }
 
+/// Queues what the opened archive owes its semantic index (`ai_queue::resume_index_work`) and
+/// starts the drain for it. The status poll of Settings would start it too, but only once
+/// someone opens Settings.
+pub(crate) fn resume_index_work(vault: &vault_core::Vault) -> Result<()> {
+    let config = load_unlocked_config(vault.paths())?;
+    let drainable = ai_queue::resume_index_work(vault)?;
+    maybe_spawn_ai_queue_drain(vault, vault.paths(), &config, None, drainable);
+    Ok(())
+}
+
 /// Loads the persisted AI queue state for the current archive.
 ///
 /// The returned snapshot doubles as a lazy "kick the drain loop if needed"
@@ -549,6 +508,9 @@ pub fn replay_ai_job(
     if let ai_queue::AiJobPayload::Index { request, model, .. } =
         ai_queue::load_ai_job_payload(vault, job_id)?
     {
+        if !request.clear_only {
+            ensure_ai_capability_enabled(&config, AiCapability::SemanticIndex)?;
+        }
         let chosen = vault_core::semantic_index::chosen(&config)
             .context("Select an embedding model before continuing its build.")?;
         if request.provider_id.as_deref().is_some_and(|id| id != chosen.provider_id)
@@ -571,7 +533,7 @@ pub fn replay_ai_job(
     Ok(job)
 }
 
-/// Pauses one index job without discarding its last durable cursor.
+/// Pauses one index job; the build goes on from what its last step saved.
 pub fn pause_ai_job(vault: &vault_core::Vault, job_id: i64) -> Result<AiQueueJob> {
     let _config = load_unlocked_config(vault.paths())?;
     ai_queue::pause_ai_job(vault, job_id)
@@ -581,11 +543,9 @@ pub fn pause_ai_job(vault: &vault_core::Vault, job_id: i64) -> Result<AiQueueJob
 pub fn cancel_ai_job(vault: &vault_core::Vault, job_id: i64) -> Result<AiQueueJob> {
     let paths = vault.paths().clone();
     let _config = load_unlocked_config(&paths)?;
-    let job = ai_queue::cancel_ai_job(vault, job_id)?;
-    // A paused or queued build ends here without a pass of its own to clean up after it, so its
-    // lineage would hold its disk until the next job.
-    vault_core::collect_index_generations_in_background(vault);
-    Ok(job)
+    // A first build's index stays, and the next build goes on after it; a cancelled rebuild's
+    // files go, and the index it would have replaced stays.
+    ai_queue::cancel_ai_job(vault, job_id)
 }
 
 /// Recovers a WEDGED or DEGRADED semantic-index build: clears the stuck index job(s) and re-enqueues
@@ -598,13 +558,11 @@ pub fn cancel_ai_job(vault: &vault_core::Vault, job_id: i64) -> Result<AiQueueJo
 ///
 /// Recovery COERCES the request to a full rebuild (`full_rebuild = true`, `clear_only = false`,
 /// `scope = Full`) regardless of what the caller passed — only the provider selection is carried
-/// over. This is deliberate and load-bearing: incremental dedup decides `needs_embedding` from the
-/// SQLite `ai_embeddings` rows (`candidates.rs`), NOT from the `.pkvec`. So the DEGRADED case — SQLite
-/// recorded "embedded" but the vector store is empty/torn (`IndexVectorsMissing`) — would be skipped
-/// wholesale by an incremental pass and stay broken forever. A full rebuild embeds every page into a
-/// new copy whatever the rows say (`indexing/rebuild.rs`) and puts it in place of the broken files
-/// once complete, so a 0-vector index genuinely self-heals. The returned [`AiIndexReport`] is the new
-/// job's acknowledgement, exactly like a manual build.
+/// over. An update reuses the vector of every text the index already holds, so an index whose
+/// vectors are wrong or missing (`IndexVectorsMissing`) would stay as it is. A rebuild asks the
+/// service again for every page into a new copy, and puts it in place of the old one once
+/// complete. The returned [`AiIndexReport`] is the new job's acknowledgement, exactly like a
+/// manual build.
 pub fn reset_ai_index_build(
     vault: &vault_core::Vault,
     session_database_key: Option<&str>,
@@ -613,7 +571,6 @@ pub fn reset_ai_index_build(
     let paths = vault.paths().clone();
     let _config = load_unlocked_config(&paths)?;
     let cleared = ai_queue::clear_index_jobs(vault)?;
-    vault_core::collect_index_generations_in_background(vault);
     // Drop the connection before `build_ai_index_now` opens its own (it re-resolves paths/config).
     // Coerce to a full rebuild so the degraded 0-vector index actually re-embeds (see fn docs). Only
     // the provider selection survives from the caller; the rebuild owns the rest. This cannot be
@@ -626,7 +583,7 @@ pub fn reset_ai_index_build(
         limit: None,
         scope: ReembedScope::Full,
     };
-    let mut report = enqueue_index_request(vault, session_database_key, &rebuild, true)?;
+    let mut report = enqueue_index_request(vault, session_database_key, &rebuild, true, None)?;
     report.notes.insert(
         0,
         format!(
@@ -642,7 +599,16 @@ pub fn build_ai_index_now(
     session_database_key: Option<&str>,
     request: &AiIndexRequest,
 ) -> Result<AiIndexReport> {
-    enqueue_index_request(vault, session_database_key, request, false)
+    enqueue_index_request(vault, session_database_key, request, false, None)
+}
+
+/// Handles both desktop transports. The transfer identity is used only at submission.
+pub fn submit_index_build(
+    vault: &vault_core::Vault,
+    key: Option<&str>,
+    request: &vault_core::BuildAiIndexRequest,
+) -> Result<AiIndexReport> {
+    enqueue_index_request(vault, key, &request.index, false, request.transfer_id.as_deref())
 }
 
 fn enqueue_index_request(
@@ -650,6 +616,7 @@ fn enqueue_index_request(
     session_database_key: Option<&str>,
     request: &AiIndexRequest,
     reset: bool,
+    transfer_id: Option<&str>,
 ) -> Result<AiIndexReport> {
     let paths = vault.paths().clone();
     let config = load_unlocked_config(&paths)?;
@@ -670,45 +637,37 @@ fn enqueue_index_request(
     let queued_request =
         AiIndexRequest { provider_id: Some(provider_config.id.clone()), ..request.clone() };
     let current = vault.with_config(config.clone());
-    let queued = if request.clear_only || reset {
-        ai_queue::enqueue_index_job(&current, &queued_request, config.ai.job_queue_paused)?
+    let (job_id, new_submission) = if let Some(id) = transfer_id {
+        ai_queue::request_setup_build(&current, request, id)?
+    } else if request.clear_only || reset {
+        (
+            ai_queue::enqueue_index_job(&current, &queued_request, config.ai.job_queue_paused)?.id,
+            true,
+        )
     } else {
-        ai_queue::request_index_job(&current, &queued_request, false)?
-            .context("a user build must return a job")?
+        (
+            ai_queue::request_index_job(&current, &queued_request, false)?
+                .context("a user build must return a job")?
+                .id,
+            true,
+        )
     };
 
-    if config.ai.job_queue_paused {
-        return Ok(AiIndexReport {
-            job_id: Some(queued.id),
-            run_id: None,
-            provider_id: provider_config.id,
-            model: provider_config.default_model,
-            indexed_items: 0,
-            updated_items: 0,
-            skipped_items: 0,
-            removed_items: 0,
-            last_indexed_at: chrono::Utc::now().to_rfc3339(),
-            notes: vec![format!(
-                "Queued AI index job {}. Resume the AI queue to process it.",
-                queued.id
-            )],
-        });
-    }
-    maybe_spawn_ai_queue_drain(vault, &paths, &config, session_database_key, 1);
+    let note = if !new_submission {
+        format!("This transfer already requested AI index job {job_id}.")
+    } else if config.ai.job_queue_paused {
+        format!("Queued AI index job {job_id}. Resume the AI queue to process it.")
+    } else {
+        maybe_spawn_ai_queue_drain(vault, &paths, &config, session_database_key, 1);
+        format!("Queued AI index job {job_id}. PathKeep is processing it in the background.")
+    };
     Ok(AiIndexReport {
-        job_id: Some(queued.id),
-        run_id: None,
+        job_id: Some(job_id),
         provider_id: provider_config.id,
         model: provider_config.default_model,
-        indexed_items: 0,
-        updated_items: 0,
-        skipped_items: 0,
-        removed_items: 0,
         last_indexed_at: chrono::Utc::now().to_rfc3339(),
-        notes: vec![format!(
-            "Queued AI index job {}. PathKeep is processing it in the background.",
-            queued.id
-        )],
+        notes: vec![note],
+        ..Default::default()
     })
 }
 
@@ -725,6 +684,25 @@ pub fn estimate_reembed_now(
         chrono::Utc::now().timestamp_millis(),
         scope,
     )
+}
+
+/// The History screen's search. A new one replaces the search the screen was paging, which
+/// ends; a page of a search keeps the place its search took. Every other caller is a tool
+/// ([`search_ai_history`]).
+pub fn search_history_on_screen(
+    vault: &vault_core::Vault,
+    session_database_key: Option<&str>,
+    mut request: AiSearchRequest,
+) -> Result<AiSearchResponse> {
+    if request.cursor.is_none() {
+        request.holder = vault.search_sessions().screen_search();
+    }
+    search_ai_history(vault, session_database_key, &request)
+}
+/// The History screen no longer shows semantic results: the search waiting for its next page
+/// ends instead of holding its memory until the next search.
+pub fn end_history_screen_search(vault: &vault_core::Vault) {
+    vault.search_sessions().end_screen_search();
 }
 
 /// Runs semantic search and degrades to lexical recall when embeddings are unavailable.
@@ -807,22 +785,51 @@ pub fn test_ai_provider_connection_report(
 /// Asks a service which models it has, for the model field in Settings.
 ///
 /// The form's values are used whether or not the service is saved yet. The key is the one typed
-/// in the form; when that is empty and the service is saved, its stored key.
+/// in the form. When none is typed, a saved service's stored key goes along only if the list is
+/// read from the saved service's own server (scheme, host and port), in its own kind of service:
+/// the form asks while the address is still being typed, before anything is saved, and a typo or
+/// another company's address must not get the key. `docs/features/intelligence.md` has the rule.
 pub fn list_ai_provider_models(
     request: &vault_core::AiProviderModelsRequest,
 ) -> Result<Vec<vault_core::AiProviderModel>> {
+    let base_url = request.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
     let typed = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty());
-    let stored = match (typed, request.provider_id.as_deref()) {
-        (None, Some(provider_id)) => vault_platform::keyring_get_provider_api_key(provider_id)?,
+    let key = match (typed, request.provider_id.as_deref()) {
+        (Some(key), _) => Some(key.to_owned()),
+        (None, Some(provider_id)) if saved_service_is_here(request, provider_id, base_url)? => {
+            vault_platform::keyring_get_provider_api_key(provider_id)?
+        }
         _ => None,
-    };
-    let key = typed.map(str::to_owned).or(stored).filter(|key| !key.trim().is_empty());
+    }
+    .filter(|key| !key.trim().is_empty());
     tokio_runtime()?.block_on(vault_core::list_provider_models(
         &request.request_format,
-        request.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty()),
+        base_url,
         key.as_deref(),
         request.api_root_only,
     ))
+}
+
+/// Whether the saved service `provider_id` is the kind of service `request` asks, on the server
+/// its model list would be read from. A service that is not saved never is.
+fn saved_service_is_here(
+    request: &vault_core::AiProviderModelsRequest,
+    provider_id: &str,
+    base_url: Option<&str>,
+) -> Result<bool> {
+    let config = load_unlocked_config(&vault_core::project_paths()?)?;
+    let services = match request.purpose {
+        AiProviderPurpose::Embedding => &config.ai.embedding_providers,
+        AiProviderPurpose::Llm => &config.ai.llm_providers,
+    };
+    let Some(saved) = services.iter().find(|service| service.id == provider_id) else {
+        return Ok(false);
+    };
+    let saved_url = saved.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
+    let here = vault_core::model_list_origin(&request.request_format, base_url);
+    Ok(saved.request_format == request.request_format
+        && here.is_some()
+        && here == vault_core::model_list_origin(&saved.request_format, saved_url))
 }
 
 #[cfg(test)]
@@ -842,10 +849,10 @@ mod tests {
     }
 
     #[test]
-    fn index_cursor_ledger_aborts_when_lease_is_lost() {
-        // When another worker reclaims the job (it leaves `running`), the ledger's cursor
-        // write matches 0 rows. The ledger MUST surface that as an Err so the de-leased worker's
-        // embed loop aborts instead of continuing to write the shared vector store.
+    fn index_progress_ledger_stops_the_build_when_the_lease_is_lost() {
+        // When another worker reclaims the job (it leaves `running`), the progress write
+        // matches 0 rows. The ledger MUST surface that as an Err so the de-leased worker's build
+        // stops instead of writing the index beside the new owner.
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = vault_core::config::project_paths_with_root(dir.path());
         let config = AppConfig {
@@ -856,7 +863,7 @@ mod tests {
         vault_core::config::ensure_paths(&paths).expect("paths");
         let vault = vault_core::Vault::open_temp().unwrap().with_config(config.clone());
         let paths = vault.paths().clone();
-        vault_core::save_config(&paths, &config).unwrap();
+        vault_core::save_config(&vault_core::ControlGate::acquire(&paths), &config).unwrap();
         let connection = TestDatabase::new(&vault, Db::Intelligence);
 
         let job_id = claimed_index_job(&connection);
@@ -865,29 +872,31 @@ mod tests {
             .execute("UPDATE ai_jobs SET state = 'stale' WHERE id = ?1", [job_id])
             .expect("reclaim lease");
 
-        let ledger = IndexCursorLedger { vault: vault.clone(), job_id };
-        let error = vault_core::IndexBackfillLedger::record(
+        let ledger = IndexProgressLedger { vault: vault.clone(), job_id };
+        let error = vault_core::IndexBuildLedger::record(
             &ledger,
-            vault_core::IndexBackfillProgress {
-                updated_so_far: 0,
-                next_history_id: 5,
-                embedded_so_far: 4,
-                ..Default::default()
+            vault_core::IndexBuildProgress {
+                phase: vault_core::IndexBuildPhase::Pages,
+                done: 4,
+                total: Some(10),
+                made: 4,
             },
+            true,
         )
-        .expect_err("lease loss must abort the backfill");
+        .expect_err("lease loss must stop the build");
         assert!(error.to_string().contains("lost its queue lease"));
     }
 }
 
 #[cfg(test)]
-mod generation_success_tests {
+mod index_success_tests {
     use super::*;
     use vault_core::test_support::native::TestDatabase;
     use vault_core::{AiProviderConfig, AiProviderPurpose, AiProviderRuntime};
     use vault_store::Db;
 
-    /// Failure mode: the worker's second stop check cancels success after pointer publication.
+    /// Failure mode: the worker's second stop check cancels a success already committed with the
+    /// ledger's.
     #[test]
     fn final_worker_bookkeeping_cannot_cancel_a_committed_index_pass() {
         let vault = vault_core::Vault::open_temp().unwrap();
@@ -905,8 +914,8 @@ mod generation_success_tests {
             },
             api_key: None,
         };
-        let ledger: Arc<dyn vault_core::IndexBackfillLedger> =
-            Arc::new(IndexCursorLedger { vault: vault.clone(), job_id: job.id });
+        let ledger: Arc<dyn vault_core::IndexBuildLedger> =
+            Arc::new(IndexProgressLedger { vault: vault.clone(), job_id: job.id });
         let report = tokio_runtime()
             .unwrap()
             .block_on(build_ai_index_with_control(
@@ -914,8 +923,6 @@ mod generation_success_tests {
                 &provider,
                 &AiIndexRequest::default(),
                 None,
-                0,
-                0,
                 Some(ledger),
             ))
             .unwrap();
@@ -936,3 +943,5 @@ mod generation_success_tests {
 
 #[cfg(test)]
 mod config_tests;
+#[cfg(test)]
+mod model_list_key_tests;

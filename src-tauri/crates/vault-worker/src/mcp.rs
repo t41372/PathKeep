@@ -8,6 +8,7 @@
 //! first-party UI, and every query still writes a dedicated `mcp_query` run so
 //! the archive keeps an auditable trace.
 
+mod conversations;
 use crate::{
     context::{
         derive_ai_status, load_hydrated_config, load_unlocked_config, resolved_app_lock_status,
@@ -15,6 +16,7 @@ use crate::{
     intelligence::search_ai_history,
 };
 use anyhow::Result;
+pub(crate) use conversations::{read_agent, search_agent};
 use rmcp::ServiceExt;
 use rmcp::schemars;
 use rmcp::{
@@ -39,6 +41,8 @@ pub(crate) struct McpSearchRequest {
     /// Optional result limit.
     pub(crate) limit: Option<u32>,
     /// Opaque continuation from the previous response; it never denotes a bounded window.
+    /// Only the 4 searches used last keep their next pages; an older search's cursor is
+    /// refused, and that search starts again without one.
     #[serde(default)]
     pub(crate) cursor: Option<String>,
 }
@@ -130,7 +134,7 @@ const MCP_USAGE_GUIDE_VERSION: u32 = 1;
 /// Builds the canonical, machine-facing usage guide for external agents.
 ///
 /// Authored faithfully to what the MCP tools actually accept and return: the
-/// only egress tools are `search-history` (which takes `query` + optional
+/// browsing search tool is `search-history` (which takes `query` + optional
 /// `profileId` / `domain` / `limit`, capped per call, and auto-selects its
 /// recall mode) and `archive-status`. The guide therefore never instructs the
 /// agent to pass a `mode` argument that does not exist, and it cites the
@@ -170,6 +174,7 @@ fn build_mcp_usage_guide(enabled: bool) -> McpUsageGuide {
                 title: "Search mode is chosen for you — phrase the query to match what is available".to_string(),
                 points: vec![
                     "The search-history tool takes a single `query` (plus optional `profileId`, `domain`, and `limit`); there is no mode parameter. PathKeep picks the recall mode automatically: semantic / hybrid when the user has a semantic index built, otherwise lexical (BM25 keyword) recall.".to_string(),
+                    "For saved coding-agent conversations use search-conversations, then read-conversation with the conversation ID and publication. Both require the separate Agent MCP permission. Use nextOffset, next or nextChunk to continue.".to_string(),
                     "Read the response to learn which mode actually ran: `providerId` and `model` name the recall path, and `notes` states honestly when it fell back to lexical-only (e.g. no embedding provider configured).".to_string(),
                     "When you can tell only lexical recall is available (a fallback note, or a lexical providerId), prefer precise keywords, distinctive terms, and exact phrases over conversational sentences.".to_string(),
                     "When semantic / hybrid recall is available, natural-language intent (\"articles about retirement planning I read last spring\") works well; you do not need to guess keywords.".to_string(),
@@ -191,7 +196,7 @@ fn build_mcp_usage_guide(enabled: bool) -> McpUsageGuide {
                 title: "Bounds — read-only, capped, and respectful of the user's privacy".to_string(),
                 points: vec![
                     "Every tool here is strictly read-only. There is no way to modify, delete, or export the archive through this surface, and there is no filesystem or network access.".to_string(),
-                    "Each search-history call returns a page. Pass its nextCursor as cursor to continue through every matching page; keep the other filters unchanged. Limit controls page size, not search coverage.".to_string(),
+                    "Each search-history call returns a page. Pass its nextCursor as cursor to continue through every matching page; keep the other filters unchanged. Limit controls page size, not search coverage. Only the 4 searches used last keep their next pages: for an older one, search again without a cursor and drop the rows and counts you took from it.".to_string(),
                     "Queries only see currently-visible history: reverted or hidden visits never appear, and the server refuses to read while PathKeep is locked.".to_string(),
                     "Every call you make is recorded in the user's local audit log. Query the minimum needed to answer, and treat the user's history as private.".to_string(),
                     "Use archive-status to check whether the archive is initialized, unlocked, and whether semantic search is available before relying on a particular recall mode.".to_string(),
@@ -297,8 +302,11 @@ pub(crate) fn mcp_search_result(
     // Re-check MCP consent on EVERY call, not just at server start: config is read fresh here,
     // so a user who turns OFF the MCP server in Settings while an external tool still holds the stdio
     // connection must stop being served. Refuses with the honest "Enable AI and the MCP server"
-    // message rather than returning history.
+    // message rather than returning history. The same goes for a user who turned browsing history off.
     ensure_ai_capability_enabled(&config, AiCapability::Mcp)?;
+    if config.capture_policy.browsing == vault_core::KindState::Off {
+        return Err(vault_core::AiRefusal::KindOff.into());
+    }
     let search_request = AiSearchRequest {
         query: request.query.clone(),
         profile_id: request.profile_id.clone(),
@@ -311,6 +319,7 @@ pub(crate) fn mcp_search_result(
         start_date: None,
         end_date: None,
         browser_kind: None,
+        holder: vault_core::search::Holder::Tool,
     };
     let response = search_ai_history(vault, database_key, &search_request)?;
     record_mcp_query_run(
@@ -483,6 +492,27 @@ impl BrowserHistoryMcpServer {
             )
             .await?;
         Ok(Json(response))
+    }
+
+    #[tool(
+        name = "search-conversations",
+        description = "Search saved Agent conversations for cited passages. Continue with nextOffset."
+    )]
+    pub(crate) async fn search_conversations(
+        &self,
+        Parameters(q): Parameters<conversations::Search>,
+    ) -> Result<Json<serde_json::Value>, rmcp::ErrorData> {
+        Ok(Json(self.forward("search-conversations", serde_json::json!(q)).await?))
+    }
+    #[tool(
+        name = "read-conversation",
+        description = "Read a bounded window of visible messages in a saved Agent conversation. Continue with next."
+    )]
+    pub(crate) async fn read_conversation(
+        &self,
+        Parameters(q): Parameters<conversations::Read>,
+    ) -> Result<Json<serde_json::Value>, rmcp::ErrorData> {
+        Ok(Json(self.forward("read-conversation", serde_json::json!(q)).await?))
     }
 
     /// Reports whether PathKeep is initialized, unlocked, and AI-ready.

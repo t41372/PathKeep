@@ -103,9 +103,9 @@ fn runtime_diagnostics_fallback(
 /// from a permission wall: the profile list ALONE cannot, because a Full Disk Access
 /// denial yields the SAME empty list a fresh machine does. `issue` carries the stable
 /// marker the onboarding UI keys on (see [`resolve_browser_discovery_issue_core`]).
-struct BrowserDiscovery {
-    profiles: Vec<vault_core::BrowserProfile>,
-    issue: Option<String>,
+pub(crate) struct BrowserDiscovery {
+    pub(crate) found: vault_core::chrome::DiscoveredProfiles,
+    pub(crate) issue: Option<String>,
 }
 
 /// Discovers browser profiles and classifies WHY the result is what it is, combining the
@@ -114,12 +114,18 @@ struct BrowserDiscovery {
 /// The probe matters even when discovery does not error: on some macOS setups a TCC wall
 /// makes discovery silently skip a browser (its path "does not exist") instead of
 /// surfacing an error, so an empty list with no error can still be a permission problem.
-fn snapshot_browser_profiles() -> BrowserDiscovery {
+pub(crate) fn snapshot_browser_profiles(vault: Option<&vault_core::Vault>) -> BrowserDiscovery {
     let probe = probe_full_disk_access();
-    match discover_browser_profiles() {
-        Ok(profiles) => {
-            let issue = resolve_browser_discovery_issue(Ok(profiles.len()), false, probe);
-            BrowserDiscovery { profiles, issue }
+    match discover_browser_profiles(vault) {
+        Ok(found) => {
+            let issue = if found.profiles.is_empty() && !found.issues.is_empty() {
+                let denied =
+                    found.issues.iter().any(|issue| issue.code == "source-permission-denied");
+                resolve_browser_discovery_issue(Err(()), denied, probe)
+            } else {
+                resolve_browser_discovery_issue(Ok(found.profiles.len()), false, probe)
+            };
+            BrowserDiscovery { found, issue }
         }
         Err(error) => browser_profiles_fallback(&error, probe),
     }
@@ -135,7 +141,7 @@ fn browser_profiles_fallback(
 ) -> BrowserDiscovery {
     log::warn!(target: "pathkeep::app_snapshot", "browser discovery fallback during shell bootstrap: {error:#}");
     let issue = resolve_browser_discovery_issue(Err(()), is_permission_denied(error), probe);
-    BrowserDiscovery { profiles: Vec::new(), issue }
+    BrowserDiscovery { found: Default::default(), issue }
 }
 
 /// Thin host wrapper over [`resolve_browser_discovery_issue_core`] that supplies the real
@@ -203,7 +209,9 @@ pub fn app_snapshot_with_vault(
     // The session's vault keeps the settings it was opened with. Its reads must describe the saved
     // ones, or a search index built with a newly chosen embeddings service reads as empty.
     let vault = vault.map(|vault| vault.with_config(config.clone()));
-    let browser_discovery = snapshot_browser_profiles();
+    let browser_discovery = snapshot_browser_profiles(vault.as_ref());
+    let selected_browser_sources =
+        browser_discovery.found.selected_sources(&config.selected_profile_ids);
     // One archive open and one intelligence open for everything below; each open of an encrypted
     // archive derives its key again.
     let reads = load_snapshot_reads(&paths, &config, session_database_key, vault.as_ref())?;
@@ -213,6 +221,7 @@ pub fn app_snapshot_with_vault(
     let runtime_diagnostics = snapshot_runtime_diagnostics(&paths);
 
     Ok(AppSnapshot {
+        config_durability_warning: None,
         directories: vault_core::AppDirectories {
             app_root: paths.app_root.display().to_string(),
             config_path: paths.config_path.display().to_string(),
@@ -240,8 +249,10 @@ pub fn app_snapshot_with_vault(
         keyring_status: keyring_status(),
         ai_status,
         intelligence_status,
-        browser_profiles: browser_discovery.profiles,
+        browser_profiles: browser_discovery.found.profiles,
+        selected_browser_sources,
         browser_discovery_issue: browser_discovery.issue,
+        browser_discovery_issues: browser_discovery.found.issues,
         recent_runs: reads.recent_runs,
         recent_runs_next_cursor: reads.recent_runs_next_cursor,
         recent_import_batches: reads.recent_import_batches,
@@ -268,6 +279,19 @@ pub fn save_user_config_with_base(
     save_user_config_with_vault(None, config, base_config, session_database_key)
 }
 
+/// Validate profile edits against the currently authorized kinds, including
+/// whole-settings callers that submit a different policy in the same request.
+fn check_profile_removal(previous_config: &AppConfig, next_config: &AppConfig) -> Result<()> {
+    if !previous_config.selected_profile_ids.is_empty()
+        && next_config.selected_profile_ids.is_empty()
+        && previous_config.capture_policy.browsing == vault_core::KindState::On
+        && previous_config.capture_policy.agent_history != vault_core::KindState::On
+    {
+        return Err(crate::data_kinds::Refusal::EmptySelection.into());
+    }
+    Ok(())
+}
+
 /// Reconciles database-backed controls through the caller's current owner.
 pub fn save_user_config_with_vault(
     vault: Option<&vault_core::Vault>,
@@ -276,6 +300,9 @@ pub fn save_user_config_with_vault(
     session_database_key: Option<&str>,
 ) -> Result<AppSnapshot> {
     let paths = vault_core::project_paths()?;
+    // The control's gate, not the archive's operation gate: a save waits for another write of
+    // the control and for "delete all data", never for an export or a mode change.
+    let control = vault_core::ControlGate::acquire(&paths);
     let previous_config = load_hydrated_config(&paths)
         .context("loading the current configuration before saving user changes")?;
     // Settings (including App Lock's own enabled/biometric fields) must not be
@@ -283,10 +310,27 @@ pub fn save_user_config_with_vault(
     // out from under itself without the passcode. Enabling the lock from an
     // unlocked session, and all initial setup, still pass this no-op check.
     ensure_app_lock_unlocked(&paths, &previous_config)?;
+    crate::data_kinds::validate_config_input(config)?;
+    // Whether there is an archive is not a setting: setup creates one and "delete all data"
+    // removes it. Settings read before a wipe are not written into the folder it emptied.
+    if base_config.is_some_and(|base| base.initialized) && !previous_config.initialized {
+        anyhow::bail!(
+            "archive-reset: the archive these settings belong to was deleted; nothing was saved"
+        );
+    }
     let mut next_config = match base_config {
         Some(base_config) => merge_config_change(&previous_config, base_config, config)?,
         None => config.clone(),
     };
+    check_profile_removal(&previous_config, &next_config)?;
+    next_config.onboarding_choices.clone_from(&previous_config.onboarding_choices);
+    next_config.capture_policy = previous_config.capture_policy.clone();
+    next_config.dismissed_agent_hints.clone_from(&previous_config.dismissed_agent_hints);
+    if next_config.initialized && !previous_config.initialized {
+        anyhow::bail!(
+            "archive-uninitialized: settings cannot set up an archive; nothing was saved"
+        );
+    }
     if previous_config.initialized && previous_config.archive_mode != next_config.archive_mode {
         anyhow::bail!(
             "encryption-mode-change-requires-rekey: use rekey_archive to change encryption"
@@ -305,8 +349,19 @@ pub fn save_user_config_with_vault(
         &next_config,
         current_app_lock_biometric_state(),
     )?;
-    save_config(&paths, &next_config)?;
-    reconcile_ai_queue_controls_or_restore_config(vault, &paths, &previous_config, &next_config)?;
+    let warning = vault_core::config::save_config_with_durability_warning(&control, &next_config)?;
+    drop(control);
+    // The queue is in a database, which no one waits on while holding the control's gate. If it
+    // cannot follow the new setting, this save's own changes are undone.
+    if let Some(vault) = vault
+        && let Err(error) =
+            vault_core::reconcile_ai_queue_controls(vault, &previous_config, &next_config)
+    {
+        undo_config_change(&paths, &next_config, &previous_config).with_context(
+            || "restoring the previous config after AI queue control reconciliation failed",
+        )?;
+        return Err(error.context("syncing AI queue controls with the updated Settings"));
+    }
     // A new Insights time zone rebuilds Insights in it now, not at the next backup. A build
     // running meanwhile is followed by one in the new zone when it ends (the intelligence drain).
     if previous_config.insights_time_zone != next_config.insights_time_zone
@@ -315,7 +370,9 @@ pub fn save_user_config_with_vault(
         crate::intelligence::rebuild_in_chosen_zone(&vault.with_config(next_config.clone()))
             .context("queueing an Insights build in the new time zone")?;
     }
-    app_snapshot_with_vault(vault, session_database_key)
+    let mut snapshot = app_snapshot_with_vault(vault, session_database_key)?;
+    snapshot.config_durability_warning = warning;
+    Ok(snapshot)
 }
 
 /// Applies only the leaves the caller changed relative to its base snapshot to
@@ -362,29 +419,16 @@ pub(crate) fn apply_config_delta(current: &mut Value, base: &Value, proposed: &V
     }
 }
 
-fn reconcile_ai_queue_controls_or_restore_config(
-    vault: Option<&vault_core::Vault>,
+/// Puts back what one save changed, on the control as it is now: a save that landed since keeps
+/// its own changes.
+fn undo_config_change(
     paths: &vault_core::ProjectPaths,
-    previous_config: &AppConfig,
-    next_config: &AppConfig,
+    saved: &AppConfig,
+    before: &AppConfig,
 ) -> Result<()> {
-    if let Some(vault) = vault {
-        vault_core::reconcile_ai_queue_controls(vault, previous_config, next_config).or_else(
-            |error| restore_config_after_ai_reconcile_failure(paths, previous_config, error),
-        )?;
-    }
-    Ok(())
-}
-
-fn restore_config_after_ai_reconcile_failure(
-    paths: &vault_core::ProjectPaths,
-    previous_config: &AppConfig,
-    error: anyhow::Error,
-) -> Result<()> {
-    save_config(paths, previous_config).with_context(
-        || "restoring the previous config after AI queue control reconciliation failed",
-    )?;
-    Err(error.context("syncing AI queue controls with the updated Settings"))
+    let control = vault_core::ControlGate::acquire(paths);
+    let current = load_hydrated_config(paths)?;
+    save_config(&control, &merge_config_change(&current, saved, before)?)
 }
 
 /// Initializes the archive with the provided config and returns the hydrated snapshot.
@@ -396,7 +440,7 @@ pub fn initialize_archive_database(
     let session = crate::VaultSession::default();
     let snapshot =
         initialize_archive_database_with_progress(&session, config, database_key, |_| {});
-    session.close_vault().map_err(anyhow::Error::msg)?;
+    session.close_vault()?;
     snapshot
 }
 
@@ -406,7 +450,9 @@ pub fn initialize_archive_database(
 /// this is the first thing the shell asks at launch.
 pub fn assess_archive_upgrade(database_key: Option<&str>) -> Result<ArchiveUpgradeAssessment> {
     let paths = vault_core::project_paths()?;
-    let mut config = load_config(&paths).unwrap_or_default();
+    // Not a default on failure: a control this build may not use must not be assessed as an
+    // archive that needs no upgrade.
+    let mut config = load_config(&paths)?;
     if !is_native(&paths) {
         recover_unconverted(&paths, &mut config)?;
     }
@@ -433,7 +479,7 @@ pub fn assess_archive_upgrade(database_key: Option<&str>) -> Result<ArchiveUpgra
     };
     Ok(ArchiveUpgradeAssessment {
         pending: conversion.required,
-        current_schema_version: i64::from(paths.archive_db.exists()),
+        current_schema_version: i64::from(paths.native_archive_path().exists()),
         target_schema_version: 1,
         phases,
         conversion: Some(conversion),
@@ -449,10 +495,15 @@ pub fn convert_archive_with_progress(
 ) -> Result<AppSnapshot> {
     // Through installing the converted archive and its key, not only the conversion.
     let _running = crate::foreground_work::begin(crate::ForegroundWork::ArchiveUpgrade);
+    // A wipe cut short finishes first, as before initialization: the user confirmed it, and an
+    // archive installed under its record would be deleted by it at the next start.
+    crate::data_wipe::finish_interrupted_data_wipe()?;
     let paths = vault_core::project_paths()?;
     let mut config = config.clone();
     recover_unconverted(&paths, &mut config)?;
     let config = &config;
+    // Nothing opens the archive while it is replaced, until the converted one is published.
+    let lease = session.begin_maintenance().map_err(anyhow::Error::msg)?;
     let installed = crate::maintenance_jobs::run(
         &paths.app_root,
         "converting",
@@ -485,6 +536,7 @@ pub fn convert_archive_with_progress(
         password.map(str::to_owned),
         crate::session::KeychainAfterInstall::AsSaved,
     )?;
+    drop(lease);
     report(ArchiveUpgradeProgress::finished());
     app_snapshot_with_vault(session.current_vault().as_ref(), None)
 }
@@ -508,9 +560,17 @@ where
     // the half-deleted archive.
     crate::data_wipe::finish_interrupted_data_wipe()?;
     let paths = vault_core::project_paths()?;
-    // Only to tell whether Touch ID is being turned on; a first run has no config yet.
-    let previous_config = load_hydrated_config(&paths).unwrap_or_default();
+    // A wipe undone puts back what it had moved, the record of an install it interrupted included.
+    // That install is recovered now, under the owner lock, before anything reads the control.
+    session.recover_pending_archive(&paths).map_err(anyhow::Error::msg)?;
+    // Initialization writes a control. It never does that over one this build may not use, or
+    // next to an archive whose control is missing.
+    let previous_config = load_unlocked_config(&paths)?;
+    crate::data_kinds::validate_config_input(config)?;
     let mut next_config = config.clone();
+    next_config.onboarding_choices.clone_from(&previous_config.onboarding_choices);
+    next_config.capture_policy = previous_config.capture_policy.clone();
+    next_config.dismissed_agent_hints.clone_from(&previous_config.dismissed_agent_hints);
     if previous_config.initialized && previous_config.archive_mode != next_config.archive_mode {
         anyhow::bail!(
             "encryption-mode-change-requires-rekey: use rekey_archive to change encryption"
@@ -542,11 +602,11 @@ where
     }
     if next_config.archive_mode == ArchiveMode::Encrypted
         && database_key.is_none()
-        && (paths.legacy.archive.exists() || paths.archive_db.exists())
+        && (paths.legacy_archive_path().exists() || paths.native_archive_path().exists())
     {
         return app_snapshot(None);
     }
-    if paths.legacy.archive.exists() && !paths.archive_db.exists() {
+    if paths.legacy_archive_path().exists() && !paths.native_archive_path().exists() {
         // Through storing the key the converted archive opens with, not only the conversion.
         let _running = crate::foreground_work::begin(crate::ForegroundWork::ArchiveUpgrade);
         let archive = crate::maintenance_jobs::run(
@@ -576,7 +636,28 @@ where
     }
     vault_core::config::ensure_paths(&paths)?;
     next_config.initialized = true;
-    save_config(&paths, &next_config)?;
+    // Re-read device policy under the gate in case another window just updated it.
+    {
+        let control = vault_core::ControlGate::acquire(&paths);
+        let latest = load_config(&paths)?;
+        let mut browsing_chosen = true;
+        next_config.capture_policy = if !latest.initialized
+            && let Some(draft) = latest.onboarding_choices.clone()
+        {
+            browsing_chosen = draft.kinds.contains(&vault_core::DataKind::Browsing);
+            draft.capture_policy().map_err(|_| crate::data_kinds::Refusal::LastActive)?
+        } else {
+            latest.capture_policy.clone()
+        };
+        next_config.onboarding_choices = None;
+        if !browsing_chosen {
+            next_config.selected_profile_ids.clear();
+        } else if next_config.capture_policy.browsing == vault_core::KindState::On {
+            check_profile_removal(&latest, &next_config)?;
+        }
+        next_config.dismissed_agent_hints = latest.dismissed_agent_hints;
+        save_config(&control, &next_config)?;
+    }
     // Opening the session's store creates the archive in the native format, with
     // its key envelope when encrypted. Nothing here may create the old SQLCipher
     // files: they would be taken for an archive to convert.
@@ -589,7 +670,7 @@ where
 
 /// The native archive exists, or a native install is waiting to be finished.
 fn is_native(paths: &vault_core::ProjectPaths) -> bool {
-    paths.archive_db.exists() || vault_core::maintenance::install::pending(paths)
+    paths.native_archive_path().exists() || vault_core::maintenance::install::pending(paths)
 }
 
 /// Brings an archive of the old format to a consistent state before anything reads it: an
@@ -693,6 +774,8 @@ pub fn rekey_archive_database(
             }
         }
     } else {
+        // Nothing opens the archive while it is replaced, until the new one is published.
+        let lease = session.begin_maintenance().map_err(anyhow::Error::msg)?;
         let installed = crate::maintenance_jobs::run(
             &vault.paths().app_root,
             "copying",
@@ -720,6 +803,7 @@ pub fn rekey_archive_database(
                 Err(error) => return Err(error),
             }
         }
+        drop(lease);
         // The installed handle, not `session.vault()`: App Lock may have locked the window
         // during a long rewrite, and that must not turn a finished change into an error.
         if let Some(installed) = session.current_vault()
@@ -737,10 +821,12 @@ pub fn rekey_archive_database(
     if keychain_failure.is_none() && saved_config.remember_database_key_in_keyring != remember {
         // Only this field, written as the rest of the change was: the request carried it, and
         // the settings path would refuse it while App Lock is on.
+        let control = vault_core::ControlGate::acquire(&paths);
         let saved = vault_core::load_config(&paths).and_then(|mut next| {
             next.remember_database_key_in_keyring = remember;
-            vault_core::save_config(&paths, &next)
+            vault_core::save_config(&control, &next)
         });
+        drop(control);
         if let Err(error) = saved {
             eprintln!("PathKeep archive change: the keychain setting was not saved: {error:#}");
             audit_warning.get_or_insert_with(|| {
@@ -791,7 +877,7 @@ mod tests {
         .context("reading /Users/me/Library/Application Support/Google/Chrome");
 
         let fallback = browser_profiles_fallback(&denied, FullDiskAccessProbe::Inconclusive);
-        assert!(fallback.profiles.is_empty(), "a denied discovery still yields no profiles");
+        assert!(fallback.found.profiles.is_empty(), "a denied discovery still yields no profiles");
         assert!(
             fallback.issue.is_some(),
             "the swallow is fixed: a discovery failure must carry a reason, never a silent None"

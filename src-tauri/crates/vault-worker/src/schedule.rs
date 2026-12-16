@@ -54,19 +54,33 @@ fn validated_due_after_hours(hours: f64) -> Result<f64> {
 
 /// Applies a native schedule plan.
 pub fn apply_schedule_plan(plan: &SchedulePlan) -> Result<vault_core::ApplyResult> {
-    let paths = vault_core::project_paths()?;
+    let paths = crate::context::usable_root()?;
+    let _control = installable(&paths)?;
     apply_schedule(plan, &paths)
+}
+
+/// "Delete all data" removes the schedule it finds while it holds the control's gate. A schedule
+/// is installed under the same gate and only for an archive that is set up, so none is left
+/// behind by a wipe.
+fn installable(paths: &vault_core::ProjectPaths) -> Result<vault_core::ControlGate> {
+    let control = vault_core::ControlGate::acquire(paths);
+    anyhow::ensure!(
+        vault_core::load_config(paths)?.initialized,
+        "archive-uninitialized: set up the archive before automatic backup; nothing was installed"
+    );
+    Ok(control)
 }
 
 /// Removes a previously applied native schedule plan.
 pub fn remove_schedule_plan(plan: &SchedulePlan) -> Result<vault_core::ApplyResult> {
-    let paths = vault_core::project_paths()?;
+    let paths = crate::context::usable_root()?;
     remove_schedule(plan, &paths)
 }
 
 /// Repairs known scheduler conflicts after explicit user confirmation.
 pub fn repair_schedule_plan(plan: &SchedulePlan) -> Result<vault_core::ApplyResult> {
-    let paths = vault_core::project_paths()?;
+    let paths = crate::context::usable_root()?;
+    let _control = installable(&paths)?;
     repair_schedule(plan, &paths)
 }
 
@@ -109,6 +123,21 @@ pub fn schedule_status(
                 now,
             )
             .map(|at| at.to_rfc3339());
+            if config.capture_policy.agent_history == vault_core::KindState::On
+                && config.capture_policy.selection_ref.is_some()
+                && vault.conversation_availability().is_ok()
+            {
+                let anchor = crate::data_kinds::backups::due_anchor(vault)?;
+                status.agent_next_scheduled_backup_at = vault_core::next_scheduled_backup_at(
+                    anchor,
+                    &ledger.attempts,
+                    installed_at,
+                    params.due_after_hours,
+                    wake_interval,
+                    now,
+                )
+                .map(|at| at.to_rfc3339());
+            }
             status.wake_interval_seconds = Some(wake_interval.as_secs());
         }
         status.issues.extend(
@@ -123,6 +152,7 @@ pub fn schedule_status(
         );
     }
     status.last_scheduled_success_at = ledger.last_success_at;
+    status.last_scheduled_success_by_kind = ledger.last_success_by_kind;
     status.recent_attempts = ledger.attempts;
     status.issues.extend(ledger.health_issues.into_iter().map(schedule_attempt_issue));
     Ok(status)
@@ -157,6 +187,7 @@ fn schedule_attempt_issue(issue: vault_core::ScheduledBackupHealthIssue) -> Sche
         ),
     };
     ScheduleIssue {
+        kind: issue.kind,
         code: issue.code,
         severity: issue.severity,
         title_key: title_key.to_string(),
