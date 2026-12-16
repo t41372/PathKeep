@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   strict-check:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: the native-window specs need mutter as the window
+    # manager of an X display, and mutter 50 (Ubuntu 26.04) has no X11 mode.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - name: Install Linux desktop, browser, and native-test dependencies

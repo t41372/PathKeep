@@ -757,6 +757,7 @@
 
 - [ ] **WORK-NATIVE-WINDOW-CHECK** — macOS 與 Windows 的真視窗也每次檢查（2026-11-14 `WORK-WINDOW-FRAME-EVERY-SCREEN` 做了 Linux 那份）
   - Linux 已經在 CI 的 gate 裡：`first-run-native-window.spec.ts` 用 xdotool 點真的 WebKitGTK 視窗，視窗管理員先是 mutter、再換 xfwm4，讀 `_NET_WM_STATE`。這台 Mac 上它略過。
+  - Linux 那份釘在 Ubuntu 24.04（mutter 50 沒有 X11 模式）。GitHub 收掉 24.04 的機器之後，改在 mutter 自己開的 Xwayland 裡檢查，或只用 xfwm4。
   - macOS：紅綠燈是系統的，要驗的是拖動區與讓位；需要能送輸入、讀視窗位置的工具（例如輔助使用 API），在本機與 CI 的 macOS runner 上都要有權限。
   - Windows：WebView2 支援 CDP，Playwright 可以接上真視窗；輸入與視窗狀態要另找工具。沒有 Windows 機器之前先不做。
 

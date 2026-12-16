@@ -3849,3 +3849,8 @@ Codex 讀過 v0.6.0 全部改動後，用戶挑了九條要修。
 ## 2026-12-16 — v0.6 的設計原型不進 `main`（Claude）
 
 - 用戶 2026-12-16 決定不進。刪掉 `docs/design/prototype-2026-11-agent-history/` 和 `.prettierignore`、`eslint.config.js` 裡排除它的兩行。`feat/agent-history-product` 與 `candidate/v060-1118` 上還留著。
+
+## 2026-12-16 — GitHub 的檢查釘在 Ubuntu 24.04（Claude）
+
+- `ubuntu-latest` 換成 26.04，它的 mutter 50 拿掉了 X11 模式，`first-run-native-window.spec.ts` 等不到視窗管理員，後面 331 個 E2E 都沒跑。原因不在 app。
+- `ci.yml` 改用 `ubuntu-24.04`，之前的檢查都是在這個版本上跑的。
