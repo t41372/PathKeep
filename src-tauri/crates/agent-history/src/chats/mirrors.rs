@@ -1,0 +1,68 @@
+//! Codex writes a model item and a UI completion for the same message. Keep
+//! both native addresses and present one row in the screen's display ranks.
+use crate::{
+    Archive, Result,
+    read_model::{JobControl, ReaderPublication, publication::Window},
+};
+use vault_store::{Db, OptionalRow, Session, params};
+
+/// Number of extra native-visible ranks up to a screen rank.
+fn skipped(s: &Session<'_>, p: &str, b: &str, rank: i64) -> vault_store::Result<i64> {
+    Ok(s.query_one("SELECT skipped FROM ah_chat_mirror_rank WHERE publication=?1 AND branch=?2 AND screen_rank<=?3 ORDER BY screen_rank DESC,skipped DESC LIMIT 1",
+        params![p,b,rank],|r|Ok(r.get(0)?)).optional()?.unwrap_or(0))
+}
+impl Archive {
+    pub(super) fn screen_mirrors(&self, h: &ReaderPublication, branch: &str) -> Result<u64> {
+        let (p, b) = (h.publication.0.clone(), branch.to_owned());
+        Ok(self
+            .store
+            .read(Db::AgentHistoryReadModel, move |s| Ok(skipped(s, &p, &b, i64::MAX)? as u64))?)
+    }
+    pub(super) fn without_mirrors(
+        &self,
+        h: &ReaderPublication,
+        branch: &str,
+        rank: u64,
+    ) -> Result<u64> {
+        let (p, b) = (h.publication.0.clone(), branch.to_owned());
+        Ok(self.store.read(Db::AgentHistoryReadModel, move |s| {
+            let skipped =
+                crate::read_model::pinned::skipped_before_native(s, &p, &b, rank as i64 + 1)?;
+            Ok(rank.saturating_sub(skipped as u64))
+        })?)
+    }
+    pub(super) fn append_display_page(
+        &self,
+        h: &ReaderPublication,
+        branch: &str,
+        range: std::ops::Range<u64>,
+        mirrors: u64,
+        job: &JobControl,
+        window: &mut Window,
+    ) -> Result<()> {
+        let first = range.start;
+        let count = (range.end - first) as usize;
+        if mirrors == 0 {
+            return self.append_visible_window(h, Some(branch), first, count, job, window);
+        }
+        let (p, b) = (h.publication.0.clone(), branch.to_owned());
+        let ranks=self.store.read(Db::AgentHistoryReadModel,move|s|{
+            let initial=skipped(s,&p,&b,first as i64)?;
+            let changes=s.query("SELECT screen_rank,max(skipped) FROM ah_chat_mirror_rank WHERE publication=?1 AND branch=?2 AND screen_rank>?3 AND screen_rank<?4 GROUP BY screen_rank ORDER BY screen_rank",
+                params![p,b,first as i64,(first+count as u64) as i64],|r|Ok((r.get::<i64>(0)? as u64,r.get::<i64>(1)? as u64)))?;
+            let mut changes=changes.into_iter().peekable();let mut skip=initial as u64;
+            Ok((first..first+count as u64).map(|i|{
+                if changes.peek().is_some_and(|(rank,_)|*rank==i){skip=changes.next().unwrap().1;}
+                i+skip
+            }).collect::<Vec<_>>())
+        })?;
+        let mut rest = ranks.as_slice();
+        while let Some(&lo) = rest.first() {
+            let n =
+                rest.iter().enumerate().take_while(|(i, rank)| **rank == lo + *i as u64).count();
+            self.append_visible_window(h, Some(branch), lo, n, job, window)?;
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
+}

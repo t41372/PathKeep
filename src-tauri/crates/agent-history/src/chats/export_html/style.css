@@ -1,0 +1,796 @@
+/* The reader's look, for one exported conversation (`docs/design/design-tokens.md`,
+   `src/features/agent-reader/`). Colours are the app's tokens with the Agent
+   space's hue; type is the system's, since nothing may load from elsewhere. */
+:root {
+  color-scheme: light dark;
+  --background: #f6f6f8;
+  --foreground: #0a0a0b;
+  --card: rgb(255 255 255 / 0.78);
+  --muted: rgb(15 15 30 / 0.045);
+  --muted-foreground: #6b6b74;
+  --border: rgb(15 15 30 / 0.08);
+  --destructive: oklch(0.6 0.2 25);
+  --green: oklch(0.62 0.15 150);
+  --red: oklch(0.6 0.2 25);
+  --brand: oklch(0.6 0.11 195);
+  --brand-soft: oklch(0.6 0.11 195 / 0.13);
+  --ring: oklch(0.6 0.11 195 / 0.5);
+  --user-bubble: #18181b;
+  --user-bubble-foreground: #fafafa;
+  --font-han:
+    'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', 'PingFang SC',
+    'Noto Sans SC', 'Microsoft YaHei';
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    var(--font-han), sans-serif;
+  --font-mono:
+    ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+:root:lang(zh-CN) {
+  --font-han:
+    'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', 'PingFang TC',
+    'Noto Sans TC', 'Microsoft JhengHei';
+}
+/* Paper takes the light colours: dark is for screens only. */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --background: #17171f;
+    --foreground: #f4f4f5;
+    --card: rgb(255 255 255 / 0.055);
+    --muted: rgb(255 255 255 / 0.05);
+    --muted-foreground: #a1a1aa;
+    --border: rgb(255 255 255 / 0.08);
+    --destructive: oklch(0.68 0.18 25);
+    --green: oklch(0.72 0.13 150);
+    --red: oklch(0.68 0.18 25);
+    --brand: oklch(0.74 0.11 195);
+    --brand-soft: oklch(0.74 0.11 195 / 0.16);
+    --ring: oklch(0.74 0.11 195 / 0.5);
+    --user-bubble: #f4f4f5;
+    --user-bubble-foreground: #18181b;
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: 14px/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
+}
+::selection {
+  background: var(--brand-soft);
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+p {
+  margin: 0;
+}
+.num,
+.foot,
+.time,
+.version {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Icons: lucide's, drawn in the text colour. */
+.i {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  -webkit-mask: var(--i) center / contain no-repeat;
+  mask: var(--i) center / contain no-repeat;
+}
+.i.s12 {
+  width: 12px;
+  height: 12px;
+}
+.i.s16 {
+  width: 16px;
+  height: 16px;
+}
+.i-wrench {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z'/%3E%3C/svg%3E");
+}
+.i-bot {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8V4H8'/%3E%3Crect width='16' height='12' x='4' y='8' rx='2'/%3E%3Cpath d='M2 14h2'/%3E%3Cpath d='M20 14h2'/%3E%3Cpath d='M15 13v2'/%3E%3Cpath d='M9 13v2'/%3E%3C/svg%3E");
+}
+.i-brain {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 18V5'/%3E%3Cpath d='M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4'/%3E%3Cpath d='M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294'/%3E%3Cpath d='M17.996 5.125a4 4 0 012.526 5.77'/%3E%3Cpath d='M18 18a4 4 0 002-7.465'/%3E%3Cpath d='M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517'/%3E%3Cpath d='M6 18a4 4 0 01-2-7.465'/%3E%3Cpath d='M6.004 5.125a4 4 0 00-2.526 5.77'/%3E%3C/svg%3E");
+}
+.i-chevron {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.i-folder {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3Cpath d='M2 10h20'/%3E%3C/svg%3E");
+}
+.i-file {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3C/svg%3E");
+}
+.i-image-off {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M10.41 10.41a2 2 0 1 1-2.83-2.83'/%3E%3Cline x1='13.5' x2='6' y1='13.5' y2='21'/%3E%3Cline x1='18' x2='21' y1='12' y2='15'/%3E%3Cpath d='M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59'/%3E%3Cpath d='M21 15V5a2 2 0 0 0-2-2H9'/%3E%3C/svg%3E");
+}
+.i-minimize {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m14 10 7-7'/%3E%3Cpath d='M20 10h-6V4'/%3E%3Cpath d='m3 21 7-7'/%3E%3Cpath d='M4 14h6v6'/%3E%3C/svg%3E");
+}
+.i-info {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E");
+}
+.i-warning {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+}
+.i-error {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 9-6 6'/%3E%3Cpath d='M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z'/%3E%3Cpath d='m9 9 6 6'/%3E%3C/svg%3E");
+}
+.i-stop {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='9' x2='15' y1='15' y2='9'/%3E%3C/svg%3E");
+}
+.i-edit {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3Cpath d='M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z'/%3E%3C/svg%3E");
+}
+.i-search {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3Ccircle cx='11.5' cy='14.5' r='2.5'/%3E%3Cpath d='M13.3 16.3 15 18'/%3E%3C/svg%3E");
+}
+.i-terminal {
+  --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 11 2-2-2-2'/%3E%3Cpath d='M11 13h4'/%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3C/svg%3E");
+}
+
+/* Folds: one line until opened, with the reader's turning chevron. */
+summary {
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+.i-chevron {
+  transition: transform 0.2s;
+}
+details[open] > summary .i-chevron {
+  transform: rotate(180deg);
+}
+
+/* The header (`reader-header.tsx`). */
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.375;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.title.first {
+  font-weight: 500;
+}
+.context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.context .project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.banner {
+  border-radius: 10px;
+  background: var(--muted);
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.line {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+/* The transcript: one column a person can read (`row-model.ts` COLUMN). */
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 14px 24px 32px;
+}
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+/* A prompt: the person's bubble on the right, or a program's, quieter. */
+.prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.version {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1px 6px;
+}
+.bubble {
+  max-width: 85%;
+  margin: 0;
+  border-radius: 18px;
+  padding: 10px 16px;
+  background: var(--user-bubble);
+  color: var(--user-bubble-foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bubble[data-sender='program'] {
+  border: 1px dashed var(--border);
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  color: var(--foreground);
+}
+.bubble.command {
+  border-radius: 14px;
+  padding: 8px 14px;
+  font: 12.5px/1.55 var(--font-mono);
+}
+.prompt .output {
+  display: flex;
+  width: 85%;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.prompt .output > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.prompt .output > .out {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* What a prompt carried (`attachments.tsx`). */
+.chips {
+  display: flex;
+  max-width: 85%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.chips.start {
+  max-width: none;
+  justify-content: flex-start;
+}
+.chips.inside {
+  padding: 0 12px 10px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 10px;
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+}
+.chip.missing {
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+.chip .why {
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+.chip .size {
+  color: var(--muted-foreground);
+}
+.thumb {
+  display: flex;
+  height: 96px;
+  min-width: 96px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--muted);
+}
+.thumb img {
+  height: 96px;
+  width: auto;
+  max-width: 240px;
+  object-fit: contain;
+}
+
+/* A thought, text the tool added, a role with no look of its own. */
+.fold > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  transition: color 0.15s;
+}
+.fold > summary:hover {
+  color: var(--foreground);
+}
+.fold.small > summary {
+  font-size: 12px;
+}
+.fold.other > summary {
+  font: 11.5px/1.5 var(--font-mono);
+}
+.thought {
+  margin-top: 6px;
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.625;
+  white-space: pre-wrap;
+}
+.added {
+  margin-top: 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  padding: 10px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 1.625;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The Agent's reply, in Markdown (`features/ask/markdown.tsx`). */
+.reply {
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: break-word;
+}
+.reply p {
+  margin: 8px 0;
+}
+.reply > :first-child {
+  margin-top: 0;
+}
+.reply > :last-child {
+  margin-bottom: 0;
+}
+.reply ul,
+.reply ol {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.reply li {
+  margin: 2px 0;
+}
+.reply h1,
+.reply h2 {
+  margin: 16px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.reply h1 {
+  font-size: 18px;
+}
+.reply h3,
+.reply h4,
+.reply h5,
+.reply h6 {
+  margin: 12px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.reply a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--brand);
+  text-underline-offset: 2px;
+}
+.reply blockquote {
+  margin: 8px 0;
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  color: var(--muted-foreground);
+}
+.reply code {
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 2px 4px;
+  font: 13px var(--font-mono);
+}
+.reply pre {
+  margin: 8px 0;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: var(--muted);
+  padding: 12px;
+}
+.reply pre code {
+  background: none;
+  padding: 0;
+}
+.reply table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.reply th,
+.reply td {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px;
+  text-align: left;
+}
+.reply th {
+  font-weight: 500;
+}
+.reply hr {
+  margin: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.reply .raw {
+  white-space: pre-wrap;
+}
+
+/* Tool calls (`tool-group.tsx`): a step's calls on one line, each call
+   opening to its diff or its output. */
+.tools {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 50%, transparent);
+}
+.tools > summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+.tools > summary > .i-wrench,
+.tools .what {
+  color: var(--muted-foreground);
+}
+.end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--destructive);
+}
+.names {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 0;
+  color: var(--muted-foreground);
+  font: 11.5px/1.5 var(--font-mono);
+}
+.names .bad {
+  margin-left: 8px;
+  font-family: var(--font-sans);
+}
+.bad {
+  color: var(--destructive);
+}
+.calls {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.call > summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  transition: background-color 0.15s;
+}
+.call > summary:hover {
+  background: var(--muted);
+}
+.call > summary > .i {
+  color: var(--muted-foreground);
+}
+.call .name {
+  flex: none;
+  font: 500 11.5px/1.5 var(--font-mono);
+}
+.call .arg {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font: 11.5px/1.5 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.add {
+  color: var(--green);
+}
+.del {
+  color: var(--red);
+}
+.detail {
+  margin: 4px 0 8px 28px;
+}
+.out {
+  max-height: 260px;
+  margin: 0;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--muted);
+  padding: 10px;
+  font: 11.5px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.out.diff {
+  max-height: 320px;
+  white-space: pre;
+}
+.diff > span {
+  display: block;
+}
+.diff > .plus {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+.diff > .minus {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  color: var(--red);
+}
+.note {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+/* Subagents: a card each; several sent off together fold into one line. */
+.agent,
+.agents {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+}
+.agent,
+.agents > summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+.agent > .i,
+.agents > summary > .i,
+.agent .kind,
+.agent .time,
+.agents .types,
+.agents .time {
+  color: var(--muted-foreground);
+}
+.agent .kind {
+  flex: none;
+  font-size: 12px;
+}
+.agent .name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent .time,
+.agents .time {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+}
+.agents > summary {
+  font-size: 13px;
+}
+.agents .count {
+  flex: none;
+  font-weight: 500;
+}
+.agents .types {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents .cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding: 6px;
+}
+
+/* Where the context changed: a rule across the column. */
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.divider::before,
+.divider::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+.compaction {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+.compaction .divider {
+  padding: 0;
+}
+.compaction .body,
+.compaction > details > summary {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: center;
+}
+.toggle {
+  margin-left: 4px;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+details[open] > summary .show,
+details:not([open]) > summary .hide {
+  display: none;
+}
+.summary-text {
+  max-width: 560px;
+  margin: 6px auto 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+  padding: 12px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 1.625;
+  white-space: pre-wrap;
+}
+
+/* What the tool noted: plain, a warning, an error; never colour alone. */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.notice.warning {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
+  color: var(--foreground);
+}
+.notice.error {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+}
+
+/* A turn's time, tokens and model: shown while the pointer or focus is in
+   the turn, as in the reader; always where there is no pointer, and on paper. */
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.foot > span {
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.foot > span:hover {
+  background: var(--muted);
+}
+.turn:hover .foot,
+.turn:focus-within .foot {
+  opacity: 1;
+}
+@media (hover: none) {
+  .foot {
+    opacity: 1;
+  }
+}
+.unplaced > .note {
+  margin: 0;
+}
+
+@media (max-width: 520px) {
+  .head {
+    padding: 16px 16px 12px;
+  }
+  main {
+    padding: 12px 16px 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+/* On paper the bubble keeps its shape without a dark fill, output boxes
+   grow instead of scrolling, and every turn's line shows. */
+@media print {
+  body {
+    background: none;
+  }
+  .bubble {
+    border: 1px solid var(--foreground);
+    background: none;
+    color: var(--foreground);
+  }
+  .out,
+  .reply pre {
+    max-height: none;
+    overflow: visible;
+  }
+  .out.diff {
+    white-space: pre-wrap;
+  }
+  .foot {
+    opacity: 1;
+  }
+  summary,
+  .agent,
+  .notice {
+    break-inside: avoid;
+  }
+}
