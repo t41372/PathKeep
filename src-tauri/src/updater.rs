@@ -22,7 +22,6 @@ use vault_core::{
 pub(crate) const RELEASES_PAGE_URL: &str = "https://github.com/t41372/PathKeep/releases";
 /// Frontend event name used for updater progress snapshots.
 pub(crate) const UPDATER_PROGRESS_EVENT: &str = "pathkeep://updater-progress";
-const TEST_UPDATER_ENDPOINTS_ENV: &str = "PATHKEEP_TEST_UPDATER_ENDPOINTS";
 
 /// Checks for an available application update and normalizes the result for the UI.
 pub(crate) async fn check_for_app_update<R: Runtime>(app: AppHandle<R>) -> AppUpdateCheckResult {
@@ -35,6 +34,23 @@ pub(crate) async fn check_for_app_update<R: Runtime>(app: AppHandle<R>) -> AppUp
             Some(current_version),
             std::io::Error::from(std::io::ErrorKind::NetworkUnreachable).to_string(),
         );
+    }
+
+    if !vault_build::CURRENT.is_distribution() {
+        return AppUpdateCheckResult {
+            availability: AppUpdateAvailability {
+                supported: false,
+                checked_at,
+                available: false,
+                current_version: Some(current_version),
+                version: None,
+                notes: None,
+                published_at: None,
+                error: None,
+                download_url: Some(RELEASES_PAGE_URL.into()),
+            },
+            pending_update: None,
+        };
     }
 
     let updater = match updater_for_handle(&app) {
@@ -68,6 +84,15 @@ pub(crate) async fn download_and_install_app_update<R: Runtime>(
     app: AppHandle<R>,
     request: Option<AppUpdateInstallRequest>,
 ) -> AppUpdateInstallState {
+    if !vault_build::CURRENT.is_distribution() {
+        return AppUpdateInstallState {
+            phase: "error".into(),
+            version: None,
+            downloaded_bytes: None,
+            content_length: None,
+            message: None,
+        };
+    }
     let expected_version = request.and_then(|request| request.expected_version);
     let updater = match updater_for_handle(&app) {
         Ok(updater) => updater,
@@ -104,26 +129,36 @@ pub(crate) async fn download_and_install_app_update<R: Runtime>(
     let progress_for_install = Arc::clone(&progress);
     let version_for_download = version.clone();
     let version_for_install = version.clone();
-    let result = update
-        .download_and_install(
-            move |chunk_length, total_length| {
-                let mut progress = progress_for_download.lock().expect("progress lock");
-                progress.0 += chunk_length as u64;
-                progress.1 = total_length;
-                emit_update_progress(
-                    &progress_app,
-                    downloading_state(&version_for_download, progress.0, progress.1),
-                );
-            },
-            move || {
-                let progress = progress_for_install.lock().expect("progress lock");
-                emit_update_progress(
-                    &install_app,
-                    installing_state(&version_for_install, progress.0, progress.1),
-                );
-            },
-        )
-        .await;
+    let downloading = move |chunk_length, total_length| {
+        let mut progress = progress_for_download.lock().expect("progress lock");
+        progress.0 += chunk_length as u64;
+        progress.1 = total_length;
+        emit_update_progress(
+            &progress_app,
+            downloading_state(&version_for_download, progress.0, progress.1),
+        );
+    };
+    let downloaded = move || {
+        let progress = progress_for_install.lock().expect("progress lock");
+        emit_update_progress(
+            &install_app,
+            installing_state(&version_for_install, progress.0, progress.1),
+        );
+    };
+    #[cfg(not(windows))]
+    let result = update.download_and_install(downloading, downloaded).await;
+    // The Windows installer exits the process itself, outside ExitRequested.
+    #[cfg(windows)]
+    let result = match update.download(downloading, downloaded).await {
+        Err(error) => Err(error),
+        Ok(bytes) => {
+            if let Err(error) = protect_before_restart(&app).await {
+                let (done, total) = *progress.lock().expect("progress lock");
+                return install_error_state(Some(update.version), Some(done), total, error);
+            }
+            update.install(bytes)
+        }
+    };
 
     let (downloaded_bytes, content_length) = *progress.lock().expect("progress lock");
 
@@ -142,42 +177,39 @@ pub(crate) async fn download_and_install_app_update<R: Runtime>(
     }
 }
 
+async fn protect_before_restart<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(vault) =
+        app.try_state::<crate::session::SessionState>().and_then(|s| s.owner_for_exit())
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            vault.store().preserve_observed_displacements()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Requests an app restart after a successful update install.
-pub(crate) fn relaunch_after_update<R: Runtime>(app: AppHandle<R>) -> bool {
+pub(crate) async fn relaunch_after_update<R: Runtime>(app: AppHandle<R>) -> bool {
+    if !vault_build::CURRENT.is_distribution() {
+        return false;
+    }
+    if let Err(e) = protect_before_restart(&app).await {
+        log::error!("Archive restart refused: {e}");
+        return false;
+    }
     app.request_restart();
     true
 }
 
-/// Builds the updater instance, including any debug-only endpoint overrides.
+/// Builds the distribution updater from the bundled endpoint configuration.
 fn updater_for_handle<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<tauri_plugin_updater::Updater, String> {
-    let mut builder = app.updater_builder();
-    if let Some(endpoints) = runtime_updater_endpoints()? {
-        builder = builder.endpoints(endpoints).map_err(|error| error.to_string())?;
-    }
-    builder.build().map_err(|error| error.to_string())
-}
-
-/// Reads optional debug-only updater endpoint overrides from the environment.
-fn runtime_updater_endpoints() -> Result<Option<Vec<Url>>, String> {
-    #[cfg(debug_assertions)]
-    {
-        if let Some(raw) = std::env::var_os(TEST_UPDATER_ENDPOINTS_ENV) {
-            let value = raw.to_string_lossy();
-            let endpoints = value
-                .split(',')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(|value| Url::parse(value).map_err(|error| error.to_string()))
-                .collect::<Result<Vec<_>, _>>()?;
-            if !endpoints.is_empty() {
-                return Ok(Some(endpoints));
-            }
-        }
-    }
-
-    Ok(None)
+    app.updater_builder().build().map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -343,6 +375,38 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn development_check_never_accesses_the_production_updater_plugin() {
+        if std::env::var_os("PATHKEEP_IDENTITY_UPDATER_CHILD").is_none() {
+            let status=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","updater::tests::development_check_never_accesses_the_production_updater_plugin"])
+                .env("PATHKEEP_IDENTITY_UPDATER_CHILD","1")
+                .env_remove("PATHKEEP_TEST_BLOCK_NETWORK")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let result = check_for_app_update(app.handle().clone()).await;
+        assert!(!result.availability.supported);
+        assert!(!result.availability.available);
+        assert!(result.pending_update.is_none());
+    }
+
+    #[tokio::test]
+    async fn development_cannot_construct_an_installer_or_restart_through_updates() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        // No updater plugin exists: reaching it would fail instead of touching a real installer.
+        let result = download_and_install_app_update(app.handle().clone(), None).await;
+        assert_eq!(result.phase, "error");
+        assert_eq!(result.version, None);
+        assert!(!relaunch_after_update(app.handle().clone()).await);
+    }
+
+    #[tokio::test]
     async fn network_switch_blocks_update_check_without_connecting() {
         if !cfg!(debug_assertions) {
             return;
@@ -357,7 +421,6 @@ mod tests {
                 ])
                 .env("PATHKEEP_NETWORK_TEST_CHILD", "1")
                 .env("PATHKEEP_TEST_BLOCK_NETWORK", "1")
-                .env_remove(TEST_UPDATER_ENDPOINTS_ENV)
                 .status()
                 .expect("isolated updater test");
             assert!(status.success());

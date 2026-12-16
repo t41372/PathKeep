@@ -26,12 +26,22 @@ pub(crate) fn initialize_archive_with_progress_impl(
     mut report_progress: impl FnMut(vault_core::ArchiveUpgradeProgress),
 ) -> Result<vault_core::AppSnapshot, CommandError> {
     let paths = worker_result(vault_core::project_paths())?;
-    if state.recover_pending_archive(&paths)? {
-        config = worker_result(vault_core::load_config(&paths))?;
+    let recovered = state.recover_pending_archive(&paths)?;
+    // Validate an incoming policy even when setup is a no-op on an existing archive.
+    let live = worker_result(vault_core::load_config(&paths))?;
+    worker_result(vault_core::ensure_app_lock_unlocked(&paths, &live))?;
+    if recovered {
+        config = live.clone();
     }
+    super::data_kinds::settings_result(vault_worker::data_kinds::validate_config_input(&config))?;
+    if !live.initialized && live.onboarding_choices.as_ref().is_some_and(|d| d.kinds.is_empty()) {
+        return super::data_kinds::surface_result(Err(
+            vault_worker::data_kinds::Refusal::LastActive.into(),
+        ));
+    }
+    config.capture_policy = live.capture_policy;
     if paths.archive_db.exists() {
-        let stored = worker_result(vault_core::load_config(&paths))?;
-        if stored.archive_mode != config.archive_mode {
+        if live.archive_mode != config.archive_mode {
             return Err(
                 "encryption-mode-change-requires-rekey: use rekey_archive to change encryption"
                     .to_owned()
@@ -85,7 +95,7 @@ pub(crate) fn rekey_archive_impl(
     request: RekeyRequest,
     state: &SessionState,
 ) -> Result<vault_core::RekeyOutcome, CommandError> {
-    worker_result(vault_worker::rekey_archive_database(state, &request))
+    super::worker_result(vault_worker::rekey_archive_database(state, &request))
 }
 
 /// Self-heals a drifted encryption-at-rest state (e.g. an encrypted config left
@@ -139,18 +149,26 @@ pub(crate) fn list_recovery_snapshots_impl()
 pub(crate) fn run_full_archive_restore_impl(
     request: vault_core::SnapshotRestoreRequest,
     key: Option<String>,
+    current_password: Option<String>,
+    undo_conversations: bool,
+    use_copy_encryption: bool,
     state: &SessionState,
 ) -> Result<vault_core::FullArchiveRestoreReport, CommandError> {
     let effective_key = key.or(session_key(state)?);
-    worker_result(vault_worker::run_full_archive_restore(state, effective_key.as_deref(), &request))
+    worker_result(vault_worker::restore_with_current_password(
+        state,
+        effective_key.as_deref(),
+        current_password.as_deref(),
+        undo_conversations,
+        use_copy_encryption,
+        &request,
+    ))
 }
 
 #[cfg_attr(test, allow(dead_code))]
 /// Previews the current retention-prune plan.
-pub(crate) fn preview_retention_prune_impl(
-    state: &SessionState,
-) -> Result<vault_core::RetentionPreview, CommandError> {
-    worker_result(vault_worker::preview_retention_plan(state.current_vault().as_ref()))
+pub(crate) fn preview_retention_prune_impl() -> Result<vault_core::RetentionPreview, CommandError> {
+    worker_result(vault_worker::preview_retention_plan())
 }
 
 #[cfg_attr(test, allow(dead_code))]
@@ -165,16 +183,18 @@ pub(crate) fn run_retention_prune_impl(
 /// Runs a backup immediately and forwards progress to the UI callback.
 pub(crate) fn run_backup_now_impl(
     due_only: bool,
+    kind_specific: bool,
     state: &crate::session::SessionState,
     report_progress: impl FnMut(vault_core::BackupProgressEvent),
 ) -> Result<vault_core::BackupReport, CommandError> {
     let vault = state.vault()?;
     let key = state.typed_password();
     let session_database_key = key.as_deref();
-    worker_result(vault_worker::run_backup_now_with_progress(
+    worker_result(vault_worker::run_browsing_backup(
         &vault,
         session_database_key,
         due_only,
+        kind_specific,
         report_progress,
     ))
 }
@@ -359,6 +379,7 @@ pub(crate) fn export_history_impl<R: tauri::Runtime>(
                 code: Some("export-cancelled".to_string()),
                 action_hint: None,
                 retry_hint: None,
+                affected_file: None,
             });
         }
     }

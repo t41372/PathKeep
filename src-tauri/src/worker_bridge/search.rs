@@ -40,3 +40,14 @@ pub(crate) fn debug_set_search_indexer_paused_impl(
     state.vault()?.search().set_paused_for_tests(paused);
     Ok(())
 }
+
+/// Debug builds of the dev bridge only: lets E2E hold a typo search that took over from an
+/// exact search with no match, to stop it while it looks.
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) fn debug_hold_similar_spellings_impl(
+    state: &SessionState,
+    held: bool,
+) -> Result<(), CommandError> {
+    state.vault()?.search().hold_similar_spellings_for_tests(held);
+    Ok(())
+}

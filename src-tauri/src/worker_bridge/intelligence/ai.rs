@@ -136,12 +136,12 @@ pub(crate) fn cancel_ai_job_impl(
 
 /// Builds or refreshes the semantic index right away.
 pub(crate) fn build_ai_index_impl(
-    request: AiIndexRequest,
+    request: vault_core::BuildAiIndexRequest,
     state: &crate::session::SessionState,
 ) -> Result<vault_core::AiIndexReport, CommandError> {
     let key = state.get_key()?;
     let session_database_key = key.as_deref();
-    worker_result(vault_worker::build_ai_index_now(&state.vault()?, session_database_key, &request))
+    worker_result(vault_worker::submit_index_build(&state.vault()?, session_database_key, &request))
 }
 
 /// Recovers a wedged semantic-index build: clears the stuck job(s) and re-enqueues a clean one (F2).
@@ -168,14 +168,29 @@ pub(crate) fn estimate_reembed_impl(
     worker_result(vault_worker::estimate_reembed_now(&state.vault()?, scope))
 }
 
-/// Runs semantic-plus-lexical search through the worker layer.
+/// Runs the History screen's semantic-plus-lexical search through the worker layer.
 pub(crate) fn search_ai_history_impl(
     request: AiSearchRequest,
     state: &crate::session::SessionState,
 ) -> Result<vault_core::AiSearchResponse, CommandError> {
     let key = state.get_key()?;
     let session_database_key = key.as_deref();
-    worker_result(vault_worker::search_ai_history(&state.vault()?, session_database_key, &request))
+    worker_result(vault_worker::search_history_on_screen(
+        &state.vault()?,
+        session_database_key,
+        request,
+    ))
+}
+/// Ends the History screen's paged search; see `vault_worker::end_history_screen_search`.
+/// It reads nothing, so it runs while App Lock is on: locking takes the screen away, and the
+/// screen ends its search as it goes.
+pub(crate) fn end_ai_history_search_impl(
+    state: &crate::session::SessionState,
+) -> Result<(), CommandError> {
+    if let Some(vault) = state.current_vault() {
+        vault_worker::end_history_screen_search(&vault);
+    }
+    Ok(())
 }
 
 /// Previews the generated MCP and skill integration artifacts.
@@ -221,8 +236,10 @@ pub(crate) fn ai_chat_cancel_impl(
 }
 
 #[cfg_attr(test, allow(dead_code))]
-/// Starts the consent-gated in-app STATIC (Tier-0) embedding model download (F1); progress via `emit`.
-pub(crate) fn download_static_embedding_model_impl<E>(emit: E) -> Result<(), CommandError>
+/// Returns the identity shared by callers waiting for this local model.
+pub(crate) fn download_static_embedding_model_impl<E>(
+    emit: E,
+) -> Result<vault_core::ModelDownloadTransfer, CommandError>
 where
     E: Fn(ModelDownloadProgressEvent) + Send + 'static,
 {
@@ -230,10 +247,16 @@ where
 }
 
 #[cfg_attr(test, allow(dead_code))]
-/// Requests cancellation of any in-flight in-app model download.
-pub(crate) fn cancel_model_download_impl() -> Result<(), CommandError> {
-    vault_worker::cancel_model_download();
-    Ok(())
+/// Both transports read the same transfer registry without opening a vault.
+pub(crate) fn get_model_download_state_impl()
+-> Result<Option<vault_core::ModelDownloadState>, CommandError> {
+    worker_result(vault_worker::get_model_download_state())
+}
+
+#[cfg_attr(test, allow(dead_code))]
+/// Returns whether the named transfer accepted its first cancellation request.
+pub(crate) fn cancel_model_download_impl(transfer_id: &str) -> bool {
+    vault_worker::cancel_model_download(transfer_id)
 }
 
 /// Persists (upsert) one assistant conversation and replaces its message transcript.
@@ -360,4 +383,77 @@ pub(crate) fn enqueue_content_fetch_working_set_impl(
 ) -> Result<usize, CommandError> {
     let limit = limit.map(|value| value as usize).unwrap_or(2_000);
     worker_result(vault_worker::enqueue_content_fetch_working_set(&state.vault()?, limit))
+}
+
+pub(crate) fn preview_free_semantic_index_impl(
+    session: &crate::session::SessionState,
+    request: vault_worker::data_kinds::Empty,
+) -> Result<serde_json::Value, CommandError> {
+    super::super::data_kinds::surface_result(vault_worker::data_kinds::browsing_semantic::preview(
+        session, request,
+    ))
+}
+
+pub(crate) fn free_semantic_index_impl(
+    session: &crate::session::SessionState,
+    request: vault_worker::data_kinds::ConfirmFreeIndex,
+) -> Result<serde_json::Value, CommandError> {
+    super::super::data_kinds::surface_result(vault_worker::data_kinds::browsing_semantic::free(
+        session, request,
+    ))
+}
+
+/// Debug builds of the dev bridge only: E2E reads a semantic index's manifest (`current` or
+/// `building`) through the app, since an encrypted archive seals it on disk.
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) fn debug_semantic_index_manifest_impl(
+    state: &crate::session::SessionState,
+    provider: &str,
+    model: &str,
+    name: &str,
+) -> Result<Option<serde_json::Value>, CommandError> {
+    let vault = state.vault()?;
+    super::super::worker_result(vault_core::ai::page_vectors::manifest_json_for_tests(
+        &vault, provider, model, name,
+    ))
+}
+
+/// Debug builds of the dev bridge only: E2E makes a semantic index look like one made from the
+/// older page text. Returns the text format it named.
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) fn debug_semantic_index_mark_older_text_impl(
+    state: &crate::session::SessionState,
+    provider: &str,
+    model: &str,
+) -> Result<String, CommandError> {
+    let vault = state.vault()?;
+    super::super::worker_result(vault_core::ai::page_vectors::mark_older_text_for_tests(
+        &vault, provider, model,
+    ))
+}
+
+/// Debug builds of the dev bridge only: E2E reads the texts an index v0.5 kept was made from,
+/// each with the key v0.5 gave its content.
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) fn debug_semantic_index_v05_texts_impl(
+    state: &crate::session::SessionState,
+    model: &str,
+) -> Result<Vec<(String, String)>, CommandError> {
+    let vault = state.vault()?;
+    super::super::worker_result(vault_core::ai::page_vectors::v05_texts_for_tests(&vault, model))
+}
+
+/// Debug builds of the dev bridge only: E2E plants the index of visits v0.5 would have kept, as
+/// the first open after the upgrade finds it. Returns v0.5's folder of that index.
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) fn debug_semantic_index_plant_v05_impl(
+    state: &crate::session::SessionState,
+    provider: &str,
+    model: &str,
+    records: &[(u64, Vec<f32>)],
+) -> Result<std::path::PathBuf, CommandError> {
+    let vault = state.vault()?;
+    super::super::worker_result(vault_core::ai::page_vectors::plant_v05_for_tests(
+        &vault, provider, model, records,
+    ))
 }

@@ -59,6 +59,11 @@ pub(super) struct FullArchiveRestorePayload {
     pub(super) request: vault_core::SnapshotRestoreRequest,
     #[serde(default)]
     pub(super) key: Option<String>,
+    pub(super) current_password: Option<String>,
+    #[serde(default)]
+    pub(super) undo_conversations: bool,
+    #[serde(default)]
+    pub(super) use_copy_encryption: bool,
 }
 
 /// Accepts the in-memory session key used by dev automation when the native
@@ -74,6 +79,8 @@ pub(super) struct DatabaseKeyPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RunBackupPayload {
+    #[serde(default)]
+    pub(super) kind_specific: bool,
     #[serde(default)]
     pub(super) due_only: bool,
 }
@@ -222,6 +229,13 @@ pub(super) struct AiProviderSecretPayload {
 #[serde(rename_all = "camelCase")]
 pub(super) struct InputPayload<T> {
     pub(super) input: T,
+}
+
+/// Cancellation addresses the transfer by identity even if the caller missed its progress.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModelTransferIdPayload {
+    pub(super) transfer_id: String,
 }
 
 /// Selects a configured AI provider for secret removal or provider-specific
@@ -381,6 +395,7 @@ pub(super) struct PreviewAppDataImportPayload {
 pub(super) struct ApplyAppDataImportPayload {
     pub(super) bundle_path: String,
     pub(super) options: vault_core::ApplyImportOptions,
+    pub(super) current_password: Option<String>,
 }
 
 /// Provides an optional human-readable reason for locking the app session.

@@ -130,10 +130,13 @@ fn keychain_only_session_reads_imported_ties_and_exports_every_visit() {
         );
         // Search shares this exact keychain-unlocked owner with timeline reads.
         state.session.vault().unwrap().search().cycle().unwrap();
-        let search =
-            dispatch_command(&state, "query_history", json!({"query":{"q":"native","limit":4}}))
-                .await
-                .unwrap();
+        let search = dispatch_command(
+            &state,
+            "query_history",
+            json!({"query":{"q":"native","limit":4,"continuation":true}}),
+        )
+        .await
+        .unwrap();
         assert_eq!(search["total"], 41);
         assert_eq!(search["searchState"]["coverageComplete"], true);
         let search_export = dispatch_command(

@@ -140,11 +140,21 @@ pub(crate) async fn list_recovery_snapshots()
 pub(crate) async fn run_full_archive_restore(
     request: vault_core::SnapshotRestoreRequest,
     key: Option<String>,
+    current_password: Option<String>,
+    undo_conversations: Option<bool>,
+    use_copy_encryption: Option<bool>,
     state: State<'_, SessionState>,
 ) -> Result<vault_core::FullArchiveRestoreReport, CommandError> {
     let session = state.inner().clone();
     run_blocking_command("run_full_archive_restore", move || {
-        worker_bridge::run_full_archive_restore_impl(request, key, &session)
+        worker_bridge::run_full_archive_restore_impl(
+            request,
+            key,
+            current_password,
+            undo_conversations.unwrap_or(false),
+            use_copy_encryption.unwrap_or(false),
+            &session,
+        )
     })
     .await
 }
@@ -152,14 +162,10 @@ pub(crate) async fn run_full_archive_restore(
 #[cfg(not(test))]
 #[tauri::command]
 /// Shows what retention pruning would delete or preserve, off the UI thread.
-pub(crate) async fn preview_retention_prune(
-    state: State<'_, SessionState>,
-) -> Result<vault_core::RetentionPreview, CommandError> {
-    let session = state.inner().clone();
-    run_blocking_command("preview_retention_prune", move || {
-        worker_bridge::preview_retention_prune_impl(&session)
-    })
-    .await
+pub(crate) async fn preview_retention_prune() -> Result<vault_core::RetentionPreview, CommandError>
+{
+    run_blocking_command("preview_retention_prune", worker_bridge::preview_retention_prune_impl)
+        .await
 }
 
 #[cfg(not(test))]
@@ -185,12 +191,14 @@ pub(crate) async fn run_retention_prune(
 pub(crate) async fn run_backup_now(
     app: AppHandle,
     due_only: bool,
+    kind_specific: Option<bool>,
 ) -> Result<vault_core::BackupReport, CommandError> {
     run_blocking_command("run_backup_now", move || {
         crate::desktop_integration::run_backup(
             &app,
             crate::desktop_integration::BackupSource::App,
             due_only,
+            kind_specific.unwrap_or(false),
         )
     })
     .await

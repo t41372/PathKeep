@@ -58,6 +58,11 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
     command: &str,
     payload: Value,
 ) -> Result<Value, CommandError> {
+    if crate::desktop_integration::start_was_refused()
+        && !crate::archive_access::recovery_command(command)
+    {
+        return Err(CommandError::recovery_only());
+    }
     macro_rules! json_value {
         ($value:expr) => {
             to_json_value($value)
@@ -98,6 +103,12 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         }
         return Ok(Value::Null);
     }
+    // A browser cannot click the native menu bar icon's "Back up now" item.
+    #[cfg(debug_assertions)]
+    if command == "debug_menu_bar_backup" {
+        desktop_integration::start_menu_bar_backup(require_app_handle(state)?);
+        return Ok(Value::Null);
+    }
     #[cfg(debug_assertions)]
     if command == "debug_set_search_indexer_paused" {
         #[derive(serde::Deserialize)]
@@ -108,7 +119,409 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         worker_bridge::debug_set_search_indexer_paused_impl(&state.session, paused)?;
         return Ok(Value::Null);
     }
+    #[cfg(debug_assertions)]
+    if command == "debug_hold_similar_spellings" {
+        #[derive(serde::Deserialize)]
+        struct Held {
+            held: bool,
+        }
+        let Held { held } = parse_payload::<Held>(payload)?;
+        worker_bridge::debug_hold_similar_spellings_impl(&state.session, held)?;
+        return Ok(Value::Null);
+    }
+    #[cfg(debug_assertions)]
+    if command == "debug_semantic_index_manifest" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Named {
+            provider_id: String,
+            model: String,
+            name: String,
+        }
+        let Named { provider_id, model, name } = parse_payload::<Named>(payload)?;
+        let manifest = worker_bridge::debug_semantic_index_manifest_impl(
+            &state.session,
+            &provider_id,
+            &model,
+            &name,
+        )?;
+        return Ok(manifest.unwrap_or(Value::Null));
+    }
+    #[cfg(debug_assertions)]
+    if command == "debug_semantic_index_mark_older_text" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Index {
+            provider_id: String,
+            model: String,
+        }
+        let Index { provider_id, model } = parse_payload::<Index>(payload)?;
+        let named = worker_bridge::debug_semantic_index_mark_older_text_impl(
+            &state.session,
+            &provider_id,
+            &model,
+        )?;
+        return Ok(Value::String(named));
+    }
+    #[cfg(debug_assertions)]
+    if command == "debug_semantic_index_v05_texts" {
+        #[derive(serde::Deserialize)]
+        struct Model {
+            model: String,
+        }
+        let Model { model } = parse_payload::<Model>(payload)?;
+        let texts = worker_bridge::debug_semantic_index_v05_texts_impl(&state.session, &model)?;
+        return Ok(serde_json::json!(
+            texts
+                .into_iter()
+                .map(|(key, text)| serde_json::json!({ "key": key, "text": text }))
+                .collect::<Vec<_>>()
+        ));
+    }
+    #[cfg(debug_assertions)]
+    if command == "debug_semantic_index_plant_v05" {
+        #[derive(serde::Deserialize)]
+        struct Record {
+            key: String,
+            vector: Vec<f32>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Plant {
+            provider_id: String,
+            model: String,
+            records: Vec<Record>,
+        }
+        let Plant { provider_id, model, records } = parse_payload::<Plant>(payload)?;
+        let records = records
+            .into_iter()
+            .map(|record| {
+                record.key.parse::<u64>().map(|key| (key, record.vector)).map_err(|error| {
+                    CommandError::internal(format!("a content key is not a u64: {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let folder = worker_bridge::debug_semantic_index_plant_v05_impl(
+            &state.session,
+            &provider_id,
+            &model,
+            &records,
+        )?;
+        return Ok(Value::String(folder.display().to_string()));
+    }
+    use vault_worker::data_kinds as kinds;
+    let changed = |event: kinds::PolicyChange| {
+        if let Ok(app) = require_app_handle(state) {
+            let _ = tauri::Emitter::emit(&app, kinds::POLICY_EVENT, &event);
+        } else {
+            state.events.emit(kinds::POLICY_EVENT, &event)
+        }
+    };
     match command {
+        "enable_agent_history" => worker_bridge::enable_agent_history_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "start_backup" => worker_bridge::start_backup_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "list_archive_runs" => {
+            worker_bridge::list_archive_runs_impl(&state.session, surface_request(payload)?)
+        }
+        "get_archive_run" => {
+            worker_bridge::get_archive_run_impl(&state.session, surface_request(payload)?)
+        }
+        "list_background_tasks" => {
+            worker_bridge::list_background_tasks_impl(&state.session, surface_request(payload)?)
+        }
+        "get_task_summary" => {
+            worker_bridge::get_task_summary_impl(&state.session, surface_request(payload)?)
+        }
+        "control_background_task" => worker_bridge::control_background_task_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "list_agent_sources" => {
+            worker_bridge::list_agent_sources_impl(&state.session, surface_request(payload)?)
+        }
+        "cancel_agent_export" => worker_bridge::cancel_agent_export_impl(surface_request(payload)?),
+        "save_onboarding_choices" => {
+            json_value!(worker_bridge::save_onboarding_choices_impl(surface_request(payload)?)?)
+        }
+        "export_agent_conversation" => {
+            let request = surface_request(payload)?;
+            let app = require_app_handle(state).ok();
+            let session = state.session.clone();
+            let events = backup_events(state);
+            tokio::task::spawn_blocking(move || {
+                worker_bridge::export_agent_conversation_impl(
+                    app.as_ref(),
+                    &session,
+                    request,
+                    events,
+                )
+            })
+            .await
+            .unwrap_or_else(|e| join_failure("export_agent_conversation", e))
+        }
+        "get_agent_viewer_preferences" => {
+            worker_bridge::get_agent_viewer_preferences_impl(surface_request(payload)?)
+        }
+        "set_agent_viewer_preferences" => worker_bridge::set_agent_viewer_preferences_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "get_agent_semantic_index" => {
+            worker_bridge::get_agent_semantic_index_impl(&state.session, surface_request(payload)?)
+        }
+        "preview_free_semantic_index" => worker_bridge::preview_free_semantic_index_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "free_semantic_index" => {
+            worker_bridge::free_semantic_index_impl(&state.session, surface_request(payload)?)
+        }
+        "preview_free_agent_semantic_index" => {
+            worker_bridge::preview_free_agent_semantic_index_impl(
+                &state.session,
+                surface_request(payload)?,
+            )
+        }
+        "free_agent_semantic_index" => {
+            worker_bridge::free_agent_semantic_index_impl(&state.session, surface_request(payload)?)
+        }
+        "control_agent_semantic_index" => worker_bridge::control_agent_semantic_index_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "query_agent_palette" => {
+            worker_bridge::query_agent_palette_impl(&state.session, surface_request(payload)?)
+        }
+        "get_agent_insights" => {
+            let frames =
+                worker_bridge::get_agent_insights_impl(&state.session, surface_request(payload)?)?;
+            json_value!(super::preview::register(state, frames))
+        }
+        "get_agent_insights_preferences" => worker_bridge::get_agent_insights_preferences_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "set_agent_insights_preferences" => worker_bridge::set_agent_insights_preferences_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "list_agent_projects" => {
+            worker_bridge::list_agent_projects_impl(&state.session, surface_request(payload)?)
+        }
+        "get_agent_project" => {
+            worker_bridge::get_agent_project_impl(&state.session, surface_request(payload)?)
+        }
+        "list_agent_project_suggestions" => worker_bridge::list_agent_project_suggestions_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "edit_agent_project" => worker_bridge::edit_agent_project_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "list_agent_conversations" => {
+            worker_bridge::list_agent_conversations_impl(&state.session, surface_request(payload)?)
+        }
+        "get_agent_conversation_counts" => worker_bridge::get_agent_conversation_counts_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "get_agent_conversation" => {
+            worker_bridge::get_agent_conversation_impl(&state.session, surface_request(payload)?)
+        }
+        "get_agent_conversation_info" => worker_bridge::get_agent_conversation_info_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "read_agent_conversation_window" => worker_bridge::read_agent_conversation_window_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "list_agent_conversation_branches" => worker_bridge::list_agent_conversation_branches_impl(
+            &state.session,
+            surface_request(payload)?,
+        ),
+        "read_agent_attachment" => {
+            worker_bridge::read_agent_attachment_impl(&state.session, surface_request(payload)?)
+        }
+        "read_agent_record" => {
+            worker_bridge::read_agent_record_impl(&state.session, surface_request(payload)?)
+        }
+        "edit_agent_conversation" => worker_bridge::edit_agent_conversation_impl(
+            &state.session,
+            surface_request(payload)?,
+            backup_events(state),
+        ),
+        "get_agent_overview" => {
+            worker_bridge::get_agent_overview_impl(&state.session, surface_request(payload)?)
+        }
+        "preview_archive_safety_copy" => {
+            json_value!(worker_bridge::preview_archive_safety_copy_impl(
+                &state.session,
+                surface_request(payload)?
+            )?)
+        }
+        "create_archive_safety_copy" => {
+            json_value!(worker_bridge::create_archive_safety_copy_impl(
+                &state.session,
+                surface_request(payload)?
+            )?)
+        }
+        "preview_agent_history_repair" => {
+            json_value!(worker_bridge::preview_agent_history_repair_impl(
+                &state.session,
+                surface_request(payload)?
+            )?)
+        }
+        "repair_agent_history" => json_value!(worker_bridge::repair_agent_history_impl(
+            &state.session,
+            surface_request(payload)?,
+            changed
+        )?),
+        "retry_agent_store" => json_value!(worker_bridge::retry_agent_store_impl(
+            &state.session,
+            surface_request(payload)?,
+            changed
+        )?),
+        "dismiss_agent_hint" => json_value!(worker_bridge::dismiss_agent_hint_impl(
+            surface_request(payload)?,
+            backup_events(state)
+        )?),
+        "list_data_kinds" => {
+            json_value!(worker_bridge::list_data_kinds_impl(
+                &state.session,
+                surface_request(payload)?
+            )?)
+        }
+        "set_data_kind_state" => {
+            json_value!(worker_bridge::set_data_kind_state_impl(
+                &state.session,
+                surface_request(payload)?,
+                changed
+            )?)
+        }
+        "get_agent_settings" => {
+            json_value!(worker_bridge::get_agent_settings_impl(surface_request(payload)?)?)
+        }
+        "update_agent_sources" => {
+            json_value!(worker_bridge::update_agent_sources_impl(
+                &state.session,
+                surface_request(payload)?,
+                backup_events(state)
+            )?)
+        }
+        "detect_data_sources" => {
+            worker_bridge::detect_data_sources_impl(&state.session, surface_request(payload)?)
+        }
+        "search_agent_conversations" => {
+            let frames = worker_bridge::search_agent_conversations_impl(
+                &state.session,
+                surface_request(payload)?,
+            )?;
+            json_value!(super::preview::register(state, frames))
+        }
+        "find_in_agent_conversation" => {
+            let frames = worker_bridge::find_in_agent_conversation_impl(
+                &state.session,
+                surface_request(payload)?,
+            )?;
+            json_value!(super::preview::register(state, frames))
+        }
+        "preview_agent_sources" => {
+            let frames = worker_bridge::preview_agent_sources_impl(
+                &state.session,
+                surface_request(payload)?,
+            )?;
+            json_value!(super::preview::register(state, frames))
+        }
+        "cancel_agent_read" => worker_bridge::cancel_agent_read_impl(surface_request(payload)?),
+        "get_archive_access" => json_value!(crate::archive_access::access(&state.session)?),
+        "get_storage_volume" => {
+            #[derive(serde::Deserialize)]
+            struct Folder {
+                folder: Option<std::path::PathBuf>,
+            }
+            crate::archive_access::storage_volume(parse_payload::<Folder>(payload)?.folder)
+        }
+        "take_wipe_notice" => json_value!(crate::archive_access::notices()?),
+        "confirm_interrupted_wipe" => {
+            let request = parse_payload::<WipeConfirmationPayload>(payload)?;
+            json_value!(
+                vault_worker::confirm_interrupted_wipe(&request.confirmation)
+                    .map_err(|e| CommandError::from_backend(&e))?
+            )
+        }
+        "list_conversation_imports" => {
+            json_value!(worker_bridge::conversation_imports_impl(&state.session)?)
+        }
+        "undo_conversation_import" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Undo {
+                import_id: String,
+            }
+            worker_bridge::undo_conversation_import_impl(
+                &state.session,
+                parse_payload::<Undo>(payload)?.import_id,
+            )
+        }
+        "repair_archive_control" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Recover {
+                repair: crate::archive_access::Repair,
+                current_password: Option<String>,
+            }
+            let r = parse_payload::<Recover>(payload)?;
+            crate::archive_access::repair(&state.session, r.repair, r.current_password)?;
+            Ok(Value::Null)
+        }
+        "restart_after_archive_recovery" => {
+            require_app_handle(state)?.request_restart();
+            Ok(Value::Null)
+        }
+        "preview_archive_rollback" => json_value!(worker_bridge::rollback_preview()?),
+        "prepare_archive_rollback" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Prepare {
+                current_password: Option<String>,
+            }
+            json_value!(worker_bridge::rollback_prepare(
+                &state.session,
+                parse_payload::<Prepare>(payload)?.current_password
+            )?)
+        }
+        "resolve_archive_handoff" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Resolve {
+                rejoin: bool,
+                current_password: Option<String>,
+                package_password: Option<String>,
+            }
+            let request = parse_payload::<Resolve>(payload)?;
+            worker_bridge::rollback_resolve(
+                &state.session,
+                request.rejoin,
+                request.current_password,
+                request.package_password,
+            )?;
+            Ok(Value::Null)
+        }
         "app_build_info" => json_value!(worker_bridge::app_build_info_impl()),
         "app_snapshot" => {
             json_value!(worker_bridge::app_snapshot_impl(&state.session)?)
@@ -139,6 +552,9 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
             })
             .await
             .unwrap_or_else(|error| join_failure("wipe_all_data", error))?;
+            if let Ok(app) = require_app_handle(state) {
+                desktop_integration::archive_wiped(&app);
+            }
             json_value!(report)
         }
         "initialize_archive" => {
@@ -190,11 +606,14 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
             json_value!(worker_bridge::run_full_archive_restore_impl(
                 payload.request,
                 payload.key,
+                payload.current_password,
+                payload.undo_conversations,
+                payload.use_copy_encryption,
                 &state.session
             )?)
         }
         "preview_retention_prune" => {
-            json_value!(worker_bridge::preview_retention_prune_impl(&state.session)?)
+            json_value!(worker_bridge::preview_retention_prune_impl()?)
         }
         "run_retention_prune" => {
             let payload = parse_payload::<WrappedRequest<RetentionPruneRequest>>(payload)?;
@@ -229,6 +648,7 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                 backup_now_off_thread(
                     app,
                     payload.due_only,
+                    payload.kind_specific,
                     state.session.clone(),
                     state.events.clone()
                 )
@@ -342,7 +762,9 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
             json_value!(worker_bridge::star_counts_impl(&state.session,)?)
         }
         "get_maintenance_progress" => json_value!(worker_bridge::maintenance_progress_impl()?),
-        "cancel_maintenance" => json_value!(worker_bridge::cancel_maintenance_impl()?),
+        "cancel_maintenance" => {
+            json_value!(worker_bridge::cancel_maintenance_impl(&state.session)?)
+        }
         "export_app_data" => {
             let payload = parse_payload::<ExportAppDataPayload>(payload)?;
             json_value!(worker_bridge::export_app_data_impl(
@@ -363,6 +785,7 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                 &state.session,
                 std::path::PathBuf::from(payload.bundle_path),
                 payload.options,
+                payload.current_password,
             )?)
         }
         "load_dashboard_snapshot" => {
@@ -622,7 +1045,8 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
             json_value!(worker_bridge::cancel_ai_job_impl(payload.job_id, &state.session)?)
         }
         "build_ai_index" => {
-            let payload = parse_payload::<WrappedRequest<AiIndexRequest>>(payload)?;
+            let payload =
+                parse_payload::<WrappedRequest<vault_core::BuildAiIndexRequest>>(payload)?;
             json_value!(worker_bridge::build_ai_index_impl(payload.request, &state.session)?)
         }
         "estimate_reembed" => {
@@ -640,6 +1064,9 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
             // provider; same panic mechanism as the AI arms above.
             let payload = parse_payload::<WrappedRequest<AiSearchRequest>>(payload)?;
             json_value!(search_ai_history_off_thread(payload.request, state.session.clone()).await?)
+        }
+        "end_ai_history_search" => {
+            json_value!(worker_bridge::end_ai_history_search_impl(&state.session)?)
         }
         "ai_chat_send" => {
             // `ai_chat_send` resolves config + provider SYNCHRONOUSLY on the calling
@@ -676,13 +1103,13 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                 session_key(&state.session)?.as_deref()
             )?)
         }
+        "get_model_download_state" => json_value!(worker_bridge::get_model_download_state_impl()?),
         "download_static_embedding_model" => {
-            // Spawns a background download thread off the worker; progress goes to the browsers
-            // on `/events`.
-            json_value!(download_static_embedding_model_off_thread(state.events.clone()).await?)
+            json_value!(download_static_embedding_model_off_thread(state).await?)
         }
         "cancel_ai_embedding_model_download" => {
-            json_value!(worker_bridge::cancel_model_download_impl()?)
+            let transfer = parse_payload::<ModelTransferIdPayload>(payload)?;
+            json_value!(worker_bridge::cancel_model_download_impl(&transfer.transfer_id))
         }
         "save_ai_conversation" => {
             let payload = parse_payload::<WrappedRequest<SaveAgentConversationRequest>>(payload)?;
@@ -1076,6 +1503,10 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                     .map_err(|error| error.to_string())?
             )
         }
+        "reveal_file" => {
+            let payload = parse_payload::<PathPayload>(payload)?;
+            json_value!(worker_bridge::reveal_file_impl(payload.path)?)
+        }
         "open_path_in_file_manager" => {
             let payload = parse_payload::<PathPayload>(payload)?;
             json_value!(file_manager::open_path_in_file_manager_impl(payload.path)?)
@@ -1103,7 +1534,7 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         }
         "relaunch_after_update" => {
             let app = require_app_handle(state)?;
-            json_value!(updater::relaunch_after_update(app))
+            json_value!(updater::relaunch_after_update(app).await)
         }
         "get_desktop_integration" => {
             let app = require_app_handle(state)?;
@@ -1158,6 +1589,12 @@ fn require_app_handle(state: &DevIpcBridgeState) -> Result<DevIpcAppHandle, Stri
     })
 }
 
+fn surface_request<T: DeserializeOwned>(payload: Value) -> Result<T, CommandError> {
+    serde_json::from_value::<WrappedRequest<T>>(payload)
+        .map(|p| p.request)
+        .map_err(CommandError::invalid_request)
+}
+
 fn parse_payload<T: DeserializeOwned>(payload: Value) -> Result<T, String> {
     serde_json::from_value(payload).map_err(|error| error.to_string())
 }
@@ -1193,16 +1630,22 @@ fn join_failure<T>(command: &str, error: tokio::task::JoinError) -> Result<T, Co
 async fn backup_now_off_thread(
     app: Option<DevIpcAppHandle>,
     due_only: bool,
+    kind_specific: bool,
     session: crate::session::SessionState,
     events: super::events::Hub,
 ) -> Result<vault_core::BackupReport, CommandError> {
     tokio::task::spawn_blocking(move || match app {
-        Some(app) => {
-            desktop_integration::run_backup(&app, desktop_integration::BackupSource::App, due_only)
+        Some(app) => desktop_integration::run_backup(
+            &app,
+            desktop_integration::BackupSource::App,
+            due_only,
+            kind_specific,
+        ),
+        None => {
+            worker_bridge::run_backup_now_impl(due_only, kind_specific, &session, move |event| {
+                events.emit(desktop_integration::BACKUP_PROGRESS_EVENT, &event)
+            })
         }
-        None => worker_bridge::run_backup_now_impl(due_only, &session, move |event| {
-            events.emit(desktop_integration::BACKUP_PROGRESS_EVENT, &event)
-        }),
     })
     .await
     .unwrap_or_else(|error| join_failure("run_backup_now", error))
@@ -1281,14 +1724,27 @@ async fn ai_chat_send_off_thread(
     .unwrap_or_else(|error| join_failure("ai_chat_send", error))
 }
 
-/// Hops `download_static_embedding_model_impl` onto the tokio blocking thread pool (F1). The worker
-/// spawns the actual download thread; its progress goes to the browsers on `/events`.
+/// Start and attach share the typed broadcast with browsers on `/events`. Forwarding the
+/// original payload keeps cancellation distinct from an installation error on both transports.
 async fn download_static_embedding_model_off_thread(
-    events: super::events::Hub,
-) -> Result<(), CommandError> {
+    state: &DevIpcBridgeState,
+) -> Result<vault_core::ModelDownloadTransfer, CommandError> {
+    let app = state.app.clone();
+    let events = state.events.clone();
     tokio::task::spawn_blocking(move || {
         worker_bridge::download_static_embedding_model_impl(move |event| {
-            events.emit(vault_core::MODEL_DOWNLOAD_PROGRESS_EVENT, &event)
+            // A transfer can start during preflight and finish after the window attaches.
+            // With a live app, its event is also forwarded to SSE by the bridge's listener.
+            let handle = app.read().expect("bridge app handle").clone();
+            if let Some(handle) = handle {
+                let _ = tauri::Emitter::emit(
+                    &handle,
+                    vault_core::MODEL_DOWNLOAD_PROGRESS_EVENT,
+                    &event,
+                );
+            } else {
+                events.emit(vault_core::MODEL_DOWNLOAD_PROGRESS_EVENT, &event);
+            }
         })
     })
     .await
@@ -1297,3 +1753,14 @@ async fn download_static_embedding_model_off_thread(
 
 #[cfg(test)]
 mod tests;
+
+fn backup_events(state: &DevIpcBridgeState) -> vault_worker::data_kinds::backups::Events {
+    let state = state.clone();
+    std::sync::Arc::new(move |name, event| {
+        if let Ok(app) = require_app_handle(&state) {
+            let _ = tauri::Emitter::emit(&app, name, &event);
+        } else {
+            state.events.emit(name, &event);
+        }
+    })
+}
