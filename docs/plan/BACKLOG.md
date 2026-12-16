@@ -722,7 +722,7 @@
 
 - [ ] **WORK-KEYCHAIN-REFUSED-VS-MISSING** — 鑰匙圈拒絕給密碼時，也報成「存檔的密碼不在鑰匙圈裡」（2026-12-03 用戶的 dev 版排程備份失敗時看到）
   - `vault_platform::keyring_get_database_key` 把 `get_password` 的每一種錯誤都當成「沒有」（`Ok(None)`），所以紀錄、首頁和排程失敗的原因分不出「沒存」和「macOS 不給這個程式」。要做：只有「找不到」算沒有，其他錯誤照實報。
-  - 發布前要驗（可能擋發布）：用臨時簽章的版本存了密碼之後，換成新建的版本（簽章不同），沒有視窗時排程備份還拿不拿得到密碼。拿不到的話，沒有 Developer ID 簽章的 v0.6.0，每次更新後自動備份都會停到使用者重新存密碼。
+  - 2026-12-16 驗過，不擋發布：在臨時的鑰匙圈檔裡，存密碼的那個程式再讀沒問題，簽章不同的新版本去讀，macOS 不給（不准跳視窗時回 -25293，平常會問使用者）。所以沒有 Developer ID 簽章的版本，每次更新後 macOS 會問一次，選「永遠允許」之前，加密存檔的自動備份打不開。v0.5.0 也一樣；發布說明寫了。
 
 - [ ] **WORK-E2E-SEARCH-TOPIC-BY-NOW** — `insights.spec.ts`「a search made in several browsers is one row among the searches you came back to most」在某些時間必然失敗（2026-11-14 `WORK-SCHEMA-UPDATE-KILL-TEST` 的 gate 碰到）
   - 失敗在第 716 行，還沒打開 app：spec 假設「台北天氣」那一族在 Chrome · Work 的「最常回頭的搜尋」前五名裡。E2E 的合成資料以 `Date.now()`、`TZ=UTC` 產生，哪些造訪落在哪個設定檔、哪一天，隨 `now` 而變，前五名也跟著變。

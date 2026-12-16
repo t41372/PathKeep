@@ -59,7 +59,7 @@ PathKeep 0.5.0 和 0.4.0 也无法导入这个版本通过“设置 › 存储 �
 
 提供 Apple Silicon／Intel Mac、Windows x64 与 Linux x64 软件包。Windows 安装程序维持未签名的 preview，Linux 软件包也维持 preview。Safari 在 macOS 需要“完全磁盘访问权限”。Firefox 仍限历史记录；Atlas 与 Comet 仍限已验证的 macOS 历史配置文件。
 
-这些 preview 软件包未签名，须手动安装，不提供 app 内自动更新。macOS 可能阻止下载的 app，更新后也可能需要重新授予完全磁盘访问权限。Windows 可能显示“未知发布者”或 SmartScreen 提示。
+这些 preview 软件包未签名，须手动安装，不提供 app 内自动更新。macOS 可能阻止下载的 app，更新后也可能需要重新授予完全磁盘访问权限。存档密码存在钥匙串时，macOS 还会问你要不要让新版本使用它，请选“始终允许”；在那之前，自动备份打不开加密的存档。Windows 可能显示“未知发布者”或 SmartScreen 提示。
 
 下载后请按照 `SHA256SUMS.txt` 与 `RELEASE-MANIFEST.json` 核对文件。这些 preview 软件包不附更新签名或 `latest.json`。
 

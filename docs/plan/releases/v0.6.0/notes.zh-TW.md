@@ -59,7 +59,7 @@ Windows 上，這一版把自動備份設成用電池時也會啟動、拔掉電
 
 提供 Apple Silicon／Intel Mac、Windows x64 與 Linux x64 套件。Windows 安裝程式維持未簽章的 preview，Linux 套件也維持 preview。Safari 在 macOS 需要「完整磁碟取用權」。Firefox 仍限歷史紀錄；Atlas 與 Comet 仍限已驗證的 macOS 歷史設定檔。
 
-這些 preview 套件未簽章，須手動安裝，不提供 app 內自動更新。macOS 可能阻擋下載的 app，更新後也可能需要重新授予完整磁碟取用權。Windows 可能顯示「未知的發行者」或 SmartScreen 提示。
+這些 preview 套件未簽章，須手動安裝，不提供 app 內自動更新。macOS 可能阻擋下載的 app，更新後也可能需要重新授予完整磁碟取用權。存檔密碼存在鑰匙圈時，macOS 還會問你要不要讓新版本使用它，請選「永遠允許」；在那之前，自動備份打不開加密的存檔。Windows 可能顯示「未知的發行者」或 SmartScreen 提示。
 
 下載後請依 `SHA256SUMS.txt` 與 `RELEASE-MANIFEST.json` 核對檔案。這些 preview 套件不附更新簽章或 `latest.json`。
 
