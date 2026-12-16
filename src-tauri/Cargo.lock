@@ -8569,6 +8569,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vault-fs"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "vault-layout"
+version = "0.1.0"
+
+[[package]]
 name = "vault-owner-ipc"
 version = "0.1.0"
 dependencies = [
