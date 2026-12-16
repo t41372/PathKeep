@@ -61,4 +61,4 @@ Windows 上，這一版把自動備份設成用電池時也會啟動、拔掉電
 
 下載後請依 `SHA256SUMS.txt` 與 `RELEASE-MANIFEST.json` 核對檔案。這些 preview 套件不附更新簽章或 `latest.json`。
 
-[audit results: fill in at release]
+JavaScript 鎖檔稽核結果為零。Rust 稽核通過，保留十項有紀錄的例外。

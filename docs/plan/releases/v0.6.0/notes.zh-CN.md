@@ -61,4 +61,4 @@ PathKeep 0.5.0 和 0.4.0 也无法导入这个版本通过“设置 › 存储 �
 
 下载后请按照 `SHA256SUMS.txt` 与 `RELEASE-MANIFEST.json` 核对文件。这些 preview 软件包不附更新签名或 `latest.json`。
 
-[audit results: fill in at release]
+JavaScript 锁文件审计结果为零。Rust 审计通过，保留十项有记录的例外。

@@ -61,4 +61,4 @@ These preview packages are unsigned. Installation is manual; in-app automatic up
 
 Verify downloaded files against `SHA256SUMS.txt` and `RELEASE-MANIFEST.json`. These preview packages do not include updater signatures or `latest.json`.
 
-[audit results: fill in at release]
+The JavaScript lockfile audit reported zero advisories. The Rust audit passed with ten documented exceptions.
