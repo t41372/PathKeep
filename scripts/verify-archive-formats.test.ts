@@ -12,7 +12,7 @@
  * 7. Releasing while a format change is half done (the persisted shapes a revision ahead).
  * 8. Releasing a revision whose entry still says it is in development.
  * 9. The same version listed twice.
- * 10. The repository as it stands passes, and releasing 0.6.0 fails until it is recorded.
+ * 10. The repository as it stands does not pass, or a version it never recorded may be released.
  */
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
@@ -189,7 +189,7 @@ describe('released versions and archive revisions', () => {
     ).toMatch(/0\.5\.0 is listed twice/)
   })
 
-  it('passes the repository, and refuses to release 0.6.0 until it is recorded', () => {
+  it('passes the repository, and refuses to release a version it never recorded', () => {
     const run = (...args: string[]) =>
       spawnSync('node', ['scripts/verify-archive-formats.mjs', ...args], {
         encoding: 'utf8',
@@ -197,8 +197,8 @@ describe('released versions and archive revisions', () => {
     const now = run()
     expect(now.stderr).toBe('')
     expect(now.status).toBe(0)
-    const release = run('--releasing', '0.6.0')
+    const release = run('--releasing', '0.0.1')
     expect(release.status).toBe(1)
-    expect(release.stderr).toMatch(/0\.6\.0 is not listed under releases/)
+    expect(release.stderr).toMatch(/0\.0\.1 is not listed under releases/)
   })
 })
