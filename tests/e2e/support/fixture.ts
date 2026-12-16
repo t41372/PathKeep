@@ -1,18 +1,21 @@
 /**
- * What the tests know about the synthetic browsers: every visit that was
- * written, per profile, and the files they live in. Expected numbers in the
- * specs are computed from this, never typed in by hand.
+ * What the tests know about the synthetic browsers (every visit that was
+ * written, per profile, and the files they live in) and the synthetic Agent
+ * tools (every file under each tool's folder, and what it is). Expected
+ * numbers in the specs are computed from this, never typed in by hand.
  *
  * Also a direct line to the backend, for checking side effects the UI does
  * not show (and for nothing else: user actions go through the UI).
  */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type TestInfo } from '@playwright/test'
 import type {
   SyntheticProfileId,
   SyntheticVisit,
 } from '../../../scripts/fixtures/synthetic-browsers.mjs'
+import type { SyntheticAgents } from '../../../scripts/fixtures/synthetic-agents.mjs'
 import { resolveDesktopBridgeEnv } from '../../../scripts/pathkeep-dev-desktop-bridge.mjs'
 
 export type { SyntheticVisit as FixtureVisit } from '../../../scripts/fixtures/synthetic-browsers.mjs'
@@ -21,11 +24,16 @@ export type ProfileId = SyntheticProfileId
 interface Fixture {
   root: string
   now: number
+  counts: { total: number; personal: number; work: number; firefox: number }
   seed: number
   visitsByProfile: Record<ProfileId, SyntheticVisit[]>
   files: Record<ProfileId, string>
   /** Chrome's user data folder: one folder per profile, named in `Local State`. */
   chromeUserDataRoot: string
+  /** Firefox's `Profiles` folder (`CHB_FIREFOX_PROFILES_DIR`). */
+  firefoxProfilesRoot: string
+  /** The fake home the app finds every Agent tool folder under (`CHB_AGENT_TOOLS_HOME`). */
+  agents: SyntheticAgents
   /** Folders the backend runs against; `osSandbox` stands in for launchd / Task Scheduler. */
   dirs: {
     projectRoot: string
@@ -44,6 +52,41 @@ export function fixture(): Fixture {
     throw new Error('PATHKEEP_E2E_FIXTURE is not set; run via the E2E config.')
   cached = JSON.parse(readFileSync(file, 'utf8')) as Fixture
   return cached
+}
+
+/**
+ * Keeps what a mutator (`appendAgentTurns`, `deleteAgentConversation`, …)
+ * did to the tool folders for the specs after this one: they read the
+ * folders as they are now, not as first written.
+ */
+export function replaceAgents(next: SyntheticAgents) {
+  const file = process.env.PATHKEEP_E2E_FIXTURE
+  if (!file)
+    throw new Error('PATHKEEP_E2E_FIXTURE is not set; run via the E2E config.')
+  const current = fixture()
+  cached = { ...current, agents: next }
+  writeFileSync(file, JSON.stringify(cached))
+}
+
+/** The read projects count the visits added to Personal by the scheduled backup too. */
+export function recordPersonalVisits(visits: SyntheticVisit[]) {
+  const current = fixture()
+  current.visitsByProfile['chrome:Default'].push(...visits)
+  current.counts.personal += visits.length
+  current.counts.total += visits.length
+  writeFileSync(process.env.PATHKEEP_E2E_FIXTURE!, JSON.stringify(current))
+}
+
+/**
+ * Makes the app fail at its checkpoint `name` (`fault_inject::checkpoint` in
+ * vault-core) every time it gets there, until the returned function is called:
+ * a file of that name in `PATHKEEP_TEST_FAULTS_DIR`, which debug builds read.
+ */
+export function injectFault(name: string) {
+  const folder = join(fixture().root, 'faults')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, name), '')
+  return () => rmSync(join(folder, name), { force: true })
 }
 
 /** `YYYY-MM-DD` of `at` in this computer's time zone: History's days, and `after:`'s. */
