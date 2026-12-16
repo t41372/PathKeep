@@ -873,6 +873,10 @@
   - 契約：憑證/私鑰只進加密 secrets，永不入 repo；reproducible build 原則不破；release rehearsal（`bun run verify`）通過。
   - 驗收：CI 產出 signed + notarized + stapled 的 `.app`/`.dmg`；裝在乾淨機器上 Gatekeeper 不擋；授一次 FDA 後，安裝下一個版本仍保有 FDA（備份不再靜默失效）。
 
+- [ ] **WORK-RELEASE-LINUX-RUNNER** — `release.yml` 在 GitHub 的 `ubuntu-22.04` 上建 Linux 安裝檔，GitHub 2027-04-17 移除這個環境（2027-03-23 起有幾次短暫停用），之後 Linux 版建不出來（2026-12-16 查到，v0.6.0 不受影響）
+  - 換成 `ubuntu-24.04` 就能建，但安裝檔需要的 glibc 會從 2.35 變成 2.39，Ubuntu 22.04、Debian 12 這類較舊的系統多半跑不起來。
+  - 來源：`actions/runner-images` 的 issue 14254。
+
 - [!] **WORK-V060-REVIEW-BLOCKS** — v0.6.0 全部工作做完之後才做的分範圍審查（用戶 2026-11-20：做完一塊就審查的做法取消）。用戶 2026-12-16 放棄審查：「我們放棄審查吧」。下面沒審過的範圍，發布時照樣是沒審過
   - 2026-11-28：審查做完、要修的都修了（STATUS 已勾）。這一條留著不勾，因為下面「只記錄，不修」的發現都還在這裡，v0.6.0 之後照它們排。
   - 做法：每個範圍一次唯讀審查，找到的照「是不是正常使用會碰到」分：會碰到的資料遺失、打不開才修；其餘記進這一條下面，不修。每個範圍做完勾掉。新的工作做完，就把它的範圍加在這裡，不另外審。
@@ -968,7 +972,11 @@
         - Linux 上用觸控螢幕縮放視窗，仍是 Tauri 那圈太寬的邊（縮放 200% 時 20 個螢幕像素）：PathKeep 只接手了滑鼠的按下與移動（`resize_edges.rs`），觸控事件照舊交給 Tauri。用手指點視窗按鈕的圖示，可能變成開始縮放。要做時，觸控也走同一個判斷。
         - 「放回」帶回子代理時，照的是讀取模型裡現有的子代理清單（`ah_chat_summary` 的 `live` 列）。某個子代理的那一列當下不在（例如它的發布被擱著），它在撤銷匯入時得到的垃圾桶標記就留著。正常使用碰不到；要做時改從證據層的父子關係找。
         - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
-        - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
+        - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。 2026-12-16 在 8a946aa24 上第一次全跑：694 過、32 失敗。照錯誤訊息和測試程式看，32 個都是測試的寫法不合 Windows，所以它們要查的行為在 Windows 上還沒查過；加進平台測試前要先改：
+          - 拿帶冒號的時間當檔名，檔案建不出來（13 個：`capture_round_trips`、`capture_unchanged`、`reopen_plans`，以及 `chat_screens` 的 8 個）。
+          - 預期的路徑寫成反斜線，存檔裡記的是 `/`（7 個：`codex_threads`、`conversation_identity`）。
+          - 用 `canonicalize()` 得到的 `\\?\C:\…` 當對話裡的附件路徑，app 刻意不讀這種寫法（6 個：`attachment_line`、`conversation_stability`、`retention_migration`）。
+          - 其餘 6 個：`chat_screens` 有 2 個預期 macOS、Linux 寫法的接續指令；`size_budget` 有 2 個用 `/subagents/` 認子代理的檔案；`export_parity` 在 JSON 文字裡換掉專案路徑，沒算到反斜線會跳脫；`cli_e2e` 用唯讀方式打開檔案再改修改時間。
         - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
       - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.3` 時看到、這版不修的：
         - Windows 上 rc.2 有一次從開始功能表打開沒有出現視窗：程序在，`Responding` 是 False，看不到錯誤；完整結束再打開就正常。只出現這一次，報告裡沒有記錄或錯誤訊息。要查就先收那台的 `logs\rust*.log` 和 Windows 的 Application Hang 事件（交接資料夾 `devin/collect-windows-launch.md`）；再遇到時也要當下的程序清單（`Get-Process *pathkeep*`）。
