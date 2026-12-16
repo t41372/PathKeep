@@ -20,6 +20,8 @@ import { cn } from '@/lib/cn'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useSnapshot } from '@/lib/queries/app'
+import { BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID } from '@/lib/types'
+import { presentIndexProgress } from '../ai-setup/index-progress'
 import { RebuildDialog } from './rebuild-dialog'
 import type { SemanticIndex } from './semantic-row'
 import { useRebuild } from './use-rebuild'
@@ -33,9 +35,7 @@ export function IndexState({ index }: { index: SemanticIndex }) {
   if (build && progress) {
     const backgroundLink = (
       <Button size="xs" variant="ghost" asChild>
-        <Link to="/settings/background">
-          {t('settingsAi.semantic.inBackground')}
-        </Link>
+        <Link to="/tasks">{t('settingsAi.semantic.inBackground')}</Link>
       </Button>
     )
     const cancel = (
@@ -48,13 +48,8 @@ export function IndexState({ index }: { index: SemanticIndex }) {
         {t('settingsAi.semantic.cancelBuild')}
       </Button>
     )
-    const counts =
-      progress.total > 0
-        ? t('settingsAi.semantic.indexProgress', {
-            done: format.number(progress.done),
-            total: format.number(progress.total),
-          })
-        : undefined
+    const presentation = presentIndexProgress(progress, t, format)
+    const counts = presentation.detail
     // A complete index keeps answering searches while it is updated, and while
     // a rebuild writes its replacement beside it.
     const meanwhile = semantic?.chosenComplete ? (
@@ -69,12 +64,14 @@ export function IndexState({ index }: { index: SemanticIndex }) {
       return (
         <div className="flex flex-col gap-2">
           <ProgressLine
-            label={t('settingsAi.semantic.indexing')}
+            label={presentation.label}
             detail={[counts, pace(t, format, progress)]
               .filter(Boolean)
               .join(' · ')}
             value={
-              progress.total > 0 ? progress.done / progress.total : undefined
+              presentation.percent === null
+                ? undefined
+                : presentation.percent / 100
             }
             action={
               <>
@@ -129,10 +126,14 @@ export function IndexState({ index }: { index: SemanticIndex }) {
               })
             : byQueue
               ? t('settingsAi.semantic.pausedByQueue')
-              : t('settingsAi.semantic.pausedByUser', {
-                  done: format.number(progress.done),
-                  total: format.number(progress.total),
-                })}
+              : progress.total === null
+                ? t('settingsAi.semantic.pausedPhase', {
+                    phase: presentation.label,
+                  })
+                : t('settingsAi.semantic.pausedByUser', {
+                    done: format.number(progress.done),
+                    total: format.number(progress.total),
+                  })}
         </p>
         {meanwhile}
         <div className="flex justify-end gap-2">
@@ -247,10 +248,12 @@ function NeedsBuild({ index }: { index: SemanticIndex }) {
   const { t } = useI18n()
   const format = useFormat()
   const started = index.status.indexedItems > 0
+  // An index v0.5 kept is moved by the build, not made again.
+  const olderToMove = !started && (index.semantic?.olderToMove ?? false)
   const estimate = useQuery({
     queryKey: ['ai', 'reembed-estimate', 'full', index.modelId],
     queryFn: () => intelligenceClient.estimateReembed('full'),
-    enabled: !started,
+    enabled: !started && !olderToMove,
     staleTime: 60_000,
   })
   const model = chosenName(index)
@@ -273,12 +276,19 @@ function NeedsBuild({ index }: { index: SemanticIndex }) {
               model,
               count: index.status.indexedItems,
             })
-          : estimate.data && estimate.data.pageCount > 0
-            ? t('settingsAi.semantic.needsBuild', {
-                model,
-                count: format.number(estimate.data.pageCount),
-              })
-            : t('settingsAi.semantic.needsBuildCounting', { model })}
+          : olderToMove
+            ? t(
+                // The in-app model sends nothing anywhere.
+                index.modelId === BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID
+                  ? 'settingsAi.semantic.movesOlderInApp'
+                  : 'settingsAi.semantic.movesOlder',
+              )
+            : estimate.data && estimate.data.pageCount > 0
+              ? t('settingsAi.semantic.needsBuild', {
+                  model,
+                  count: format.number(estimate.data.pageCount),
+                })
+              : t('settingsAi.semantic.needsBuildCounting', { model })}
       </p>
       {olderText && (
         <p className="text-foreground">
