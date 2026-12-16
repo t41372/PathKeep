@@ -110,7 +110,7 @@ export const insights = defineMessages({
         'module-never-built':
           'Not worked out yet. It happens in the background after a backup, or the next time PathKeep opens.',
         'module-no-successful-rebuild':
-          'The last attempt to work this out did not finish. Settings → Background work says why and can try again.',
+          'The last attempt to work this out did not finish. The background tasks page says why and can try again.',
         'module-disabled': 'Turned off in Settings.',
         'module-rebuild-required':
           'This needs working out again; that happens in the background.',
@@ -534,7 +534,7 @@ export const insights = defineMessages({
       label: '{name}（{offset}）',
       labelWithPlace: '{name}・{place}（{offset}）',
     },
-    openInHistory: '在历史中打开',
+    openInHistory: '在记录中打开',
     sections: { time: '什么时候浏览', searching: '搜索' },
     patterns: '规律',
     times: '{count} 次',
@@ -600,7 +600,7 @@ export const insights = defineMessages({
         'module-never-built':
           '还没整理出来。备份之后、或下次打开 PathKeep 时会在后台整理。',
         'module-no-successful-rebuild':
-          '上次整理没有完成。设置 → 后台工作 会说明原因，也可以重试。',
+          '上次整理没有完成。「后台任务」会说明原因，也可以重试。',
         'module-disabled': '已在设置里关闭。',
         'module-rebuild-required': '这部分需要重新整理，会在后台进行。',
         'module-version-mismatch':
@@ -838,7 +838,7 @@ export const insights = defineMessages({
       visits: '浏览',
       hours: '按小时',
       empty: '这一天没有浏览记录。',
-      siteInHistory: '在历史中查看这个网站当天的浏览',
+      siteInHistory: '在记录中查看这个网站当天的浏览',
       sessions: '浏览时段',
       sessionsHint: '同一个浏览器里时间相近的浏览，按顺序排列',
       noSessions: '这一天没有浏览时段。',
@@ -918,9 +918,9 @@ export const insights = defineMessages({
         empty: '没有找到相似搜索。',
       },
       eyebrow: '搜索',
-      inHistory: '在历史中搜索',
+      inHistory: '在记录中搜索',
       notFound:
-        '这段时间的搜索里没有这一个。试试更长的时间范围，或在历史中搜索。',
+        '这段时间的搜索里没有这一个。试试更长的时间范围，或在记录中搜索。',
       timesSearched: '搜索次数',
       allTime: '全部浏览器，所有时间',
       first: '第一次搜索',
@@ -1016,7 +1016,7 @@ export const insights = defineMessages({
       label: '{name}（{offset}）',
       labelWithPlace: '{name}・{place}（{offset}）',
     },
-    openInHistory: '在歷史中打開',
+    openInHistory: '在紀錄中打開',
     sections: { time: '什麼時候瀏覽', searching: '搜尋' },
     patterns: '規律',
     times: '{count} 次',
@@ -1082,7 +1082,7 @@ export const insights = defineMessages({
         'module-never-built':
           '還沒整理出來。備份之後、或下次打開 PathKeep 時會在背景整理。',
         'module-no-successful-rebuild':
-          '上次整理沒有完成。設定 → 背景工作 會說明原因，也可以重試。',
+          '上次整理沒有完成。「背景任務」會說明原因，也可以重試。',
         'module-disabled': '已在設定裡關閉。',
         'module-rebuild-required': '這部分需要重新整理，會在背景進行。',
         'module-version-mismatch':
@@ -1320,7 +1320,7 @@ export const insights = defineMessages({
       visits: '瀏覽',
       hours: '按小時',
       empty: '這一天沒有瀏覽記錄。',
-      siteInHistory: '在歷史中查看這個網站當天的瀏覽',
+      siteInHistory: '在紀錄中查看這個網站當天的瀏覽',
       sessions: '瀏覽時段',
       sessionsHint: '同一個瀏覽器裡時間相近的瀏覽，依順序排列',
       noSessions: '這一天沒有瀏覽時段。',
@@ -1400,9 +1400,9 @@ export const insights = defineMessages({
         empty: '沒有找到相似搜尋。',
       },
       eyebrow: '搜尋',
-      inHistory: '在歷史中搜尋',
+      inHistory: '在紀錄中搜尋',
       notFound:
-        '這段時間的搜尋裡沒有這一個。試試更長的時間範圍，或在歷史中搜尋。',
+        '這段時間的搜尋裡沒有這一個。試試更長的時間範圍，或在紀錄中搜尋。',
       timesSearched: '搜尋次數',
       allTime: '全部瀏覽器，所有時間',
       first: '第一次搜尋',
