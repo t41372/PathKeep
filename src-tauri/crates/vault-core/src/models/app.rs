@@ -39,7 +39,7 @@ pub fn normalize_app_config(config: &mut AppConfig) {
 }
 
 /// User language selection persisted in config.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
 pub enum LanguagePreference {
     #[serde(rename = "system")]
     #[default]
@@ -53,7 +53,7 @@ pub enum LanguagePreference {
 }
 
 /// Persisted App Lock settings that shape future UI sessions.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppLockConfig {
     pub enabled: bool,
@@ -148,10 +148,47 @@ pub struct SetAppLockPasscodeRequest {
     pub recovery_hint: Option<String>,
 }
 
+/// Device-local Agent reader defaults and explicit permissions for optional AI consumers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentViewerSettings {
+    /// None uses this device's temporary directories and its home directory itself.
+    pub scratch_locations: Option<Vec<String>>,
+    pub reader_collapse_tool_calls: bool,
+    pub reader_show_thinking: bool,
+    pub assistant_may_read: bool,
+    pub build_semantic_index: bool,
+    pub mcp_may_read: bool,
+}
+impl Default for AgentViewerSettings {
+    fn default() -> Self {
+        Self {
+            scratch_locations: None,
+            reader_collapse_tool_calls: true,
+            reader_show_thinking: true,
+            assistant_may_read: false,
+            build_semantic_index: false,
+            mcp_may_read: false,
+        }
+    }
+}
+impl AgentViewerSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 /// Persisted application configuration owned by Settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding_choices: Option<super::OnboardingChoices>,
+    #[serde(default, skip_serializing_if = "AgentViewerSettings::is_default")]
+    pub agent_viewer: AgentViewerSettings,
+    pub capture_policy: super::CapturePolicy,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub dismissed_agent_hints: std::collections::BTreeSet<super::AgentHint>,
     pub initialized: bool,
     pub archive_mode: ArchiveMode,
     pub preferred_language: LanguagePreference,
@@ -195,7 +232,9 @@ pub struct AppConfig {
 ///                `og_images` row, and the daily negative-cache retry.
 ///                This is the default: it keeps social cards warm
 ///                without pinning UI activity.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum OgImageFetchMode {
     Off,
@@ -224,7 +263,7 @@ pub enum OgImageFetchMode {
 ///   prefetch pass enqueues per tick when running in `Background` mode.
 ///   Default 100. Zero disables the sweep without leaving `Background`
 ///   mode entirely (e.g. you still want daily refetch but no prefetch).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OgImageSettings {
     pub fetch_enabled: bool,
@@ -265,6 +304,10 @@ impl Default for AppConfig {
     /// Returns the accepted config defaults for a fresh install.
     fn default() -> Self {
         Self {
+            capture_policy: Default::default(),
+            dismissed_agent_hints: Default::default(),
+            agent_viewer: Default::default(),
+            onboarding_choices: None,
             initialized: false,
             archive_mode: ArchiveMode::Plaintext,
             preferred_language: LanguagePreference::System,
@@ -415,6 +458,9 @@ pub struct FrontendErrorReportRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
+    /// Returned by save_config if the control is visible but its directory could not be flushed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_durability_warning: Option<String>,
     pub directories: AppDirectories,
     pub runtime_diagnostics: RuntimeDiagnostics,
     pub config: AppConfig,
@@ -425,17 +471,15 @@ pub struct AppSnapshot {
     pub intelligence_status: IntelligenceStatus,
     #[serde(alias = "chromeProfiles")]
     pub browser_profiles: Vec<BrowserProfile>,
-    /// Why `browser_profiles` is what it is, so the front end can tell a genuine "no
-    /// browsers installed" apart from a permission wall. `None` means discovery
-    /// succeeded (even with zero browsers); a marker string means it did not. Marker
-    /// values: `"macos-full-disk-access"` (a Full Disk Access denial was detected) and
-    /// `"discovery-error"` (discovery failed for some other, surfaced reason). See
-    /// `vault_worker::app::resolve_browser_discovery_issue_core` for the precedence.
-    ///
-    /// `#[serde(default)]` so older persisted snapshots and the frozen browser-preview
-    /// fixture keep deserializing without carrying this field.
+    #[serde(default)]
+    pub selected_browser_sources: Vec<super::SelectedBrowserSource>,
+    /// An app-wide discovery problem when no profiles could be returned. A populated list
+    /// carries individual failures in `browser_discovery_issues`. An empty list and no
+    /// marker is a successful scan that found no profiles.
     #[serde(default)]
     pub browser_discovery_issue: Option<String>,
+    #[serde(default)]
+    pub browser_discovery_issues: Vec<super::BrowserDiscoveryIssue>,
     pub recent_runs: Vec<BackupRunOverview>,
     #[serde(default)]
     pub recent_runs_next_cursor: Option<i64>,
