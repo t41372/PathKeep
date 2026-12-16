@@ -31,6 +31,11 @@ impl<'db> Session<'db> {
 
 impl Drop for Statement<'_, '_> {
     fn drop(&mut self) {
+        // A panic in Turso can poison this statement. Resetting it for reuse during
+        // unwinding would panic a second time and abort before the worker can return JobPanicked.
+        if std::thread::panicking() {
+            return;
+        }
         if let Some(native) = self.native.take() {
             self.session.return_statement(&self.sql, native);
         }
@@ -45,7 +50,10 @@ impl Statement<'_, '_> {
     pub fn execute(&mut self, params: impl turso::IntoParams) -> Result<u64> {
         let runtime = self.session.runtime;
         let _running = self.session.watch(&self.sql);
-        Ok(runtime.block_on(self.native().execute(params))?)
+        let changed = runtime.block_on(self.native().execute(params))?;
+        #[cfg(feature = "test-page-accounting")]
+        self.session.sample_reusable_pages()?;
+        Ok(changed)
     }
 
     /// Keeps the cursor tied to both this statement and its owning transaction.

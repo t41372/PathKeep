@@ -25,6 +25,9 @@ use tokio::runtime::Runtime;
 /// }
 /// ```
 pub struct Session<'a> {
+    pub(crate) watched_tables: Cell<&'static [&'static str]>,
+    pub(crate) changes_before: Cell<Option<i64>>,
+    pub(crate) reader_repair: Option<&'a Cell<Option<bool>>>,
     pub(crate) plans: Option<&'a crate::query_plans::PlanCapture>,
     pub(crate) statements: Cell<usize>,
     pub(crate) runtime: &'a Runtime,
@@ -39,6 +42,20 @@ pub struct Session<'a> {
     pub(crate) scratch_read: RefCell<Option<crate::checkpoint::ReadGuard<'a>>>,
 }
 impl<'a> Session<'a> {
+    /// Supply the resulting reader status in a transaction that changes its tickets.
+    /// Private stages skip the probe. The live owner delivers only committed changes.
+    pub fn report_reader_repair(&self, probe: impl FnOnce() -> Result<bool>) {
+        if let Some(state) = self.reader_repair {
+            match catch_job(probe) {
+                Ok(required) => state.set(Some(required)),
+                Err(error) => {
+                    state.set(None);
+                    log::warn!("Could not observe reader repair status: {error}");
+                }
+            }
+        }
+    }
+
     pub(crate) fn with_plans(mut self, plans: &'a crate::query_plans::PlanCapture) -> Self {
         self.plans = Some(plans);
         self
@@ -58,17 +75,27 @@ impl<'a> Session<'a> {
         self
     }
     pub(crate) fn check_sql(&self, sql: &str) -> Result<()> {
-        let (scratch, archive) = match self.prepared {
+        let policy = match self.prepared {
             Some(cache) => cache.validated(sql, self.read_only)?,
             None => crate::sql::validate(sql, self.read_only)?,
         };
-        if archive && let Some(gate) = self.archive {
+        if self.changes_before.get().is_none()
+            && let Some(table) = policy.write_table.as_deref()
+            && self.watched_tables.get().contains(&table)
+        {
+            self.changes_before.set(Some(self.total_changes()?));
+        }
+        if policy.archive
+            && let Some(gate) = self.archive
+        {
             let mut held = self.archive_read.borrow_mut();
             if held.is_none() {
                 *held = Some(gate.enter());
             }
         }
-        if scratch && let Some(gate) = self.scratch {
+        if policy.scratch
+            && let Some(gate) = self.scratch
+        {
             let mut held = self.scratch_read.borrow_mut();
             if held.is_none() {
                 *held = Some(gate.enter());
@@ -77,6 +104,10 @@ impl<'a> Session<'a> {
         self.statements.set(self.statements.get() + 1);
         Ok(())
     }
+    pub(crate) fn total_changes(&self) -> Result<i64> {
+        self.query_one("SELECT total_changes()", (), |r| Ok(r.get(0)?))
+    }
+
     /// Counts application statements in this job, for bounded-write diagnostics.
     pub fn statement_count(&self) -> usize {
         self.statements.get()
@@ -85,6 +116,27 @@ impl<'a> Session<'a> {
     /// Doctor needs migration metadata without opening another database owner.
     pub fn schema_version(&self) -> Result<i64> {
         crate::migration::version(self)
+    }
+
+    /// A missing ledger, a complete historical prefix and a single baseline have
+    /// different meanings when admitting an existing role.
+    pub fn migration_span(&self) -> Result<Option<(i64, i64, i64)>> {
+        let has_ledger = self.query_one(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__pk_migrations')",
+            (), |r| Ok(r.get::<i64>(0)? != 0),
+        )?;
+        if !has_ledger {
+            return Ok(None);
+        }
+        self.runtime.block_on(async {
+            let mut rows = self
+                .conn
+                .query("SELECT count(*),min(version),max(version) FROM __pk_migrations", ())
+                .await?;
+            let row = rows.next().await?.expect("aggregate always returns a row");
+            let count = row.get::<i64>(0)?;
+            if count == 0 { Ok(None) } else { Ok(Some((count, row.get(1)?, row.get(2)?))) }
+        })
     }
 
     /// Conversion needs named columns without exposing arbitrary PRAGMA execution.
@@ -124,6 +176,10 @@ impl<'a> Session<'a> {
         let _running = self.watch(sql);
         let result = work(&mut statement);
         self.return_statement(sql, statement);
+        #[cfg(feature = "test-page-accounting")]
+        if result.is_ok() {
+            self.sample_reusable_pages()?;
+        }
         result
     }
     /// Says this connection is running `sql` until the guard is dropped. Every way a job can
@@ -260,14 +316,21 @@ pub(crate) fn transaction<T>(
     // Each database already has one writer. IMMEDIATE would also reserve the
     // attached scratch writer, unnecessarily serializing unrelated databases.
     session.runtime.block_on(session.conn.execute("BEGIN", ()))?;
+    #[cfg(feature = "test-page-accounting")]
+    let checkpoint = crate::page_accounting::checkpoint();
     let result = catch_job(|| work(session));
-    match result {
+    let committed = match result {
         Ok(value) => match session.runtime.block_on(session.conn.execute("COMMIT", ())) {
             Ok(_) => Ok(value),
             Err(error) => rollback(session, Error::from(error)),
         },
         Err(error) => rollback(session, error),
+    };
+    #[cfg(feature = "test-page-accounting")]
+    if committed.is_err() {
+        crate::page_accounting::rolled_back(checkpoint);
     }
+    committed
 }
 fn rollback<T>(s: &Session<'_>, original: Error) -> Result<T> {
     // Some engine errors auto-rollback; only rollback a transaction that remains open.

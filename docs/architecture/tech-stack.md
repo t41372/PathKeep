@@ -24,7 +24,7 @@
 | Secret storage   | `keyring-core` + platform-native stores                                                             | 保持 native keyring truth，避免把多餘的 fallback runtime 打進桌面 binary                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 全文搜尋         | SQLite FTS5 + ICU4X / OpenCC-asset lexical analyzer                                                 | 核心召回能力，不依賴外部服務；CJK gram / substring / bounded typo 召回不上 embedding                                                                                                                                                                                                                                                                                                                                                                                           |
 | 洞察的中日文斷詞 | ICU4X `icu_segmenter`（`WordSegmenter::new_auto`）                                                  | 2026-10-09 起：搜尋詞的中文、日文按字典切詞（顯示與計數），比較兩次搜尋時再去掉虛詞、兩字一組（`deterministic-intelligence.md` §7）。Unicode Consortium，Unicode-3.0，與 `icu_normalizer` 同一套；新增 `icu_segmenter`、`icu_segmenter_data` 與 ICU4X 維護者的 `core_maths`。release 二進位增加約 2.4 MB（中日文字典與泰、寮、高棉、緬文的 LSTM；Linux x86_64，thin LTO，同樣的 release 設定下有用與沒用的差：2,728,112 對 338,328 bytes，其中共用的 ICU 程式本來就在 app 裡） |
-| 向量 / 語義檢索  | 自製 `FlatVectorIndex`（binary-recall → int8-rescore）                                              | hand-rolled flat 向量盤（`derived/vectors/`），不引入 LanceDB；optional、consent-gated（AI redesign 2026 交付）                                                                                                                                                                                                                                                                                                                                                                |
+| 向量 / 語義檢索  | 自製分段 int8 向量索引                                                                              | 寫在 `derived/semantic-index/`，不引入 LanceDB；optional、consent-gated（AI redesign 2026 交付）                                                                                                                                                                                                                                                                                                                                                                               |
 | Embedding 引擎   | model2vec static（`safetensors` + `tokenizers` + `memmap2`）                                        | in-app 純 Rust 推理；content-hash dedup。矩陣 2026-10-16 起直接 mmap 唯讀映射，不再複製進記憶體（`memmap2`：已是 tantivy 的依賴、`safetensors` 文件推薦的讀法，維護者為 resvg / ttf-parser 作者）。candle Qwen3 層與 Metal GPU 層 2026-10-09 移除；2026-10-16 用戶權衡內建 transformer 後決定不內建推理引擎，contextual 模型走外部 embeddings 服務（[inapp-transformer-embedding-tradeoff.md](inapp-transformer-embedding-tradeoff.md)）                                       |
 | AI 框架          | rig.rs（external transport）+ 自有 trait 邊界                                                       | rig 藏進 `LlmProvider`/`EmbeddingProvider` adapter；in-app embedding / vector / agent harness / code-mode 為自有實作                                                                                                                                                                                                                                                                                                                                                           |
 | 對外 AI 介面     | rmcp（localhost stdio MCP server）                                                                  | opt-in、hard-default-OFF、read-only、audited；對外暴露同一條 bounded search                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -40,7 +40,7 @@
 - **全文召回：`derived/history-search.sqlite` + SQLite FTS5** — 核心功能，不是 AI 附件。M14 使用 ICU4X NFKC、官方 OpenCC 字典資產的繁簡 folding、lowercase / compact lexical normalization、unicode61 prefix FTS、CJK grams、trigram FTS、固定短別名 query expansion 與 bounded Rust-side typo fallback；OpenCC C++ library linking 仍只作 future toolchain-proof path，且必須先經過 [native-dependency-management.md](native-dependency-management.md) 的 vcpkg manifest contract。
 - **Intelligence runtime：`derived/history-intelligence.sqlite`** — queue、deterministic read model、enrichment metadata 與 compact semantic metadata / rebuild accounting。向量 payload 不進 SQLite。
 - **Agent / chat runtime：`derived/agent.sqlite`** — assistant conversations / messages 與 W-AI-7 agent run/step/citation trace。屬隱私敏感衍生面，**排除出 portable export**（chat transcript 留在來源機）。
-- **向量 / 語義檢索：`derived/vectors/` sidecar plane** — 自製 `FlatVectorIndex`：`.pkvec`（raw f32 source）+ `.pkmap`（visit→content_key dedup map）+ `.pkbin`（binary-recall plane）+ `.pki8`（int8-rescore plane）。全屬可重建衍生狀態，**排除出 export bundle**；不連結 LanceDB / DataFusion，retrieval 走 binary-recall → int8-rescore，不做全庫 cosine 掃描。
+- **向量 / 語義檢索：`derived/semantic-index/`** — 自製分段索引：一頁的文字一個 int8 向量，寫好的分段不再改，更新只寫新的一段，太多段時合併；存檔加密時用存檔的金鑰加密。可重建衍生狀態，**排除出 export bundle**；不連結 LanceDB / DataFusion，搜尋時每個向量都跟查詢算一次分。見 [semantic-index-control.md](semantic-index-control.md)。
 - **重型分析：DuckDB（延後引入）** — 只在 SQLite 被證明不夠用時才加入，作為可重建的 analytics mart。
 
 > **鐵律**：Canonical source of truth 永遠只在 `archive/history-vault.sqlite` 中。FTS、agent trace、chat transcript、deterministic projections、embedding、向量索引、topic cluster、生成摘要等都屬可刪除、可重建的衍生狀態，**永遠不寫進 canonical SQLCipher**。詳細的安全邊界與 threat model 見 [ai-security-posture.md](ai-security-posture.md)。
@@ -56,6 +56,13 @@ Gemini 不送輸出 token 上限；Anthropic 必填的 `max_tokens` 由 rig 使�
 rig 啟用 `serde_json/preserve_order`；visit / schema fingerprint 與 native / context evidence
 在既有 JSON producer 明確排序，保留升級前的 identity bytes，不改 schema 或去重規則。
 
+Agent 對話的程式庫啟用 `serde_json/arbitrary_precision`，讓工具紀錄裡超出 64 位元的整數與
+長小數照原樣保留。Cargo 會把這個功能套到整個程式的 serde_json：從 JSON 文字直接讀進帶
+`#[serde(flatten)]`、內部標籤或 untagged 的型別時，小數與超出 64 位元的整數會變成一個私有的
+map，`f32` / `f64` 欄位讀不進去（一般整數不受影響）。這種型別要從文字讀回時，先讀成
+`serde_json::Value` 再轉成型別。2026-12-07 發現洞察總覽的快照因此一直讀不回來：只要有
+「中斷的習慣」，每次打開洞察都重算全部歷史。
+
 > **2026-06 AI redesign 落地 note：** AI redesign 2026 program（W-AI-1..9）已交付並 reachable。rig 不再是「整個 AI 棧」，而是被藏進 `LlmProvider` / `EmbeddingProvider` adapter 的 external transport；in-app embedding（起初 candle，2026-10-09 起只剩 model2vec static）、向量盤（自製 `FlatVectorIndex`）、agent harness、code-mode 沙箱、MCP 對外面都是自有實作。下方的 supply-chain / packaging amendment 仍準確（記錄當時為何先移除 LanceDB），保留作歷史脈絡——但「optional AI deferred / no vector payload」這個 v0.1.0/v0.2.0 結論已被本 program 取代。
 
 | 維度          | 說明                                                                                                       |
@@ -63,7 +70,7 @@ rig 啟用 `serde_json/preserve_order`；visit / schema fingerprint 與 native /
 | 為什麼 rig.rs | Rust 原生 LLM/Embedding 框架，作 external chat / embedding transport，藏在自有 trait 後面                  |
 | Embedding     | 雙 `EmbeddingProvider`：external（OpenAI-compatible `/v1/embeddings`）+ in-app model2vec static（純 Rust） |
 | LLM           | external streaming chat（OpenAI-compatible / Anthropic / Google / Ollama / LM Studio）；驅動 agent 問答    |
-| 向量存儲      | 自製 `FlatVectorIndex`（`derived/vectors/` 的 `.pkvec/.pkbin/.pki8/.pkmap` sidecar plane），非 LanceDB     |
+| 向量存儲      | 自製分段 int8 向量索引（`derived/semantic-index/`），非 LanceDB                                            |
 
 2026-04-07 implementation note：
 
@@ -71,6 +78,8 @@ rig 啟用 `serde_json/preserve_order`；visit / schema fingerprint 與 native /
 - semantic index 的 operational metadata 與 intelligence runtime state 不再回寫 canonical archive；它們進 `derived/history-intelligence.sqlite`，與 hot archive facts 隔離。
 - 2026-04-29 amendment：v0.1.0 default build 已移除直接 LanceDB / DataFusion / tantivy 依賴，`RUSTSEC-2026-0002` 的 `lru 0.12.x` allowlist 同步刪除；future vector sidecar 重新開放前必須重跑 supply-chain / packaging evidence。
 - 2026-04-21 follow-up：`rustls-webpki` 已升到 `0.103.13`，先前為 `0.103.10` 留下的 `RUSTSEC-2026-0098` / `RUSTSEC-2026-0099` supply-chain allowlist 已移除；目前的 security allowlist 只保留仍存在於實際依賴圖中的 advisories。
+- 2026-11-20：`@dnd-kit/react` 0.5（前端，專案頁釘選的拖曳）。用 pointer 與鍵盤 sensor，不靠 HTML5 拖放：PathKeep 開著 Tauri 的檔案拖放（`src/features/backup/file-drop.ts`），這時 Windows 的 WebView2 不把 HTML5 拖放事件交給頁面。`@dnd-kit/core` 自 2024-12 沒有新版，作者在維護的是 `@dnd-kit/react`；同一個 repo 星數遠過門檻，主 agent 2026-11-20 核准。每個拖曳動作在選單裡也做得到。
+- 2026-11-20：`pulldown-cmark` 0.13（`agent-history`，關掉預設 feature）。Agent 回覆是 Markdown，搜尋與摘要要比對畫面上看到的字，不是 `**`、`#` 這些符號，所以先用它把 Markdown 轉成純文字。它在供應鏈門檻以下（GitHub 約 2 千星），用戶 2026-11-20 同意加入；rustdoc、mdBook 都用它，MIT，純 Rust，帶進的 `bitflags`、`memchr`、`unicase` 原本就在 lockfile 裡、版本相同。
 - 2026-10-29：`tauri-plugin-stronghold` 移除（註冊了卻沒有任何代碼或前端套件用它，用戶的資料夾裡也沒有 `vault.hold`），它帶進的 `crypto-bigint 0.5`（`RUSTSEC-2026-0387`）、bincode 1（`RUSTSEC-2025-0141`）一起離開依賴圖，allowlist 同步刪除。同日 tantivy 0.26.2 → 0.27.0（索引格式同為 7，舊索引照常打開）：帶進修好的 zstd 0.14.3 / zstd-safe 8.2（`RUSTSEC-2026-0391`、`0398`、`0403`）與 lru 0.18，`RUSTSEC-2026-0253` 的 allowlist 刪除。
 - 2026-04-22 follow-up：`core2 0.4.0` 先前只以 cargo-audit `yanked` warning 出現，現在已升格成 `RUSTSEC-2026-0105` unmaintained advisory。它仍只經由 `libsodium-sys-stable -> libflate` 出現在 Stronghold build 依賴鏈裡；PathKeep 的 owned code surface 不直接依賴 `core2`，而 upstream 目前也尚未提供可直接替換的 maintained path，因此 allowlist 轉為 advisory 形式並保留 provenance。
 
