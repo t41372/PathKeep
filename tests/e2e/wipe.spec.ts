@@ -3,8 +3,8 @@
  * and PathKeep starts over at onboarding.
  *
  * Proves: the preview's visit count is the archive's real size (the first
- * backup, the visits added in backup.spec, link-preview.spec and
- * search-ranking.spec, the Firefox and Safari files imported in
+ * backup, the visits added in backup.spec, link-preview.spec, semantic-progress.spec,
+ * builtin-model.spec and search-ranking.spec, the Firefox and Safari files imported in
  * browser-import.spec but not the Chrome file it imported and undid, and the Takeout folders, My Activity export and .zip
  * imported in takeout-import.spec, the export takeout-continue.spec imports
  * in two runs, and the export and Firefox file import-stop.spec stops and
@@ -24,9 +24,12 @@ import {
   browserFileVisitCount,
   largeBrowserFileVisits,
 } from './support/browser-file'
+import { builtinModelVisitCount } from './support/builtin-model'
 import { indexRevisitVisitCount } from './support/index-revisit'
 import { liveRangeVisitCount } from './support/live-range'
 import { PREVIEW_VISIT_COUNT } from './support/preview-server'
+import { progressScopeVisitCount } from './support/progress-scope'
+import { quillwortVisitCount } from './support/quillwort-pages'
 import { rankingVisitCount } from './support/ranking-pages'
 import { safariVisitCount } from './support/safari-file'
 import {
@@ -74,10 +77,13 @@ test('delete all data previews, deletes, and returns to onboarding', async ({
     10 +
     liveRangeVisitCount() +
     indexRevisitVisitCount() +
+    progressScopeVisitCount() +
+    builtinModelVisitCount() +
     browserFileVisitCount() +
     safariVisitCount() +
     PREVIEW_VISIT_COUNT +
     rankingVisitCount() +
+    quillwortVisitCount() +
     takeoutVisitCount() +
     activityVisitCount() +
     zipVisitCount() +
@@ -86,7 +92,7 @@ test('delete all data previews, deletes, and returns to onboarding', async ({
     largeBrowserFileVisits().length
 
   if (schedulerSupported) {
-    await page.goto('/#/backup')
+    await page.goto('/#/settings/background')
     await unlockIfLocked(page)
     await page.getByRole('radio', { name: 'Daily' }).click()
     // Turning it on shows the file first; nothing is installed until Install.
@@ -137,7 +143,7 @@ test('delete all data previews, deletes, and returns to onboarding', async ({
 
   await expect(
     page.getByRole('heading', {
-      name: 'Your browser is deleting your history',
+      name: 'Keep what gets deleted automatically',
     }),
   ).toBeVisible({
     timeout: 60_000,

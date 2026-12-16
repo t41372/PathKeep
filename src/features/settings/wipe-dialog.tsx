@@ -2,8 +2,15 @@
  * Delete all data: shows exactly what goes (`preview_wipe_all_data`), asks
  * for the word DELETE, deletes (`wipe_all_data`), then restarts the session,
  * which lands on onboarding because nothing is set up any more. If the
- * automatic backup could not be removed, the dialog says so first and
- * restarts when the user continues.
+ * automatic backup could not be removed, or deleting failed after everything
+ * was moved out (`archive-wipe-unfinished`, which PathKeep finishes before the
+ * next setup), or stopped where it could not tell whether it had finished
+ * moving (`archive-wipe-stopped`, which the next start finishes or undoes),
+ * the dialog says so first and restarts when the user continues. Any other
+ * failure deleted nothing: the backend put everything back. Putting things
+ * back can leave a one-time notice (files it moved aside, a disk worth
+ * checking); the dialog drains those right away, so the "didn't finish"
+ * notice the session would show later isn't said a second time.
  */
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -21,13 +28,21 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { dataWipeClient } from '@/lib/backend-client/data-wipe'
+import { archiveAccessClient } from '@/lib/backend-client/archive-access'
+import {
+  dataWipeClient,
+  WIPE_CONFIRMATION_WORD as CONFIRMATION_WORD,
+} from '@/lib/backend-client/data-wipe'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
+import { commandErrorCode } from '@/lib/ipc/command-error'
+import { announceWipeNotices, WIPE_ROLLED_BACK } from '@/app/wipe-notices'
 import { Notice } from './notice'
 
-/** The backend checks for this exact word, in every language. */
-const CONFIRMATION_WORD = 'DELETE'
+/** Backend code: the data was moved out, and a later step failed (`command_error.rs`). */
+const WIPE_UNFINISHED = 'archive-wipe-unfinished'
+/** Backend code: the data was moved out, and recording that failed (`command_error.rs`). */
+const WIPE_STOPPED = 'archive-wipe-stopped'
 
 export function WipeDialog({
   open,
@@ -60,13 +75,28 @@ function WipeForm({ onClose }: { onClose: () => void }) {
     // A failed schedule removal is shown first; the user restarts from there.
     onSuccess: (report) =>
       report.scheduleError ? undefined : session.restart(),
+    // This dialog already says that nothing was deleted.
+    onError: () =>
+      void archiveAccessClient
+        .takeWipeNotices()
+        .then((notices) =>
+          announceWipeNotices(
+            t,
+            notices.filter((notice) => notice.code !== WIPE_ROLLED_BACK),
+          ),
+        )
+        .catch(() => undefined),
   })
 
   const ready = preview.isSuccess && typed === CONFIRMATION_WORD
   const scheduleError = wipe.data?.scheduleError
+  const failure = wipe.isError ? commandErrorCode(wipe.error) : undefined
+  const unfinished = failure === WIPE_UNFINISHED
+  const stopped = failure === WIPE_STOPPED
 
-  if (scheduleError) {
-    // The data is gone; only the OS task is left. Say so, then start over.
+  if (scheduleError || unfinished || stopped) {
+    // The archive is gone, or will be before the next setup. Say what is
+    // left, then start over.
     return (
       <DialogContent
         className="sm:max-w-md"
@@ -77,9 +107,16 @@ function WipeForm({ onClose }: { onClose: () => void }) {
         <DialogHeader>
           <DialogTitle>{t('settingsStorage.wipe.title')}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {t('settingsStorage.wipe.scheduleFailed', {
-              message: scheduleError,
-            })}
+            {scheduleError
+              ? t('settingsStorage.wipe.scheduleFailed', {
+                  message: scheduleError,
+                })
+              : t(
+                  stopped
+                    ? 'settingsStorage.wipe.stopped'
+                    : 'settingsStorage.wipe.unfinished',
+                  { message: describeError(wipe.error, 'wipe_all_data') },
+                )}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
