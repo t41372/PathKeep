@@ -167,10 +167,15 @@ export function semanticStatus() {
 
 /** One occurrence as find sends it (the fields the specs read). */
 export interface FoundMatch {
+  /** `title` for a subagent's title. */
+  role: string
   /** Clipped around the match; `highlight` is the match in it, in bytes. */
   text: string
   highlight: [number, number]
   position: number[]
+  address: { sourceId: string; ordinal: number } | null
+  part: number | null
+  subagentId: string | null
 }
 
 /** Find in one conversation to its end: how many occurrences. */
@@ -196,8 +201,27 @@ export async function wireFindFrames(id: string, query: string) {
 }
 
 /**
+ * Where find's occurrences are, in the conversation's order, each named as
+ * the page names the part it is drawn in (`data-part`).
+ */
+export async function wireFindPlaces(id: string, query: string) {
+  const { arrived } = await wireFindFrames(id, query)
+  const each = new Map(arrived.map((match) => [match.position.join(), match]))
+  return [...each.values()]
+    .sort(({ position: a }, { position: b }) => {
+      const at = a.findIndex((value, i) => value !== b[i])
+      return at < 0 ? a.length - b.length : a[at] - b[at]
+    })
+    .map(({ role, subagentId, address, part }) =>
+      role === 'title'
+        ? `title:${subagentId}`
+        : `${address!.sourceId}:${address!.ordinal}:${part}`,
+    )
+}
+
+/**
  * What find lights now: every lit text, and the current one with the
- * whole text of the part it is in.
+ * whole text of the part it is in and that part's names.
  */
 export function findHighlights(page: Page) {
   return page.evaluate(() => {
@@ -211,6 +235,7 @@ export function findHighlights(page: Page) {
       lit: all ? [...all].map((item) => (item as Range).toString()) : [],
       current: range ? (range as Range).toString() : null,
       part: part?.textContent ?? null,
+      places: part?.getAttribute('data-part')?.split(' ') ?? [],
     }
   })
 }

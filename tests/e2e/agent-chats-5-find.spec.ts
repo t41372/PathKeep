@@ -15,7 +15,9 @@
  * - a word only one subagent wrote opens that subagent in the side sheet,
  *   with the find bar in the sheet; Esc there closes find, then the sheet,
  *   and the reader stays open; found before the reader has read its
- *   subagents, the sheet still says what kind of agent it was.
+ *   subagents, the sheet still says what kind of agent it was;
+ * - a word also in a subagent's title: one step at a time, every occurrence
+ *   the backend names is lit where it is, the title and those after it too.
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
@@ -26,7 +28,11 @@ import {
   savedChat,
   transcript,
 } from './support/agent-chats'
-import { findHighlights, wireFind } from './support/agent-search'
+import {
+  findHighlights,
+  wireFind,
+  wireFindPlaces,
+} from './support/agent-search'
 import { fixture } from './support/fixture'
 import { searchFor } from './support/search-box'
 
@@ -139,6 +145,50 @@ test('find goes into a subagent and keeps working in its sheet', async ({
   await expect(sheet).toHaveCount(0)
   await expect(readerTitle(page)).toHaveText(chat.title!)
   expect(hashParam(page, 'chat')).toBe(chat.id)
+})
+
+test('a word in a subagent’s title: each place is lit in turn, the title and those after it', async ({
+  page,
+}, testInfo) => {
+  const parent = agentChat(fixture().agents.scenes.subagents.conversation)
+  const chat = await savedChat(parent)
+  const sub = parent.subagents[0]
+  const word = sub.title.split(' ').at(-1)!
+  const places = await wireFindPlaces(chat.id, word)
+  const title = places.findIndex((place) => place.startsWith('title:'))
+  expect(title, 'the conversation says it first').toBeGreaterThan(0)
+  expect(title, 'the subagent too').toBeLessThan(places.length - 1)
+
+  await openChat(page, chat.id)
+  await page.keyboard.press('ControlOrMeta+f')
+  await searchFor(findInput(page), word)
+  for (const [at, place] of places.entries()) {
+    await expect(findBar(page)).toContainText(`${at + 1} / ${places.length}`, {
+      timeout: 30_000,
+    })
+    await expect
+      .poll(
+        async () => {
+          const lit = await findHighlights(page)
+          return {
+            text: lit.current?.toLowerCase(),
+            here: lit.places.includes(place),
+          }
+        },
+        `occurrence ${at + 1}, ${place}`,
+      )
+      .toEqual({ text: word, here: true })
+    if (at >= title)
+      await testInfo.attach(at === title ? 'the title' : 'after the title', {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      })
+    if (at === title)
+      await expect(
+        page.getByRole('dialog').getByRole('heading', { name: sub.title }),
+      ).toBeVisible()
+    await findInput(page).press('Enter')
+  }
 })
 
 test('found in a subagent before the reader has its subagents: the sheet says what it was', async ({

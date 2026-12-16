@@ -204,7 +204,7 @@ impl Scan<'_> {
             next_member += 1;
             if let Some(title) = title.filter(|_| !out.find || id != root.id) {
                 self.expr.visit(&[(0, title)], self.cancel, |_, range| {
-                    out.title(&mut group, id, &path, range)
+                    out.title(&mut group, id, title, &path, range)
                 })?;
             }
             for (index, source) in batch.sources.get(id).into_iter().flatten().enumerate() {

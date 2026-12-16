@@ -66,16 +66,18 @@ impl<'a> Delivery<'a> {
         &mut self,
         group: &mut Group,
         id: &str,
+        title: &str,
         path: &[&str],
         range: Range<usize>,
     ) -> Result<()> {
         group.title_hit = true;
         group.hits += 1;
         if self.find {
+            let (text, highlight) = snippet(title, &range);
             self.push_match(
                 group,
-                json!({"role":"title","address":null,"part":null,"range":[range.start,range.end],
-                "path":path,"subagentId":id,"fold":"subagent","position":[group.member,0,range.start]}),
+                json!({"text":text,"highlight":highlight,"range":[range.start,range.end],"role":"title","part":null,
+                "address":null,"subagentId":id,"path":path,"fold":"subagent","position":[group.member,0,range.start]}),
             )?;
         }
         Ok(())
