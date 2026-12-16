@@ -26,6 +26,15 @@ tray preference is off. Opening PathKeep from the tray or a foreground launch
 creates the window. This launch override does not change the saved preference.
 The dev-only desktop bridge starts after ownership and session initialization.
 
+The E2E supervisor starts and restarts the debug desktop binary directly. On macOS
+and Windows it passes `--e2e-hidden-window`. The foreground owner keeps its usual
+main webview so a bridge request to close it reaches the real close handler.
+The window stays hidden and unfocused, including while Chromium displays a quit
+question. On macOS the unbundled process uses accessory activation policy and
+leaves the active app in front. On Windows the launcher also hides the child's
+console. Linux shows the window because the native-window spec drives it with
+real pointer input. Idle exit is reserved for `--background` launches.
+
 A `--background` launch that never opens a window leaves on its own: once no owner
 request is in flight, no queue worker (Insights, enrichment, page fetching, AI) is
 running and the search index isn't catching up, it waits two idle minutes, closes
@@ -51,8 +60,23 @@ Spawned processes have null stdin/stdout; stderr goes to
 `<root>/logs/owner-startup.log`, including failures before the regular logger starts.
 They cannot keep an MCP transport open or interleave text into its JSON-RPC output. Startup failures name the app or
 missing installation; readiness timeout asks the user to start PathKeep and
-inspect its startup log. Debug tests set `CHB_PROJECT_ROOT`, browser fixture roots,
-`CHB_TEST_KEYRING_DIR` and `PATHKEEP_PLATFORM_TEST_SANDBOX_DIR` on child processes.
+inspect its startup log. Debug tests set `CHB_PROJECT_ROOT`, `CHB_TEST_KEYRING_DIR`
+and `PATHKEEP_PLATFORM_TEST_SANDBOX_DIR` on child processes.
+
+Dev and E2E launchers select browser fixture roots with `CHB_CHROME_USER_DATA_DIR`,
+`CHB_FIREFOX_PROFILES_DIR` and `CHB_SAFARI_ROOT`. Set `CHB_AGENT_TOOLS_HOME` to
+the agent fixture directory in the same launch environment. Both debug and release
+builds honor these discovery overrides. The background launcher forwards them
+explicitly through macOS Launch Services.
+
+With `CHB_AGENT_TOOLS_HOME` set, tool discovery uses that directory as both the
+home and the application-data base. It looks for `.claude`, `.codex`,
+`.pi/agent`, `.dsh` and `Claude` directly beneath it. All six native tool
+environment variables are ignored, including the supplemental Codex SQLite and
+Pi sessions directories. Presence and preview can report missing roots.
+Automatic capture discovery omits them. An empty override yields no default
+roots. With the variable unset, native home, application-data and tool
+environment resolution apply as usual.
 
 ## Endpoint and security
 

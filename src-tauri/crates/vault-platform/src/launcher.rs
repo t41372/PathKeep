@@ -8,7 +8,7 @@
 //! `file://` URL can launch an application, so it never accepts one on its own.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use vault_build::command;
 
 /// Fixed macOS System Settings target for granting Safari History.db access.
 pub const MACOS_FULL_DISK_ACCESS_SETTINGS_URL: &str =
@@ -144,7 +144,7 @@ fn spawn_file_manager_command(
     arguments: Vec<String>,
     target: &Path,
 ) -> Result<(), String> {
-    Command::new(program)
+    command(program)
         .args(arguments)
         .spawn()
         .map_err(|error| format!("Failed to open {}: {error}", target.display()))?;
@@ -156,11 +156,55 @@ fn spawn_external_url_command(
     arguments: Vec<String>,
     target: &str,
 ) -> Result<(), String> {
-    Command::new(program)
+    command(program)
         .args(arguments)
         .spawn()
         .map_err(|error| format!("Failed to open {target}: {error}"))?;
     Ok(())
+}
+
+/// Select a saved source without launching the file. A vanished source can still reveal its folder.
+pub fn reveal_file(path: String) -> Result<String, String> {
+    let file = PathBuf::from(path);
+    if !file.is_absolute() {
+        return Err("Reveal requires an absolute source path".into());
+    }
+    let folder = file.parent().filter(|p| p.is_dir()).ok_or("Source folder is unavailable")?;
+    if file.is_file() {
+        #[cfg(target_os = "macos")]
+        let selected = command("open").arg("-R").arg(&file).status().is_ok_and(|s| s.success());
+        #[cfg(target_os = "windows")]
+        let selected = {
+            use std::os::windows::process::CommandExt;
+            command("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", file.display()))
+                .spawn()
+                .is_ok()
+        };
+        #[cfg(target_os = "linux")]
+        let selected = show_items(&file);
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        let selected = false;
+        if selected {
+            return Ok(file.display().to_string());
+        }
+    }
+    spawn_file_manager_for_target(folder)?;
+    Ok(folder.display().to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn show_items(file: &Path) -> bool {
+    let Ok(uri) = url::Url::from_file_path(file) else { return false };
+    let Ok(bus) = dbus::blocking::Connection::new_session() else { return false };
+    let manager = bus.with_proxy(
+        "org.freedesktop.FileManager1",
+        "/org/freedesktop/FileManager1",
+        std::time::Duration::from_secs(3),
+    );
+    let reply: Result<(), _> =
+        manager.method_call("org.freedesktop.FileManager1", "ShowItems", (vec![uri.as_str()], ""));
+    reply.is_ok()
 }
 
 #[cfg(test)]

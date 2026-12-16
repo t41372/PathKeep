@@ -25,7 +25,7 @@ pub mod test_support;
 /// Returns the current App Lock biometric capability state for the host.
 pub use biometric::{app_lock_biometric_state, authenticate_app_lock_biometric};
 /// Discovers browser profiles through the host-facing platform adapter.
-pub use discovery::discover_browser_profiles;
+pub use discovery::{discover_browser_profiles, run_backup};
 /// Probes whether macOS Full Disk Access is denied, independent of browser discovery.
 pub use full_disk_access::{
     FullDiskAccessProbe, probe_full_disk_access, probe_full_disk_access_at,
@@ -39,7 +39,9 @@ pub use keyring::{
     keyring_status, provider_api_key_saved,
 };
 /// Opens URLs and filesystem paths using the host shell.
-pub use launcher::{open_external_url, open_path_in_file_manager, open_visited_file_url};
+pub use launcher::{
+    open_external_url, open_path_in_file_manager, open_visited_file_url, reveal_file,
+};
 /// The OS's preferred UI languages, for native menus drawn outside the webview.
 pub use locale::{preferred_ui_languages, system_hour_cycle, uses_12_hour_clock};
 /// "Open at login" as a LaunchAgent (macOS, and the debug sandbox everywhere).

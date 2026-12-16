@@ -29,7 +29,7 @@ use anyhow::{Context, Result};
 #[cfg(not(test))]
 use directories::UserDirs;
 #[cfg(not(test))]
-use std::process::{Command, Output};
+use std::process::Output;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -333,6 +333,7 @@ pub(super) fn macos_schedule_status(
                     } else {
                         status.install_state = "permission-warning".to_string();
                         status.issues.push(ScheduleIssue {
+                            kind: None,
                             code: "macos-launch-agent-not-loaded".to_string(),
                             severity: "error".to_string(),
                             title_key: "schedule.issueLaunchAgentNotLoadedTitle".to_string(),
@@ -357,6 +358,7 @@ pub(super) fn macos_schedule_status(
                         .warnings
                         .push("Installed LaunchAgent content no longer matches the current PathKeep schedule plan.".to_string());
                     status.issues.push(ScheduleIssue {
+                        kind: None,
                         code: "macos-plist-mismatch".to_string(),
                         severity: "warning".to_string(),
                         title_key: "schedule.issuePlistMismatchTitle".to_string(),
@@ -382,6 +384,7 @@ pub(super) fn macos_schedule_status(
                     target_path.display()
                 ));
                 status.issues.push(ScheduleIssue {
+                    kind: None,
                     code: "macos-plist-unreadable".to_string(),
                     severity: "error".to_string(),
                     title_key: "schedule.issueInspectionFailedTitle".to_string(),
@@ -396,6 +399,7 @@ pub(super) fn macos_schedule_status(
     } else if host.launch_agent_loaded(&plan.label) {
         status.install_state = "permission-warning".to_string();
         status.issues.push(ScheduleIssue {
+            kind: None,
             code: "macos-plist-missing-loaded".to_string(),
             severity: "error".to_string(),
             title_key: "schedule.issuePlistMissingLoadedTitle".to_string(),
@@ -443,6 +447,7 @@ pub(super) fn macos_schedule_status(
             plan.label
         ));
         status.issues.push(ScheduleIssue {
+            kind: None,
             code: "legacy-launch-agent".to_string(),
             severity: "warning".to_string(),
             title_key: "schedule.issueLegacyAgentTitle".to_string(),
@@ -536,7 +541,7 @@ fn native_launch_agents_dir() -> Result<PathBuf> {
 
 #[cfg(not(test))]
 fn native_scheduler_uid() -> Result<String> {
-    let uid = Command::new("id").arg("-u").output().context("running id -u")?;
+    let uid = vault_build::command("id").arg("-u").output().context("running id -u")?;
     Ok(String::from_utf8_lossy(&uid.stdout).trim().to_string())
 }
 
@@ -550,7 +555,7 @@ fn native_launch_agent_loaded(label: &str) -> bool {
     let Ok(uid) = native_scheduler_uid() else {
         return false;
     };
-    Command::new("launchctl")
+    vault_build::command("launchctl")
         .args(["print", &format!("gui/{uid}/{label}")])
         .output()
         .map(|output| output.status.success())
@@ -598,7 +603,7 @@ fn native_bootstrap_launch_agent(
             ),
         });
     }
-    let output = Command::new("launchctl")
+    let output = vault_build::command("launchctl")
         .args(["bootstrap", &format!("gui/{uid}"), plist_path])
         .output()
         .context("bootstrapping launch agent")?;
@@ -627,7 +632,7 @@ fn native_bootstrap_launch_agent(
 #[cfg(not(test))]
 fn native_bootout_launch_agent(uid: &str, label: &str) -> Result<LaunchctlOutcome> {
     let target = format!("gui/{uid}/{label}");
-    let output = Command::new("launchctl")
+    let output = vault_build::command("launchctl")
         .args(["bootout", &target])
         .output()
         .context("unloading launch agent")?;
