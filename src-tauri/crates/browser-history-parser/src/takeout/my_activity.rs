@@ -102,30 +102,24 @@ fn page_address(address: &str) -> String {
 /// Tells apart records of the same page at the same instant, by how many came before in the
 /// file. The export lists newest first, so they are next to each other: only the current
 /// instant's pages are remembered, and the count does not depend on where in the file they are.
+/// A file that isn't newest first gets the `takeout-out-of-order` warning, because twins that
+/// aren't adjacent would get the same key and count as one visit.
 #[derive(Debug, Default)]
 pub(super) struct SameInstant {
     time_micros: i64,
-    pages: Vec<(String, u32)>,
+    pages: std::collections::HashMap<String, usize>,
 }
 
 impl SameInstant {
-    /// The visit's identity: page, instant and which of the same page at that instant it is.
-    pub fn key(&mut self, visit: &ActivityVisit) -> String {
-        if visit.time_micros != self.time_micros {
-            self.time_micros = visit.time_micros;
+    pub fn occurrence(&mut self, url: &str, micros: i64) -> usize {
+        if micros != self.time_micros {
+            self.time_micros = micros;
             self.pages.clear();
         }
-        let seen = match self.pages.iter_mut().find(|(url, _)| *url == visit.url) {
-            Some((_, count)) => {
-                *count += 1;
-                *count
-            }
-            None => {
-                self.pages.push((visit.url.clone(), 0));
-                0
-            }
-        };
-        format!("{}:{}:{seen}", visit.url, visit.time_micros)
+        let seen = self.pages.entry(url.to_owned()).or_default();
+        let occurrence = *seen;
+        *seen += 1;
+        occurrence
     }
 }
 
@@ -182,7 +176,10 @@ mod tests {
             let mut same = SameInstant::default();
             records
                 .iter()
-                .map(|(url, time)| same.key(&visit(record("Visited x", url, time))))
+                .map(|(url, time)| {
+                    let row = visit(record("Visited x", url, time));
+                    same.occurrence(&row.url, row.time_micros)
+                })
                 .collect::<Vec<_>>()
         };
         let older = [

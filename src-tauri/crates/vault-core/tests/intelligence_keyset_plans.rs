@@ -103,6 +103,61 @@ fn seed_intelligence(vault: &Vault) {
     }).unwrap();
 }
 
+/// A day with fewer sessions than a page read every session before it: the list walked back
+/// from the day's end with nothing to stop it, and the total, read through the `sessions` view,
+/// counted from the profile's sessions that ended after the day began, up to now. Both now read
+/// between the earliest session still open at midnight and the day's end, the first page too.
+#[test]
+fn a_days_sessions_are_read_from_that_day_only() {
+    let vault = Vault::open_temp().unwrap();
+    seed_intelligence(&vault);
+    let day = DateRange { start: "2026-01-01".into(), end: "2026-01-01".into() };
+    for profile in [None, Some("profile".to_owned())] {
+        vault.store().capture_query_plans(Db::Intelligence, true).unwrap();
+        vault_core::get_sessions(
+            &vault,
+            &vault_core::PagedDateRangeRequest {
+                date_range: day.clone(),
+                profile_id: profile,
+                page_size: 50,
+                cursor: None,
+            },
+        )
+        .unwrap();
+        vault.store().capture_query_plans(Db::Intelligence, false).unwrap();
+        let plans = vault.store().take_query_plans(Db::Intelligence).unwrap();
+        let (counts, pages): (Vec<_>, Vec<_>) =
+            plans.into_iter().partition(|plan| plan.sql.trim_start().starts_with("SELECT COUNT"));
+        let (bounds, pages): (Vec<_>, Vec<_>) =
+            pages.into_iter().partition(|plan| plan.sql.contains("MIN(r.first_visit_ms)"));
+        // Each profile's latest session before midnight: one seek for it, one to read it.
+        assert_eq!(bounds.len(), 1, "{bounds:?}");
+        for alias in ["r", "p"] {
+            assert!(
+                bounds[0].steps.iter().any(|step| step.starts_with(&format!(
+                    "SEARCH {alias} USING INDEX idx_sessions_profile_time (profile_id=? AND first_visit_ms"
+                )) || step.starts_with(&format!(
+                    "SEARCH {alias} USING COVERING INDEX idx_sessions_profile_time (profile_id=? AND first_visit_ms"
+                ))),
+                "{bounds:?}"
+            );
+        }
+        let pages: Vec<_> =
+            pages.into_iter().filter(|plan| plan.sql.contains("idx_sessions_recent")).collect();
+        assert_eq!(pages.len(), 1, "{pages:?}");
+        assert_seeks(&pages, "r", "idx_sessions_recent", 2);
+        assert_eq!(counts.len(), 1, "{counts:?}");
+        let count = &counts[0];
+        assert!(
+            count.steps.iter().any(|step| step.starts_with("SEARCH r USING")
+                && step.contains("first_visit_ms>")
+                && step.contains("first_visit_ms<")),
+            "{count:?}"
+        );
+        assert!(!count.steps.iter().any(|step| step.starts_with("SCAN r")), "{count:?}");
+    }
+}
+
 #[test]
 fn session_trail_and_family_pages_seek_to_their_cursor() {
     let vault = Vault::open_temp().unwrap();
@@ -123,7 +178,8 @@ fn session_trail_and_family_pages_seek_to_their_cursor() {
         let cursor = sessions(None).next_cursor;
         assert!(cursor.is_some());
         let plans = plans_of(&vault, Db::Intelligence, "idx_sessions_recent", || sessions(cursor));
-        assert_seeks(&plans, "r", "idx_sessions_recent", 1);
+        // The cursor above, and below the earliest session still open when the window begins.
+        assert_seeks(&plans, "r", "idx_sessions_recent", 2);
 
         let trails = |cursor| {
             vault_core::get_search_trails(

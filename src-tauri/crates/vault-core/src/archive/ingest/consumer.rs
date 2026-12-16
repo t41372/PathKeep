@@ -7,7 +7,7 @@
 //! Tests: concurrency_tests, rowid_resume_tests, dedup_scenarios* and the statement budget below.
 
 use super::{
-    identity::{Capture, Found},
+    identity::{Capture, Found, PendingOpener},
     parser::{Watermark, load_watermark, save_watermark},
     selection::*,
     writes::*,
@@ -56,10 +56,12 @@ pub(crate) struct ArchiveStreamProgress {
     /// Archived visits this read changed: a duration Chrome wrote when the tab closed, an opener
     /// Sync filled in, a version 1 visit given its browser time. Not new visits.
     pub updated_visits: usize,
-    /// Visits whose opener this read names but never reached: (archive id, the opener's browser
-    /// row id). Filled when the read ends; `process_profile_snapshot` looks them up in the
-    /// browser file.
-    pub unresolved_parents: Vec<(i64, i64)>,
+    /// A saved cross-tab arrival changed. Its profile needs a full Insights refresh even
+    /// when this capture adds no visits.
+    pub corrected_arrival: bool,
+    /// Openers still outside the completed capture. `process_profile_snapshot` looks them
+    /// up in the browser file.
+    pub unresolved_parents: Vec<PendingOpener>,
     /// The watermark the read reached, when its visit mark was held
     /// ([`ArchiveChunkConsumer::hold_visit_mark`]); set when the read ends.
     pub reached: Option<Watermark>,
@@ -214,29 +216,25 @@ impl<'a> ArchiveChunkConsumer<'a> {
         self.flush()?;
         // An opener that came after its child in the file (Sync writes older visits after newer
         // ones) is in the capture now.
-        let pending = std::mem::take(&mut self.capture.pending_openers);
-        let (found, unresolved): (Vec<_>, Vec<_>) = pending
-            .into_iter()
-            .map(|(child, native)| (child, native, self.capture.visits.get(&native).copied()))
-            .partition(|(_, _, parent)| parent.is_some());
-        // Bounded transactions, like the read's own: a file Sync wrote newest-first can name
-        // half its openers here, and interactive writes must not wait for all of them.
-        for chunk in found.chunks(BATCH_ROWS) {
-            self.cancel.check()?;
-            let links = chunk
-                .iter()
-                .filter_map(|(child, _, parent)| parent.map(|parent| (*child, parent)))
-                .filter(|(child, parent)| child != parent)
-                .collect::<Vec<_>>();
-            self.vault.write(Db::Archive, Priority::Batch, move |s| {
-                for (child, parent) in links {
-                    set_parent(s, child, parent)?;
-                }
-                Ok(())
-            })?;
+        let mut resolved = Vec::new();
+        for link in std::mem::take(&mut self.capture.pending_openers) {
+            match self.capture.visits.get(&link.native_parent) {
+                Some(&parent) => resolved.push((link, parent)),
+                None => self.progress.unresolved_parents.push(link),
+            }
         }
-        self.progress.unresolved_parents =
-            unresolved.into_iter().map(|(child, native, _)| (child, native)).collect();
+        for chunk in resolved.chunks(BATCH_ROWS) {
+            self.cancel.check()?;
+            let links = chunk.to_vec();
+            self.progress.corrected_arrival |=
+                self.vault.write(Db::Archive, Priority::Batch, move |s| {
+                    let mut corrected = false;
+                    for (link, parent) in links {
+                        corrected |= set_parent(s, link, parent)?;
+                    }
+                    Ok(corrected)
+                })?;
+        }
         self.progress.reached = self.held.is_some().then(|| self.watermark.clone());
         if self.saves_cursors && self.context.tracks_watermark() {
             let context = self.context.clone();
@@ -566,7 +564,10 @@ fn apply_batch(
                         parent_of(capture, &visit),
                     )?
                 };
-                if let (Some(new_visit), Some(_)) = (inserted, visit.source_visit_time.as_ref()) {
+                // Takeout has no openers. The transaction already holds its exact keys.
+                if c.browser_family != "takeout"
+                    && let (Some(new_visit), Some(_)) = (inserted, visit.source_visit_time.as_ref())
+                {
                     match copy_of {
                         Some(counted) => {
                             // Undo and restore leave it with this visit: only this read knew.
@@ -575,14 +576,9 @@ fn apply_batch(
                         }
                         None => capture.record(visit.source_visit_id, new_visit),
                     }
-                    defer_parent(capture, &visit, new_visit);
+                    defer_parent(capture, &visit, new_visit, false);
                 }
-                if inserted.is_none()
-                    && let Some(origin) = c.import.as_ref().filter(|origin| origin.continuing)
-                    && written_by(s, c.source_profile_id, &visit, origin.batch_id)?
-                {
-                    p.written_before += 1;
-                } else if inserted.is_some() && hidden.is_some() {
+                if inserted.is_some() && hidden.is_some() {
                     p.same_visits += 1;
                 } else if let Some(new_visit) = inserted {
                     if let Some(replaced) = stand_in {
@@ -676,25 +672,6 @@ fn write_documents(s: &Session<'_>, c: &WriteContext, written: &Written) -> Resu
         .collect();
     crate::archive::search_documents::pages_written(s, c.source_profile_id, &text, &added)?;
     Ok(())
-}
-
-/// Whether the record `visit` stands for is already in the archive from `batch`, which an
-/// interrupted run of the same import wrote. One seek of the source's unique visit id.
-fn written_by(
-    s: &Session<'_>,
-    profile: i64,
-    visit: &ParsedVisit,
-    batch: i64,
-) -> vault_store::Result<bool> {
-    Ok(!s
-        .query(
-            "SELECT 1 FROM visits INDEXED BY idx_visits_profile_source_visit_id
-             WHERE source_profile_id=?1 AND source_visit_id=?2 AND source_visit_time IS NULL
-               AND import_batch_id=?3",
-            params![profile, visit.source_visit_id.to_string(), batch],
-            |r| Ok(r.get::<i64>(0)?),
-        )?
-        .is_empty())
 }
 
 /// Writes one URL row and records what it changed for the batch's projections.
@@ -806,10 +783,17 @@ fn native_visit(
         && refresh == Refresh::Latest
     {
         p.updated_visits += 1;
+        p.corrected_arrival |= corrects_arrival(&archived, visit)
+            || (visit.opener_visit.is_some()
+                && archived.parent_visit_id.is_none()
+                && parent.is_some());
     }
-    capture.record_copy(visit.source_visit_id, archived.id, archived.counted());
-    if parent.is_none() && archived.parent_visit_id.is_none() {
-        defer_parent(capture, visit, archived.id);
+    if c.browser_family != "takeout" {
+        capture.record_copy(visit.source_visit_id, archived.id, archived.counted());
+        if parent.is_none() && archived.parent_visit_id.is_none() {
+            let corrects_arrival = refresh == Refresh::Latest && visit.opener_visit.is_some();
+            defer_parent(capture, visit, archived.id, corrects_arrival);
+        }
     }
     Ok(Native::Archived)
 }
@@ -817,17 +801,21 @@ fn native_visit(
 /// The archive id of the visit that opened `visit`, when this read already wrote or found it.
 fn parent_of(capture: &Capture, visit: &ParsedVisit) -> Option<i64> {
     visit
-        .from_visit
+        .effective_arrival()
         .filter(|opener| *opener > 0)
         .and_then(|opener| capture.visits.get(&opener).copied())
 }
 
 /// Keeps a visit whose opener this read has not reached, for the end of the read.
-pub(super) fn defer_parent(capture: &mut Capture, visit: &ParsedVisit, id: i64) {
-    if let Some(opener) = visit.from_visit.filter(|opener| *opener > 0)
+fn defer_parent(capture: &mut Capture, visit: &ParsedVisit, child: i64, corrects_arrival: bool) {
+    if let Some(opener) = visit.effective_arrival().filter(|opener| *opener > 0)
         && !capture.visits.contains_key(&opener)
     {
-        capture.pending_openers.push((id, opener));
+        capture.pending_openers.push(PendingOpener {
+            child,
+            native_parent: opener,
+            corrects_arrival,
+        });
     }
 }
 
@@ -851,135 +839,7 @@ fn track_newest(
         w.last_visit_kind = table.and_then(|table| table.identity_kind(visit.transition));
     }
 }
+
 #[cfg(test)]
-mod statement_benchmark {
-    //! Responsibilities: bound SQL work for production-sized URL and visit batches.
-    //! Not responsible for: capacity claims or browser parsing throughput.
-    //! Failure modes: per-page work grows with archive size, a page's document is rebuilt once
-    //! per batch instead of once per transaction, a visit looks up the URL its transaction just
-    //! wrote, an existing page is rewritten to read its id.
-    //! Counts include archive facts, projections, watermark, progress and totals;
-    //! Store transaction control and the separately committed evidence are excluded.
-    use super::*;
-    // One record of a Takeout chunk: its URL and its visit in one transaction.
-    // URL: read prior identity + find page + add page + upsert observation (4).
-    // Visit: insert + update bounds (2).
-    // Document, once: read page/title/terms/annotations + write (5), profile membership + newest
-    // time (2), outbox (1).
-    const RECORD_BUDGET: usize = 4 + 2 + 5 + 2 + 1;
-    // A browser's record has a browser time: which archived visit it is is asked first (1).
-    const NATIVE_RECORD_BUDGET: usize = RECORD_BUDGET + 1;
-    // Watermark (1), run progress read/write (2), three cached totals (3), the sources a visit
-    // batch may share visits with (1, and one more per other source; `archive::same_visit`).
-    const BATCH_BUDGET: usize = 1 + 2 + 3 + 1;
-    #[test]
-    fn statements_follow_the_row_and_batch_budget() {
-        measure(32, false);
-        measure(32, true);
-    }
-    #[test]
-    #[ignore = "scaled measurement; the same budgets run in the normal test suite"]
-    fn statements_per_ten_thousand_record_chunk() {
-        measure(10_000, false);
-        measure(10_000, true);
-    }
-    fn measure(size: i64, native: bool) {
-        let vault = Vault::open_temp().unwrap();
-        let profile = super::super::test_context::profile("chromium", "benchmark");
-        let count = vault
-            .write(Db::Archive, Priority::Batch, move |s| {
-                let source_profile_id = upsert_source_profile(s, &profile)?;
-                let context = WriteContext {
-                    run_id: 0,
-                    source_profile_id,
-                    profile_id: profile.profile_id,
-                    browser_family: "chromium".into(),
-                    import: None,
-                    captured_at_ms: 0,
-                };
-                let urls = (1..=size)
-                    .map(|id| {
-                        (
-                            ParsedUrl {
-                                source_url_id: id,
-                                url: format!("https://benchmark.test/{id}"),
-                                title: Some(format!("Page {id}")),
-                                visit_count: 1,
-                                typed_count: 0,
-                                last_visit_ms: id,
-                                last_visit_iso: id.to_string(),
-                                hidden: false,
-                                source_last_visit_marker: Some(id),
-                            },
-                            id.to_string(),
-                        )
-                    })
-                    .collect();
-                let visits = (1..=size)
-                    .map(|id| {
-                        (
-                            ParsedVisit {
-                                source_visit_time: native.then(|| {
-                                    browser_history_parser::native_visits::chromium_key(id)
-                                }),
-                                source_visit_id: id,
-                                source_url_id: id,
-                                url: format!("https://benchmark.test/{id}"),
-                                title: Some(format!("Page {id}")),
-                                visit_time_ms: id,
-                                visit_time_iso: id.to_string(),
-                                from_visit: None,
-                                transition: None,
-                                visit_duration_ms: None,
-                                is_known_to_sync: false,
-                                visited_link_id: None,
-                                external_referrer_url: None,
-                                app_id: None,
-                            },
-                            id.to_string(),
-                        )
-                    })
-                    .collect();
-                let before = s.statement_count();
-                let mut progress = ArchiveStreamProgress::default();
-                let mut watermark = Watermark::default();
-                let mut written = Written::default();
-                let mut capture = Capture::default();
-                for batch in [Batch::Urls(urls), Batch::Visits(visits)] {
-                    apply_batch(
-                        s,
-                        &context,
-                        batch,
-                        &mut progress,
-                        &mut watermark,
-                        &mut written,
-                        &mut capture,
-                    )?;
-                }
-                write_documents(s, &context, &written)?;
-                save_watermark(s, &context.profile_id, &watermark)?;
-                crate::archive::write_runs::record_progress(
-                    s,
-                    context.run_id,
-                    &[("newVisits", progress.new_visits), ("newUrls", progress.new_urls)],
-                )?;
-                crate::archive::totals::add_batch(
-                    s,
-                    context.source_profile_id,
-                    progress.new_urls,
-                    progress.new_visits,
-                    0,
-                )?;
-                Ok(s.statement_count() - before)
-            })
-            .unwrap();
-        eprintln!(
-            "{size} URLs and their visits (native: {native}) in one transaction: {count} statements"
-        );
-        let record = if native { NATIVE_RECORD_BUDGET } else { RECORD_BUDGET };
-        assert!(
-            count <= size as usize * record + BATCH_BUDGET,
-            "a chunk's statements grew past its budget: {count}"
-        );
-    }
-}
+#[path = "statement_benchmark.rs"]
+mod statement_benchmark;

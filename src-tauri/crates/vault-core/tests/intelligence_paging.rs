@@ -159,6 +159,101 @@ fn frequent_queries_and_concepts_continue_beyond_their_former_limits() {
     }
 }
 
+/// A day's sessions are the ones that overlap it: begun that day, or begun earlier and still open
+/// at midnight. The read bounds itself by each profile's latest session before midnight (sessions
+/// of one profile and generation never overlap); this holds it to plain interval overlap for every
+/// day, for both profiles and each alone, paged two at a time. Mixed in: sessions crossing one or
+/// several midnights, a session of no length, two profiles starting in the same millisecond, an
+/// unpublished generation, and a profile no longer in the archive.
+#[test]
+fn day_sessions_match_interval_overlap_page_by_page() {
+    const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
+    const JAN_1: i64 = 1_767_225_600_000;
+    let sessions: Vec<(&str, i64, i64, i64)> = vec![
+        ("a", 4, -3 * DAY, -2 * DAY - HOUR),
+        ("a", 4, -2 * DAY + HOUR, HOUR),
+        ("a", 4, 2 * HOUR, 5 * HOUR),
+        ("a", 4, DAY - HOUR, DAY + HOUR),
+        ("a", 4, DAY + 2 * HOUR, DAY + 3 * HOUR),
+        ("a", 4, 2 * DAY, 2 * DAY),
+        ("a", 4, 2 * DAY + 10, 4 * DAY),
+        ("b", 2, -10 * DAY, -10 * DAY + HOUR),
+        ("b", 2, -DAY / 2, HOUR),
+        ("b", 2, 2 * HOUR, 3 * HOUR),
+        ("b", 2, DAY / 2 - 30 * 60_000, DAY / 2),
+        ("b", 2, DAY / 2 + 1, DAY / 2 + 1),
+        ("b", 2, 3 * DAY, 3 * DAY + HOUR),
+        // Unpublished, and a profile the archive no longer has.
+        ("a", 3, -DAY, 3 * DAY),
+        ("b", 5, 0, 1),
+        ("gone", 7, 0, DAY),
+    ];
+    let published = |profile: &str, generation: i64| {
+        matches!((profile, generation), ("a", 4) | ("b", 2) | ("gone", 7))
+    };
+    for key in [None, Some([86; 32])] {
+        let vault = Vault::open_temp_with_key(key).unwrap();
+        vault.store().write(Db::Archive, Priority::Batch, |s| {
+            for (id, profile) in [(1, "a"), (2, "b")] {
+                s.execute("INSERT INTO source_profiles(id,browser_kind,profile_name,profile_path,profile_key,discovered_at) VALUES(?1,'chrome','Profile','/fixture',?2,'')", params![id, profile])?;
+            }
+            Ok(())
+        }).unwrap();
+        let rows = sessions.clone();
+        vault.store().write(Db::Intelligence, Priority::Batch, move |s| {
+            s.execute("INSERT INTO intelligence_generations(profile_id,navigation,time_zone) VALUES('a',4,'UTC'),('b',2,'UTC'),('gone',7,'UTC')", ())?;
+            for (id, (profile, generation, first, last)) in rows.into_iter().enumerate() {
+                s.execute("INSERT INTO sessions_rows(generation,session_id,profile_id,first_visit_ms,last_visit_ms,visit_count,search_count,domain_count,is_deep_dive,auto_title,computed_at) VALUES(?1,?2,?3,?4,?5,1,0,1,0,'Session','')", params![generation, format!("s{id:02}"), profile, JAN_1 + first, JAN_1 + last])?;
+            }
+            Ok(())
+        }).unwrap();
+        for profile in [None, Some("a"), Some("b"), Some("gone"), Some("missing")] {
+            for day in -11..=5_i64 {
+                let (start, end) = (JAN_1 + day * DAY, JAN_1 + (day + 1) * DAY);
+                let mut expected: Vec<_> = sessions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (p, g, first, last))| {
+                        published(p, *g)
+                            && matches!(*p, "a" | "b")
+                            && profile.is_none_or(|wanted| wanted == *p)
+                            && JAN_1 + first < end
+                            && JAN_1 + last >= start
+                    })
+                    .map(|(id, (_, _, first, _))| (*first, format!("s{id:02}")))
+                    .collect();
+                expected.sort_by(|x, y| y.cmp(x));
+                let expected: Vec<_> = expected.into_iter().map(|(_, id)| id).collect();
+                let date = chrono::DateTime::from_timestamp_millis(start)
+                    .unwrap()
+                    .format("%Y-%m-%d")
+                    .to_string();
+                let (mut seen, mut cursor) = (Vec::new(), None);
+                loop {
+                    let page = vault_core::get_sessions(
+                        &vault,
+                        &vault_core::PagedDateRangeRequest {
+                            date_range: DateRange { start: date.clone(), end: date.clone() },
+                            profile_id: profile.map(str::to_owned),
+                            page_size: 2,
+                            cursor,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(page.total, expected.len() as i64, "{profile:?} {date}");
+                    seen.extend(page.sessions.into_iter().map(|row| row.session_id));
+                    cursor = page.next_cursor;
+                    if cursor.is_none() {
+                        break;
+                    }
+                }
+                assert_eq!(seen, expected, "{profile:?} {date}");
+            }
+        }
+    }
+}
+
 #[test]
 fn sessions_trails_and_families_continue_across_timestamp_ties() {
     for key in [None, Some([85; 32])] {

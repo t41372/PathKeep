@@ -26,20 +26,32 @@ mod due_tests;
 
 /// Backups use the same owner as interactive commands. `None` runs manually; a native wake
 /// interval enables due-only timing without making core depend on platform schedulers.
+#[cfg(test)]
 pub fn run_backup(
     vault: &Vault,
     scheduled_wake_interval: Option<Duration>,
 ) -> Result<BackupReport> {
-    run_backup_with_progress(vault, scheduled_wake_interval, |_| {})
+    run_backup_with_progress(
+        vault,
+        scheduled_wake_interval,
+        || {
+            crate::discover_profiles(
+                Some(vault),
+                crate::chrome::BrowserRoots::default().with_overrides(),
+            )
+        },
+        |_| {},
+    )
 }
 
 /// Progress is emitted after each committed batch, on the requesting thread.
 pub fn run_backup_with_progress(
     vault: &Vault,
     scheduled_wake_interval: Option<Duration>,
+    discover: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
     progress: impl FnMut(BackupProgressEvent),
 ) -> Result<BackupReport> {
-    run_backup_with_control(vault, scheduled_wake_interval, &CancelToken::new(), progress)
+    run_backup_with_control(vault, scheduled_wake_interval, &CancelToken::new(), discover, progress)
 }
 
 /// Cancellation stops between batches; the committed prefix remains visible.
@@ -47,15 +59,30 @@ pub fn run_backup_with_control(
     vault: &Vault,
     scheduled_wake_interval: Option<Duration>,
     cancel: &CancelToken,
+    discover: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
     progress: impl FnMut(BackupProgressEvent),
+) -> Result<BackupReport> {
+    run_backup_with_receipt(vault, scheduled_wake_interval, cancel, discover, progress, |_, _| {})
+}
+
+/// The scheduler records the canonical run and its committed profiles even if
+/// the backup or a later follow-up fails. Setup errors have no admitted run.
+pub fn run_backup_with_receipt(
+    vault: &Vault,
+    scheduled_wake_interval: Option<Duration>,
+    cancel: &CancelToken,
+    discover: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
+    progress: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[BackupProfileSummary]),
 ) -> Result<BackupReport> {
     execute(
         vault,
         scheduled_wake_interval,
         cancel,
-        || crate::chrome::discover_profiles().map_err(classify_browser_access_error),
+        || discover().map_err(classify_browser_access_error),
         false,
         progress,
+        receipt,
     )
 }
 
@@ -67,18 +94,32 @@ pub(crate) fn run_backup_profiles(
     profiles: Vec<BrowserProfile>,
     progress: impl FnMut(BackupProgressEvent),
 ) -> Result<BackupReport> {
-    execute(vault, scheduled_wake_interval, cancel, || Ok(profiles), true, progress)
+    execute(
+        vault,
+        scheduled_wake_interval,
+        cancel,
+        || {
+            let mut found = crate::chrome::DiscoveredProfiles::default();
+            found.profiles = profiles;
+            Ok(found)
+        },
+        true,
+        progress,
+        |_, _| {},
+    )
 }
 
 fn execute(
     vault: &Vault,
     scheduled_wake_interval: Option<Duration>,
     cancel: &CancelToken,
-    profiles: impl FnOnce() -> Result<Vec<BrowserProfile>>,
+    profiles: impl FnOnce() -> Result<crate::chrome::DiscoveredProfiles>,
     all_profiles: bool,
     mut report: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[BackupProfileSummary]),
 ) -> Result<BackupReport> {
     let _backup = vault.begin_backup()?;
+    anyhow::ensure!(vault.store().is_open(), "archive-uninitialized: archive has been closed");
     anyhow::ensure!(vault.config().initialized, "archive has not been initialized");
     crate::config::ensure_paths(vault.paths())?;
     if let Some(wake_interval) = scheduled_wake_interval
@@ -100,14 +141,14 @@ fn execute(
             Ok(profiles) => (profiles, None),
             Err(error) => {
                 if let Some(source) = error.downcast_ref::<super::source_error::SourceError>() {
-                    (Vec::new(), Some(source.outcome()))
+                    (crate::chrome::DiscoveredProfiles::default(), Some(source.outcome()))
                 } else {
                     return Err(error);
                 }
             }
         };
-        let scope = if all_profiles && !discovered.is_empty() {
-            discovered.iter().map(|profile| profile.profile_id.clone()).collect::<Vec<_>>()
+        let scope = if all_profiles && !discovered.profiles.is_empty() {
+            discovered.profiles.iter().map(|profile| profile.profile_id.clone()).collect::<Vec<_>>()
         } else {
             vault.config().selected_profile_ids.clone()
         };
@@ -119,8 +160,12 @@ fn execute(
         );
         let mut selected = Vec::new();
         for id in scope {
-            let profile = discovered.iter().find(|profile| profile.profile_id == id);
-            let code = profile.is_none().then_some("source-profile-not-discovered");
+            let profile = discovered.profiles.iter().find(|profile| profile.profile_id == id);
+            let code = profile.is_none().then(|| {
+                discovered
+                    .issue_for(&id)
+                    .map_or("source-profile-not-discovered", |issue| issue.code.as_str())
+            });
             if let Some(code) = code {
                 summaries.push(BackupProfileSummary {
                     profile_id: id,
@@ -246,6 +291,7 @@ fn execute(
         );
         super::backup_manifest::finish(vault, run_id, summaries.clone(), warnings.clone(), hashes)
     })();
+    receipt(run_id, &summaries);
     if let Err(error) = &result {
         write_runs::end_failed(
             vault,

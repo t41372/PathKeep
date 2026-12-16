@@ -17,8 +17,9 @@
 use crate::utils::now_rfc3339;
 use vault_store::{Result, Session, params};
 
-/// Copies further apart than this are separate visits. Measured on real data, the copies of
-/// one visit are 0 ms apart; the same page opened again is minutes later.
+/// Same-page revisits within this window are common. In the measured exports, six Chrome
+/// visits were each the only candidate for two distinct My Activity instants. Both source
+/// records survive when the same Chrome visit represents them.
 pub(crate) const SAME_VISIT_MS: i64 = 1_000;
 
 /// Which copy stands in for a visit, best first: the browser's own record, then Takeout's copy
@@ -257,10 +258,11 @@ pub(crate) fn link_existing(
     run: i64,
     profile: i64,
     rows: &[(i64, String, i64)],
-) -> Result<()> {
+) -> Result<bool> {
     let span = rows.iter().map(|(_, _, at)| *at);
-    let (Some(from), Some(to)) = (span.clone().min(), span.max()) else { return Ok(()) };
+    let (Some(from), Some(to)) = (span.clone().min(), span.max()) else { return Ok(false) };
     let candidates = candidates(s, profile, from, to)?;
+    let mut changed = false;
     for (visit, url, at_ms) in rows {
         let Some(stand_in) = self::stand_in(s, &candidates, url, *at_ms)? else { continue };
         if stand_in.outranked_by(&candidates) {
@@ -268,8 +270,9 @@ pub(crate) fn link_existing(
         } else {
             hide_behind(s, run, *visit, stand_in.visit)?;
         }
+        changed = true;
     }
-    Ok(())
+    Ok(changed)
 }
 
 #[cfg(test)]

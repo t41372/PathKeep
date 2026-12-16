@@ -129,8 +129,8 @@ pub(super) fn all_time_scope_key(profile_id: Option<&str>) -> String {
 /// returning fresh data; any other request is computed.
 ///
 /// `build` is only invoked on a cache miss or fingerprint change, so steady-state
-/// opens never pay the all-time aggregation cost. A serialization or persistence
-/// failure degrades to returning freshly built data rather than erroring.
+/// opens never pay the all-time aggregation cost. A snapshot that cannot be read
+/// back is reported and the overview computed again rather than failing the page.
 pub(super) fn resolve_overview_snapshot<T, F>(
     connection: &Session<'_>,
     band: OverviewBand,
@@ -145,12 +145,28 @@ where
     let fingerprint = request_fingerprint(connection, request)?;
     if let Some(existing) = load_overview_snapshot(connection, &scope_key, band)?
         && existing.fingerprint == fingerprint
-        && let Ok(payload) = serde_json::from_str::<T>(&existing.payload_json)
     {
-        return Ok(payload);
+        match read_payload(&existing.payload_json) {
+            Ok(payload) => return Ok(payload),
+            // Silently computing again hid a snapshot that never read back: every open of a
+            // large archive paid the whole build.
+            Err(error) => eprintln!(
+                "pathkeep: kept {scope_key} {} overview could not be read back: {error}",
+                band.as_str()
+            ),
+        }
     }
     let payload = build()?;
     Ok(payload)
+}
+
+/// Reads a kept payload through `Value`. serde_json is built with `arbitrary_precision` (Agent
+/// history keeps native numbers exactly), and with it the text parser hands every fraction to a
+/// flattened or internally tagged field as a private map that `f32` cannot read; an interrupted
+/// habit, a flattened row with fractions, made every snapshot with one in it unreadable. `Value`
+/// hands the same fractions over as numbers.
+fn read_payload<T: DeserializeOwned>(json: &str) -> serde_json::Result<T> {
+    serde_json::from_value(serde_json::from_str(json)?)
 }
 
 /// The fingerprint a request with a kept snapshot is served under. All time always ends today, so

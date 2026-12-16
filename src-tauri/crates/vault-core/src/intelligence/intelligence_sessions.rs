@@ -21,7 +21,8 @@
 //!   `visit_derived_facts` in the intelligence plane plus archive joins.
 //!
 //! ## Performance notes
-//! - List reads stay bounded by the requested page size.
+//! - List reads stay bounded by the requested page size, and session lists by the window:
+//!   from the earliest session still open when it begins (`OPEN_AT_START`) to its end.
 //! - Detail reads only load rows linked to one `session_id` or `trail_id`;
 //!   they do not scan unrelated sessions/trails in the same date range.
 
@@ -32,6 +33,21 @@ use crate::models::{
 };
 use anyhow::Result;
 use vault_store::{Row, params_owned as params};
+
+/// Where a window's sessions can begin: each profile's latest session that began before the
+/// window, if it is still open when the window begins. Structural replay closes a profile's
+/// session before it starts the next, so no earlier one can reach the window. Without this
+/// bound a window holding less than a page of sessions read every session before it.
+const OPEN_AT_START: &str = "
+    SELECT MIN(r.first_visit_ms) FROM intelligence_generations g
+    CROSS JOIN sessions_rows r INDEXED BY idx_sessions_profile_time
+      ON r.profile_id=g.profile_id AND r.generation=g.navigation
+    WHERE (?1 IS NULL OR g.profile_id=?1)
+      AND r.first_visit_ms=(
+          SELECT p.first_visit_ms FROM sessions_rows p INDEXED BY idx_sessions_profile_time
+          WHERE p.profile_id=g.profile_id AND p.generation=g.navigation AND p.first_visit_ms<?2
+          ORDER BY p.first_visit_ms DESC LIMIT 1)
+      AND r.last_visit_ms>=?2";
 
 /// Returns one page of deterministic sessions for the requested scope and date
 /// range.
@@ -44,16 +60,23 @@ pub fn get_sessions(
 let request=&request;
 
     let (start_ms, end_ms) = date_range_bounds(connection, &request.date_range)?;
-    // Exact interval overlap includes sessions spanning any number of days.
+    let from_ms = connection
+        .query_one(OPEN_AT_START, params![request.profile_id.as_deref(), start_ms], |row| {
+            Ok(row.get::<Option<i64>>(0)?)
+        })?
+        .unwrap_or(start_ms);
+    // Exact interval overlap includes sessions spanning any number of days, between the bounds.
     let total: i64 = connection.query_one(
         "SELECT COUNT(*)
-         FROM sessions
-         WHERE profile_id IN (
+         FROM sessions_rows r INDEXED BY idx_sessions_range
+         WHERE r.first_visit_ms >= ?4
+           AND r.first_visit_ms < ?3
+           AND r.last_visit_ms >= ?2
+           AND r.generation IN (SELECT navigation FROM intelligence_generations)
+           AND r.profile_id IN (
                  SELECT profile_key FROM archive.source_profiles
-                 WHERE profile_key IS NOT NULL AND (?1 IS NULL OR profile_key = ?1))
-           AND first_visit_ms < ?3
-           AND last_visit_ms >= ?2",
-        params![request.profile_id.as_deref(), start_ms, end_ms],
+                 WHERE profile_key IS NOT NULL AND (?1 IS NULL OR profile_key = ?1))",
+        params![request.profile_id.as_deref(), start_ms, end_ms, from_ms],
         |row| Ok(row.get(0)?),
     )?;
     let limit=request.page_size.clamp(1,1000) as usize;
@@ -71,6 +94,7 @@ let request=&request;
                  SELECT profile_key FROM archive.source_profiles
                  WHERE profile_key IS NOT NULL AND (?1 IS NULL OR profile_key = ?1))
            AND r.last_visit_ms >= ?2
+           AND r.first_visit_ms >= ?7
            AND {upper}
          ORDER BY r.first_visit_ms DESC, r.session_id DESC LIMIT ?6"
     ))?;
@@ -81,7 +105,8 @@ let request=&request;
                 start_ms,
                 end_ms,
                 cursor.as_ref().map(|c|c.0),cursor.as_ref().map(|c|c.1.as_str()),
-                (limit+1) as i64
+                (limit+1) as i64,
+                from_ms
             ],
             |row| {
                 Ok(SessionSummary {

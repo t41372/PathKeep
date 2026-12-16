@@ -8,29 +8,40 @@ use super::*;
 use std::convert::Infallible;
 use tempfile::tempdir;
 
+fn fixture_visit_projection() -> (String, &'static str) {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("History");
+    browser_history_fixtures::ChromiumHistoryFixture::new().write(&path).unwrap();
+    let db = open_readonly(&path).unwrap();
+    visit_projection(&inspect_schema(&db, &["visits", "urls"]).unwrap())
+}
+
 #[test]
 fn visit_query_rows_match_the_original_window() {
+    let (columns, join) = fixture_visit_projection();
     crate::visit_query::tests::rows_match(
         crate::native_visits::VisitTable::Chromium,
-        VISIT_COLUMNS,
-        ingest_visits_sql,
+        &columns,
+        |window| ingest_visits_sql(&columns, join, window),
     );
 }
 
 #[test]
 fn recent_visit_query_seeks_both_ranges() {
+    let (columns, join) = fixture_visit_projection();
     crate::visit_query::tests::recent_read_work(
         crate::native_visits::VisitTable::Chromium,
-        VISIT_COLUMNS,
-        ingest_visits_sql,
+        &columns,
+        |window| ingest_visits_sql(&columns, join, window),
     );
 }
 
 #[test]
 fn full_and_continued_visit_queries_seek_by_rowid() {
+    let (columns, join) = fixture_visit_projection();
     crate::visit_query::tests::full_read_seeks(
         crate::native_visits::VisitTable::Chromium,
-        ingest_visits_sql,
+        |window| ingest_visits_sql(&columns, join, window),
     );
 }
 

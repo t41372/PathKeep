@@ -152,8 +152,8 @@ pub struct ParsedUrl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedVisit {
     /// Lossless browser timestamp used for native identity. Integer browsers keep their
-    /// original microseconds; Safari keeps its floating-point bits. Takeout uses its
-    /// existing synthetic identity and leaves this absent.
+    /// original microseconds, Safari keeps its floating-point bits and Takeout counts
+    /// occurrences at the same address and microsecond.
     #[serde(default)]
     pub source_visit_time: Option<String>,
     pub source_visit_id: i64,
@@ -162,6 +162,9 @@ pub struct ParsedVisit {
     pub title: Option<String>,
     pub visit_time_ms: i64,
     pub visit_time_iso: String,
+    /// Chromium's positive cross-tab opener when the raw referrer is zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener_visit: Option<i64>,
     pub from_visit: Option<i64>,
     pub transition: Option<i64>,
     pub visit_duration_ms: Option<i64>,
@@ -169,6 +172,16 @@ pub struct ParsedVisit {
     pub visited_link_id: Option<i64>,
     pub external_referrer_url: Option<String>,
     pub app_id: Option<String>,
+}
+
+impl ParsedVisit {
+    /// The browser row that opened this visit. A missing referrer remains unknown.
+    pub fn effective_arrival(&self) -> Option<i64> {
+        match self.from_visit {
+            Some(0) => self.opener_visit.filter(|id| *id > 0).or(Some(0)),
+            referrer => referrer,
+        }
+    }
 }
 
 /// Parsed Chromium download row before archive ingest.

@@ -21,7 +21,8 @@ use crate::test_support::native::TestDatabase;
 use crate::{
     config::project_paths_with_root,
     models::{
-        AppConfig, ArchiveMode, CoreIntelligenceRebuildRequest, DateRange, ScopedDateRangeRequest,
+        AppConfig, ArchiveMode, CoreIntelligenceRebuildRequest, DateRange, InterruptedHabit,
+        ScopedDateRangeRequest,
     },
 };
 use vault_store::params_owned as params;
@@ -79,9 +80,17 @@ fn all_time_primary_overview_serves_persisted_snapshot() {
 
     // Doctor the stored payload while keeping the fingerprint, then confirm the
     // next request is served verbatim from the snapshot rather than recomputed.
+    // An interrupted habit is a flattened row with a fraction in it, the kind of
+    // row serde reads back through a buffer; an archive with one must be served
+    // from its snapshot too.
     let doctored = {
         let mut payload = first.clone();
         payload.total_duration_ms = 4242;
+        payload.interrupted_habits.data.push(InterruptedHabit {
+            days_since_last_visit: 3,
+            interruption_threshold_days: 2.5,
+            ..InterruptedHabit::default()
+        });
         serde_json::to_string(&payload).expect("serialize doctored payload")
     };
     connection

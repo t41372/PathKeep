@@ -7,10 +7,21 @@ use rusqlite::types::Value;
 /// Returns SQL for visits joined to their page rows, ordered by visit id. Parsers use it to
 /// read page metadata with each visit and save a cursor they can continue from.
 pub(crate) fn visits(table: VisitTable, columns: &str, window: VisitWindow) -> String {
+    visits_with_join(table, columns, "", window)
+}
+
+/// Chromium can also carry the sparse visit-source table through both window ranges.
+pub(crate) fn visits_with_join(
+    table: VisitTable,
+    columns: &str,
+    join: &str,
+    window: VisitWindow,
+) -> String {
     let (visits, page, pages, _) = table.names();
     // Keep visits outside the page lookup even when ANALYZE makes scanning pages look cheaper.
-    let select =
-        format!("SELECT {columns} FROM {visits} CROSS JOIN {pages} ON {pages}.id={visits}.{page}");
+    let select = format!(
+        "SELECT {columns} FROM {visits} CROSS JOIN {pages} ON {pages}.id={visits}.{page} {join}"
+    );
     format!("{} ORDER BY 1", ranges(table, &select, window))
 }
 

@@ -51,7 +51,7 @@ where
     };
     let visitor = RootRecordVisitor { array_keys, on_record: &mut callback };
     let mut deserializer = serde_json::Deserializer::from_reader(reader);
-    if let Err(source) = deserializer.deserialize_any(visitor) {
+    if let Err(source) = deserializer.deserialize_any(visitor).and_then(|()| deserializer.end()) {
         if let Some(error) = callback_error {
             return Err(JsonRecordStreamError::Callback(error));
         }
@@ -98,12 +98,20 @@ where
     where
         A: MapAccess<'de>,
     {
+        let mut found = false;
         while let Some(key) = map.next_key::<String>()? {
             if self.array_keys.iter().any(|candidate| key == *candidate) {
+                found = true;
                 map.next_value_seed(RecordArraySeed { on_record: self.on_record })?;
             } else {
                 map.next_value::<IgnoredAny>()?;
             }
+        }
+        if !found {
+            return Err(de::Error::custom(format!(
+                "missing Takeout array: {}",
+                self.array_keys.join(" or ")
+            )));
         }
         Ok(())
     }

@@ -22,7 +22,8 @@ pub struct RunPage {
 pub fn archive_status(vault: &Vault) -> Result<ArchiveStatus> {
     let mut status = archive_availability(vault.paths(), vault.config());
     status.unlocked = true;
-    status.last_successful_backup_at = vault.read(Db::Archive, last_successful_backup)?;
+    (status.last_successful_backup_at, status.last_finished_backup) = vault
+        .read(Db::Archive, |s| Ok((last_successful_backup(s)?, last_finished_backup_in(s)?)))?;
     Ok(status)
 }
 
@@ -36,22 +37,26 @@ pub fn archive_availability(paths: &ProjectPaths, config: &AppConfig) -> Archive
         unlocked: false,
         database_path: path.display().to_string(),
         last_successful_backup_at: None,
+        last_finished_backup: None,
         warning: None,
     }
 }
 
-/// The newest backup that ended and how (`success`, `partial` or `failed`), with when: the menu
-/// bar says it after a restart, not only when a backup last succeeded.
+/// The menu bar and snapshot read the same completed browsing attempt after a restart.
 pub fn last_finished_backup(vault: &Vault) -> Result<Option<(String, String)>> {
-    vault.read(Db::Archive, |s| {
-        Ok(s.query(
-            "SELECT finished_at,status FROM runs WHERE run_type='backup' AND finished_at IS NOT NULL
-               AND status IN ('success','partial','failed') ORDER BY id DESC LIMIT 1",
-            (),
-            |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
-        )?
-        .pop())
-    })
+    Ok(vault
+        .read(Db::Archive, last_finished_backup_in)?
+        .map(|last| (last.finished_at, last.outcome)))
+}
+
+fn last_finished_backup_in(s: &Session<'_>) -> Result<Option<crate::FinishedBrowsingBackup>> {
+    Ok(s.query(
+        "SELECT finished_at,status FROM runs WHERE run_type='backup' AND finished_at IS NOT NULL
+         AND status IN ('success','partial','failed','interrupted') ORDER BY id DESC LIMIT 1",
+        (),
+        |r| Ok(crate::FinishedBrowsingBackup { finished_at: r.get(0)?, outcome: r.get(1)? }),
+    )?
+    .pop())
 }
 
 fn last_successful_backup(s: &Session<'_>) -> Result<Option<String>> {
@@ -92,8 +97,14 @@ pub(crate) fn recent_runs_from(
 pub struct McpQueryRecord {
     pub id: i64,
     pub at: String,
-    /// `search-history`, `archive-status` or `usage-guide`.
+    /// Name registered by the read-only stdio server.
     pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<u64>,
     pub query: Option<String>,
     pub domain: Option<String>,
     pub profile_id: Option<String>,
@@ -147,6 +158,9 @@ pub fn load_mcp_queries(vault: &Vault, cursor: Option<i64>, limit: usize) -> Res
                 id,
                 at,
                 tool: text("tool").unwrap_or_default(),
+                conversation_id: text("conversationId"),
+                source_id: text("sourceId"),
+                ordinal: stats["ordinal"].as_u64(),
                 query: text("query"),
                 domain: text("domain"),
                 profile_id: text("profileId"),
@@ -373,25 +387,115 @@ pub(super) fn run_new_downloads(stats: &Value) -> usize {
 /// write-ahead logs, which can hold as much as the file itself between checkpoints; the
 /// `.sqlite` paths in `ProjectPaths` are the layout before v0.4.
 pub(super) fn storage_summary(paths: &ProjectPaths) -> StorageSummary {
-    let db = vault_store::Paths::under(&paths.app_root);
-    let database = |path: &Path| {
-        let mut wal = path.as_os_str().to_owned();
-        wal.push("-wal");
-        file_size(path) + file_size(Path::new(&wal))
+    use vault_layout::UsageBucket;
+    let mut summary = StorageSummary::default();
+    // Every layout's members: one this archive does not hold measures nothing.
+    for member in vault_layout::usage_members(vault_layout::ArchiveLayout::NEWEST) {
+        let bytes = usage_bytes(paths, member);
+        let field = match member.lifecycle.usage.bucket.expect("measured member") {
+            UsageBucket::Models => &mut summary.model_bytes,
+            UsageBucket::Schedule => &mut summary.schedule_bytes,
+            UsageBucket::Integrations => &mut summary.integration_bytes,
+            UsageBucket::Audit => &mut summary.other_audit_bytes,
+            UsageBucket::SavedCopies => &mut summary.retained_copy_bytes,
+            UsageBucket::Archive => &mut summary.archive_database_bytes,
+            UsageBucket::SourceEvidence => &mut summary.source_evidence_database_bytes,
+            UsageBucket::Intelligence => &mut summary.intelligence_database_bytes,
+            UsageBucket::Agent => &mut summary.agent_database_bytes,
+            UsageBucket::Search => &mut summary.search_database_bytes,
+            UsageBucket::Manifests => &mut summary.manifest_bytes,
+            UsageBucket::Snapshots => &mut summary.snapshot_bytes,
+            UsageBucket::Exports => &mut summary.export_bytes,
+            UsageBucket::Staging => &mut summary.staging_bytes,
+            UsageBucket::Quarantine => &mut summary.quarantine_bytes,
+            UsageBucket::Semantic => &mut summary.semantic_sidecar_bytes,
+            UsageBucket::TextBlobs => &mut summary.intelligence_blob_bytes,
+            UsageBucket::AgentHistory => &mut summary.agent_history_bytes,
+            UsageBucket::AgentHistorySearch => &mut summary.agent_history_search_bytes,
+        };
+        *field += bytes;
+    }
+    summary
+}
+
+/// Live browsing databases and derived artifacts measured by Storage. Safety
+/// copies share a container with raw checkpoints and have their own Storage bucket.
+pub fn browsing_archive_bytes(vault: &Vault) -> Result<u64> {
+    Ok(browsing_storage_items(vault)?.iter().map(|(_, n)| n).sum())
+}
+
+/// Per-role breakdown using the same lifecycle catalogue and accounting as the Settings card.
+pub fn browsing_storage_items(vault: &Vault) -> Result<Vec<(vault_layout::ArtifactId, u64)>> {
+    vault.recheck_root()?;
+    Ok(kind_storage_items(vault, vault_layout::DataScope::Browsing))
+}
+
+/// One kind's files as Settings › Storage measures them, so a kind's card and the Storage card
+/// agree. Browsing's safety copies share a folder with the raw checkpoints and have their own
+/// part of the Storage card.
+pub(crate) fn kind_storage_items(
+    vault: &Vault,
+    scope: vault_layout::DataScope,
+) -> Vec<(vault_layout::ArtifactId, u64)> {
+    vault_layout::usage_members(vault.layout())
+        .filter(|m| m.scope == scope && m.id != vault_layout::ArtifactId::RawSnapshots)
+        .map(|member| (member.id, usage_bytes(vault.paths(), member)))
+        .collect()
+}
+
+fn usage_bytes(paths: &ProjectPaths, member: vault_layout::ArtifactSpec) -> u64 {
+    use vault_layout::{CompanionFamily, CompanionUse, Measure};
+    // Native database accounting has always used default store paths. Other buckets
+    // honor the typed ProjectPaths overrides, including the semantic sidecar roots.
+    let path = if member.database.is_some() {
+        vault_layout::path(&paths.app_root, member.id)
+    } else {
+        paths.artifact_path(member.id)
     };
-    StorageSummary {
-        archive_database_bytes: database(&db.archive),
-        source_evidence_database_bytes: database(&db.source_evidence),
-        search_database_bytes: directory_size(&paths.search_index_dir),
-        intelligence_database_bytes: database(&db.intelligence) + database(&db.scratch),
-        manifest_bytes: directory_size(&paths.manifests_dir),
-        snapshot_bytes: directory_size(&paths.raw_snapshots_dir),
-        export_bytes: directory_size(&paths.exports_dir),
-        staging_bytes: directory_size(&paths.staging_dir),
-        quarantine_bytes: directory_size(&paths.quarantine_dir),
-        semantic_sidecar_bytes: crate::ai_sidecar::sidecar_storage_bytes(paths),
-        intelligence_blob_bytes: directory_size(&paths.intelligence_blobs_dir),
-        agent_database_bytes: database(&db.agent),
+    match member.lifecycle.usage.measure {
+        Measure::Tree | Measure::TreeOrFile
+            if matches!(
+                member.scope,
+                vault_layout::DataScope::Browsing | vault_layout::DataScope::AgentHistory
+            ) && member.id != vault_layout::ArtifactId::RawSnapshots =>
+        {
+            // A linked child is outside the live kind. The cards and Storage
+            // use the same byte accounting without traversing its target.
+            walkdir::WalkDir::new(path)
+                .follow_links(false)
+                .follow_root_links(false)
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_file())
+                .filter_map(|entry| entry.metadata().ok())
+                .map(|meta| meta.len())
+                .sum()
+        }
+        Measure::Family | Measure::OutsideManifests => fs::read_dir(&path)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|entry| match member.lifecycle.usage.measure {
+                Measure::Family => vault_layout::family_pattern(member.id)
+                    .matches(&entry.file_name().to_string_lossy()),
+                _ => entry.path() != paths.manifests_dir,
+            })
+            .map(|entry| crate::maintenance::retained_bytes(&entry.path()).unwrap_or_default())
+            .sum(),
+        Measure::DatabaseFiles => CompanionFamily::Native
+            .suffixes(CompanionUse::Usage)
+            .iter()
+            .map(|suffix| {
+                // A database file that is a link is not the kind's own.
+                let mut file = path.as_os_str().to_owned();
+                file.push(suffix);
+                fs::symlink_metadata(Path::new(&file))
+                    .map_or(0, |meta| if meta.is_file() { meta.len() } else { 0 })
+            })
+            .sum(),
+        Measure::Tree => directory_size(&path),
+        Measure::TreeOrFile => crate::ai_sidecar::artifact_size(&path),
+        Measure::None => 0,
     }
 }
 

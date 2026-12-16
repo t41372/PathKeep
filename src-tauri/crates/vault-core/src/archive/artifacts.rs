@@ -77,7 +77,7 @@ pub(super) fn snapshot_browser_profile(
         profile_id: profile_id.to_string(),
         profile_name,
         browser_family: browser_family_for_profile(&browser_kind),
-        browser_name: browser_name_for_profile(&browser_kind),
+        browser_name: crate::chrome::browser_display_name(&browser_kind),
         user_name,
         profile_path,
         history_path: Some(history_path.display().to_string()),
@@ -113,27 +113,6 @@ fn browser_family_for_profile(browser_kind: &str) -> String {
         "firefox" | "librewolf" | "floorp" | "waterfox" => "firefox".to_string(),
         "safari" => "safari".to_string(),
         _ => "chromium".to_string(),
-    }
-}
-
-/// Maps a stored browser kind to the user-visible browser name.
-///
-/// This is only for checkpoint explanations, so it intentionally covers the
-/// browser kinds PathKeep already persists today.
-fn browser_name_for_profile(browser_kind: &str) -> String {
-    match browser_kind {
-        "atlas" => "ChatGPT Atlas".to_string(),
-        "comet" => "Perplexity Comet".to_string(),
-        "edge" => "Microsoft Edge".to_string(),
-        "brave" => "Brave".to_string(),
-        "vivaldi" => "Vivaldi".to_string(),
-        "arc" => "Arc".to_string(),
-        "firefox" => "Firefox".to_string(),
-        "librewolf" => "LibreWolf".to_string(),
-        "floorp" => "Floorp".to_string(),
-        "waterfox" => "Waterfox".to_string(),
-        "safari" => "Safari".to_string(),
-        _ => "Google Chrome".to_string(),
     }
 }
 
@@ -213,4 +192,25 @@ fn collect_path_file_hashes(root: &Path, path: &Path) -> Result<Vec<(String, Str
     }
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_dev_checkpoint_keeps_its_product_with_or_without_the_profile_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = dir.path().join("History");
+        std::fs::write(&history, []).unwrap();
+        let key = "edge-dev:Default";
+        let row = ("edge-dev".to_owned(), None, "Work".to_owned(), "/old/profile".to_owned(), None);
+        for stored in [Some(row), None] {
+            let profile = snapshot_browser_profile(key, &history, false, stored);
+            assert_eq!(profile.browser_name, "Microsoft Edge Dev");
+            assert_eq!(profile.profile_id, key);
+            assert_eq!(profile.browser_family, "chromium");
+            assert_eq!(profile.history_file_name, "History");
+        }
+    }
 }

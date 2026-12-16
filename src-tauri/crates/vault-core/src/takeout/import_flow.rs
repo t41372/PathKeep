@@ -4,7 +4,7 @@
 //! running state, duplicate source renames or missing audit artifacts.
 //! Tests: takeout suites and turso_write_path in plaintext and encrypted stores.
 
-use super::inspect::{payload_parse_failed_note, skipped_missing_visit_time_note};
+use super::inspect::payload_parse_failed_note;
 use super::payload_import::{
     TakeoutPayloadImportContext, TakeoutPayloadProgress, import_supported_payload_with_progress,
     upsert_takeout_profile,
@@ -46,7 +46,7 @@ where
     let config = vault.config();
     ensure_paths(paths)?;
     if request.dry_run {
-        return inspect::inspect_takeout(paths, request);
+        return inspect::inspect_with_control(request, cancel);
     }
 
     if !config.initialized {
@@ -65,32 +65,23 @@ where
     // (the stable sort keeps it) does not decide this: My Activity's folder is named after the
     // account's language.
     classified_files.sort_by_key(|file| {
-        file.path_match
-            .recognized_kind
+        file.import_kind()
             .map_or(u8::MAX, |kind| crate::archive::same_visit::rank(takeout_profile(kind)))
     });
-    let planned_files = classified_files
-        .iter()
-        .filter(|file| {
-            file.path_match.disposition == TakeoutPathDisposition::WillImport
-                && file.path_match.recognized_kind.is_some_and(|kind| kind != KIND_INDEX)
-        })
-        .count();
+    let planned_files =
+        classified_files.iter().filter_map(ClassifiedTakeoutFile::import_kind).count();
     if planned_files == 0 {
-        return inspect::inspect_takeout(paths, request);
+        return inspect::inspect_with_control(request, cancel);
     }
     let mut inspection = TakeoutInspection {
         source_path: request.source_path.clone(),
         dry_run: false,
         ..TakeoutInspection::default()
     };
-    let mut found_importable_payload = false;
     // One source profile per format (`takeout_profile`), all in one batch that undoes together.
     let mut profiles = classified_files
         .iter()
-        .filter(|file| file.path_match.disposition == TakeoutPathDisposition::WillImport)
-        .filter_map(|file| file.path_match.recognized_kind)
-        .filter(|kind| *kind != KIND_INDEX)
+        .filter_map(ClassifiedTakeoutFile::import_kind)
         .map(takeout_profile)
         .collect::<Vec<_>>();
     profiles.sort_unstable();
@@ -118,16 +109,15 @@ where
         let mut stats = ImportStats::default();
         let mut progress_log_lines = vec![format!(
             "Queued {} Takeout payload(s) from {}.",
-            planned_files.max(1),
-            request.source_path
+            planned_files, request.source_path
         )];
         emit_import_progress(
             &mut report_progress,
             "prepare",
-            format!("Scanning {} payload(s) before archive write.", planned_files.max(1)),
+            format!("Scanning {} payload(s) before archive write.", planned_files),
             0,
-            planned_files.max(1),
-            progress_percent_from_counts(0, planned_files.max(1)),
+            planned_files,
+            progress_percent_from_counts(0, planned_files),
             Some(request.source_path.clone()),
             &progress_log_lines,
         );
@@ -142,7 +132,7 @@ where
                 );
 
                 if classified_file.path_match.disposition == TakeoutPathDisposition::NeedsReview {
-                    inspect::quarantine_takeout_file(paths, source, file)?;
+                    inspect::quarantine_takeout_file(paths, source, file, cancel)?;
                     inspection.quarantined_files.push(file_report_from_match(
                         classified_file,
                         "needs-review",
@@ -153,7 +143,7 @@ where
                     continue;
                 }
 
-                let Some(kind) = classified_file.path_match.recognized_kind else {
+                let Some(kind) = classified_file.import_kind() else {
                     inspection.recognized_files.push(file_report_from_match(
                         classified_file,
                         "ignored",
@@ -162,30 +152,14 @@ where
                     ));
                     continue;
                 };
-                if kind == KIND_INDEX {
-                    inspection.recognized_files.push(file_report_from_match(
-                        classified_file,
-                        "ignored",
-                        0,
-                        None,
-                    ));
-                    continue;
-                }
-                if classified_file.path_match.disposition == TakeoutPathDisposition::WillImport {
-                    found_importable_payload = true;
-                }
                 imported_file_count += 1;
                 progress_log_lines.push(format!("Importing {kind} from {}.", file.path));
                 emit_import_progress(
                     &mut report_progress,
                     "import-file",
-                    format!(
-                        "Processing {} ({imported_file_count}/{})",
-                        file.path,
-                        planned_files.max(1)
-                    ),
+                    format!("Processing {} ({imported_file_count}/{})", file.path, planned_files),
                     imported_file_count,
-                    planned_files.max(1),
+                    planned_files,
                     None,
                     Some(file.path.clone()),
                     &progress_log_lines,
@@ -248,7 +222,7 @@ where
                         }
                     };
                 inspection.candidate_items += file_stats.record_count;
-                inspection.recognized_files.push(file_stats.recognized_file);
+                inspect::record_payload_report(&mut inspection, file_stats.recognized_file);
                 let mut preview_range = PreviewRangeSummary {
                     start: inspection.preview_range_start.take(),
                     end: inspection.preview_range_end.take(),
@@ -264,33 +238,24 @@ where
                 stats.duplicate_items += file_stats.stats.duplicate_items;
                 stats.same_visit_items += file_stats.stats.same_visit_items;
                 stats.replaced_profiles.extend(file_stats.stats.replaced_profiles);
+                stats.skipped_items += file_stats.stats.skipped_items;
                 if file_stats.stats.skipped_items > 0 {
-                    inspection.push_note(skipped_missing_visit_time_note(
-                        file_stats.stats.skipped_items,
-                        &file.path,
-                    ));
                     progress_log_lines.push(format!(
-                        "Skipped {} record(s) without visit timestamps in {}.",
+                        "Skipped {} unreadable records in {}.",
                         file_stats.stats.skipped_items, file.path
                     ));
                 }
                 emit_import_progress(
                     &mut report_progress,
                     "import-file",
-                    format!(
-                        "Imported {} ({imported_file_count}/{})",
-                        file.path,
-                        planned_files.max(1)
-                    ),
+                    format!("Imported {} ({imported_file_count}/{})", file.path, planned_files),
                     imported_file_count,
-                    planned_files.max(1),
-                    progress_percent_from_counts(imported_file_count, planned_files.max(1)),
+                    planned_files,
+                    progress_percent_from_counts(imported_file_count, planned_files),
                     Some(file.path.clone()),
                     &progress_log_lines,
                 );
             }
-
-            debug_assert!(found_importable_payload);
 
             cancel.check()?;
             Ok(())
@@ -299,7 +264,20 @@ where
         if let Err(error) = import_result {
             let inspection = inspection.clone();
             let review = vault.write(Db::Archive, Priority::Batch, move |s| {
-                batches::save_partial_review(s, batch_id, &inspection)
+                batches::save_partial_review(s, batch_id, &inspection)?;
+                let text =
+                    s.query_one("SELECT stats_json FROM runs WHERE id=?1", [run_id], |r| {
+                        Ok(r.get::<String>(0)?)
+                    })?;
+                let mut progress: Value = serde_json::from_str(&text)?;
+                progress["skippedItems"] =
+                    json!(inspection.skipped_by_reason.values().sum::<usize>());
+                progress["skippedByReason"] = json!(inspection.skipped_by_reason);
+                s.execute(
+                    "UPDATE runs SET stats_json=?2 WHERE id=?1",
+                    vault_store::params![run_id, progress.to_string()],
+                )?;
+                Ok(())
             });
             return Err(super::import_run::with_review_context(error, review));
         }
@@ -323,9 +301,9 @@ where
             &mut report_progress,
             "finalize",
             "Refreshing keyword recall and batch review metadata.".to_string(),
-            planned_files.max(1),
-            planned_files.max(1),
-            progress_percent_from_counts(planned_files.max(1), planned_files.max(1)),
+            planned_files,
+            planned_files,
+            progress_percent_from_counts(planned_files, planned_files),
             Some(request.source_path.clone()),
             &progress_log_lines,
         );
@@ -361,9 +339,9 @@ where
             "complete",
             "Takeout review is ready and follow-up rebuild work can continue in the background."
                 .to_string(),
-            planned_files.max(1),
-            planned_files.max(1),
-            progress_percent_from_counts(planned_files.max(1), planned_files.max(1)),
+            planned_files,
+            planned_files,
+            progress_percent_from_counts(planned_files, planned_files),
             Some(request.source_path.clone()),
             &progress_log_lines,
         );
@@ -497,11 +475,10 @@ pub(super) fn emit_import_record_progress_if_changed(
             phase: "import-file",
             detail: format!(
                 "Processing {} ({imported_file_count}/{})",
-                source_label,
-                planned_files.max(1)
+                source_label, planned_files
             ),
             current: imported_file_count,
-            total: planned_files.max(1),
+            total: planned_files,
             progress_percent: None,
             source_path: Some(source_label.to_string()),
             log_lines: progress_log_lines,
@@ -546,9 +523,16 @@ pub(super) fn finalize_successful_import_run(
     stats: &ImportStats,
 ) -> Result<()> {
     let inspection = inspection.clone();
-    let extra = json!({"profilesProcessed":1,"candidateItems":inspection.candidate_items,"importBatchId":batch_id,
-        "importedItems":stats.imported_items,"duplicateItems":stats.duplicate_items,
-        "sameVisitItems":stats.same_visit_items,"skippedItems":stats.skipped_items});
+    let extra = json!({
+        "profilesProcessed": 1,
+        "candidateItems": inspection.candidate_items,
+        "importBatchId": batch_id,
+        "importedItems": stats.imported_items,
+        "duplicateItems": stats.duplicate_items,
+        "sameVisitItems": stats.same_visit_items,
+        "skippedItems": stats.skipped_items,
+        "skippedByReason": inspection.skipped_by_reason,
+    });
     vault.write(Db::Archive, Priority::Batch, move |s| {
         batches::finalize_import_batch(s, batch_id, &inspection)?;
         crate::archive::write_runs::complete_in(
