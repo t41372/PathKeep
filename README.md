@@ -12,7 +12,7 @@
 
 </div>
 
-PathKeep is a desktop app for macOS and Windows. It backs up the history of every browser you use into one archive on your own disk, a little at a time, for as long as you want to keep it. Then it lets you search all of it, see what your browsing says about you, and, if you want, ask about it in plain words.
+PathKeep is a desktop app for macOS and Windows. It backs up the history of every browser you use into one archive on your own disk, a little at a time, for as long as you want to keep it. It can do the same for your conversations with coding agents such as Claude Code and Codex. Then it lets you search all of it, see what it says about you, and, if you want, ask about it in plain words.
 
 Nothing goes to a server. AI is optional and off until you turn it on.
 
@@ -56,6 +56,10 @@ _Note: The ~3 month Chromium limit is inferred from the upstream Chromium source
 
 </details>
 
+### So do coding agents
+
+Claude Code deletes conversations you haven't touched for [30 days](https://code.claude.com/docs/en/settings-reference#cleanupperioddays), without a message. Other agents keep theirs, each in a folder and a format of its own, until a cleanup or a new computer. Those conversations hold what you asked for, what was tried, and why something ended up the way it did.
+
 ### It's worth keeping
 
 Browser history is a record of how you learned things, how you researched a big decision, and what you were reading the week something changed. It's the closest thing most of us have to a diary of the time we spend online, and the browser throws it away on a schedule nobody agreed to.
@@ -66,11 +70,12 @@ For years that didn't matter much, because nobody could get anything out of mill
 
 - **Backs up every browser.** PathKeep finds your browsers and their profiles, and copies their history into one archive. Each run adds only what's new and keeps each visit once, even when two sources have it. Automatic backups run in the background, also when PathKeep is closed.
 - **Brings back older history.** Import Google Takeout's Chrome history (often around 18 months, depending on your Google account), or a history file from another browser or another computer. Every import can be undone.
+- **Agent conversations** (optional). Saves the conversations Claude Code, Codex, Pi, DeepSeek Harness, Antigravity and Devin keep on your computer. Read and search every conversation with its subagents and tool calls, see them by project, and see the hours your agents worked, the tokens and the cost at list price. Turning it on starts with a preview that only counts files.
 - **History.** Every visit, by day and by session, in a list that stays fast with millions of them. Search titles, addresses and page content, or use a regular expression. Filter by date, browser and site, star pages, and write notes you can search later. Export it all to HTML, Markdown, plain text or JSON Lines.
 - **Insights.** Worked out on your computer from your archive, over all time or any range: your top sites and what kind they are, when you browse, what you search for and how those searches go, the pages you keep reopening, and how you move between sites. Most cards open to what's behind them.
-- **Ask** (optional). Ask about your history in plain words, with a model on your computer (LM Studio, Ollama) or a service you set up (OpenAI or compatible, Anthropic, Gemini). It searches your archive and shows the pages it used.
+- **Ask** (optional). Ask about your history in plain words, with a model on your computer (LM Studio, Ollama) or a service you set up (OpenAI or compatible, Anthropic, Gemini). It searches your archive and shows the pages it used. It reads Agent conversations only if you allow it.
 - **Semantic search** (optional). Find pages by what they're about, not only by their words. The index is built on your computer, with a small model PathKeep downloads once, or with a model from a service you choose.
-- **Yours.** The archive can be encrypted with a password. Every backup and import leaves a record you can read. PathKeep never writes to your browsers' files.
+- **Yours.** The archive can be encrypted with a password. Every backup and import leaves a record you can read. PathKeep never writes to your browsers' files or your agents' folders.
 
 <table>
   <tr>
@@ -111,12 +116,13 @@ The app is in English, Simplified Chinese and Traditional Chinese, in a light an
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/how-it-works-dark.svg" />
-  <img alt="Your browsers and Google Takeout are copied, read-only, into your archive on this computer, which adds only what's new, keeps each visit once, can be encrypted and records every backup and import. History, Insights, and the optional Ask and semantic search all read from it." src="docs/screenshots/en/how-it-works-light.svg" />
+  <img alt="Your browsers, Google Takeout and, if you turn it on, your coding agents' conversations are copied, read-only, into your archive on this computer, which adds only what's new, keeps each visit once, can be encrypted and records every backup and import. History, Insights, and the optional Ask and semantic search all read from it." src="docs/screenshots/en/how-it-works-light.svg" />
 </picture>
 
 - PathKeep never opens a browser's live database. It copies the file first and reads the copy, so the browser keeps running and its files are never changed.
 - The archive holds every visit with its time, title, browser and profile. A visit that's already there isn't added again, so backing up often costs little.
-- History, Insights and Ask read from the archive, not from the browsers, so they still have what the browsers have since deleted.
+- An agent's files are saved as they are, and the conversations you read are worked out from them. What the agent deletes later stays in your archive.
+- History, Insights and Ask read from the archive, not from the browsers or the agents, so they still have what those have since deleted.
 - It's designed for archives of 14.4 million visits on a 4-core computer with 8 GB of memory.
 
 ## Install
@@ -129,13 +135,17 @@ Download the latest release from [GitHub Releases](https://github.com/t41372/Pat
 
 If your archive is encrypted and you want automatic backups, let PathKeep keep the password in your system's keychain, so the background backup can open the archive.
 
+### Upgrading from 0.5
+
+Once 0.6 has opened your archive, 0.5 can't open it. To go back, use **Settings → Storage → Go back to PathKeep 0.5.0** before you install 0.5.0; without that step, 0.5.0 can't start. The [release notes](./docs/plan/releases/v0.6.0/notes.en.md) have the details.
+
 ### Upgrading from 0.3
 
 On first launch, PathKeep moves your archive to its new format. It first shows how much free space it needs (about three times the archive's size) and which files it touches. The old files stay where they are until the new archive has been checked against them, and an interrupted upgrade carries on where it stopped. If App Lock is on, unlock with your 0.3 passcode first.
 
 ### Uninstall
 
-1. Set **Backup → Automatic backup** to **Off**, which removes the scheduled job. Deleting the app doesn't.
+1. In **Settings → Schedule and background work**, set **Automatic backup** to **Off**, which removes the scheduled job. Deleting the app doesn't.
 2. Quit PathKeep and delete the app, or uninstall it with your system.
 3. Only if you also want your archive gone: delete PathKeep's data folder (on macOS, `~/Library/Application Support/com.yi-ting.pathkeep`).
 
@@ -150,11 +160,12 @@ How a browser moves from implemented to tested: [adapter playbook](./docs/archit
 
 ## Privacy
 
-- Your history stays on your computer. There's no account and no server.
-- Two features contact websites: link previews (the image a page offers) and page summaries. Settings → General shows both, and either can be off.
+- Your history and conversations stay on your computer. There's no account and no server.
+- Two features contact websites: link previews (the image a page offers) and page summaries. Settings → Browsing history shows both, and either can be off.
 - Turning on semantic search with the in-app model downloads that model once.
 - AI is off until you turn it on. With a model on your computer, nothing leaves it. With a service you set up, Ask sends that service your question and the search results it needs to answer, and semantic search sends it the pages it indexes.
 - The MCP server lets other apps on your computer search your history, read-only. It's off by default, and Settings → AI lists what they read.
+- Ask, semantic search and MCP each have a switch of their own for Agent conversations, in Settings → Agent conversations. All three are off until you turn them on.
 
 ## Build from source
 
@@ -167,9 +178,9 @@ sudo apt-get install -y pkg-config libglib2.0-dev libgtk-3-dev \
 
 ```bash
 bun install
-bun run desktop:dev       # the desktop app, on your own browsers
+bun run desktop:dev       # the desktop app, with a data folder of its own
 bun run dev:demo          # the real app on made-up browsers, at http://127.0.0.1:1420
-bun run desktop:build     # a release build
+bun run release:build     # the packages a release ships
 bun run check             # the full gate: lint, build, Rust checks and every E2E test
 ```
 

@@ -27,7 +27,7 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 
 **構建可重現**：不依賴開發機全局 Homebrew / apt / winget。Native 依賴首選 Rust crate vendored/bundled（如 `rusqlite` 的 `bundled-sqlcipher-vendored-openssl`），次選 vcpkg manifest mode（`vcpkg.json`），都不行寫 ADR。帶 C/C++ 後端的 Rust crate 是標準做法，不需要額外審批。
 
-**重活在本機跑，但磁碟很緊**：編譯、clippy、測試、E2E、benchmark 都在本機跑。本機磁碟放不下的（閒置機器上的完整 gate、14.4M benchmark）才用 Modal（用戶 2026-10-25 同意；2026-10-11 曾因超過 spend limit 照樣扣款而停用）：長的用 `offload run --detach`，每個 sandbox 設硬上限，工作一結束就關掉。開跑前看剩餘空間，build 產物保持精簡；工作告一段落、不再接著跑時清掉可重建的產物（`cargo clean`、`var/playwright` 的桌面 build、舊的 E2E 報告），接著做下一個 block 時留著，免得整個重編、寫更多 SSD。絕不刪用戶自己的東西來騰空間，要騰先問。
+**重活在本機跑，但磁碟很緊**：編譯、clippy、測試、E2E、benchmark 都在本機跑。本機磁碟放不下的（閒置機器上的完整 gate、14.4M benchmark）才用 boxd 遠端機器（用戶 2026-11-13 指定，取代 Modal；不再用 Modal）：照 `boxd-cli` skill 的生命週期規則，每台機器標明用途與租期，工作一結束就 park 或刪掉，不留任何東西在跑。開跑前看剩餘空間，build 產物保持精簡；工作告一段落、不再接著跑時清掉可重建的產物（`cargo clean`、`var/playwright` 的桌面 build、舊的 E2E 報告），接著做下一個 block 時留著，免得整個重編、寫更多 SSD。絕不刪用戶自己的東西來騰空間，要騰先問。
 
 **供應鏈信任**：新依賴需用戶授權，除非 GitHub stars > 6k、維護者高信譽、或由知名組織維護。已經間接編進 app 的套件（在 `Cargo.lock` / `bun.lock` 裡、同一版本）改成直接依賴不算新依賴。不滿足門檻先寫風險評估等批准。已有的依賴跟著最新版升級，不為了「穩」停在舊版；要鎖舊版，在宣告旁寫明理由（已知回歸、上游 bug 與它的重現）。0.x 的 crate 寫 `"0.34.0"` 等於鎖在 0.34.x，升級要手動做。
 
@@ -45,6 +45,8 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 
 **文檔跟著代碼走**：改功能更新 `docs/features/`，新技術決策更新 `docs/architecture/`。新模塊交付時附 doc comments——檔頭標明職責邊界（Responsibilities / Not responsible for），exported 符號說「為什麼存在」而非「做了什麼」。
 
+**存檔會被別的版本打開**：任何會落到磁碟上的新檔案、新欄位或格式改動，動手前先答三題：已發布的舊版讀到它會怎樣；每個生命週期操作（打開、快照、還原、搬移、開關加密、刪除所有資料）會怎麼處理它；有人漏掉時哪個測試會紅。會動資料夾的新入口先過 `vault_core::admission`，並在 `root_admission` 測試加一列。規則在 `docs/architecture/archive-compatibility.md` 與 `archive-layout.md`。
+
 **不對外**：不在任何第三方倉庫開 issue / PR / 留言，不以用戶名義聯絡任何外部服務，也不起草要送去上游的東西。依賴的 bug 記在本 repo（根本原因 + 最小重現），在自己的代碼裡繞過；唯一修法是改依賴本身時，先問用戶。
 
 **Commit 說 Why**：Conventional Commits，subject ≤ 72 字。Body 必含動機與關鍵變化。
@@ -57,7 +59,7 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 
 1. 讀 `docs/plan/STATUS.md`，找第一個 `[ ]` work block。
 2. 只讀該 block「讀先」清單裡的文檔。清單不足先補讀再修文檔。
-3. 執行整個 block。改了代碼就跑 `bun run check`，過了才提交。
+3. 執行整個 block。做的時候只跑跟改動有關的測試（那個 crate 的 Rust 測試、改到或新寫的 spec），commit 隨時可以做，不必先跑完整檢查：分支合併時提交歷史會 squash 或重整，逐個 commit 的檢查結果反正作廢。完整的 `bun run check` 在分支上該做的全部做完、要交出去之前跑一次；沒做完就跑，結果一定被之後的改動作廢（用戶 2026-11-27）。
 
 ### 收工
 
@@ -95,10 +97,10 @@ Tech: Tauri 2 + Rust + React 19 + TypeScript + Vite + Bun。
 ## 命令速查
 
 ```sh
-bun run check                             # 權威 per-commit gate
+bun run check                             # 權威 gate（分支做完、交出去之前跑一次）
 bun run check:base                        # 快速 triage（無 build / E2E）
 bun run check:slow                        # supply-chain audit + platform tests
-bun run desktop:dev                       # Tauri 桌面 app
+bun run desktop:dev                       # Tauri 桌面 app（開發版，用自己的資料夾，不開已安裝 app 的存檔）
 bun run build                             # TS + Vite bundle
 bun run verify                            # check + desktop release rehearsal
 bun run test:e2e                          # E2E（真實 Rust 後端）；產物在 artifacts/e2e/
