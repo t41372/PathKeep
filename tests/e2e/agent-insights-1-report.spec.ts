@@ -21,7 +21,9 @@
  * - a tool filter narrows the numbers and the year, and the drill-ins
  *   carry it: the conversations tile opens History with the tool, a day
  *   of the year opens that day's conversations of the tool, and a longest
- *   conversation opens in the reader.
+ *   conversation opens in the reader;
+ * - in every language, at the window's first size and its smallest, the
+ *   year's facts and the note under each can be read to the end.
  * The saved choices are put back as they were.
  */
 import { expect, test, type Page } from '@playwright/test'
@@ -58,6 +60,8 @@ import {
   wirePreferences,
   type WireOverview,
 } from './support/agent-insights'
+import { inLanguage } from './support/language'
+import { expectWholeText } from './support/whole-text'
 import { backend, fixture } from './support/fixture'
 
 async function expectNumbers(page: Page, overview: WireOverview) {
@@ -350,3 +354,30 @@ test('the reader’s info panel follows the saved cost switches', async ({
     await setPreferences(before)
   }
 })
+
+for (const language of ['en', 'zh-TW', 'zh-CN'] as const) {
+  test(`the year's facts are whole in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const facts = page.getByRole('main').locator('dl')
+    await inLanguage(page, language, async () => {
+      // The size the window opens at, and the smallest it can be.
+      for (const [width, height] of [
+        [1480, 960],
+        [1080, 760],
+      ]) {
+        await page.setViewportSize({ width, height })
+        await page.goto('/#/agent/insights')
+        await unlockIfLocked(page)
+        await expect(facts.locator('dd').first()).toBeVisible({
+          timeout: 60_000,
+        })
+        await testInfo.attach(`${language}, ${width} wide`, {
+          body: await facts.first().screenshot(),
+          contentType: 'image/png',
+        })
+        await expectWholeText(facts)
+      }
+    })
+  })
+}

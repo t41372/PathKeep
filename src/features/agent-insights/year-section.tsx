@@ -127,11 +127,7 @@ function Fact({
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="text-[17px] font-semibold tabular">{value}</dd>
-      {sub && (
-        <dd className="truncate text-xs text-muted-foreground tabular">
-          {sub}
-        </dd>
-      )}
+      {sub && <dd className="text-xs text-muted-foreground tabular">{sub}</dd>}
     </div>
   )
 }
