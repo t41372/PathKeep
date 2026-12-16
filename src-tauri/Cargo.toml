@@ -1,6 +1,6 @@
 [package]
 name = "pathkeep-desktop"
-version = "0.5.0"
+version = "0.6.0-dev"
 edition = "2024"
 publish = false
 description = "Audit-first desktop archive for browser history"
@@ -8,7 +8,7 @@ license = "GPL-3.0-only"
 
 [features]
 default = []
-devtools-bridge = ["dep:axum", "dep:tower-http"]
+devtools-bridge = ["dep:axum", "dep:futures-util", "dep:tower-http"]
 
 [lib]
 name = "pathkeep_desktop"
@@ -16,9 +16,9 @@ path = "src/lib.rs"
 
 [workspace]
 members = [
-  "crates/vault-layout",
-  "crates/vault-fs",
   "crates/vault-build",
+  "crates/vault-fs",
+  "crates/vault-layout",
   "crates/vault-store",
   "crates/vault-convert-sqlcipher",
   "crates/vault-owner-ipc",
@@ -29,6 +29,7 @@ members = [
   "crates/vault-worker",
   "crates/browser-history-parser",
   "crates/browser-history-fixtures",
+  "crates/agent-history",
 ]
 resolver = "2"
 
@@ -41,10 +42,6 @@ anyhow = "1.0.103"
 chrono = { version = "0.4.42", features = ["serde"] }
 directories = "6.0.0"
 futures-core = "0.3.32"
-# ureq: the blocking HTTP client the in-app model download (`ai/model_files.rs`) streams the
-# Hugging Face resolve URL with, for real byte progress. Defaults (rustls + gzip): no native-tls or
-# OpenSSL, no tokio/reqwest pull.
-ureq = "3.3.0"
 getrandom = "0.3.4"
 hex = "0.4.3"
 icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
@@ -62,26 +59,28 @@ rusqlite = { version = "0.39.0", features = ["backup", "bundled-sqlcipher-vendor
 schemars = "1"
 secrecy = "0.10.3"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.145"
+# Floor is 1.0.157, fixing RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+serde_json = "1.0.157"
 # Hugging Face's reader for the static embedding model's `model.safetensors` (one f32 matrix).
 safetensors = "0.7.0"
-sha2 = "0.10.9"
+sha2 = "0.11.1"
 tempfile = "3.23.0"
 # HF tokenizer (Apache-2.0) for the static embedding model, with ONLY the pure-Rust `fancy-regex`
 # backend: no C `onig` build.
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 thiserror = "2.0.17"
 tokio = { version = "1.48.0", features = ["macros", "rt-multi-thread", "sync"] }
-url = "2.5.7"
+url = "2.5.9"
 walkdir = "2.5.0"
 # code-mode sandbox runtime (W-AI-8, D7 / §G Layer 2). Pure-Rust Cranelift JIT + runtime; the
 # `component-model`/`async` features are pulled transitively by `wasmtime-wasi`'s preview1 support
 # (preview1 in wasmtime 48 is implemented atop the preview2/component machinery). NO pooling/gc; the
 # build needs no C toolchain and the `wat` loader stays for the security-test guests.
-# Floor is 48.0.8, fixing the September/October 2026 Wasmtime/WASI advisories, from
-# RUSTSEC-2026-0327 (component callback stack overflow) to RUSTSEC-2026-0424. No 45.x release
-# fixes this set; Wasmtime 48 requires Rust 1.95 or newer.
-wasmtime = { version = "48.0.8", default-features = false, features = ["std", "runtime", "cranelift", "wat", "anyhow", "component-model", "async"] }
+# Floor is 48.0.11, fixing the Wasmtime/WASI advisories from RUSTSEC-2026-0327 (component callback
+# stack overflow) to RUSTSEC-2026-0648 (zero-sized lists consume no hostcall fuel). Wasmtime 48
+# requires Rust 1.95 or newer. Held at 48 because 51, the newest, requires Rust 1.97 and the
+# toolchain is 1.96 (`WORK-DEPS-LATEST`).
+wasmtime = { version = "48.0.11", default-features = false, features = ["std", "runtime", "cranelift", "wat", "anyhow", "component-model", "async"] }
 # code-mode scoped WASI (W-AI-8, D7 / §G Layer 2). The Javy (QuickJS→WASM) guest reaches the host
 # ONLY through WASI fd I/O, so the sandbox grants a MINIMAL preview1 ctx: an in-memory stdin pipe
 # (the request/reply RPC channel), an in-memory stdout capture, and a stderr sink — NO fs preopens,
@@ -89,13 +88,15 @@ wasmtime = { version = "48.0.8", default-features = false, features = ["std", "r
 # "no dangerous ambient authority" contract (no fs/net/real-clock/env) while letting real JS run.
 # `default-features=false` + only `p1` drops the network/sockets stack; the preview1 sync linker is
 # all we wire. No C toolchain.
-wasmtime-wasi = { version = "48.0.8", default-features = false, features = ["p1"] }
+wasmtime-wasi = { version = "48.0.11", default-features = false, features = ["p1"] }
 # Zero-copy byte buffers named by the WASI stream traits (`InputStream`/`OutputStream`) the code-mode
 # channel implements; already in the graph via wasmtime-wasi, restated so vault-core can name it.
 bytes = "1.10.1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [dependencies]
+futures-util = { version = "0.3.32", optional = true }
+vault-build = { path = "crates/vault-build" }
 futures-core.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8.6", optional = true }
@@ -119,10 +120,18 @@ vault-owner-ipc = { path = "crates/vault-owner-ipc" }
 vault-store = { path = "crates/vault-store" }
 vault-worker = { version = "0.1.0", path = "crates/vault-worker" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The webview's GTK events, for the band along the window's edges that resizes it
+# (`desktop_integration/resize_edges.rs`). Both already come with Tauri, at these versions.
+gtk = "0.18.2"
+webkit2gtk = "2.0.2"
+
 [dev-dependencies]
 vault-core = { path = "crates/vault-core", features = ["test-fixtures"] }
 vault-convert-sqlcipher = { path = "crates/vault-convert-sqlcipher", features = ["test-fixtures"] }
 browser-history-fixtures = { path = "crates/browser-history-fixtures" }
+vault-layout = { path = "crates/vault-layout" }
+walkdir.workspace = true
 rusqlite.workspace = true
 tauri = { version = "2.12.5", features = ["test"] }
 tempfile.workspace = true
