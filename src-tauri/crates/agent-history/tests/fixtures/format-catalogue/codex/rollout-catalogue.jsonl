@@ -1,0 +1,17 @@
+{"type":"session_meta","payload":{"id":"fake-thread","history_mode":"paginated"}}
+{"type":"token_usage_record","payload":{"response_id":"fake-response","root_turn_id":"fake-root-turn","session_id":"fake-session","thread_id":"fake-thread","thread_token_usage":{"input_tokens":9,"output_tokens":1},"turn_id":"fake-turn","turn_token_usage":{"input_tokens":9,"output_tokens":1},"usage":{"input_tokens":9,"output_tokens":1}}}
+{"type":"world_state","payload":{"full":true,"state":{"agents_md":{"directory":"/synthetic/project","text":"cold instructions"},"apps_instructions":"cold instructions","cloud_skills":[],"collaboration_mode":{"instructions":"cold","mode":"fake","model":"fake-model"}}}}
+{"type":"inter_agent_communication_metadata","payload":{"trigger_turn":"fake-turn"}}
+{"type":"response_item","payload":{"type":"agent_message","author":"fake-agent","content":[{"type":"input_text","text":"cold agent mail"},{"type":"encrypted_content","encrypted_content":"fake-ciphertext"}],"id":"fake-message","internal_chat_message_metadata_passthrough":{},"recipient":"fake-recipient"}}
+{"type":"response_item","payload":{"type":"additional_tools","id":"fake-tools","role":"developer","tools":["fake-tool"]}}
+{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"fake-thread","thread_settings":{"model":"fake-model"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","action":"fake-action","durationMs":5,"id":"fake-extension","kind":"fake-kind","query":"cold query","results":[]}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","agent_path":"/synthetic/agent","agent_thread_id":"fake-child","id":"fake-activity","kind":"fake-kind","model":"fake-model","reasoning_effort":"fake-effort"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CollabAgentToolCall","agents_states":{},"id":"fake-collab","receiver_agents":["fake-receiver"],"receiver_thread_ids":["fake-child"],"sender_thread_id":"fake-parent","status":"fake-status","tool":"fake-tool"}}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>cold injection</turn_aborted>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<external_codex_apps_open_page>cold injection</external_codex_apps_open_page>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<recommended_plugins>cold injection</recommended_plugins>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"inspect the catalogue picture"},{"type":"input_text","text":"<image name=\"fake-picture\">"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"},{"type":"input_text","text":"</image>"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"inspect the catalogue picture"},{"type":"local_image","path":"/synthetic/picture.png"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"catalogue reply"}]}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":9,"output_tokens":1}}}}
