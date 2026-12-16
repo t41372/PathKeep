@@ -74,7 +74,10 @@ capability it needs:
   `auto_index_after_backup`) and the explicit re-embed firing site
   (`vault-worker/src/intelligence/ai_queue.rs::build_ai_index_now`), so a user with the master on but Smart
   search deliberately off cannot trigger an embedding job (provider egress + the ~59 GB derived-vector
-  tail). A `clear_only` cleanup job is exempt (it embeds nothing). The GPU re-embed UI
+  tail). A `clear_only` cleanup job is exempt (it embeds nothing). Turning the capability off while a
+  build waits or runs ends it: saving the settings cancels what waits and tells a running build to stop
+  (`ai_queue::cancel_index_builds`), and the worker cancels a claimed build that finds the capability
+  off, so a restart does not send pages again. The GPU re-embed UI
   (`src/pages/settings/ai-gpu-section.tsx`) mirrors the same gate: with Smart search off, both re-embed
   actions are disabled with an honest reason rather than offering an action the backend would refuse.
   Retrieval is gated where every read finds its embedding service:
@@ -88,7 +91,7 @@ capability it needs:
   — see §3) AND re-checked on EVERY per-tool call (`mcp_search_result`, `mcp_archive_status_result`,
   `mcp_usage_guide_result`), since config is read fresh per call. A user who turns the MCP server off
   mid-session while an external tool still holds the stdio connection is refused on the next call rather
-  than served.
+  than served. `search-history` also refuses with `kind-off` while browsing history is turned off.
 - **Skill** (`AiCapability::Skill` ⇒ `enabled && skill_enabled`): the MCP usage-guide tool requires `Mcp`
   to serve at all (above), and the `skill_enabled` sub-flag then governs whether the body is returned —
   `build_mcp_usage_guide` returns an honest disabled notice (empty sections) when the skill toggle is off.
@@ -195,7 +198,7 @@ config.ai.mcp_enabled` (both default `false`) and additionally bails if the app 
   archive: `archive-status` returns a degraded snapshot with an honest "locked" warning, and
   `search-history` refuses (errors via `ensure_app_lock_unlocked`) — neither bypasses App Lock
   (aligns with [ADR-005](decisions/005-app-lock-session-boundary.md)).
-- **Read-only surface — three tools, no mutation.** `search-history`, `archive-status`, and `usage-guide`.
+- **Read-only tools.** Browsing exposes `search-history`, `archive-status` and `usage-guide`. Agent retrieval adds `search-conversations` and `read-conversation` with a separate per-call device grant.
   There is **no write/mutation tool**. The search limit is clamped to `[1, 50]` in `ai/search.rs`, so no
   external caller can pull an unbounded page.
 - **The archive key never crosses to the caller.** The MCP server (`vault-worker/src/mcp.rs`) is a
@@ -277,10 +280,7 @@ the user's data, encrypted with the export password, and leaves out what the oth
 
 | Plane                          | Location                       | In canonical? | In the export file?  |
 | ------------------------------ | ------------------------------ | ------------- | -------------------- |
-| f32 vector store               | `derived/vectors/*.pkvec`      | No            | **No** (re-embedded) |
-| visit→content map (W-AI-4c)    | `derived/vectors/*.pkmap`      | No            | **No**               |
-| binary-recall plane (W-AI-5)   | `derived/vectors/*.pkbin`      | No            | **No**               |
-| int8-rescore plane (W-AI-5)    | `derived/vectors/*.pki8`       | No            | **No**               |
+| semantic index (page vectors)  | `derived/semantic-index/`      | No            | **No** (re-embedded) |
 | downloaded models              | `models/`                      | No            | **No** (re-download) |
 | Insights, AI queue, read model | `derived/intelligence.db`      | No            | **No** (rebuilt)     |
 | search index                   | `derived/search-index/`        | No            | **No** (rebuilt)     |
@@ -288,11 +288,11 @@ the user's data, encrypted with the export password, and leaves out what the oth
 | saved page text                | `sidecars/intelligence-blobs/` | No            | **Yes** (user data)  |
 | canonical facts                | `archive/history-vault.db`     | **Yes**       | Yes                  |
 
-- **Vectors never live in the database.** The hand-rolled `FlatVectorIndex`
-  (`ai/vector_index.rs`, planes in `ai/vector_planes.rs`, store in `ai/vector_store.rs`) writes only the
-  `.pkvec/.pkmap/.pkbin/.pki8` sidecar files under `derived/vectors/`. The export copies only the archive,
-  source-evidence and agent databases plus the audit, raw-snapshot and sidecar folders
-  (`migration/native.rs`), so the ~59 GB f32 tail is re-embedded on the target rather than shipped.
+- **Vectors never live in the database.** The browsing semantic index (`ai/page_vectors`) writes
+  int8 vectors, one per page text, in pieces under `derived/semantic-index/`, sealed with the
+  archive's key when the archive is encrypted. The export copies only the archive, source-evidence
+  and agent databases plus the audit, raw-snapshot and sidecar folders (`migration/native.rs`), so
+  the index is embedded again on the target rather than shipped.
 - **Ask chats move with the archive.** Conversations, messages, and agent run/step/citation traces live
   in `derived/agent.db` (`agent_store.rs`), encrypted with the data key. Until 2026-10 the export left them
   on the source machine as more private than browsing history; the user decided they are not, and that
@@ -323,7 +323,7 @@ The user's full local browsing history (canonical, in the encrypted Turso archiv
   pages, the Full Disk Access pane) accepts no `file://` at all. Until 2026-10-08 answer links went
   straight to `open_external_url`, which accepted any `file://` URL (found by the unit test audit).
 - **An external MCP caller is untrusted.** Mitigation: the MCP face is localhost stdio, opt-in +
-  default-OFF + unlock-gated, exposes only read-only search/status/guide tools, clamps the result limit to
+  default-OFF + unlock-gated, exposes read-only search, conversation read, status and guide tools, clamps the result limit to
   50, keeps the archive key in the app that owns the archive, and audits every query as `mcp_query`.
 - **The local network/machine is trusted.** PathKeep is a local-first desktop app; the MCP transport is
   stdio (no socket to attack), and content-fetch only reaches out to public hosts the user opted into,
@@ -360,3 +360,7 @@ These are flagged for later; none blocks the shipped surface, but each is a real
 - **A full prompt-injection red-team is recommended.** Basic adversarial cases are covered by the sandbox
   contract and read-only tools; a dedicated red-team over injected page titles/URLs would harden the
   assumption that untrusted LLM steering cannot exfiltrate.
+
+### Agent conversations
+
+Three installation-bound opt-ins further restrict Assistant, semantic indexing and MCP. The global master and matching capability gate each path. Ask retrieves bounded excerpts locally and supplies each with a reader citation. The harness checks continuing permission before the next provider turn. The MCP owner checks unlock, kind visibility and MCP permission for both search and read, including continuation requests. Agent embedding checks consent before provider resolution and between batches. A remote embedding service receives the readable passages selected for embedding; the in-app model runs locally. Native payloads, attachment files and working-directory metadata are outside the retrieval contract. The Agent semantic pages use the Agent search encryption key in encrypted archives. [Wire contracts](desktop-command-surface.md#agent-conversation-ai-access)

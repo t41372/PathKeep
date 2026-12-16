@@ -28,7 +28,7 @@ pub(super) fn lexical_page(vault: &Vault, request: &AiSearchRequest) -> Result<A
         starred: request.starred_only.unwrap_or(false),
         ..Default::default()
     };
-    let step = crate::search::page(vault, query, request.cursor.as_deref())?;
+    let step = crate::search::page(vault, query, request.cursor.as_deref(), request.holder)?;
     response(
         step,
         request,
@@ -55,11 +55,14 @@ fn response(
     reason: &str,
 ) -> Result<AiSearchResponse> {
     let max = step.items.first().map_or(1., |hit| hit.score).max(f32::MIN_POSITIVE);
-    let note_codes = if provider == "lexical-fallback" {
+    let mut note_codes = if provider == "lexical-fallback" {
         vec![AiSearchNote::LexicalFallbackNoProvider]
     } else {
         vec![]
     };
+    if step.similar_spellings {
+        note_codes.push(AiSearchNote::SimilarSpellings);
+    }
     let reason = if request.starred_only.unwrap_or(false) {
         format!("{reason}{MATCH_REASON_STARRED_SUFFIX}")
     } else {

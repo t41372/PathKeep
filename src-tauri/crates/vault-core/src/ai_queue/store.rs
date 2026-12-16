@@ -33,7 +33,7 @@ pub(crate) fn enqueue_index_job(
         AiJobPayload::Index {
             request: request.clone(),
             model: model.map(str::to_owned),
-            cursor: IndexBackfillCursor::default(),
+            progress: crate::IndexBuildProgress::default(),
         },
         paused,
     )
@@ -53,10 +53,10 @@ pub(crate) fn load_ai_queue_status(
         connection,
         &[AiQueueJobType::IndexBuild, AiQueueJobType::IndexClear],
     )?;
-    // `payload_json` is selected as the last column so the Activity page gets a determinate index-build
-    // bar: the index payload's resumable cursor (embedded/scanned/scan_target) is parsed per row in
-    // `decode_ai_job_row_with_progress`. Retired assistant jobs (and any unparseable payload) leave the three
-    // progress fields `None` — a bad row never wedges the read model.
+    // `payload_json` is selected as the last column so the Activity page shows how far an index
+    // build is: `decode_ai_job_row_with_progress` reads the progress its payload keeps. Retired
+    // assistant jobs (and any unparseable payload) leave it `None`, so a bad row never wedges the
+    // read model.
     let page = list_jobs(connection, None, limit)?;
     Ok(AiQueueStatus {
         paused,
@@ -90,7 +90,7 @@ pub(crate) fn load_queue_job_counts(
 /// This is deliberately broader than the read-model `queued` count, which sees only `queued`/`stale`.
 /// The bug it fixes: a job orphaned in `running` (its worker died — stale heartbeat / expired lease)
 /// is invisible to a `queued`-gated kick, so the drain is never spawned, so `claim_next_ai_job` (which
-/// would `mark_stale_jobs` it back to `stale` and re-claim from its cursor) is never called. The job
+/// would `mark_stale_jobs` it back to `stale` and claim it again) is never called. The job
 /// then sits in `running` forever across every app launch and never resumes. Counting orphaned
 /// `running` jobs here (mirroring EXACTLY the two orphan predicates `mark_stale_jobs` uses, so this
 /// count equals what the next claim will actually recover) lets the periodic status poll kick the
@@ -110,7 +110,7 @@ pub(crate) fn count_recoverable_ai_jobs(
            -- claimable now: queued or already-stale work that is due
            (state IN ('queued', 'stale') AND available_at <= ?1)
            OR
-           -- orphaned running (mark_stale_jobs branch 2 → 'stale' → reclaim from cursor)
+           -- orphaned running (mark_stale_jobs branch 2 → 'stale' → claimed again)
            (state = 'running'
               AND COALESCE(stop_requested, 0) = 0
               AND heartbeat_at IS NOT NULL
@@ -174,7 +174,7 @@ pub(crate) fn claim_next_ai_job(
         };
 
         // Crashes cannot bypass the retry budget. Preserve the last service error as a pause;
-        // exhausted local work fails. Only a new durable cursor earns back attempts.
+        // exhausted local work fails. Only a newly saved piece earns back attempts.
         if attempt >= max_attempts {
             connection.execute(
                 "UPDATE ai_jobs
@@ -321,70 +321,49 @@ pub(crate) fn heartbeat_ai_job(connection: &Session<'_>, job_id: i64) -> Result<
     Ok(())
 }
 
-/// Outcome of a [`persist_index_cursor`] write, distinguishing a real lease loss from a benign skip.
-///
-/// The embed loop MUST react differently to "the lease was reclaimed by another worker" (abort —
-/// keeping going would let two workers double-write the vector store) versus "the job is not
-/// an index job / no longer exists" (a harmless no-op the caller can ignore). A bare row count could
-/// not tell these apart, so the cursor write returns this enum.
-pub(crate) fn persist_index_cursor(
+/// Writes a running index build's progress into its job. The build stops when this says the
+/// lease was lost: a worker that took the job over writes the same files.
+pub(crate) fn persist_index_progress(
     connection: &Session<'_>,
     job_id: i64,
-    cursor: &IndexBackfillCursor,
-    summary: Option<&str>,
-) -> Result<CursorPersistOutcome> {
+    progress: crate::IndexBuildProgress,
+    saved: bool,
+) -> Result<ProgressPersistOutcome> {
     let Some(mut payload) = load_optional_ai_job_payload(connection, job_id)? else {
-        return Ok(CursorPersistOutcome::NotIndexJob);
+        return Ok(ProgressPersistOutcome::NotIndexJob);
     };
-    let AiJobPayload::Index { cursor: stored, .. } = &mut payload else {
-        return Ok(CursorPersistOutcome::NotIndexJob);
+    let AiJobPayload::Index { progress: stored, .. } = &mut payload else {
+        return Ok(ProgressPersistOutcome::NotIndexJob);
     };
-    // PRESERVE the determinate scan denominator across resumes: the backfill captures `scan_target`
-    // ONCE at the build's true start and reports `0` ("unknown") on every resume, so a fresh build
-    // sets it here while a resume keeps the value already stored. Without this, a resumed cursor would
-    // clobber the original target with 0 and the Activity bar would lose its denominator mid-build.
-    let previous_history_id = stored.next_history_id;
-    let scan_target = if cursor.scan_target > 0 { cursor.scan_target } else { stored.scan_target };
-    // Same preserve-on-resume contract for the embed denominator: a resume reports 0, so keep the
-    // value captured at the build's true start rather than clobbering it.
-    let embed_target =
-        if cursor.embed_target > 0 { cursor.embed_target } else { stored.embed_target };
-    let lineage = cursor.lineage.clone().or_else(|| stored.lineage.clone());
-    *stored = IndexBackfillCursor { lineage, scan_target, embed_target, ..cursor.clone() };
-    // Keep the original rebuild intent. The persisted cursor gates the one-time wipe and the
-    // worker still needs that intent when a resumed full rebuild completes and retires old indexes.
-    let payload_json = serde_json::to_string(&payload)?;
+    *stored = progress;
     let now = now_rfc3339();
-    // DURABLE PROGRESS EARNS BACK THE RETRY BUDGET: the attempt counter increments on every
-    // CLAIM, so a long build that makes real progress but is INTERRUPTED (app quit → stale → reclaim)
-    // `max_attempts` times would otherwise hit the retry bound and go terminal despite advancing — the
-    // common case for a user who keeps interrupting a slow first fill. Resetting `attempt` to 0 here, at
-    // the durable-progress checkpoint, means only a build that makes NO progress across the whole budget
-    // is judged genuinely wedged; a slow-but-progressing, frequently-interrupted build keeps resuming.
+    // SAVED PROGRESS EARNS BACK THE RETRY BUDGET: the attempt counter increments on every claim,
+    // so a long build that keeps saving pieces but is interrupted (app quit, stale, reclaim)
+    // `max_attempts` times would otherwise go terminal despite advancing, the common case for a
+    // user who keeps interrupting a slow first build. A build saves a piece only after reading
+    // pages it had not saved, so only a build that saves nothing across the budget is wedged.
     let updated = connection.execute(
         "UPDATE ai_jobs
          SET payload_json = ?1,
-             summary = COALESCE(?2, summary),
-             updated_at = ?3,
-             heartbeat_at = ?3,
-             lease_expires_at = ?4,
-             attempt = CASE WHEN ?6 THEN 0 ELSE attempt END
-         WHERE id = ?5 AND state = 'running'",
+             updated_at = ?2,
+             heartbeat_at = ?2,
+             lease_expires_at = ?3,
+             attempt = CASE WHEN ?5 THEN 0 ELSE attempt END
+         WHERE id = ?4 AND state = 'running'",
         params![
-            payload_json,
-            summary,
+            serde_json::to_string(&payload)?,
             now,
             lease_expires_at(AI_JOB_LEASE_SECONDS),
             job_id,
-            cursor.next_history_id > previous_history_id
+            saved
         ],
     )?;
     Ok(if updated == 1 {
-        CursorPersistOutcome::Persisted
+        ProgressPersistOutcome::Persisted
     } else {
         // The row exists as an index job (we loaded its payload) but the running-state guard matched
         // nothing → the lease was reclaimed (stale-swept) out from under this worker.
-        CursorPersistOutcome::LeaseLost
+        ProgressPersistOutcome::LeaseLost
     })
 }
 
@@ -819,31 +798,20 @@ fn decode_ai_job_row(row: &Row) -> vault_store::Result<AiQueueJob> {
             None
         },
         // The row-only decode (no `payload_json`) leaves progress unknown; the status path uses
-        // `decode_ai_job_row_with_progress`, which fills these from the index cursor.
-        progress_embedded: None,
-        progress_scanned: None,
-        progress_scan_target: None,
-        progress_embed_target: None,
+        // `decode_ai_job_row_with_progress` fills this from an index job's payload.
+        index_progress: None,
     })
 }
 
-/// Decodes one queue row INCLUDING index-build progress parsed from `payload_json` (column index 15).
-///
-/// The Activity page renders a determinate bar for a running index build, so this enriches the base
-/// read model with the resumable cursor's `embedded_so_far` (vectors embedded), `next_history_id`
-/// (scan watermark), and `scan_target` (scan denominator). ONLY an [`AiJobPayload::Index`] carries a
-/// cursor, so an assistant job leaves all three `None`; a payload that fails to parse (schema drift /
-/// corruption) is treated the same way rather than erroring the whole status read on one bad row.
+/// Decodes one queue row with the progress an index job keeps in `payload_json` (column 15). A
+/// payload that fails to parse leaves it `None` rather than failing the whole status read.
 pub(super) fn decode_ai_job_row_with_progress(row: &Row) -> vault_store::Result<AiQueueJob> {
     let mut job = decode_ai_job_row(row)?;
     let payload_json: String = row.get(15)?;
-    if let Ok(AiJobPayload::Index { cursor, .. }) =
+    if let Ok(AiJobPayload::Index { progress, .. }) =
         serde_json::from_str::<AiJobPayload>(&payload_json)
     {
-        job.progress_embedded = Some(cursor.embedded_so_far);
-        job.progress_scanned = Some(cursor.next_history_id);
-        job.progress_scan_target = Some(cursor.scan_target);
-        job.progress_embed_target = Some(cursor.embed_target);
+        job.index_progress = Some(progress);
     }
     Ok(job)
 }

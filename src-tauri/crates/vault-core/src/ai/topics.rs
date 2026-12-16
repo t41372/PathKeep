@@ -7,7 +7,8 @@
 //! missing vectors, labels, ordering, drill-down and the 31-day limit. Measurements:
 //! `docs/architecture/research/2026-10-topics-of-a-period.md`.
 
-use super::{FlatVectorIndex, agent_tools::AgentToolContext};
+use super::agent_tools::AgentToolContext;
+use super::page_vectors::Serving;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -21,7 +22,18 @@ struct Page {
     last: i64,
     newest: i64,
     domain: String,
-    position: Option<(i64, i64, usize)>,
+    /// Each of its url rows visited in the period, with that row's newest visit (time, id).
+    urls: Vec<(i64, i64, i64)>,
+}
+impl Page {
+    /// The vector of its newest visit in the period whose url row has one.
+    fn vector(&self, serving: &Serving) -> Option<u32> {
+        self.urls
+            .iter()
+            .filter_map(|&(url, time, id)| Some(((time, id), serving.url_vector(url)?)))
+            .max_by_key(|&(at, _)| at)
+            .map(|(_, vector)| vector)
+    }
 }
 
 /// Keeps topics independent of the Insights build and on the same serving model as Ask search.
@@ -67,54 +79,33 @@ fn build(
         .embedding_provider
         .as_ref()
         .ok_or_else(|| unavailable("no embedding provider is configured"))?;
-    super::validate_provider(provider, crate::AiProviderPurpose::Embedding)
-        .map_err(|error| unavailable(&error.to_string()))?;
-    let lease = super::generations::resolve(
-        &context.vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    .ok_or_else(|| unavailable("the semantic index is empty"))?;
-    let paths = lease.paths();
-    let index =
-        FlatVectorIndex::open(paths, &provider.config.id, &provider.config.default_model)
-            .map_err(|error| unavailable(&format!("the semantic index cannot be read: {error}")))?;
-    ensure!(
-        !index.is_empty(),
-        unavailable("the semantic index is empty; build it in Settings → AI")
-    );
-    let engine = super::embedding_engine::select_embedding_provider(&context.paths, provider)
-        .map_err(|error| unavailable(&error.to_string()))?;
-    if super::search::semantic_config_drift_reason(paths, provider, &engine, &index, index.dim())?
-        .is_some()
-    {
-        return Err(unavailable(
-            "the semantic index has drifted from this model; rebuild it in Settings → AI",
-        ));
-    }
-    let cancel = CancelToken::new();
-    let positions = super::visit_position_map::load(
-        paths,
-        &provider.config.id,
-        &provider.config.default_model,
-        &index,
-        &cancel,
-    )?;
-    let pages = load_pages(context, (start, end), positions)?;
+    let serving = Serving::for_provider(&context.vault, provider, &CancelToken::new())
+        .map_err(|error| unavailable(&format!("the semantic index cannot be read: {error}")))?
+        .map_err(|why| unavailable(&why.to_string()))?;
+    let pages = load_pages(context, (start, end))?;
     let total_pages = pages.len();
     let total_visits = pages.iter().map(|p| p.visits).sum::<u64>();
     let mut pages = pages;
     pages.sort_unstable_by(|a, b| b.visits.cmp(&a.visits).then(a.id.cmp(&b.id)));
+    let numbers = pages.iter().map(|page| page.vector(&serving)).collect::<Vec<_>>();
+    let mut read =
+        serving.vectors(&numbers.iter().flatten().copied().collect::<Vec<_>>())?.into_iter();
     let mut vectors = Vec::new();
-    pages.retain(|page| {
-        let Some((_, _, position)) = page.position else { return false };
-        let mut vector = index.vector_at(position);
-        if !normalize(&mut vector) {
-            return false;
+    let mut keep = Vec::with_capacity(numbers.len());
+    for number in &numbers {
+        let Some(_) = number else {
+            keep.push(false);
+            continue;
+        };
+        let mut vector = read.next().expect("one vector per number");
+        let usable = normalize(&mut vector);
+        if usable {
+            vectors.push(vector);
         }
-        vectors.push(vector);
-        true
-    });
+        keep.push(usable);
+    }
+    let mut keep = keep.into_iter();
+    pages.retain(|_| keep.next().expect("one answer per page"));
     let not_indexed = total_pages - pages.len();
     let weights = pages.iter().map(|p| p.visits).collect::<Vec<_>>();
     // The release month probe stays below two seconds on one worker; see the research note.
@@ -258,16 +249,12 @@ fn summarize(
     topics
 }
 
-fn load_pages(
-    context: &AgentToolContext,
-    (start, end): (i64, i64),
-    positions: Vec<u32>,
-) -> Result<Vec<Page>> {
+fn load_pages(context: &AgentToolContext, (start, end): (i64, i64)) -> Result<Vec<Page>> {
     let control = context.run_control.clone();
     context.vault.read(Db::Archive, move |s| {
         let mut pages = HashMap::<i64, Page>::new();
         s.for_each(
-            "SELECT v.id,u.page_id,v.visit_time_ms,COALESCE(p.registrable_domain,'')
+            "SELECT v.id,u.page_id,v.visit_time_ms,COALESCE(p.registrable_domain,''),v.url_id
              FROM visits v INDEXED BY idx_visits_visible_time_id
              CROSS JOIN urls u ON u.id=v.url_id CROSS JOIN pages p ON p.id=u.page_id
              WHERE v.reverted_at IS NULL AND v.visit_time_ms>=?1 AND v.visit_time_ms<?2",
@@ -288,7 +275,7 @@ fn load_pages(
                         last: time,
                         newest: id,
                         domain: r.get(3)?,
-                        position: None,
+                        urls: Vec::new(),
                     }),
                 };
                 page.visits += 1;
@@ -297,11 +284,11 @@ fn load_pages(
                     page.last = time;
                     page.newest = id;
                 }
-                if let Some(&position) = positions.get(id as usize)
-                    && position != super::visit_position_map::ABSENT
-                    && page.position.is_none_or(|(at, visit, _)| (time, id) > (at, visit))
-                {
-                    page.position = Some((time, id, position as usize));
+                let url = r.get::<i64>(4)?;
+                match page.urls.iter_mut().find(|(row, ..)| *row == url) {
+                    Some(newest) if (time, id) > (newest.1, newest.2) => *newest = (url, time, id),
+                    Some(_) => {}
+                    None => page.urls.push((url, time, id)),
                 }
                 Ok(())
             },

@@ -1,12 +1,12 @@
-//! Leftover semantic-index sidecar directory and the stable provider/model file name.
+//! Where the browsing semantic index and what earlier versions left of theirs sit on disk,
+//! and the stable provider/model name an index's folder is named by.
 //!
 //! ## Responsibilities
-//! - Derive the stable provider/model name every vector file (`.pkvec`, planes, maps) is named by.
-//! - Report the bytes still sitting in the old semantic-index sidecar directory.
-//! - Keep the old sidecar clear step a harmless no-op for derived-state cleanup.
+//! - Derive the stable provider/model name each index folder is named by.
+//! - Name the folders of the semantic storage bucket and report the bytes they take.
 //!
 //! ## Not responsible for
-//! - Storing or searching vectors (that is `ai::vector_store` and the derived planes).
+//! - Storing or searching vectors (`ai::page_vectors`).
 //!
 //! ## Dependencies
 //! - Uses `ProjectPaths` for the existing sidecar directory contract.
@@ -18,43 +18,24 @@
 
 use crate::{config::ProjectPaths, utils::sha256_hex};
 use anyhow::Result;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-/// Clears optional vector sidecar rows for one provider/model pair.
-///
-/// There is no vector sidecar in the default build, so this is a harmless no-op
-/// that keeps derived-state cleanup and semantic-index clear requests bounded.
-pub async fn clear_provider_embeddings(
-    _paths: &ProjectPaths,
-    _provider_id: &str,
-    _model: &str,
-) -> Result<usize> {
-    Ok(0)
-}
+use std::path::{Path, PathBuf};
 
 /// The bytes the semantic index takes on disk, for Settings → Storage: its vectors and visit
 /// maps, and anything earlier versions left in the old sidecar folder.
 pub fn sidecar_storage_bytes(paths: &ProjectPaths) -> u64 {
-    // The index is in `derived/vectors`; the old sidecar folder only holds what earlier
-    // versions left there.
-    directory_size(&paths.vectors_dir) + directory_size(&sidecar_root(paths))
+    storage_roots(paths).map(|root| artifact_size(&root)).sum()
 }
 
-/// Returns the root directory reserved for optional vector sidecar tables.
-///
-/// The path stays stable even while the default build does not create or open a
-/// vector database there.
-pub fn sidecar_root(paths: &ProjectPaths) -> PathBuf {
-    paths.semantic_index_dir.clone()
+pub(super) fn storage_roots(paths: &ProjectPaths) -> impl Iterator<Item = PathBuf> + '_ {
+    vault_layout::usage_members(vault_layout::ArchiveLayout::NEWEST)
+        .filter(|s| s.lifecycle.usage.bucket == Some(vault_layout::UsageBucket::Semantic))
+        .map(|s| paths.artifact_path(s.id))
 }
 
 /// Derives the stable file name for one provider/model pair.
 ///
-/// Every vector file of an index (`.pkvec`, planes, visit maps) is named by it, so embeddings of
-/// different models never share a file. Changing it orphans every existing index.
+/// Each model's index has its own folder of this name, so vectors of different models never
+/// share a file. Changing it orphans every existing index.
 pub fn provider_table_name(provider_id: &str, model: &str) -> String {
     let provider = provider_id
         .chars()
@@ -64,18 +45,14 @@ pub fn provider_table_name(provider_id: &str, model: &str) -> String {
     format!("pathkeep_{provider}_{}", &digest[..12])
 }
 
-fn directory_size(path: &Path) -> u64 {
-    let Ok(metadata) = fs::metadata(path) else {
-        return 0;
-    };
-
-    if metadata.is_file() {
-        return metadata.len();
-    }
-
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-
-    entries.flatten().map(|entry| directory_size(&entry.path())).sum()
+/// Preserves the semantic reader's treatment of a root that is itself a regular file.
+pub(crate) fn artifact_size(path: &Path) -> u64 {
+    walkdir::WalkDir::new(path)
+        .follow_root_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum()
 }

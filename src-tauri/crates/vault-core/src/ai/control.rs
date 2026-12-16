@@ -48,18 +48,25 @@ pub(super) async fn await_with_ai_cancellation<T, F>(
 where
     F: Future<Output = Result<T>>,
 {
-    checkpoint_ai_run(control, detail)?;
     if control.is_none() {
         return future.await;
     }
+    await_or_stop(|| checkpoint_ai_run(control, detail), future).await
+}
 
+/// Awaits `future`, asking `stop` before it starts and every 250 ms while it runs: an error
+/// from `stop` ends the wait, and the future is dropped unfinished. For a build whose stop
+/// check is its own closure rather than an `AiRunControl`.
+pub(super) async fn await_or_stop<T, F>(stop: impl Fn() -> Result<()>, future: F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    stop()?;
     tokio::pin!(future);
     loop {
         tokio::select! {
             result = &mut future => return result,
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {
-                checkpoint_ai_run(control, detail)?;
-            }
+            _ = tokio::time::sleep(Duration::from_millis(250)) => stop()?,
         }
     }
 }

@@ -6,7 +6,7 @@
 //! host API at scale. They are the contract, so they must not be stubbed.
 
 use super::*;
-use crate::ai::tests::native::fixtures::{SeedVisit, seed_visits};
+use crate::ai::test_archive::{SeedVisit, seed_visits};
 use crate::models::{AppConfig, ArchiveMode};
 
 /// A multi-thread tokio runtime: REQUIRED so the host fn's `block_in_place` + `Handle::block_on`
@@ -527,4 +527,36 @@ fn code_mode_pages_and_id_lookups_reach_beyond_the_old_newest_window() {
     assert_eq!(result["old"], json!([1, 1107]));
     assert_eq!(result["count"], 1107);
     assert_eq!(result["unique"], 1107);
+}
+
+/// What can go wrong when a script's search ends while it pages:
+/// - the cursor's refusal reads like a spent budget or a cancel ("refused by host"), so the
+///   script cannot do what the tool's description tells it: start that search again;
+/// - the refusal closes the channel, so the search started again is refused too;
+/// - the run reports a limit it never reached.
+#[test]
+fn a_script_is_told_its_search_ended_and_can_start_it_again() {
+    let _budget = WallTimeBudgetGuard::set(Duration::from_secs(120));
+    let context = empty_context();
+    crate::test_support::search::seed_pages(&context.vault, 30);
+    let rt = runtime();
+    let source = r#"
+        const ask=(query,sort,cursor)=>query_history({query,plane:'bm25',sort,limit:10,cursor});
+        const first=ask('common','oldest',null);
+        // Four other searches that wait for their next page take the first one's place.
+        for (const [query,sort] of [['common','newest'],['transport','oldest'],['transport','newest'],['common transport','oldest']]) {
+            if (!ask(query,sort,null).hasMore) throw new Error('a search did not wait');
+        }
+        let message='';
+        try { ask('common','oldest',first.nextCursor); } catch (e) { message=String(e.message); }
+        let cursor=null, count=0;
+        do { const page=ask('common','oldest',cursor); count+=page.rows.length; cursor=page.nextCursor; } while (cursor);
+        return {message,count};
+    "#;
+    let outcome = super::run_code_in_sandbox(source, &context, rt.handle().clone(), None);
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    assert_eq!(outcome.limits_hit, None);
+    let result: Value = serde_json::from_str(&outcome.model_text).unwrap();
+    assert_eq!(result["message"], crate::search::SEARCH_ENDED, "{result}");
+    assert_eq!(result["count"], 30, "{result}");
 }

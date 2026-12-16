@@ -2,14 +2,15 @@
 //! Not responsible for: naming subjects, changing lexical families, or embedding on reads.
 //! Failure modes: searches in two groups or none; missing vectors vanish; short-only groups;
 //! unstable cap/ties; the same trail/page is counted twice through different wordings; pages
-//! outside trails leak; a generation or position changes while reading.
+//! outside trails leak; an Insights generation or the index's publication changes while reading.
 //! Tests: cap and shared-trail accounting below; cluster edges in search_groups_cluster;
 //! semantic-index.spec.ts covers real index/build/report integration and the 31-day boundary.
 
 use super::{
     agent_tools::AgentToolContext,
+    page_vectors::{Serving, query_key},
     search_groups_cluster::{cluster, normalize},
-    search_vectors,
+    similar_searches::is_short,
 };
 use crate::{AiProviderRuntime, AiRunControl, Vault};
 use anyhow::{Context, Result, ensure};
@@ -38,6 +39,8 @@ struct Opened {
     title: Option<String>,
     url: String,
     site: String,
+    /// The visit's url row: what the index gives a vector.
+    url_row: i64,
 }
 
 fn limit(rows: &mut Vec<Search>) -> Vec<Search> {
@@ -105,49 +108,42 @@ pub(super) async fn report(
         let provider = context.embedding_provider.as_ref().context(
             "searches unavailable: no embedding provider is configured. Use intelligence_report report=\"search_trails\".",
         )?;
-        let input = prepare(&context.vault, provider, bounds, zone, None, context.run_control.as_ref())?;
+        let serving = serving(&context.vault, provider)?;
+        let input = prepare(&context.vault, &serving, bounds, zone, None, context.run_control.as_ref())?;
         Ok(build(&context.vault, provider, input, window, group.as_deref(), context.run_control.as_ref(), context.time_zone)?.report)
     })
         .await?
 }
 
+/// The serving index Ask's searches report reads, or why it can't.
+fn serving(vault: &Vault, provider: &AiProviderRuntime) -> Result<Serving> {
+    Serving::for_provider(vault, provider, &vault_store::CancelToken::new())?.map_err(|why| {
+        anyhow::anyhow!(
+            "searches unavailable: {why}. Use intelligence_report report=\"search_trails\"."
+        )
+    })
+}
+
 /// Pins all inputs before quadratic linkage; snapshots can digest them and skip linkage entirely.
 pub(super) struct Prepared {
-    page_index: super::FlatVectorIndex,
-    search_index: super::FlatVectorIndex,
-    positions: HashMap<u64, usize>,
-    page_positions: super::visit_position_map::PointLookup,
+    serving: Serving,
+    /// The vector number of each search the index has one for.
+    numbers: HashMap<String, u32>,
     generations: Vec<(String, i64)>,
     rows: Vec<Search>,
     opened: HashMap<Trail, Vec<Opened>>,
-    _generation: crate::Vault,
     bounds: (i64, i64),
     pub digest: String,
 }
 
 pub(super) fn prepare(
     vault: &Vault,
-    provider: &AiProviderRuntime,
+    serving: &Serving,
     bounds: (i64, i64),
     zone: crate::intelligence::InsightsZone,
     profile: Option<&str>,
     control: Option<&Arc<dyn AiRunControl>>,
 ) -> Result<Prepared> {
-    let pinned = super::generations::serving_vault(
-        vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    .context("the semantic index is empty")?;
-    let vault = &pinned;
-    let page_index = search_vectors::available(vault.paths(), provider).map_err(|e| {
-        anyhow::anyhow!(
-            "searches unavailable: {e}. Use intelligence_report report=\"search_trails\"."
-        )
-    })?;
-    let search_index = search_vectors::open(vault.paths(), provider, page_index.dim())?;
-    let positions =
-        (0..search_index.len()).map(|i| (search_index.key(i), i)).collect::<HashMap<_, _>>();
     let generations = generations(vault)?;
     let row_control = control.cloned();
     let profile = profile.map(str::to_owned);
@@ -182,7 +178,7 @@ pub(super) fn prepare(
                 // millions of event copies just to detect a changed search or undo.
                 events.update(record.get::<i64>(6)?.to_le_bytes());
                 events.update(time.to_le_bytes());
-                events.update(search_vectors::key(&row.query).to_le_bytes());
+                events.update(query_key(&row.query));
                 for text in [record.get::<String>(1)?,record.get::<String>(3)?] {
                     events.update((text.len() as u64).to_le_bytes());
                     events.update(text.as_bytes());
@@ -196,51 +192,49 @@ pub(super) fn prepare(
         )?;
         Ok((rows.into_values().collect::<Vec<_>>(),hex::encode(events.finalize())))
     })?;
+    let mut numbers = HashMap::new();
+    for row in &rows {
+        if let Some(number) = serving.query_number(&row.query)? {
+            numbers.insert(row.query.clone(), number);
+        }
+    }
     let mut candidates = rows
         .iter()
-        .filter(|row| {
-            !search_vectors::is_short(&row.query)
-                && positions
-                    .get(&search_vectors::key(&row.query))
-                    .is_some_and(|&p| search_index.has_vector(p))
-        })
+        .filter(|row| !is_short(&row.query) && numbers.contains_key(&row.query))
         .collect::<Vec<_>>();
     candidates.sort_by(|a, b| {
         b.trails.len().cmp(&a.trails.len()).then(a.first.cmp(&b.first)).then(a.query.cmp(&b.query))
     });
     let trails = candidates.into_iter().take(4096).flat_map(|r| r.trails.iter().cloned()).collect();
     let opened = load_opened(vault, &trails, control)?;
-    let mut page_positions = super::visit_position_map::PointLookup::open(
-        vault.paths(), &provider.config.id, &provider.config.default_model, &page_index,
-    )?.context("searches unavailable: the semantic index is being published; retry, or use intelligence_report report=\"search_trails\".")?;
-    // No titles in the digest or persisted card. A title change matters only through the content
-    // key selected by the published visit map. Sort hash-map entries for a deterministic digest.
+    // No titles in the digest or persisted card. A title change matters only through the key of
+    // the text its url row's vector was made from. Sort hash-map entries for a deterministic digest.
+    let vectors = opened
+        .values()
+        .flatten()
+        .filter_map(|v| serving.url_vector(v.url_row))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let keys =
+        vectors.iter().copied().zip(serving.vector_keys(&vectors)?).collect::<HashMap<_, _>>();
     let mut evidence = opened
         .iter()
         .map(|(trail, visits)| {
             let mut pages = visits
                 .iter()
                 .map(|v| {
-                    let position = page_positions.get(v.id)?;
-                    let vector = position.map(|p| (page_index.key(p), page_index.has_vector(p)));
-                    Ok((v.id, v.page, v.time, vector))
+                    let key = serving.url_vector(v.url_row).map(|n| hex::encode(keys[&n]));
+                    (v.id, v.page, v.time, key)
                 })
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Vec<_>>();
             pages.sort();
-            Ok(((trail.0.clone(), trail.2.clone()), pages))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    evidence.sort();
-    let indexed = rows
-        .iter()
-        .map(|row| {
-            positions
-                .get(&search_vectors::key(&row.query))
-                .map(|&p| search_index.has_vector(p))
-                .unwrap_or(false)
+            ((trail.0.clone(), trail.2.clone()), pages)
         })
         .collect::<Vec<_>>();
-    let identity = super::search_group_signatures::identity(vault.paths(), provider, zone.name())?;
+    evidence.sort();
+    let indexed = rows.iter().map(|row| numbers.contains_key(&row.query)).collect::<Vec<_>>();
+    let identity = super::search_group_signatures::grouping_identity(serving, zone.name());
     // Navigation generations are publication guards, not grouping evidence. A rebuild of an
     // unchanged month must update its cheap signature without repeating linkage.
     let searches = rows
@@ -264,18 +258,7 @@ pub(super) fn prepare(
         evidence,
         indexed,
     ))?);
-    Ok(Prepared {
-        _generation: pinned.clone(),
-        page_index,
-        search_index,
-        positions,
-        page_positions,
-        generations,
-        rows,
-        opened,
-        bounds,
-        digest,
-    })
+    Ok(Prepared { serving: serving.clone(), numbers, generations, rows, opened, bounds, digest })
 }
 
 pub(super) struct Grouped {
@@ -286,7 +269,7 @@ pub(super) struct Grouped {
 /// The same linkage and ordering feed both surfaces; only Ask hydrates its model-facing evidence.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build(
-    _vault: &Vault,
+    vault: &Vault,
     provider: &AiProviderRuntime,
     input: Prepared,
     window: Value,
@@ -294,70 +277,65 @@ pub(super) fn build(
     control: Option<&Arc<dyn AiRunControl>>,
     time_zone: chrono_tz::Tz,
 ) -> Result<Grouped> {
-    let Prepared {
-        _generation,
-        page_index,
-        search_index,
-        positions,
-        mut page_positions,
-        generations,
-        rows,
-        opened,
-        bounds,
-        ..
-    } = input;
-    let vault = &_generation;
+    let Prepared { serving, numbers, generations, rows, opened, bounds, .. } = input;
     let total = rows.len();
     let searches = rows.iter().map(|r| r.searches).sum::<u64>();
     let mut short = Vec::new();
     let mut not_indexed = Vec::new();
     let mut eligible = Vec::new();
     for row in rows {
-        if search_vectors::is_short(&row.query) {
+        if is_short(&row.query) {
             short.push(row);
-        } else if positions
-            .get(&search_vectors::key(&row.query))
-            .is_none_or(|&p| !search_index.has_vector(p))
-        {
+        } else if !numbers.contains_key(&row.query) {
             not_indexed.push(row);
         } else {
             eligible.push(row);
         }
     }
     let omitted = limit(&mut eligible);
+    // Each search's own vector, and the vectors of the three pages its trails opened most: of
+    // each page, its newest trail visit whose url row has one (visits can carry other titles).
+    let searched = serving
+        .query_vectors(&eligible.iter().map(|row| numbers[&row.query]).collect::<Vec<_>>())?;
+    let page_numbers = eligible
+        .iter()
+        .map(|row| {
+            let top = group_pages(&row.trails, &opened);
+            top.iter()
+                .take(3)
+                .filter_map(|(page, _)| {
+                    row.trails
+                        .iter()
+                        .filter_map(|t| opened.get(t))
+                        .flatten()
+                        .filter(|visit| visit.page == page.page)
+                        .filter_map(|visit| {
+                            Some(((visit.time, visit.id), serving.url_vector(visit.url_row)?))
+                        })
+                        .max_by_key(|&(at, _)| at)
+                        .map(|(_, vector)| vector)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let wanted = page_numbers.iter().flatten().copied().collect::<BTreeSet<_>>();
+    let wanted = wanted.into_iter().collect::<Vec<_>>();
+    let page_vectors =
+        wanted.iter().copied().zip(serving.vectors(&wanted)?).collect::<HashMap<_, _>>();
     let mut vectors = Vec::with_capacity(eligible.len());
-    for row in &eligible {
+    for (searched, pages) in searched.into_iter().zip(&page_numbers) {
         super::control::checkpoint_ai_run(control, "combining search and opened-page vectors")?;
-        let mut vector = search_index.vector_at(positions[&search_vectors::key(&row.query)]);
+        let mut vector = searched.clone();
         normalize(&mut vector);
-        let top = group_pages(&row.trails, &opened);
-        let mut page_mean = vec![0.; page_index.dim()];
+        let mut page_mean = vec![0.; vector.len()];
         let mut count = 0;
-        for (page, _) in top.iter().take(3) {
-            // Different visits can carry different titles; take the newest indexed trail visit.
-            let mut newest = None;
-            for visit in row
-                .trails
-                .iter()
-                .filter_map(|t| opened.get(t))
-                .flatten()
-                .filter(|visit| visit.page == page.page)
-            {
-                if let Some(position) = page_positions.get(visit.id)?
-                    && newest.is_none_or(|(time, id, _)| (visit.time, visit.id) > (time, id))
-                {
-                    newest = Some((visit.time, visit.id, position));
+        for number in pages {
+            let mut page_vector = page_vectors[number].clone();
+            if normalize(&mut page_vector) {
+                for (a, b) in page_mean.iter_mut().zip(page_vector) {
+                    *a += b;
                 }
-            }
-            let position = newest.map(|(_, _, position)| position);
-            if let Some(p) = position {
-                let mut page_vector = page_index.vector_at(p);
-                if normalize(&mut page_vector) {
-                    for (a, b) in page_mean.iter_mut().zip(page_vector) {
-                        *a += b;
-                    }
-                    count += 1;
-                }
+                count += 1;
             }
         }
         if count > 0 {
@@ -365,7 +343,7 @@ pub(super) fn build(
                 *a += b / count as f32;
             }
             if !normalize(&mut vector) {
-                vector = search_index.vector_at(positions[&search_vectors::key(&row.query)]);
+                vector = searched;
                 normalize(&mut vector);
             }
         }
@@ -519,16 +497,8 @@ pub(super) fn build(
         output.push(group);
     }
     result["groups"] = json!(output);
-    // A changed position projection must not publish vectors combined from two page indexes.
-    ensure!(
-        page_positions.is_current(
-            vault.paths(),
-            &provider.config.id,
-            &provider.config.default_model,
-            &page_index
-        )?,
-        "search index changed while grouping; retry the same dates"
-    );
+    // A publication made meanwhile must not leave vectors combined from two of them.
+    ensure!(serving.is_current()?, "search index changed while grouping; retry the same dates");
     ensure!(
         generations == self::generations(vault)?,
         "Insights changed while grouping searches; retry the same dates"
@@ -563,7 +533,7 @@ fn load_opened(
             for trail in chunk {
                 let (profile, generation, id) = trail.clone();
                 for page in session.query(
-                    "SELECT v.id,u.page_id,v.visit_time_ms,u.title,u.url,COALESCE(p.registrable_domain,'')
+                    "SELECT v.id,u.page_id,v.visit_time_ms,u.title,u.url,COALESCE(p.registrable_domain,''),u.id
                      FROM search_trail_members_rows m
                      CROSS JOIN archive.visits v ON v.id=m.visit_id
                      CROSS JOIN archive.urls u ON u.id=v.url_id
@@ -573,7 +543,7 @@ fn load_opened(
                     params![generation, id, profile],
                     |row| Ok(Opened {
                         id: row.get(0)?, page: row.get(1)?, time: row.get(2)?,
-                        title: row.get(3)?, url: row.get(4)?, site: row.get(5)?,
+                        title: row.get(3)?, url: row.get(4)?, site: row.get(5)?, url_row: row.get(6)?,
                     }),
                 )? {
                     rows.push((trail.clone(), page));
@@ -660,6 +630,7 @@ mod tests {
                 title: None,
                 url: "https://example.com/".into(),
                 site: "example.com".into(),
+                url_row: 3,
             }],
         )]);
         let opened = group_pages(&trails, &pages);

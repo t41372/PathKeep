@@ -39,7 +39,9 @@ fn related_pages_measurement() -> Result<()> {
     config.ai.semantic_index_enabled = true;
     let vault = crate::Vault::open_temp()?.with_config(config);
     let start = std::time::Instant::now();
-    super::search_ranking::semantic_stage_bench::seed(&vault, 1_000_000, &provider, dim)?;
+    tokio::runtime::Runtime::new()?.block_on(super::search_ranking::semantic_stage_bench::seed(
+        &vault, 1_000_000, 500_000, &provider, dim,
+    ))?;
     eprintln!(
         "seeded 1M indexed visits / 500k distinct vectors, dim={dim}, {:.2}s; warm OS cache, real plaintext Vault; no embedding calls",
         start.elapsed().as_secs_f64()

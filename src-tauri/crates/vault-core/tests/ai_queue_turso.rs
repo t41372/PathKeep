@@ -3,9 +3,16 @@
 //! Failure modes: two claims win, an abandoned claim remains running after reopen,
 //! completed work is claimed again, cancellation is overwritten, or paging hides jobs.
 
-use vault_core::{AiIndexRequest, AiProviderConfig, Vault, ai_queue::*};
+use vault_core::{
+    AiIndexRequest, AiProviderConfig, IndexBuildPhase, IndexBuildProgress, Vault, ai_queue::*,
+};
 
-// Crash tests queue real model snapshots; model-less advanced legacy cursors are retired.
+/// Where a build that read `done` of `total` pages is, as its job keeps it.
+fn progress(done: u64, total: u64) -> IndexBuildProgress {
+    IndexBuildProgress { phase: IndexBuildPhase::Pages, done, total: Some(total), made: done }
+}
+
+// Crash tests queue real model snapshots; jobs of no model are retired.
 fn enqueue(vault: &Vault) -> vault_core::AiQueueJob {
     let mut config = vault.config().clone();
     config.ai.embedding_providers.push(AiProviderConfig {
@@ -30,20 +37,7 @@ fn reopening_recovers_only_abandoned_claims_and_keeps_finished_work() {
         assert!(mark_ai_job_succeeded(&vault, finished.id, None, None).unwrap());
         let unfinished = enqueue(&vault);
         claim_ai_job_by_id(&vault, unfinished.id, 300).unwrap().unwrap();
-        persist_index_cursor(
-            &vault,
-            unfinished.id,
-            &IndexBackfillCursor {
-                lineage: None,
-                updated_so_far: 0,
-                next_history_id: 317,
-                embedded_so_far: 316,
-                scan_target: 700,
-                embed_target: 700,
-            },
-            None,
-        )
-        .unwrap();
+        persist_index_progress(&vault, unfinished.id, progress(316, 700), true).unwrap();
         let paths = vault.paths().clone();
         let config = vault.config().clone();
         vault.store().close().unwrap();
@@ -51,8 +45,8 @@ fn reopening_recovers_only_abandoned_claims_and_keeps_finished_work() {
         assert_eq!(load_ai_job(&reopened, unfinished.id).unwrap().state, "queued");
         let next = claim_next_ai_job(&reopened, 300).unwrap().unwrap();
         assert_eq!(next.id, unfinished.id);
-        let AiJobPayload::Index { cursor, .. } = next.payload else { panic!("index") };
-        assert_eq!(cursor.next_history_id, 317);
+        let AiJobPayload::Index { progress: kept, .. } = next.payload else { panic!("index") };
+        assert_eq!(kept, progress(316, 700));
         assert!(claim_next_ai_job(&reopened, 300).unwrap().is_none());
         assert_eq!(load_ai_job(&reopened, finished.id).unwrap().state, "succeeded");
     }
@@ -100,20 +94,7 @@ fn process_exit_requeues_inflight_claim_and_preserves_completed_job() {
         mark_ai_job_succeeded(&vault, done.id, None, None).unwrap();
         let unfinished = enqueue(&vault);
         claim_ai_job_by_id(&vault, unfinished.id, 300).unwrap().unwrap();
-        persist_index_cursor(
-            &vault,
-            unfinished.id,
-            &IndexBackfillCursor {
-                lineage: None,
-                updated_so_far: 0,
-                next_history_id: 6001,
-                embedded_so_far: 6000,
-                scan_target: 70_000,
-                embed_target: 70_000,
-            },
-            None,
-        )
-        .unwrap();
+        persist_index_progress(&vault, unfinished.id, progress(6000, 70_000), true).unwrap();
         std::process::exit(23);
     }
     for key in [None, Some([73; 32])] {
@@ -135,8 +116,8 @@ fn process_exit_requeues_inflight_claim_and_preserves_completed_job() {
         let reopened = Vault::open(paths, config, key).unwrap();
         let job = claim_next_ai_job(&reopened, 300).unwrap().unwrap();
         assert_eq!(job.id, 2);
-        let AiJobPayload::Index { cursor, .. } = job.payload else { panic!("index claim") };
-        assert_eq!(cursor.next_history_id, 6001);
+        let AiJobPayload::Index { progress: kept, .. } = job.payload else { panic!("index claim") };
+        assert_eq!(kept, progress(6000, 70_000));
         assert_eq!(load_ai_job(&reopened, 1).unwrap().state, "succeeded");
         assert!(claim_next_ai_job(&reopened, 300).unwrap().is_none());
     }

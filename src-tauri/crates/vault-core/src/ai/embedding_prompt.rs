@@ -1,7 +1,6 @@
 //! Responsibilities: choose model-family prompts and version the embedded document format.
 //! Not responsible for: provider selection, transport, vector-space fingerprints or page extraction.
 
-use crate::config::ProjectPaths;
 use crate::enrichment::EmbeddingDocument;
 
 /// Version 1 embedded visit headers; version 2 embeds only page meaning.
@@ -100,18 +99,6 @@ impl PromptProfile {
 /// The oldest vectors determine a store's text format, independently of its vector space.
 pub(crate) fn embedded_text_tag(model: &str) -> String {
     format!("{EMBEDDED_TEXT_VERSION}/{}", PromptProfile::for_model(model).document_format())
-}
-
-/// Read outside database closures; absence means there is no index to mark outdated.
-pub(crate) fn text_format_is_outdated(
-    paths: &ProjectPaths,
-    provider: &str,
-    model: &str,
-) -> anyhow::Result<bool> {
-    let _ = provider;
-    Ok(super::generations::serving_metadata(paths)?.pages.is_some_and(|header| {
-        header.embedded_text.as_deref() != Some(embedded_text_tag(model).as_str())
-    }))
 }
 
 #[cfg(test)]
