@@ -26,7 +26,7 @@
 //! temporary file synced, renamed, directory synced) and checks that the envelope opens.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -41,11 +41,22 @@ pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     crash_point("atomic-replace/temp-synced", path);
-    fs::rename(&temp, path)?;
+    vault_fs::rename(&temp, path)?;
     crash_point("atomic-replace/renamed", path);
     sync_parent_directory(path)?;
     crash_point("atomic-replace/directory-synced", path);
     Ok(())
+}
+
+/// Replaces `path` with `contents` the same way, without making either durable: a process that
+/// dies leaves the old contents or the new ones, but a power cut can lose the newest files. For
+/// files their owner can make again, written often enough that syncing each would cost more.
+pub(crate) fn replace_unsynced(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let temp = temp_path(path);
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(&temp)?;
+    file.write_all(contents)?;
+    drop(file);
+    vault_fs::rename(&temp, path)
 }
 
 /// The temporary file `replace` uses for `path`: `.<file name>.pk-tmp` in the same directory,
@@ -68,7 +79,7 @@ pub(crate) fn sync_parent_directory(path: &Path) -> io::Result<()> {
 /// Fsyncs a directory, so the entries created or renamed in it survive a power cut.
 #[cfg(unix)]
 pub(crate) fn sync_directory(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    std::fs::File::open(dir)?.sync_all()
 }
 
 #[cfg(not(unix))]

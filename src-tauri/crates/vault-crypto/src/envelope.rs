@@ -82,9 +82,9 @@ pub struct KdfParams {
 
 impl KdfParams {
     /// The parameters new envelopes use. 256 MiB and 3 passes; see the crate README for the
-    /// measurements behind them. `argon2` 0.5 computes lanes one after another, so 4 lanes
-    /// cost the same time as 1 today; they are 4 so that a parallel implementation can use
-    /// the target machine's 4 cores later without changing the format.
+    /// measurements behind them. The 4 lanes are computed in parallel, one per core on the
+    /// 4-core target machine, so unlocking waits about a quarter as long for the same cost
+    /// per guess.
     pub const RECOMMENDED: KdfParams =
         KdfParams { memory_kib: 256 * 1024, iterations: 3, lanes: 4 };
 

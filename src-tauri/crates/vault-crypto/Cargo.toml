@@ -12,20 +12,27 @@ description = "Encryption at rest for PathKeep: key envelope, Turso spill files,
 crash-points = []
 
 [dependencies]
+vault-fs = { path = "../vault-fs" }
+vault-layout = { path = "../vault-layout" }
 aes = { version = "0.8.4", features = ["zeroize"] }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "zeroize"] }
-argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "zeroize"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "parallel", "zeroize"] }
 ctr = { version = "0.9.2", features = ["zeroize"] }
 getrandom.workspace = true
 hkdf = "0.12.4"
 # Part of the Tantivy repository; named directly only for its `StableDeref` trait, which
 # `OwnedBytes::new` requires and Tantivy does not re-export.
 ownedbytes = "0.9.0"
-sha2.workspace = true
+# hkdf 0.12 is built on sha2 0.10. This crate hashes only a few dozen bytes at a time (key
+# derivation, file identities), so the 0.10 software SHA-256 costs nothing here; archive
+# content goes through the workspace sha2, which uses the CPU's SHA instructions.
+sha2 = "0.10.9"
 tantivy = { version = "0.27.0", default-features = false }
 thiserror.workspace = true
-turso_core = "=0.8.3"
+turso_core = "=0.8.4"
 zeroize = "1.8.2"
+# The semantic indexes' files are compressed before they are sealed (`sealed_files`).
+zstd = "0.14.3"
 
 [dev-dependencies]
 libc.workspace = true
@@ -33,5 +40,5 @@ libc.workspace = true
 tantivy = "0.27.0"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
-turso = { version = "=0.8.3", default-features = false }
+turso = { version = "=0.8.4", default-features = false }
 vault-crypto = { path = ".", features = ["crash-points"] }

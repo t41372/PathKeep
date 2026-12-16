@@ -29,14 +29,25 @@ fn unhex(text: &str) -> Vec<u8> {
 /// implementation, so a change to either fails here rather than locking users out.
 const INDEPENDENT_ENVELOPE: &str = "504b454e5601000400000200000002000000101112131415161718191a1b1c1d1e1fa0a1a2a3a4a5a6a7a8a9aaabd834d25fd76ecf44e6beb02992aaad6099b2c2dfa8c2b951f8b89d90b6cca4ce70bc1c956685e5347e0349a0331c1901";
 
+/// The same construction with the production iterations and lanes (Argon2id m=4096 KiB, t=3,
+/// p=4, salt 20..2f, nonce b0..bb, data key 60..7f). Every envelope users hold has four lanes,
+/// and the lanes are computed in parallel: if the lanes were filled or merged in another order,
+/// this envelope would stop opening.
+const INDEPENDENT_FOUR_LANES: &str = "504b454e5601001000000300000004000000202122232425262728292a2b2c2d2e2fb0b1b2b3b4b5b6b7b8b9babbd779ff3a4a4f983d93dc18d94ef07c41f395b32c6d38b98fe2869fe04eae84e9e7411f286da6dad024fa468a585930d9";
+
 #[test]
 fn opens_an_envelope_built_by_an_independent_implementation() {
-    let bytes = unhex(INDEPENDENT_ENVELOPE);
-    let envelope = Envelope::parse(&bytes).unwrap();
-    assert_eq!(envelope.params(), KdfParams { memory_kib: 1024, iterations: 2, lanes: 2 });
-    let key = envelope.unwrap(b"correct horse battery staple").unwrap();
-    assert_eq!(key.expose_bytes().to_vec(), (0x40u8..0x60).collect::<Vec<_>>());
-    assert_eq!(envelope.to_bytes().to_vec(), bytes);
+    for (vector, params, first) in [
+        (INDEPENDENT_ENVELOPE, KdfParams { memory_kib: 1024, iterations: 2, lanes: 2 }, 0x40u8),
+        (INDEPENDENT_FOUR_LANES, KdfParams { memory_kib: 4096, iterations: 3, lanes: 4 }, 0x60),
+    ] {
+        let bytes = unhex(vector);
+        let envelope = Envelope::parse(&bytes).unwrap();
+        assert_eq!(envelope.params(), params);
+        let key = envelope.unwrap(b"correct horse battery staple").unwrap();
+        assert_eq!(key.expose_bytes().to_vec(), (first..first + 32).collect::<Vec<_>>());
+        assert_eq!(envelope.to_bytes().to_vec(), bytes);
+    }
 }
 
 #[test]
@@ -201,6 +212,22 @@ fn sub_keys_match_independently_computed_values() {
         (
             KeyPurpose::BundleArtifacts,
             "6723c9e136480680202b7c00c6844160cf6cd362e73f40c63bb6c987ed130d7a",
+        ),
+        (
+            KeyPurpose::AgentHistoryEvidenceDatabase,
+            "8c822dd633d8ce3f48134cf534bfd9b8fca5eaad43ab8ba752818cfe55cb9a7d",
+        ),
+        (
+            KeyPurpose::AgentHistoryReadModelDatabase,
+            "933138e6b5057469a90ed0b4a78202657c309ff1a59e0404c351edea26e3ffc6",
+        ),
+        (
+            KeyPurpose::AgentHistorySearchIndex,
+            "4b2c9ec9782c8a6b91c3b6614d2182507afa414e6c3f68218e99b2a72ac9be34",
+        ),
+        (
+            KeyPurpose::BrowsingSemanticIndex,
+            "b61c1e1d0a2668a62ad084ef87ca1aad91d2e7856adeda9665952959fe8a08fe",
         ),
     ];
     assert_eq!(expected.len(), KeyPurpose::ALL.len());
