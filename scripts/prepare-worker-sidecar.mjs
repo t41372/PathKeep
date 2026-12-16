@@ -71,6 +71,14 @@ export function sidecarLayout(root, target, profile) {
   }
 }
 
+/**
+ * The app package is selected too, though only the worker is built: Cargo then
+ * resolves dependency features for both together, as the app's own build
+ * right after does, and the app reuses every crate the worker compiled. With
+ * the worker selected alone the shared crates got a narrower set of features,
+ * and a release build compiled about 500 of them twice (2026-11-30: about 40
+ * minutes of each Mac build).
+ */
 export function cargoBuildArguments(target, profile) {
   const cargoArguments = [
     'build',
@@ -79,6 +87,8 @@ export function cargoBuildArguments(target, profile) {
     '--locked',
     '--package',
     'vault-worker',
+    '--package',
+    'pathkeep-desktop',
     '--bin',
     'pathkeep-worker',
     '--target',
@@ -103,10 +113,24 @@ function commandOutput(command, commandArguments) {
   return result.stdout.trim()
 }
 
+/** The existing Release workflow must not fall back to an ordinary local build. */
+export function requireDistributionPackaging(environment) {
+  if (
+    environment.GITHUB_ACTIONS === 'true' &&
+    environment.GITHUB_WORKFLOW === 'Release' &&
+    environment.PATHKEEP_DISTRIBUTION !== '1'
+  ) {
+    throw new Error(
+      'Release packaging is missing PATHKEEP_DISTRIBUTION=1. Use release:build so the final artifacts are checked before upload.',
+    )
+  }
+}
+
 export function prepareWorkerSidecar({
   cliArguments = process.argv.slice(2),
   environment = process.env,
 } = {}) {
+  requireDistributionPackaging(environment)
   const parsed = parsePrepareArguments(cliArguments)
   const hostTarget =
     parsed.target || environment.TAURI_ENV_TARGET_TRIPLE

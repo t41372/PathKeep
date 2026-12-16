@@ -58,7 +58,7 @@ Run:
 bun run verify
 ```
 
-`bun run verify` runs `bun run check` first (lint, browser build, Rust checks, release-config check, and the desktop-bridge E2E suite), then adds the debug desktop build rehearsal.
+`bun run verify` runs `bun run check` first (lint, browser build, Rust checks, release-config check, and the desktop-bridge E2E suite), then adds the debug desktop build rehearsal. Everything it builds is a development build: it uses its own data folder and never opens the installed app's archive (see [docs/architecture/build-identity.md](./docs/architecture/build-identity.md)).
 
 Before a release candidate, also run the slower checks (supply-chain audit and host-matched platform tests):
 
@@ -126,10 +126,15 @@ only a private draft for the same SHA; a different SHA needs deliberate cleanup
 of the obsolete private candidate after all its jobs stop.
 
 Preparation validates versions and signing mode, reserves the draft, builds the
-selected matrix and attaches `SHA256SUMS.txt` and `RELEASE-MANIFEST.json`. The
-latter records source SHA and workflow run. `unsigned_preview=true` uses
-`--no-sign`, disables updater artifacts and skips `latest.json`. Updater-enabled
-preparation requires its signing key.
+selected matrix through `bun run release:build` and attaches `SHA256SUMS.txt`
+and `RELEASE-MANIFEST.json`. The latter records source SHA and workflow run.
+`release:build` compiles the desktop and the worker as a distribution build,
+then opens every package it produced and fails unless both executables inside
+report the released data folder and names. A package that fails this is never
+uploaded: shipping a development build would make every user open an empty
+folder after updating. `unsigned_preview=true` uses `--no-sign`, disables
+updater artifacts and skips `latest.json`. Updater-enabled preparation requires
+its signing key.
 
 Before each publication, an administrator must check that GitHub immutable
 releases are enabled. The maintainer approved the contract and enabled the
@@ -228,6 +233,8 @@ For ad-hoc Windows QA without touching public release assets, run the `Windows T
 - generated Windows installer bundles such as MSI / NSIS setup outputs
 - `SHA256SUMS.txt`
 - `WINDOWS-TEST-MANIFEST.json`
+
+The test binary is a development build: it installs as `PathKeep Dev` with its own data folder, so it neither opens nor replaces a PathKeep already installed on the test machine. It cannot be used to test upgrading an existing installation.
 
 This workflow is for test-machine handoff only. Promote a build through the `Release` workflow after versioning, release notes, and the full release checklist are complete.
 
