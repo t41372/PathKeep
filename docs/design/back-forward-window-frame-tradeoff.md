@@ -45,3 +45,34 @@ macOS                                    Windows / Linux
 ## 5. 落地（2026-10-13）
 
 上一頁 / 下一頁、快捷鍵、滑鼠側鍵、導航列拿掉品牌標誌、Windows 與 Linux 關掉系統標題列並自己畫視窗按鈕：都做了（`screens-and-nav.md` §導航）。在 Windows 與 Linux 實機上都還沒看過（這台 Mac 編不了 Windows 版：`ring`、`aws-lc-sys` 要 mingw）。Windows 11 的貼齊版面還沒做：要在 Rust 裡回應 `WM_NCHITTEST`，而 WebView2 的子視窗蓋住整個內容區，這個訊息可能根本到不了頂層視窗，必須在 Windows 上試，另列 BACKLOG `WORK-WINDOWS-SNAP-LAYOUTS`。
+
+**2026-11-14 補正（`WORK-WINDOW-FRAME-EVERY-SCREEN`）。** 10-13 的落地只做到一半：
+
+- 按鈕畫在主畫面的版面（`AppFrame`）裡，而 `AppFrame` 只在存檔打開之後掛上。新手引導、App Lock、存檔密碼、啟動中、啟動失敗、復原、舊格式升級、存檔更新、整窗的錯誤畫面，在 Windows、Linux 上都沒有視窗按鈕。第一次打開 PathKeep 的人，從頭到尾都在新手引導裡。
+- 拖動區（`drag-region.ts`）仍以為 Windows、Linux 有系統標題列，一個都沒標。上面那些畫面完全拖不動；主畫面按鈕旁那條也不能拖，雙擊不會最大化，與上面 §2 寫的不符。
+- 主畫面開著對話框時，對話框的遮罩蓋住按鈕；模態對話框還讓頁面其餘部分不收點擊。
+
+七月就犯過同一個錯：2026-07-02 把 macOS 的拖動條從主畫面的外框移到 app 的根，好涵蓋新手引導、鎖定、復原、錯誤畫面；2026-10-04 改用 shadcn 重做前端時又拿掉了。
+
+修正之後：
+
+- 這是視窗的事，不是哪個畫面的事。按鈕在 app 的根畫一次（`src/app/window-chrome/`），每個畫面都有。它在所有錯誤邊界之外，照結構，畫面渲染失敗時也在；這一點沒有實際看過錯誤畫面。它疊在所有遮罩之上，對話框開著時照樣能按，按了不會關掉對話框，也不搶走輸入框的焦點。對話框開著時，鍵盤與輔助技術碰不到它，與頁面其餘部分一樣；系統的快捷鍵（Alt+F4 等）照常有效。
+- 有面板的畫面（主畫面、新手引導）照同一條規則在面板上方留出 32 px 的底層。
+- 拖動分兩種。視窗底層（面板外圍、按鈕旁那條、鎖定／啟動／錯誤畫面的背景）三個平台都能拖，雙擊最大化。面板裡面（每個捲動畫面頂端 28 px、頁首與側欄的空白）只有 macOS 能拖：那裡的面板頂端落在紅綠燈那條標題區裡；Windows、Linux 的面板從那條 32 px 下面開始，面板裡面就是內容。
+
+E2E 以前在瀏覽器頁面裡跑，那裡不是桌面視窗，沒有一個平台的外框出現過：沒有按鈕，沒有紅綠燈讓位，也沒有拖動標記。現在 dev bridge 的頁面可以代表某個平台的桌面視窗（`windowFrame`），`first-run-window.spec.ts` 與 `window-frame.spec.ts` 在最小視窗尺寸下逐一檢查新手引導、啟動中、啟動失敗、主畫面、指令面板與 App Lock。按鈕與拖動對真視窗做了什麼，在 Linux 的真視窗上用真的滑鼠點過，有三種環境：X11 的 xfwm4、GNOME 46 的 X11、GNOME 46 的 Wayland。新手引導、主畫面、App Lock 的三顆按鈕，從那條拖動，雙擊最大化與還原，指令面板開著時按最小化，關閉讓 app 結束，都有效（`artifacts/investigations/2026-11-14-window-frame/`）。
+
+Linux 的這部分現在每次 CI 都跑：`first-run-native-window.spec.ts` 用 xdotool 操作 E2E 本來就開著的真視窗，視窗管理員先是 mutter，再換成 xfwm4（2026-11-15 起）。它排在最前面，壞了會最先看到。
+
+還沒看過的：
+
+- Windows。
+- macOS：這次只在瀏覽器代身上看過。新手引導面板外圍現在可以拖，是這次 macOS 上唯一的行為變化。
+
+**2026-11-30（Linux 縮放 200% 時視窗按鈕沒反應）。** Kubuntu 22.04（KDE Plasma、X11、縮放 200%）上，最小化、最大化、關閉按在圖示上沒反應，最大化時「還原」卻能按。Tauri 在沒有標題列的視窗四邊留一圈「按下就開始縮放」的邊（tauri-runtime-wry 的 `undecorated_resizing.rs`），寬度是 5 乘上顯示縮放，但它比的座標已經是 GTK 縮放過的單位，所以 200% 時這圈是 20 個螢幕像素，不是 10，蓋住了按鈕的圖示；邊外的點它也算在邊上。視窗最大化時這圈不作用。Linux 上這圈邊現在是 PathKeep 的（`desktop_integration/resize_edges.rs`）：GTK 先發 `event` 再發 Tauri 接的 `button-press-event`，PathKeep 在 `event` 裡判斷；離邊 5 個 GTK 單位內、在視窗裡，照 Tauri 的做法開始縮放或換游標；其他地方把 Tauri 的處理暫停這一下，按下交給頁面。在 Plasma 5.27（KWin X11、GDK_SCALE=2、2560×1600）上同一份腳本：修正前的版本按圖示與圖示上方都沒反應；修好之後都有反應，最上緣 3 像素仍是縮放，拖右邊仍能拉寬。同一版的安裝包在巢狀的 KWin Wayland（Plasma 5.27）裡當 Wayland 程式跑，`GDK_SCALE` 1 與 2 都一樣：最大化、還原、最小化、關閉有反應，最上緣 2 像素不算按到按鈕，拖右下角照樣縮放。後來發現雙擊頂端那一條也要這樣處理：一次雙擊是兩下按下，再加一個 GTK 的「雙擊按下」事件，送到同一組 `button-press-event` 處理器；只攔一般的按下時，Tauri 把這第三個事件當成在它那圈邊裡的按下、開始縮放，頁面剛收到的雙擊就沒能最大化視窗。離上緣 12、14、17 個螢幕像素的雙擊都沒反應，20 才有。現在一般、雙擊、三擊的按下都由 PathKeep 判斷，同一份腳本上這幾個高度都會最大化，5 點的邊裡雙擊仍不算。
+
+**2026-11-27（`WORK-WAYLAND-UNDECORATED`）。** KDE Plasma 5.27 的 Wayland 上，KWin 在 app 的按鈕上方又畫了一條自己的標題列。視窗原本先帶著系統標題列建立，第一次顯示前才關；tao 只替建立時就沒有標題列的 Wayland 視窗擋掉合成器的標題列。改成建立時就沒有之後，KWin 上只剩 app 的按鈕，最大化、還原、從角落縮放都有效；GNOME 46 的 Wayland 與 X11 重跑 11-14 那套檢查，結果與修之前相同（`artifacts/investigations/2026-11-27-kde-wayland-title-bar/`）。
+
+**2026-11-15（`WORK-DRAG-ON-MOVE`）。** Xfce 的 xfwm4 上，在拖動區按下立刻放開（觸控板輕點），視窗會跟著指標走，直到再點一下。Tauri 的 `drag.js` 在按下時就請視窗管理員開始拖，請求到的時候鍵已經放開；GNOME 不會這樣。Windows、Linux 的拖動標記改成 PathKeep 自己的（`data-window-drag`，`window-chrome/drag.ts`）：按下只記住位置，按著移動超過 4 px 才請視窗管理員開始拖，雙擊照舊在第二次按下時最大化／還原。輕點不會移動，就不會開始拖。代價是視窗比指標少走那幾個像素，因為 `startDragging` 不能指定從哪裡開始算。macOS 照用 Tauri 的標記：輕點的問題只在 Xfce 上見過，這台 Mac 也看不了真視窗（`WORK-NATIVE-WINDOW-CHECK`）。真視窗的 E2E 先在 mutter 下檢查一次，再換成 xfwm4，檢查同樣的事，並在三個地方各輕點兩次。
+
+**載入前與渲染程序崩潰時改用系統標題列：不做（2026-11-15，用戶同意）。** Codex 在 `WORK-WINDOW-FRAME-EVERY-SCREEN` 提議：頁面還沒畫出來，或渲染程序崩潰時，先顯示系統標題列，外框畫好了再交給 app。這等於推翻上面的 D。不做的理由：用網頁畫外框的 app 都有這段空窗；Alt+F4、工作列等系統的方式那時仍然可以關閉、最小化視窗。
