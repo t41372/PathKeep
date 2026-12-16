@@ -31,10 +31,11 @@ pub fn assess(
     password: Option<&str>,
 ) -> Result<Assessment> {
     let mut tables = Vec::new();
-    let required =
-        !paths.archive_db.exists() && paths.app_root.join("archive/history-vault.sqlite").exists();
-    let source_encrypted = paths.app_root.join("archive/history-vault.sqlite").is_file()
-        && source::encrypted(&paths.app_root.join("archive/history-vault.sqlite"))?;
+    let required = !paths.archive_db.exists()
+        && vault_layout::path(&paths.app_root, vault_layout::legacy_primary()).exists();
+    let source_encrypted = vault_layout::path(&paths.app_root, vault_layout::legacy_primary())
+        .is_file()
+        && source::encrypted(&vault_layout::path(&paths.app_root, vault_layout::legacy_primary()))?;
     // Without the password an encrypted source can't be counted; the screen still
     // needs to know a conversion is due, how big it is, and to ask for the password.
     let countable = required && (password.is_some() || !source_encrypted);
@@ -45,7 +46,9 @@ pub fn assess(
         if !path.is_file() {
             continue;
         }
-        for suffix in ["", "-wal", "-shm"] {
+        for suffix in
+            vault_layout::CompanionFamily::LegacySqlite.suffixes(vault_layout::CompanionUse::Assess)
+        {
             let mut name = path.as_os_str().to_owned();
             name.push(suffix);
             let file = PathBuf::from(name);
@@ -76,10 +79,13 @@ pub fn assess(
         target_format: "turso".into(),
         source_bytes: bytes,
         required_free_bytes: bytes.saturating_mul(3),
-        files_touched: vault_core::maintenance::database_files(true)
-            .into_iter()
-            .map(|p| paths.app_root.join(p))
-            .collect(),
+        files_touched: vault_core::maintenance::database_files(
+            vault_core::admission::WRITTEN_LAYOUT,
+            true,
+        )
+        .into_iter()
+        .map(|p| paths.app_root.join(p))
+        .collect(),
         files_retained: retained,
         files_locked: locked,
         tables,
@@ -98,7 +104,7 @@ struct State {
     evidence_verified: bool,
 }
 fn stage_root(paths: &ProjectPaths) -> PathBuf {
-    paths.staging_dir.join("sqlcipher-conversion")
+    paths.staging_dir.join(vault_layout::file_name(vault_layout::ArtifactId::SqlcipherStage))
 }
 fn save_state(stage: &std::path::Path, state: &State) -> Result<()> {
     vault_core::durable_io::atomic_durable_write(
@@ -116,6 +122,7 @@ pub fn convert(
     cancel: CancelToken,
     progress: impl FnMut(Progress),
 ) -> Result<InstalledArchive> {
+    vault_core::admission::guard(&paths.app_root)?;
     convert_owned(paths, config, password, cancel, progress, None)
 }
 
@@ -128,6 +135,12 @@ pub fn convert_owned(
     mut progress: impl FnMut(Progress),
     owner: Option<Arc<OwnerLock>>,
 ) -> Result<InstalledArchive> {
+    // A delete-all-data the user confirmed has not finished; see `vault_core::maintenance`.
+    anyhow::ensure!(
+        !vault_core::data_wipe_interrupted(paths),
+        "archive-wipe-pending: a delete-all-data has not finished; it finishes before anything is \
+         converted or imported"
+    );
     let owner = match owner {
         Some(owner) => owner,
         None => Arc::new(OwnerLock::acquire(&paths.app_root)?),
@@ -144,10 +157,10 @@ pub fn convert_owned(
     fs::create_dir_all(&stage)?;
     let target_paths = vault_core::project_paths_with_root(&stage);
     vault_core::config::ensure_paths(&target_paths)?;
-    vault_core::save_config(&target_paths, config)?;
+    vault_core::config::write_staged_control(&target_paths, config, None)?;
     let (vault, key) = if config.archive_mode == ArchiveMode::Encrypted {
         let password = password.context("archive-password-required: enter the archive password")?;
-        if stage.join("archive/keys.envelope").exists() {
+        if vault_layout::path(&stage, vault_layout::ArtifactId::Envelope).exists() {
             let key = Vault::unlock_data_key(&target_paths, password)?;
             (Vault::open_staged(target_paths, config.clone(), Some(&key))?, Some(key))
         } else {
@@ -155,7 +168,10 @@ pub fn convert_owned(
                 password.as_bytes(),
                 vault_crypto::KdfParams::RECOMMENDED,
             )?;
-            vault_crypto::write_envelope_file(&stage.join("archive/keys.envelope"), &envelope)?;
+            vault_crypto::write_envelope_file(
+                &vault_layout::path(&stage, vault_layout::ArtifactId::Envelope),
+                &envelope,
+            )?;
             (Vault::open_staged(target_paths, config.clone(), Some(&key))?, Some(key))
         }
     } else {
@@ -182,12 +198,13 @@ pub fn convert_owned(
             })
         })?;
         let mut tables = source::tables(&source)?;
+        // Tables this version no longer has are not carried, the per-visit semantic index's
+        // rows among them: the browsing semantic index is built per page from the archive.
         tables.retain(|table| target_tables.contains(table));
         let sequence_tables = tables.clone();
         if db == vault_store::Db::Intelligence {
             collisions::convert(&vault, &source, &cancel, &mut progress)?;
             tables.retain(|table| !collisions::handles(table));
-            // Before embeddings: their content hashes include each page's enrichment.
             if enrichments::present(&source)? {
                 let name = "Intelligence.visit_content_enrichments".to_owned();
                 let after = state.cursors.get(&name).copied().unwrap_or(0);
@@ -210,7 +227,6 @@ pub fn convert_owned(
             "runs" => 1,
             "source_profiles" | "conversations" => 2,
             "urls" => 3,
-            "ai_embeddings" => 6,
             _ => 5,
         });
         for table in &tables {
@@ -311,7 +327,6 @@ pub fn convert_owned(
     cancel.check()?;
     vault_core::conversion::adopt_version_one_facts(&vault)?;
     vault_core::conversion::refresh_totals(&vault)?;
-    vault_core::conversion::refresh_embedding_totals(&vault)?;
     vault_core::conversion::project_enrichments(&vault, &cancel)?;
     // Insights are derived data and aren't converted; the first run rebuilds them.
     vault_core::intelligence_runtime::enqueue_deterministic_rebuild_job(
@@ -337,14 +352,25 @@ pub fn convert_owned(
     });
     vault.close()?;
     cancel.check()?;
-    let previous = vault_core::maintenance::install::install(
-        paths,
+    // The converted archive's control is the settings the conversion was given: setup's choices,
+    // or the upgrade screen's. The swap is one hold of the control's gate.
+    let control = vault_core::ControlGate::acquire(paths);
+    // What it replaces is the control from before the conversion (the old archive's files are
+    // not native ones and stay where they are); it stays in the backup folder.
+    let replaced = vault_core::maintenance::install::install(
+        &control,
         &stage,
-        vault_core::maintenance::database_files(true),
-        true,
+        vault_core::maintenance::database_files(vault_core::admission::root_layout(&stage)?, true),
+        vault_core::maintenance::install::Keep::Backup,
     )?;
+    drop(control);
     let opened = Vault::open_owned(paths.clone(), config.clone(), key.as_ref(), Some(owner))?;
-    Ok(InstalledArchive { vault: opened, data_key: key, previous_files: previous })
+    Ok(InstalledArchive {
+        vault: opened,
+        data_key: key,
+        previous_files: replaced.kept,
+        previous_unsealed: replaced.unsealed,
+    })
 }
 
 fn rebuild_index(

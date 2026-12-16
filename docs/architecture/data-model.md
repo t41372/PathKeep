@@ -279,7 +279,7 @@ Source evidence is a separate database. Its bounded chunks commit before the arc
 watermark references them. A crash can leave unreferenced evidence, but cannot commit a
 cursor past evidence that was never saved. Browser files still use rusqlite staging and
 parsers. Browser-import schema fingerprints describe schema observations, not whole-file
-contents. Takeout file and ZIP readers emit batches before reaching the end of input,
+contents. Takeout file and ZIP readers stream previews and emit import batches before reaching the end of input,
 avoiding an allocation proportional to the complete input file; there is no plaintext
 JSON evidence spool. The parser continues to accept trailing bytes as it did before this port. Imports
 still drain the input with cancellation checks to validate ZIP checksums and late I/O
@@ -401,7 +401,7 @@ older or multi-profile snapshots), preserves the original snapshot creation time
 source hashes and manifest provenance. A directory supplied without a ledger entry is
 not a valid restore source.
 
-The old `ArchiveOpGate` / `ArchiveWriteLock` remain for legacy fixture helpers, retention and wipe. Native whole-file maintenance uses Store admission and the owner lock.
+Native whole-file maintenance uses Store admission and the owner lock. `ArchiveOpGate` keeps top-level maintenance in the owner process one at a time. `ArchiveWriteLock` is taken only by the wipe and the old-format recovery; it keeps out a PathKeep of v0.3.0 or earlier, which had no owner lock (`archive/write_lock.rs`).
 Their native SQLite tests use independent fixtures, never translated copies of Turso
 writer results.
 
@@ -422,11 +422,13 @@ writer results.
 - `derived/agent.db`
   - assistant chat 持久化面（W-AI-3/7）：`conversations`、`messages`，以及 `agent_runs`、`agent_steps`、`agent_citations` 的 run/step/citation trace
   - 舊檔保留供轉換；原生 agent 資料庫包含在加密 portable export 中
+- `derived/semantic-index/`
+  - 瀏覽紀錄的語意索引：每個模型一個資料夾，裡面是 `current`／`building` 兩份清單和寫好就不再改的分段（向量、網址對應哪個向量、送不出去的文字、搜尋的向量）；存檔加密時用存檔的金鑰加密。見 [semantic-index-control.md](semantic-index-control.md)
+  - 可重建的衍生狀態，**排除出 export bundle**，在 target 重嵌而非搬運
 - `derived/vectors/`
-  - 自製 `FlatVectorIndex` 的 on-disk plane：`.pkvec`（raw f32 source）、`.pkmap`（visit→content_key dedup map，W-AI-4c）、`.pkbin`（binary-recall plane）、`.pki8`（int8-rescore plane）
-  - 全屬可重建衍生狀態（14.4M 尾端的 f32 約 59 GB），**排除出 export bundle**，在 target 重嵌而非搬運
+  - v0.5 以前的每筆造訪索引。升級後第一次建置把向量搬進 `derived/semantic-index/`，完成後刪掉
 - `models/`
-  - in-app embedding（model2vec static）下載的模型權重（SHA-256 pin）；可重新下載，**排除出 export bundle**
+  - 內建 model2vec 模型的完整檔案組。下載後逐檔驗證 SHA-256，再由 `current` 指向新目錄。原有平面配置可直接使用。搬家檔不含模型。[存檔操作對照](archive-layout.md#downloaded-model-files)
 - `sidecars/intelligence-blobs/`
   - W-ENRICH content-fetch 抓回的 readable body / caption blob（content-addressed）；可重抓、可能大，**排除出 export bundle**（已投影的 bounded enrichment text 隨 archive 的 `search_documents` 搬移，目的地重建索引後仍能離線搜尋；intelligence DB 本身不進 native bundle）
 
@@ -457,6 +459,15 @@ the order of 10⁷ pages, so the limit is hundreds of full rebuilds under one da
 the archive password re-wraps the key without changing it. If that limit ever matters, the
 remedy is to rotate the data key (a full copy, as an encryption mode switch does), not to
 change the cipher.
+
+Turso asks the operating system for each page's nonce (`OsRng`, one system call per page; Turso
+0.8.3 `storage/encryption.rs`, unchanged in 0.9.0-pre.9). On the Mac, 19% of the Agent raw-copy
+writer's busy time was that call. A Turso copy that draws nonces from a thread-local CSPRNG seeded
+by the operating system (`rand::rng()`) backed up Codex 9%, Claude with subagents 5% and Claude
+without 9% faster (2026-12-04, real-data copies). Not adopted (user, 2026-12-11, on Claude's
+recommendation): it means keeping a modified copy of the database engine's encryption code and
+re-checking it at every Turso upgrade, for a backup whose speed the user already accepts. If
+backup speed becomes the constraint, this is the first lever.
 
 The encrypted search index uses AES-256-GCM as well (`vault-crypto`).
 
@@ -570,23 +581,49 @@ recovery, cancellation and exact command/channel shapes.
 
 ### Data migration bundle contract (`.pathkeep-bundle`)
 
-Native bundles use format 2. Every export has a fresh random data key wrapped by
+The released v0.5 bundle is format 2. New bundles use format 3 and add the two Agent History databases and an authenticated stream of intelligence originals. Every export has a fresh random data key wrapped by
 an explicit export password. The ZIP contains `archive/history-vault.db`,
 `archive/source-evidence.db`, `archive/agent.db`, `archive/keys.envelope`,
 `config/config.json`, `archive/portable-artifacts.pkf`, the manifest and its
 SHA-256 sidecar. The config and streaming TAR of audit, raw snapshots and retained
-sidecars use the authenticated bundle-artifacts codec; the six-entry inventory
-stays bounded as the provenance history grows. Source-machine artifact paths in
+sidecars use the authenticated bundle-artifacts codec; the fixed-size file inventory
+stays bounded as the provenance history grows. The TAR leaves out the safety
+copies in `raw-snapshots/` (the user's decision, 2026-11-15): `maintenance/`,
+and every folder holding a copy PathKeep 0.3 made (`*.sqlite`). They are the
+restore points of the computer that made them, each the size of the archive;
+files of 0.5 and earlier carry them, and a 100,000-visit archive of 33 MB made a
+374 MB file. Source-machine artifact paths in
 database rows are relocated after verification; immutable audit JSON keeps its
 original hash and resolves through imported root aliases. Agent conversations
 are included. The `derived/` tree is excluded; search is rebuilt on import and
-intelligence remains rebuildable. This replaces the old SQLCipher bundle layout.
+derived intelligence indexes are rebuilt. The encrypted `archive/intelligence-originals.pkf` carries explicit columns from `site_dictionary_overrides`, `search_engine_rules` and `page_content_enrichments`. The latter preserves the URL-to-text locator alongside its file in the artifact TAR. This replaces the old SQLCipher bundle layout.
 
 Export copies and verifies database rows before writing the ZIP, and atomically
 publishes the completed bundle at the requested path. Import validates manifest
 and entry digests in staging, authenticates the export password, checks database
 integrity, builds search, then closes the old owner and performs the journaled
-installation. Existing native files are retained in `maintenance.bak-*`. Import
+installation. The archive it replaces is kept as a safety copy
+(`quarantine/v06/previous-generations/before-import-*`): listed for a restore, counted in
+disk usage and removed by freeing space like the other copies. Its `snapshot.json`
+is written once the new archive is in place, by reading the copy again; when that
+read fails, the restore that later needs the copy writes it first, as it does for a
+restore's own `before-restore-*` copy. Its files were moved whole and nothing writes
+to them since. Only a copy whose control cannot be read is never offered. `raw-snapshots/`
+is replaced entry by entry (`migration::safety_copies`): the browsers' history
+files a backup copied are the file's afterwards, and this computer's go into the
+copy with the archive they belong to; this computer's safety copies stay where
+they are, so the copy of the replaced archive holds none. The copies a file of
+0.5 or earlier brings are added beside them: one this computer already has, the
+same in every byte, is not added again; one whose name a different copy here has
+is added under the next free name (`name-2`, `old-2.sqlite` with its `-wal`), a
+name none of its database's files has. A copy under the name an earlier import
+gave it counts as one this computer has, so the same file imported again adds
+nothing. An old-format copy is compared as the database it is: its file and its
+`-wal` and `-journal`, an empty one being none, and not its `-shm`, an index
+SQLite rebuilds and every open writes. A folder of `raw-snapshots/` that cannot
+be looked at stops the export or the import rather than being taken for one
+without a copy. Only a copy that has a name here, its own or a numbered one, is
+read to compare it. Import
 works with an empty project root and requires `confirmOverwrite` when replacing
 an existing native archive. App Lock policy stays with the destination's local
 secret; an empty destination starts without App Lock rather than asking for an
@@ -602,7 +639,7 @@ The command contracts and en/zh-CN/zh-TW phase labels are in
 重度瀏覽器使用者（每天 ~2,500 visits）在 20 年間可能累積近 2000 萬筆記錄。核心 archive 本身不會是瓶頸（預估僅 40-80 GB），但 AI 相關資產如果設計不當會急速膨脹。
 
 - **AI 資產（embedding、向量索引、chat transcript、enrichment 文本、insight 衍生表）是可重建的衍生狀態**，不是核心數據。清空重跑不會丟失任何原始歷史紀錄。
-- **向量 payload 不進 SQLite**，而是寫到 `derived/vectors/` 的 `FlatVectorIndex` sidecar plane；SQLite 只保留 compact metadata / rebuild accounting。
+- **向量 payload 不進 SQLite**，而是寫到 `derived/semantic-index/` 的分段；SQLite 只保留哪個索引提供搜尋、建置工作與它的進度。
 - **語義搜尋完整覆蓋向量集合**。搜尋逐段計算全部向量的分數，再按 canonical page 合併與篩選；候選數量不能限制可達資料。向量生成與 AI queue 的覆蓋由 area 4 負責。
 - **AI 資產不能拖慢核心 archive**。search index、intelligence runtime、embedding / 向量索引、正文 blob 都和 canonical archive 隔離。
 - **設定頁面應顯示各類資產的磁碟佔用**：core archive、search projection、intelligence projection、semantic / blob sidecars、快照等，讓用戶清楚知道空間花在哪裡，以及最近的增長趨勢。
@@ -638,7 +675,13 @@ of replaying the range's visits.
 opened, so the site page sums a range's days instead of reading the site's visits and their
 neighbours.
 
-`visits.from_visit` keeps what the browser wrote, and its three states mean different things
+Chromium native visit evidence preserves the numeric page ID, the raw referrer and opener,
+and all other visit columns. The joined page fields are `page_url` and `page_title`.
+For a supported sparse `visit_source` table, a missing entry means browsed (1). Older
+schemas without the table leave the source unknown.
+
+The canonical `visits.from_visit` uses Chromium's positive cross-tab opener when its referrer
+is zero. A positive referrer takes precedence and NULL stays unknown. Its three states differ
 (`visit_taxonomy::Opener`): Chromium and Firefox write `0` when nothing opened the page (an
 address typed, a bookmark, a new tab, another app) and the browser's own id of the opener
 otherwise; Safari and Google Takeout record nothing (`NULL`), so their visits say neither.
@@ -669,12 +712,10 @@ completion cannot overwrite a newer stale state. Owner startup requeues in-fligh
 terminal jobs remain terminal. Malformed payloads commit their failed/quarantined state
 before the decoding error is returned.
 
-AI backfill captures an upper visit ID and walks all candidate batches. `limit` is a batch
-size, including working-set builds; it is not total coverage. Working-set enumeration
-pages canonical URLs and evaluates stars, notes/tags, recency and frequency without the
-old 50,000/12,500 pools. Scores determine queue priority. Vectors remain in the existing
-vector sidecars. `ai_embedding_totals` tracks item and byte counts in the same transaction
-as metadata replacement and removal, including doctor repair.
+The browsing semantic index is built per page. An update reads the pages whose archive stamp or
+enrichment number moved past the ones it last read, so a backup that changed nothing reads
+nothing; a first build or a check reads every page in id order. Its vectors and counts live in
+its own files, not in Intelligence ([semantic-index-control.md](semantic-index-control.md)).
 
 Every changed wire shape, cursor rule and coverage-limit outcome is listed in
 [the area-4 report](research/2026-10-turso-area4.md). Cursors are opaque and must be reused
@@ -685,3 +726,5 @@ Entity explanations return evidence visit IDs in cursor pages. Their factors des
 whole entity on every page. Path-flow explanations still describe the latest occurrence;
 they seek backward from its stored timestamp and retain only its domain window, rather
 than buffering a profile's visit history.
+
+Firefox streams optional native-table evidence in the same bounded chunks as Safari. An explicit collecting parser call retains all native rows.

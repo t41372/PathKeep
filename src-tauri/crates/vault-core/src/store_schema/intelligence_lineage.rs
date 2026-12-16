@@ -6,33 +6,43 @@ use vault_store::{BackfillProgress, Migration, Session};
 
 const BATCH_ROWS: i64 = 50_000;
 
+/// The per-visit tables as this version makes them. Version 6 drops them; its reversal makes
+/// them again from the same text, empty, for PathKeep 0.5.0.
+pub(super) const EMBEDDINGS: &str = "CREATE TABLE ai_embeddings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, history_id INTEGER NOT NULL,
+            profile_id TEXT NOT NULL, url TEXT NOT NULL, title TEXT, domain TEXT NOT NULL,
+            visited_at TEXT NOT NULL, content_hash TEXT NOT NULL, content_bytes INTEGER NOT NULL,
+            metadata_bytes INTEGER NOT NULL DEFAULT 0, provider_id TEXT NOT NULL, model TEXT NOT NULL,
+            indexed_at TEXT NOT NULL, lineage TEXT NOT NULL,
+            UNIQUE(history_id,provider_id,model,lineage,content_hash))";
+pub(super) const EMBEDDING_TOTALS: &str = "CREATE TABLE ai_embedding_totals (
+            provider_id TEXT NOT NULL, model TEXT NOT NULL, item_count INTEGER NOT NULL,
+            content_bytes INTEGER NOT NULL, metadata_bytes INTEGER NOT NULL, last_indexed_at TEXT,
+            lineage TEXT NOT NULL, PRIMARY KEY(provider_id,model,lineage))";
+pub(super) const EMBEDDINGS_BY_LINEAGE: &str =
+    "CREATE INDEX idx_ai_embeddings_lineage_id ON ai_embeddings(provider_id,model,lineage,id)";
+pub(super) const EMBEDDINGS_BY_HISTORY: &str = "CREATE INDEX idx_ai_embeddings_lineage_history ON ai_embeddings(history_id,provider_id,model,lineage)";
+
 /// Old index names stay on the renamed v1 table until the move has emptied it.
 pub(super) fn migration() -> Migration {
     let observer = crate::vault::upgrade::observer();
-    Migration::rust(2, apply).with_backfill(backfill).on_backfill_progress(move |progress| {
-        if let Some(observer) = &observer {
-            observer(crate::vault::upgrade::event(progress));
-        }
-    })
+    Migration::rust(2, apply).with_backfill(pending, backfill).on_backfill_progress(
+        move |progress| {
+            if let Some(observer) = &observer {
+                observer(crate::vault::upgrade::event(progress));
+            }
+        },
+    )
 }
 
 pub(super) fn apply(s: &Session<'_>) -> vault_store::Result<()> {
     for statement in [
         "ALTER TABLE ai_embeddings RENAME TO ai_embeddings_v1",
         "ALTER TABLE ai_embedding_totals RENAME TO ai_embedding_totals_v1",
-        "CREATE TABLE ai_embeddings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, history_id INTEGER NOT NULL,
-            profile_id TEXT NOT NULL, url TEXT NOT NULL, title TEXT, domain TEXT NOT NULL,
-            visited_at TEXT NOT NULL, content_hash TEXT NOT NULL, content_bytes INTEGER NOT NULL,
-            metadata_bytes INTEGER NOT NULL DEFAULT 0, provider_id TEXT NOT NULL, model TEXT NOT NULL,
-            indexed_at TEXT NOT NULL, lineage TEXT NOT NULL,
-            UNIQUE(history_id,provider_id,model,lineage,content_hash))",
-        "CREATE TABLE ai_embedding_totals (
-            provider_id TEXT NOT NULL, model TEXT NOT NULL, item_count INTEGER NOT NULL,
-            content_bytes INTEGER NOT NULL, metadata_bytes INTEGER NOT NULL, last_indexed_at TEXT,
-            lineage TEXT NOT NULL, PRIMARY KEY(provider_id,model,lineage))",
-        "CREATE INDEX idx_ai_embeddings_lineage_id ON ai_embeddings(provider_id,model,lineage,id)",
-        "CREATE INDEX idx_ai_embeddings_lineage_history ON ai_embeddings(history_id,provider_id,model,lineage)",
+        EMBEDDINGS,
+        EMBEDDING_TOTALS,
+        EMBEDDINGS_BY_LINEAGE,
+        EMBEDDINGS_BY_HISTORY,
         "CREATE TABLE ai_embedding_upgrade (
             id INTEGER PRIMARY KEY CHECK(id=1),phase TEXT NOT NULL,cursor INTEGER NOT NULL,
             processed INTEGER NOT NULL,total INTEGER NOT NULL)",
@@ -41,6 +51,14 @@ pub(super) fn apply(s: &Session<'_>) -> vault_store::Result<()> {
         s.execute(statement, ())?;
     }
     Ok(())
+}
+
+/// Whether rows are left to move; reads the resume state and changes nothing.
+pub(super) fn pending(s: &Session<'_>) -> vault_store::Result<bool> {
+    let phase = s.query_one("SELECT phase FROM ai_embedding_upgrade WHERE id=1", (), |r| {
+        r.get::<String>(0).map_err(Into::into)
+    })?;
+    Ok(phase != "done")
 }
 
 /// One fixed-size transaction; the registry repeats it before starting any read pool.

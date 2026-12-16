@@ -1,0 +1,8 @@
+# The released versions run.sh checks this version against, one per line:
+#   version, the commit its tag names, the SHA-256 of PathKeep_<version>_linux_amd64.deb
+# The package comes from the GitHub release v<version>, and the run refuses one with another
+# digest; each digest is the one that release's SHA256SUMS file lists. The commit is the source
+# the run builds that version's own app from (with the dev bridge, for the move-file step), and
+# the run refuses a tag that names another commit.
+0.4.0 8ee91193cbfc760fec4e78cadc7528d546bb892d 0f6fa5df55fb2e72b868b723f8883a75ceb11730d9c693865a61a1f2c847692a
+0.5.0 2059cb6e843f240d9440a9c731426e68192cb673 429234a1e42945474d8a1b4aebfd705c6b8078d906223e2e81eca3a7b2a07a2f

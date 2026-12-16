@@ -16,24 +16,34 @@ use vault_core::{
 use vault_store::{CancelToken, OwnerLock};
 
 /// Old full snapshots contain only the archive. Conversion supplies empty evidence
-/// and agent databases, and native restore retains the replaced generation.
+/// and agent databases, and the native restore does the rest as for any copy: the archive keeps
+/// its encryption and password, its agent conversations stay, and what it replaces becomes a
+/// safety copy (`live_key` as there).
 pub fn restore_snapshot(
     paths: &ProjectPaths,
     current: Option<&Vault>,
     owner: Option<Arc<OwnerLock>>,
     source: &Path,
     password: Option<&str>,
+    live_key: Option<&vault_crypto::DataKey>,
     cancel: CancelToken,
     mut progress: impl FnMut(Progress),
 ) -> Result<InstalledArchive> {
+    if let Some(vault) = current {
+        vault.check_browsing_files()?;
+    }
     cancel.check()?;
     let input = crate::source::open(source, password)?;
     let integrity: String = input.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     anyhow::ensure!(integrity == "ok", "snapshot integrity: {integrity}");
     drop(input);
     fs::create_dir_all(&paths.staging_dir)?;
-    let stage =
-        tempfile::Builder::new().prefix("maintenance-legacy-").tempdir_in(&paths.staging_dir)?;
+    let stage = tempfile::Builder::new()
+        .prefix(&format!(
+            "{}legacy-",
+            vault_layout::family_prefix(vault_layout::ArtifactId::MaintenanceStages)
+        ))
+        .tempdir_in(&paths.staging_dir)?;
     let staged_paths = vault_core::project_paths_with_root(stage.path());
     vault_core::config::ensure_paths(&staged_paths)?;
     let mut config = vault_core::load_config(paths).unwrap_or_default();
@@ -43,7 +53,7 @@ pub fn restore_snapshot(
     } else {
         ArchiveMode::Plaintext
     };
-    vault_core::save_config(&staged_paths, &config)?;
+    vault_core::config::write_staged_control(&staged_paths, &config, None)?;
     let mut input = fs::File::open(source)?;
     let total = input.metadata()?.len();
     let mut output = fs::File::create(&staged_paths.legacy.archive)?;
@@ -71,5 +81,7 @@ pub fn restore_snapshot(
     let snapshot = stage.path().join("converted-snapshot");
     vault_core::maintenance::snapshot(&converted.vault, &snapshot)?;
     converted.vault.close()?;
-    vault_core::maintenance::restore_snapshot_to(paths, current, owner, &snapshot, password, cancel)
+    vault_core::maintenance::restore_snapshot_to(
+        paths, current, owner, &snapshot, password, live_key, cancel,
+    )
 }

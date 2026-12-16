@@ -4,6 +4,8 @@
 //! unfinished runs surviving reopen as running, lost committed progress, ignored keys, reused sub-keys, invalid envelopes, unchecked upgrade passwords and lost envelopes creating new keys.
 //! Tests: vault::tests, using real plaintext and encrypted temporary stores.
 
+mod agent_history;
+pub use agent_history::ConversationPause;
 pub(crate) mod live;
 pub(crate) mod password;
 pub(crate) mod upgrade;
@@ -24,13 +26,21 @@ pub(crate) static ENVELOPE_ACCESS: std::sync::Mutex<()> = std::sync::Mutex::new(
 pub struct Vault {
     // Shared owner lifetime closes retained service handles before artifact roots drop.
     lifetime: Arc<Lifetime>,
+    pub(crate) repair_preview: Arc<crate::maintenance::conversation_repair::cache::Cache>,
     search_sessions: Arc<crate::search::SearchSessions>,
     search: Arc<crate::search::Indexer>,
     store: Arc<Store>,
-    pub(crate) generation_lease: Option<Arc<crate::ai::generations::GenerationLease>>,
-    pub(crate) vector_generations: Arc<crate::ai::generations::GenerationState>,
+    /// Set first thing in `close`: work failing because the archive closes under it says
+    /// nothing about the work, so it is not recorded as failed.
+    closing: Arc<std::sync::atomic::AtomicBool>,
     paths: ProjectPaths,
     config: AppConfig,
+    /// Which stores this archive holds, read from its control when it was opened. Every
+    /// operation that picks stores from the layout table uses this, not the newest layout.
+    layout: vault_layout::ArchiveLayout,
+    /// The data key the archive was opened with, for maintenance that must carry stores over to
+    /// another key (a restore). Not for reading data: the store holds its own sub-keys.
+    data_key: Option<Arc<vault_crypto::DataKey>>,
     backup: Arc<std::sync::Mutex<()>>,
     intelligence: Arc<std::sync::Mutex<()>>,
     site_days: Arc<crate::intelligence::SiteDayCache>,
@@ -39,7 +49,34 @@ pub struct Vault {
 }
 
 impl Vault {
+    /// Assign a new ledger namespace in the private stage before installing a
+    /// replacement. Ordinary opens and key rewraps preserve qualified run links.
+    pub fn renew_browsing_run_origin(&self) -> anyhow::Result<()> {
+        self.store.write(Db::Archive,Priority::Interactive,|tx|{
+            tx.execute("INSERT OR REPLACE INTO archive_meta(name,value) VALUES('runOrigin',lower(hex(randomblob(16))))",())?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Start a new enrichment change feed in the private stage before installing a copy of the
+    /// Intelligence database. The copy's numbers are lower than ones an index already read in
+    /// the database it replaces, so they must not be compared with them.
+    pub fn renew_enrichment_feed_origin(&self) -> anyhow::Result<()> {
+        self.store.write(Db::Intelligence, Priority::Interactive, |tx| {
+            tx.execute(
+                "UPDATE enrichment_feed SET origin=lower(hex(randomblob(16))) WHERE id=1",
+                (),
+            )?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Opens databases from the raw data key returned by password unlock or the keychain.
+    /// A live root containing archive data needs its admitted control, or a recognized
+    /// recovery record explaining its absence. An empty root can open as BrowsingV1.
+    /// This low-level call does not create its control. Setup saves it before first open.
     pub fn open(paths: ProjectPaths, config: AppConfig, mut key: Option<[u8; 32]>) -> Result<Self> {
         use zeroize::Zeroize;
         let data_key = key
@@ -49,14 +86,19 @@ impl Vault {
         Self::open_owned(paths, config, data_key.as_ref(), None)
     }
 
-    /// Use the app's startup reservation for the same root, before IPC accepts requests.
+    /// Uses the app's startup reservation under the same live-control rules as [`Self::open`].
+    /// The caller's settings cannot stand in for a lost control on disk.
     pub fn open_owned(
         paths: ProjectPaths,
         config: AppConfig,
         key: Option<&vault_crypto::DataKey>,
         owner: Option<Arc<vault_store::OwnerLock>>,
     ) -> Result<Self> {
-        Self::open_database(paths, config, key, owner, true)
+        crate::admission::require_control(&paths.app_root)
+            .map_err(|refusal| vault_store::Error::Operation(Box::new(refusal)))?;
+        crate::maintenance::rollback::require_resolved(&paths.app_root)
+            .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
+        Self::open_database(paths, config, key, owner, Some(vault_layout::ArtifactId::Envelope))
     }
 
     /// A staged maintenance copy preserves its run ledger until publication.
@@ -65,7 +107,9 @@ impl Vault {
         config: AppConfig,
         key: Option<&vault_crypto::DataKey>,
     ) -> Result<Self> {
-        Self::open_database(paths, config, key, None, false)
+        crate::admission::guard(&paths.app_root)
+            .map_err(|refusal| vault_store::Error::Operation(Box::new(refusal)))?;
+        Self::open_database(paths, config, key, None, None)
     }
 
     fn open_database(
@@ -73,82 +117,163 @@ impl Vault {
         config: AppConfig,
         key: Option<&vault_crypto::DataKey>,
         owner: Option<Arc<vault_store::OwnerLock>>,
-        recover: bool,
+        live_envelope: Option<vault_layout::ArtifactId>,
     ) -> Result<Self> {
+        let live_archive = live_envelope.is_some();
         let owner = match owner {
             Some(owner) => owner,
             None => Arc::new(vault_store::OwnerLock::acquire(&paths.app_root)?),
         };
-        let recovered = crate::maintenance::recover_native_maintenance(&paths)
+        let mut recovered = crate::maintenance::recover_native_maintenance(&paths)
             .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
+        // The live archive is brought up to this build's layout before its store opens: the
+        // stores it lacks made aside, recorded, the stamp, then moved in (`maintenance::creation`).
+        // A staged copy is not: its operation sets its control.
+        if live_archive {
+            recovered |= crate::maintenance::creation::promote_if_needed(&paths, key)
+                .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
+        }
         let config = if recovered {
             crate::load_config(&paths)
                 .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?
         } else {
             config
         };
-        let storage = storage_config(&paths, key, Some(owner))?;
-        let store = match Store::open(storage) {
+        // After recovery: a replayed install can have replaced the control.
+        let layout = crate::admission::root_layout(&paths.app_root)
+            .map_err(|refusal| vault_store::Error::Operation(Box::new(refusal)))?;
+        let mut storage = storage_config(&paths, layout, key, Some(owner))?;
+        if live_archive {
+            storage.required_existing =
+                crate::maintenance::creation::check_required_stores(&paths, layout)
+                    .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
+        }
+        // A restore or import owns its staged migration. Only the live archive resumes its
+        // schema update at the next launch, as the quit prompt promises.
+        let update = live_archive.then(|| upgrade::UpdateScope::track(&mut storage.migrations));
+        // An open that itself replayed an install or promoted the layout must verify the
+        // resulting database set as a whole. Only an ordinary open of an established layout
+        // may publish a partial owner. A later open re-evaluates the files in place.
+        let opened =
+            if live_archive && !recovered && layout != vault_layout::ArchiveLayout::BrowsingV1 {
+                Store::open_grouped(storage, || {
+                    crate::fault_inject::checkpoint("browsing-group-open")
+                        .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))
+                })
+            } else {
+                Store::open_detailed(storage)
+            };
+        let store = match opened {
             Ok(store) => Arc::new(store),
             Err(error) => {
                 // A migration that stopped partway reported its progress; the window shows it
                 // until told otherwise, over the lock or error screen that could act on this.
-                if let Some(report) = crate::vault::upgrade::observer() {
-                    report(crate::ArchiveUpgradeProgress::finished());
+                if update.as_ref().is_some_and(|scope| !scope.active()) {
+                    upgrade::finish_update();
                 }
                 return Err(error);
             }
         };
-        if recover {
-            store.write(Db::Archive, Priority::Interactive, |s| {
-            s.execute(
-                // One process owns the archive, so a run still running when it opens was cut
-                // short, whatever its kind (a retention prune, a repair, an index build).
-                "UPDATE runs SET status='interrupted', finished_at=?1 WHERE status='running'",
-                [crate::utils::now_rfc3339()],
-            )?;
-            s.execute("UPDATE import_batches SET status='interrupted',previous_status='interrupted' WHERE status='running'", ())?;
-            Ok(())
-        })?;
-            crate::ai_queue::recover_owner_claims(&store, config.ai.job_queue_paused)?;
-            crate::intelligence_runtime::recover_owner_claims(&store)?;
+        if let Some(envelope) = live_envelope
+            && store.conversation_availability().is_err()
+        {
+            // The browsing workers have verified their keys. Check the shared control
+            // and envelope before attributing the remaining failure to conversations.
+            password::check_partial_root(&paths, key.is_some(), envelope)?;
+        }
+        if live_archive {
+            if let Err(error) =
+                crate::maintenance::conversation_repair::cache::clean_abandoned(&paths)
+            {
+                eprintln!("PathKeep could not clean abandoned conversation previews: {error}");
+            }
+            store
+                .write(Db::Archive, Priority::Interactive, |s| {
+                    // Assign the installed ledger an origin before a reader can publish a link.
+                    s.execute(
+                        "INSERT OR IGNORE INTO archive_meta(name,value)
+                         VALUES('runOrigin',lower(hex(randomblob(16))))",
+                        (),
+                    )?;
+                    // A running entry at owner open was interrupted, whatever its operation.
+                    s.execute(
+                        "UPDATE runs SET status='interrupted', finished_at=?1 WHERE status='running'",
+                        [crate::utils::now_rfc3339()],
+                    )?;
+                    s.execute(
+                        "UPDATE import_batches SET status='interrupted',previous_status='interrupted'
+                         WHERE status='running'",
+                        (),
+                    )?;
+                    Ok(())
+                })
+                .map_err(|e| store.role_error(e, Db::Archive, vault_store::OpenStage::Recover))?;
+            crate::ai_queue::recover_owner_claims(&store, config.ai.job_queue_paused)
+                .and_then(|()| crate::intelligence_runtime::recover_owner_claims(&store))
+                .map_err(|e| {
+                    store.role_error(e, Db::Intelligence, vault_store::OpenStage::Recover)
+                })?;
         }
         let search = Arc::new(
-            crate::search::Indexer::open(store.clone(), &paths.search_index_dir, key, !recover)
-                .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?,
+            crate::search::Indexer::open(
+                store.clone(),
+                &paths.search_index_dir,
+                key,
+                !live_archive,
+            )
+            .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?,
         );
         let search_sessions = Arc::default();
-        live::register(&paths.app_root, &store);
+        let backup = Arc::default();
+        live::register(&paths.app_root, &store, &backup);
         live::register_search(&paths.app_root, &search, &search_sessions);
         let lifetime = Arc::new(Lifetime {
+            conversations: Arc::default(),
             store: Arc::downgrade(&store),
             search: Arc::downgrade(&search),
             sessions: Arc::downgrade(&search_sessions),
         });
         let vault = Self {
             lifetime,
+            repair_preview: Default::default(),
             search_sessions,
             search,
             store,
             paths,
             config,
-            generation_lease: None,
-            vector_generations: Arc::default(),
-            backup: Arc::default(),
+            layout,
+            data_key: key.map(|key| {
+                Arc::new(vault_crypto::DataKey::from_bytes(zeroize::Zeroizing::new(
+                    *key.expose_bytes(),
+                )))
+            }),
+            closing: Arc::default(),
+            backup,
             intelligence: Arc::default(),
             site_days: Arc::default(),
             _temporary_root: None,
         };
-        if recover {
-            if let Err(error) = crate::ai::generations::migrate_flat_indexes(&vault) {
-                eprintln!("pathkeep: semantic index migration will retry on next open: {error:#}");
-                return Ok(vault);
+        if live_archive {
+            let paths = vault.paths().clone();
+            vault.store.on_displacement(move |held| {
+                let original = paths.app_root.join(vault_layout::database_path(held.role));
+                crate::maintenance::snapshot::publish_held(&paths, held).map_err(|error| {
+                    // Keep a companion's more specific error. If publication itself failed,
+                    // the open generation at this original name is the file still at risk.
+                    error.downcast::<vault_store::Error>().unwrap_or_else(|cause| {
+                        vault_store::Error::preserve(
+                            vault_store::ArchiveFileRole::HeldGeneration,
+                            &original,
+                            std::io::Error::other(cause),
+                        )
+                    })
+                })
+            });
+            if let Err(error) = crate::ai::model_generations::recover_builtin(vault.paths()) {
+                eprintln!("pathkeep: recovering built-in model at open: {error:#}");
             }
-            if let Err(error) = crate::ai::collect_index_generations(&vault, false) {
-                eprintln!("pathkeep: collecting semantic index generations at open: {error:#}");
-            }
-            crate::ai::generations::schedule_recovery(&vault);
         }
+        drop(update);
         Ok(vault)
     }
 
@@ -203,6 +328,11 @@ impl Vault {
             },
             ..AppConfig::default()
         };
+        // A real archive has its control before it has stores; one without is taken for an
+        // archive whose `config.json` was lost (`admission::census`).
+        let control = crate::config::encode_config(&config, None)
+            .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
+        std::fs::write(&paths.config_path, control)?;
         use zeroize::Zeroize;
         let opened = Self::open(paths, config, key);
         key.zeroize();
@@ -226,13 +356,44 @@ impl Vault {
     }
 
     pub fn close(&self) -> Result<()> {
-        self.vector_generations.stop_reaper();
+        self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.repair_preview.clear();
         self.lifetime.close()
+    }
+
+    /// `close` has begun.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The moment `close` has begun and the stores are still open, which a test can't
+    /// schedule otherwise.
+    #[cfg(test)]
+    pub(crate) fn begin_closing(&self) {
+        self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Artifact paths accompany the database owner through backup and import jobs.
     pub fn paths(&self) -> &ProjectPaths {
         &self.paths
+    }
+
+    /// Which stores this archive holds.
+    pub fn layout(&self) -> vault_layout::ArchiveLayout {
+        self.layout
+    }
+
+    /// See the field: maintenance inside this crate only.
+    pub(crate) fn data_key(&self) -> Option<&vault_crypto::DataKey> {
+        self.data_key.as_deref()
+    }
+
+    /// Reads the control on disk again before an operation that rewrites or copies the whole
+    /// root. This vault was admitted when it opened; a restore or import since then, or anything
+    /// else that replaced `config.json`, may have changed what this build is allowed to do.
+    pub fn recheck_root(&self) -> anyhow::Result<()> {
+        crate::admission::guard(&self.paths.app_root)?;
+        Ok(())
     }
 
     /// The configuration snapshot used to open this vault.
@@ -243,13 +404,6 @@ impl Vault {
     /// New requests can use saved settings without opening another database owner.
     pub fn with_config(&self, config: AppConfig) -> Self {
         Self { config, ..self.clone() }
-    }
-
-    /// Build sources use their lineage directory while sharing the database owner.
-    pub(crate) fn with_vectors_dir(&self, vectors_dir: std::path::PathBuf) -> Self {
-        let mut paths = self.paths.clone();
-        paths.vectors_dir = vectors_dir;
-        Self { paths, ..self.clone() }
     }
 
     /// Preserve domain errors while Store remains responsible for rollback.
@@ -300,23 +454,23 @@ impl std::fmt::Display for BackupAlreadyRunning {
 }
 impl std::error::Error for BackupAlreadyRunning {}
 
-fn storage_config(
+pub(crate) fn storage_config(
     paths: &ProjectPaths,
+    layout: vault_layout::ArchiveLayout,
     key: Option<&vault_crypto::DataKey>,
     owner: Option<Arc<vault_store::OwnerLock>>,
 ) -> Result<vault_store::Config> {
     let mut storage = vault_store::Config::new(&paths.app_root);
+    // Only the stores this archive's layout holds. Opening one it does not would create it.
+    storage.databases = vault_layout::databases_in(layout);
     storage.owner = owner;
+    storage.pair_seals = layout == vault_layout::ArchiveLayout::AgentHistoryV2;
+    if let Some(readers) = crate::test_support::store_readers() {
+        storage.readers_per_database = readers;
+    }
     if let Some(data_key) = key {
-        use vault_crypto::KeyPurpose;
-        storage.keys = [
-            KeyPurpose::ArchiveDatabase,
-            KeyPurpose::SourceEvidenceDatabase,
-            KeyPurpose::IntelligenceDatabase,
-            KeyPurpose::AgentDatabase,
-            KeyPurpose::ScratchDatabase,
-        ]
-        .map(|purpose| Some(*data_key.derive(purpose).expose_bytes()));
+        storage.keys = vault_store::Db::ALL
+            .map(|db| Some(*data_key.derive(vault_layout::database_spec(db).key).expose_bytes()));
         storage.io = Some(
             vault_crypto::TempCryptIo::new(data_key)
                 .map_err(|e| vault_store::Error::Operation(Box::new(e)))?,
@@ -338,12 +492,17 @@ fn storage_config(
 }
 
 struct Lifetime {
+    conversations: Arc<agent_history::Conversations>,
     store: std::sync::Weak<Store>,
     search: std::sync::Weak<crate::search::Indexer>,
     sessions: std::sync::Weak<crate::search::SearchSessions>,
 }
 impl Lifetime {
     fn close(&self) -> Result<()> {
+        if let Some(store) = self.store.upgrade() {
+            store.preserve_displaced_conversations()?;
+        }
+        self.conversations.close();
         if let Some(sessions) = self.sessions.upgrade() {
             sessions.close();
         }

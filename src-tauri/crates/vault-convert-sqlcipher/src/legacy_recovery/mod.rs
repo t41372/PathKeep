@@ -20,7 +20,7 @@ mod snapshots;
 pub use snapshots::list_legacy_snapshots;
 
 use anyhow::{Context, Result};
-use std::{fs, path::Path};
+use std::path::Path;
 use vault_core::{
     AppConfig, ArchiveMode, ArchiveRecoveryKind, ArchiveRecoveryReport, DiskEncryptionMode,
     LaunchRecovery, ProjectPaths,
@@ -39,6 +39,10 @@ use vault_core::{
 ///
 /// Source evidence is not reconciled here: conversion recreates it.
 pub fn recover_on_launch(paths: &ProjectPaths, config: &AppConfig) -> Result<LaunchRecovery> {
+    // The caller's config may be a default. An archive whose control needs a newer PathKeep is
+    // not this build's to repair. A control that is merely damaged still is: bringing the config
+    // back in line with the old-format file is what this recovery does.
+    vault_core::admission::refuse_newer(&paths.app_root)?;
     if launch_is_provably_healthy(paths, config) {
         return Ok(LaunchRecovery::Healthy);
     }
@@ -114,12 +118,14 @@ fn recover_locked(paths: &ProjectPaths, config: &AppConfig) -> Result<LaunchReco
         DiskEncryptionMode::Plaintext => ArchiveMode::Plaintext,
         DiskEncryptionMode::Encrypted => ArchiveMode::Encrypted,
     };
+    let control = vault_core::ControlGate::acquire(paths);
     let on_disk = load_config(paths).unwrap_or_else(|_| config.clone());
     if on_disk.archive_mode != target {
         let mut healed = on_disk;
         healed.archive_mode = target.clone();
-        save_config(paths, &healed)?;
+        save_config(&control, &healed)?;
     }
+    drop(control);
     // Report a heal whenever the final mode differs from what the caller passed in, so it never
     // goes on with a stale-mode config.
     if config.archive_mode == target {
@@ -181,8 +187,14 @@ fn archive_mode(mode: DiskEncryptionMode) -> Option<ArchiveMode> {
 /// Removes `-wal`/`-shm`/`-journal` next to `path`. A file put in place by a swap is
 /// self-contained, so a sidecar there belongs to the file it replaced and must not replay.
 fn remove_stale_sidecars(path: &Path) {
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let _ = fs::remove_file(format!("{}{}", path.display(), suffix));
+    for suffix in vault_layout::CompanionFamily::LegacySqlite
+        .suffixes(vault_layout::CompanionUse::Recovery)
+        .iter()
+        .copied()
+        .filter(|suffix| !suffix.is_empty())
+    {
+        let sidecar = format!("{}{}", path.display(), suffix);
+        let _ = vault_fs::remove_file(&sidecar);
     }
 }
 
@@ -190,7 +202,7 @@ fn remove_stale_sidecars(path: &Path) {
 mod tests {
     use super::fixtures::*;
     use super::*;
-    use std::{sync::mpsc, time::Duration};
+    use std::{fs, sync::mpsc, time::Duration};
     use tempfile::tempdir;
     use vault_core::{config::ensure_paths, project_paths_with_root};
 
@@ -230,7 +242,7 @@ mod tests {
         let (_dir, paths) = paths();
         legacy_db(&paths.legacy.archive, Some(KEY));
         legacy_db(&paths.legacy.source_evidence, Some(KEY));
-        save_config(&paths, &plaintext_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &plaintext_config()).unwrap();
 
         let outcome = recover_on_launch(&paths, &plaintext_config()).unwrap();
         assert!(
@@ -279,7 +291,7 @@ mod tests {
         let (_dir, paths) = paths();
         legacy_db(&paths.legacy.archive, None);
         legacy_db(&paths.legacy.source_evidence, Some(KEY));
-        save_config(&paths, &plaintext_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &plaintext_config()).unwrap();
         let previous = serde_json::to_string(&plaintext_config()).unwrap();
         import_journal(
             &paths,
@@ -296,17 +308,20 @@ mod tests {
         assert_eq!(fs::read(&paths.config_path).unwrap(), config_before, "config untouched");
     }
 
+    // Until 2026-11 this recovery replaced a corrupt `config.json` with the caller's config and
+    // the mode read from the file. A caller's config is a guess (often a default), and a control
+    // nothing can parse may be one a newer PathKeep wrote, so it is no longer overwritten: the
+    // archive is reported as needing recovery and left as it is (`archive-compatibility.md`).
     #[test]
-    fn falls_back_to_the_passed_config_when_config_json_is_corrupt() {
+    fn a_corrupt_config_json_is_reported_and_not_replaced_by_the_passed_config() {
         let (_dir, paths) = paths();
         legacy_db(&paths.legacy.archive, Some(KEY));
-        save_config(&paths, &plaintext_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &plaintext_config()).unwrap();
         fs::write(&paths.config_path, b"{ not valid json").unwrap();
 
-        let outcome = recover_on_launch(&paths, &plaintext_config()).unwrap();
-        assert!(matches!(outcome, LaunchRecovery::Healed { to_mode: ArchiveMode::Encrypted, .. }));
-        assert!(matches!(load_config(&paths).unwrap().archive_mode, ArchiveMode::Encrypted));
-        assert_config_matches_disk(&paths);
+        let error = recover_on_launch(&paths, &plaintext_config()).unwrap_err();
+        assert!(format!("{error:#}").contains("archive-control-invalid"), "{error:#}");
+        assert_eq!(fs::read(&paths.config_path).unwrap(), b"{ not valid json");
     }
 
     #[test]
@@ -332,7 +347,7 @@ mod tests {
     fn a_healthy_launch_does_not_wait_for_a_lock_held_elsewhere() {
         let (_dir, paths) = paths();
         legacy_db(&paths.legacy.archive, Some(KEY));
-        save_config(&paths, &encrypted_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &encrypted_config()).unwrap();
         let _elsewhere = hold_write_lock_elsewhere(&paths);
 
         let worker_paths = paths.clone();
@@ -353,7 +368,7 @@ mod tests {
     fn a_launch_with_drift_waits_for_the_lock_then_heals() {
         let (_dir, paths) = paths();
         legacy_db(&paths.legacy.archive, Some(KEY));
-        save_config(&paths, &plaintext_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &plaintext_config()).unwrap();
         let elsewhere = hold_write_lock_elsewhere(&paths);
 
         let worker_paths = paths.clone();
@@ -395,7 +410,7 @@ mod tests {
     fn a_restore_marker_is_never_provably_healthy() {
         let (_dir, paths) = paths();
         plaintext_header(&paths.legacy.archive);
-        save_config(&paths, &plaintext_config()).unwrap();
+        save_config(&vault_core::ControlGate::acquire(&paths), &plaintext_config()).unwrap();
         assert!(launch_is_provably_healthy(&paths, &plaintext_config()));
         fs::write(marker(&paths, ".pk-restore-journal.json"), b"{}").unwrap();
         assert!(!launch_is_provably_healthy(&paths, &plaintext_config()));

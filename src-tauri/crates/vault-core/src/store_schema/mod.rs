@@ -12,9 +12,12 @@
 mod agent;
 mod archive;
 pub(crate) mod backup_identity;
+mod embedding_rows;
+mod enrichment_changes;
 mod intelligence;
 mod intelligence_lineage;
 mod scratch;
+mod search_changes;
 mod source_evidence;
 
 #[cfg(test)]
@@ -31,17 +34,43 @@ pub fn schema_version(db: Db) -> i64 {
 /// Gives the owner one complete schema contract before it opens any database.
 pub fn migration_registry() -> MigrationRegistry {
     let mut registry = MigrationRegistry::default();
-    let mut archive_steps = vec![archive::migration()];
-    archive_steps.extend(backup_identity::archive());
-    registry.register(Db::Archive, archive_steps);
-    registry.register(Db::SourceEvidence, vec![source_evidence::migration()]);
-    registry.register(
-        Db::Intelligence,
-        vec![intelligence::migration(), intelligence_lineage::migration()],
-    );
-    registry.register(Db::Agent, vec![agent::migration()]);
-    registry.register(Db::Scratch, scratch::migrations());
+    for database in vault_layout::databases() {
+        registry.register(database.db, migrations(database.db));
+    }
     registry
+}
+
+// Schema ownership stays here; a new storage identity must explicitly select its provider.
+fn migrations(db: Db) -> Vec<Migration> {
+    match db {
+        Db::Archive => {
+            let mut steps = vec![archive::migration()];
+            steps.extend(backup_identity::archive());
+            steps.push(search_changes::migration());
+            steps.push(search_changes::sequence_index());
+            steps
+        }
+        Db::SourceEvidence => vec![source_evidence::migration()],
+        Db::Intelligence => vec![
+            intelligence::migration(),
+            intelligence_lineage::migration(),
+            // Version 3 belonged to a withdrawn development schema (task dismissals, which moved
+            // to `archive_meta`), so the anniversary index skips it.
+            Migration::sql(
+                4,
+                "CREATE INDEX idx_anniversary_deep_dives
+                 ON sessions_rows(generation,profile_id,first_visit_ms,last_visit_ms)
+                 WHERE is_deep_dive=1",
+            )
+            .with_reverse_sql("DROP INDEX idx_anniversary_deep_dives"),
+            enrichment_changes::migration(),
+            embedding_rows::migration(),
+        ],
+        Db::Agent => vec![agent::migration()],
+        Db::Scratch => scratch::migrations(),
+        // The agent-history crate owns its stores' schemas; this archive opens them in its Store.
+        Db::AgentHistoryEvidence | Db::AgentHistoryReadModel => agent_history::schema_steps(db),
+    }
 }
 
 fn v1(statements: &'static [&'static str]) -> Migration {
