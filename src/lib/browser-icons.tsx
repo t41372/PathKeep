@@ -90,6 +90,19 @@ const browserIconKeyByName = new Map<string, BrowserIconKey>(
   supportedBrowsers.map((browser) => [browser.name, browser.key]),
 )
 
+const browserNameByKey = new Map<string, string>(
+  supportedBrowsers.map((browser) => [browser.key, browser.name]),
+)
+
+/**
+ * The display name discovery gives a browser, from the key a profile id starts
+ * with (`chrome:Default` → Google Chrome). For a saved profile this scan didn't
+ * find, which has no discovered name. `null` for a key this list doesn't know.
+ */
+export function browserNameForKey(key: string): string | null {
+  return browserNameByKey.get(key) ?? null
+}
+
 const browserIconAssetByKey = {
   arc: arcIconUrl,
   atlas: atlasIconUrl,

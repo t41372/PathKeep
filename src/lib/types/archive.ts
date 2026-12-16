@@ -31,6 +31,12 @@ import type { ProgressLogEvent } from './import'
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export type ArchiveMode = 'Plaintext' | 'Encrypted'
+
+export interface FinishedBrowsingBackup {
+  outcome: 'success' | 'partial' | 'failed' | 'interrupted'
+  finishedAt: string
+}
+
 /**
  * Represents a read model or status snapshot for archive.
  *
@@ -42,6 +48,7 @@ export interface ArchiveStatus {
   unlocked: boolean
   databasePath: string
   lastSuccessfulBackupAt?: string | null
+  lastFinishedBackup?: FinishedBrowsingBackup | null
   warning?: string | null
 }
 /**
@@ -160,7 +167,7 @@ export interface BackupWarning {
  */
 export interface BackupReport {
   dueSkipped: boolean
-  /** Stable machine-readable skip reason ('not-due' | 'write-lock'); UI copy keys on this. */
+  /** Stable machine-readable skip reason ('not-due' | 'write-lock' | 'kind-paused' | 'kind-off'); UI copy keys on this. */
   reasonCode?: string | null
   /** Backend English narration for the skip; diagnostic fallback only. */
   reason?: string | null
@@ -210,6 +217,16 @@ export interface BackupProgressEvent {
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export interface StorageSummary {
+  /** Downloaded AI models. */
+  modelBytes: number
+  /** Audit files outside the run manifests. */
+  otherAuditBytes: number
+  /** The automatic backup's own files. */
+  scheduleBytes: number
+  /** Files of the AI tool integrations (MCP). */
+  integrationBytes: number
+  /** Folders kept aside: what an undone "Delete all data" left, earlier archives. */
+  retainedCopyBytes: number
   archiveDatabaseBytes: number
   sourceEvidenceDatabaseBytes: number
   searchDatabaseBytes: number
@@ -224,6 +241,10 @@ export interface StorageSummary {
   intelligenceBlobBytes: number
   /** Ask's conversations. */
   agentDatabaseBytes: number
+  /** Agent conversations: what was captured and the conversations as they were read. */
+  agentHistoryBytes: number
+  /** The Agent conversations' search index. */
+  agentHistorySearchBytes: number
 }
 
 /**
@@ -298,7 +319,10 @@ export interface RetentionBucket {
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export interface RetentionPreview {
+  /** `snapshots` is what the snapshots folder holds besides `copies`. */
   buckets: RetentionBucket[]
+  /** Each safety copy the restore list offers, newest first. */
+  copies: RetentionCopy[]
   /** Diagnostic English prose; only rendered when a code has no catalog entry. */
   warnings: string[]
   /** Stable warning codes aligned index-for-index with `warnings`. */
@@ -312,6 +336,33 @@ export interface RetentionPreview {
  */
 export interface RetentionPruneRequest {
   bucketIds: string[]
+  /** Safety copies to delete, by `RetentionCopy.path`. */
+  copies: string[]
+}
+
+/**
+ * One safety copy Free up space lists on its own, so the user picks which
+ * copies go: the newest too, which right after a restore or an import is the
+ * replaced archive, as big as the archive.
+ */
+export interface RetentionCopy {
+  path: string
+  /**
+   * The operation it was made before, as in `RecoverySnapshot.sourceOp`, or
+   * a folder kept aside that nothing restores from: `wipeTrash` (left by a
+   * "Delete all data" that was undone) or `previousArchive` (an archive an
+   * earlier version set aside).
+   */
+  sourceOp: string
+  createdAt?: string | null
+  /** Every file of the copy. */
+  bytes: number
+  /** Whether the restore list offers it. */
+  restorable: boolean
+  /** Nothing has checked it yet, as in `RecoverySnapshot.unchecked`. */
+  unchecked: boolean
+  /** Saved Agent conversations could not be read when it was made, as in `RecoverySnapshot.conversationsUnreadable`. */
+  conversationsUnreadable: boolean
 }
 
 /**
@@ -349,9 +400,16 @@ export interface HistoryQuery {
   /**
    * One row per page (URL) instead of one per visit: the page's newest
    * matching visit, with `visitCount`. Applies only when `q` is set; read
-   * further pages with `nextCursor`.
+   * further pages with `nextCursor` (see `continuation`).
    */
   groupByUrl?: boolean
+  /**
+   * With `q` only: keep the search open so `nextCursor` reads the next page.
+   * Without it the search ends with this page and `nextCursor` is null
+   * (`hasNext` still says whether more match), so a caller that reads one
+   * page never leaves a backend session behind.
+   */
+  continuation?: boolean
 }
 
 /**
@@ -484,12 +542,16 @@ export interface OgImageCleanupReport {
   reclaimedBytes: number
 }
 
-/** User-pickable eviction mode for the og:image cache. Default is Off. */
+/**
+ * User-pickable eviction mode for the og:image cache. Default is Off. As
+ * persisted (config revision 1): the mode is camelCase, its fields
+ * snake_case, since the backend renames only the variant.
+ */
 export type OgImageCleanupMode =
   | { mode: 'off' }
-  | { mode: 'timeTtl'; maxAgeDays: number }
-  | { mode: 'sizeCap'; maxBytes: number }
-  | { mode: 'lru'; maxBytes: number }
+  | { mode: 'timeTtl'; max_age_days: number }
+  | { mode: 'sizeCap'; max_bytes: number }
+  | { mode: 'lru'; max_bytes: number }
 
 /**
  * How aggressively the og:image worker fetches link-preview bytes.
@@ -535,6 +597,8 @@ export interface HistoryQueryResponse {
   hasPrevious: boolean
   hasNext: boolean
   nextCursor?: string | null
+  /** No page has the exact words: these are pages spelled close to them. */
+  similarSpellings?: boolean
 }
 
 /**
@@ -589,22 +653,62 @@ export type ArchiveRecoveryKind =
   | 'interruptedRestoreUnresolved'
   | 'atRestDriftUnresolved'
 
+/** `RecoverySnapshot.conversationRepairSource`; a later backend may add or drop reasons. */
+export type ConversationRepairSource =
+  | 'checkRequired'
+  | 'missingEvidence'
+  | 'missingReadModel'
+  | 'unsealed'
+  | (string & {})
+
 /**
  * Describes one verified full-archive safety snapshot available for restore.
  *
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export interface RecoverySnapshot {
+  /** What it holds: `browsing`, `agent-history`, or both. */
+  dataKinds: string[]
   id: string
   path: string
   createdAt?: string | null
   sizeBytes: number
   verifiedOpenable: boolean
   /**
+   * An archive a restore or an import replaced, kept without its seal (an error while
+   * sealing it): nothing has checked it yet. A restore from it checks it first.
+   */
+  unchecked: boolean
+  /**
    * At-rest signal (keyless): the snapshot is SQLCipher-encrypted on disk. When true the recovery UI
    * must collect the archive key before it can verify/restore — `verifiedOpenable` is size-only here.
    */
   encrypted: boolean
+  /**
+   * Saved Agent conversations could not be read when the copy was made: it holds
+   * their files byte for byte and restores browsing like any copy. It can still
+   * be the source of a conversation repair when the saved conversations it holds
+   * verify; the repair's check says so (`conversation-copy-no-verified-evidence`).
+   */
+  conversationsUnreadable: boolean
+  /**
+   * Whether the copy can be the source of a conversation repair, judged from
+   * the files it holds (no database is opened). `checkRequired`: it can be
+   * chosen; the repair's check still verifies it. Otherwise why not: it holds
+   * no saved conversations (`missingEvidence`), lacks the other conversation
+   * file a check needs (`missingReadModel`), or has no seal (`unsealed`).
+   * `verifiedOpenable` is about restoring browsing and says nothing here.
+   */
+  conversationRepairSource: ConversationRepairSource
+  /**
+   * What the copy was made before (`rekey`, `restore`, `manual`, …).
+   * `heldGeneration`: kept on its own when a conversation file disappeared while
+   * PathKeep still had it open. It holds saved conversations only, no browsing
+   * history, so it is never `verifiedOpenable` and only a repair can use it.
+   * `importUndo`: the conversations an undone import added, kept as a
+   * conversation archive of their own; never restored from, only shown and
+   * freed.
+   */
   sourceOp: string
   label: string
 }
@@ -621,6 +725,11 @@ export interface FullArchiveRestoreReport {
   quarantineDir: string
   sourceEvidenceRebuilt: boolean
   warnings: string[]
+  /**
+   * Why the archive this restore replaced, kept as a safety copy, could not be
+   * checked, when it could not. It is listed as not checked yet.
+   */
+  previousCopyUnchecked: string | null
 }
 
 /**

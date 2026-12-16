@@ -232,31 +232,6 @@ export interface StaticEmbeddingStatus {
 }
 
 /**
- * One in-app embedding model download progress event, delivered on the
- * `pathkeep://model-download-progress` Tauri channel. Mirrors the Rust
- * `ModelDownloadProgressEvent` (`#[serde(tag = "kind", rename_all = "camelCase")]`).
- *
- * The in-app model download emits on this channel; the stream is per-file (no upfront file count and `totalBytes` may be 0 when unknown),
- * so the UI shows honest per-file / indeterminate progress, never a fabricated percent.
- * Exactly one terminal `done`/`error` always follows so a subscriber never hangs.
- *
- * `fileStarted` now carries the REAL HTTP content-length (0 only when the server omits it), and
- * `fileProgress` reports throttled byte progress (~every 1 MB plus a final 100%) so the UI renders a
- * real moving bar instead of a near-empty per-file indicator while the 90 MB safetensors streams.
- */
-export type ModelDownloadProgressEvent =
-  | { kind: 'fileStarted'; file: string; totalBytes: number }
-  | {
-      kind: 'fileProgress'
-      file: string
-      downloadedBytes: number
-      totalBytes: number
-    }
-  | { kind: 'fileFinished'; file: string }
-  | { kind: 'done' }
-  | { kind: 'error'; message: string }
-
-/**
  * The index searches read now. While a newly chosen model's index is built,
  * the previous complete one answers; this describes that one, not the
  * unfinished one the rest of `AiIndexStatus` counts.
@@ -264,7 +239,7 @@ export type ModelDownloadProgressEvent =
 export interface AiServingIndex {
   providerId: string
   model: string
-  /** Visits it holds. */
+  /** Pages it holds. */
   indexedItems: number
   lastIndexedAt?: string | null
   /** It is the chosen model's index: the status's state and staleness are about it too. */
@@ -277,9 +252,12 @@ export interface AiIndexStatus {
   mcpEnabled: boolean
   skillEnabled: boolean
   state: string
-  /** The serving index has vectors and its service can be used. */
+  /**
+   * The serving index has vectors, was read from this archive, and its
+   * service can be used.
+   */
   ready: boolean
-  /** Visits in the chosen model's index (the one Settings builds). */
+  /** Pages in the chosen model's index (the one Settings builds). */
   indexedItems: number
   /**
    * The index searches read: the latest complete one, or without one the
@@ -296,9 +274,8 @@ export interface AiIndexStatus {
   runningJobs: number
   failedJobs: number
   recentJobs: AiQueueJob[]
+  /** Every model's index files. */
   semanticSidecarBytes: number
-  semanticMetadataBytes: number
-  estimatedEmbeddingTokens: number
   /**
    * English warning prose, retained for backward compatibility. The user-facing Settings surface
    * reads `warningCode` instead and never renders this raw for a code it can localize.
@@ -310,11 +287,9 @@ export interface AiIndexStatus {
    */
   warningCode?: AiIndexWarning | null
   /**
-   * The REAL count of vectors written to the semantic sidecar (HNSW + SQLite metadata). Distinct
-   * from `indexedItems` (which counts SQLite metadata rows): when `semanticVectorCount === 0` but
-   * `indexedItems > 0` the embedding provider wrote metadata without producing any vectors, which
-   * the backend reports as `state: "degraded"` + `IndexVectorsMissing`. Additive, mirrors Rust
-   * `#[serde(default, skip_serializing_if)]`; absent on older backends, treat as unknown.
+   * Vectors the chosen model's index holds. A complete index with pages but
+   * no vectors means the service returned nothing for their texts: the
+   * backend reports `state: "degraded"` + `IndexVectorsMissing`.
    */
   semanticVectorCount?: number | null
   /**
@@ -435,24 +410,8 @@ export interface AiQueueJob {
   heartbeatAt?: string | null
   errorCode?: string | null
   errorMessage?: string | null
-  /**
-   * Index-build progress parsed from the job's resumable cursor (Change 1). Populated ONLY for
-   * index-build/index-clear jobs; absent (undefined) for assistant jobs and unparseable payloads.
-   * Mirrors the Rust `AiQueueJob` (`#[serde(default, skip_serializing_if = "Option::is_none")]`).
-   *
-   * - `progressEmbedded` — vectors durably embedded so far (the cursor's `embedded_so_far`).
-   * - `progressScanned` — the scan watermark: lowest `history_id` not yet processed (`next_history_id`).
-   * - `progressScanTarget` — the determinate scan denominator (max candidate `history_id` captured at
-   *   the build's true start; 0 = not yet known). `progressScanned / progressScanTarget` is an honest
-   *   determinate bar that reaches ~100%.
-   * - `progressEmbedTarget` — total candidate pages captured at the build's true start; absent or 0 =
-   *   not yet known. `progressEmbedded / progressEmbedTarget` is the honest fill ratio preferred over
-   *   the scan-cursor fallback.
-   */
-  progressEmbedded?: number
-  progressScanned?: number
-  progressScanTarget?: number
-  progressEmbedTarget?: number
+  /** Where an index build is; index jobs only. */
+  indexProgress?: IndexBuildProgress | null
   /** Who paused it, when its state is `paused`. */
   pausedBy?: IndexBuildPause | null
 }
@@ -472,17 +431,31 @@ export interface EmbeddingIndexRef {
  */
 export type IndexBuildPause = 'user' | 'service' | 'queue'
 
-/** The chosen model's index build, while it is queued, running or paused. */
+/**
+ * Where an index build is. The count is of pages, and only the phases that
+ * read pages (`pages`: every page; `changes`: the pages changed since the
+ * index last read them) have a total.
+ */
+export interface IndexBuildProgress {
+  phase: 'planning' | 'pages' | 'changes' | 'searches' | 'merging'
+  done: number
+  total: number | null
+  /** Vectors the embedding service made in this build so far. */
+  made: number
+}
+
 export interface IndexBuildJob {
   jobId: number
   state: 'queued' | 'running' | 'paused'
   pausedBy?: IndexBuildPause | null
   /** The service's own words when `pausedBy` is `service`. */
   pauseMessage?: string | null
-  /** Visits this build has indexed so far. */
+  /** The chosen model's index build, while it is queued, running or paused. */
+  progress: IndexBuildProgress
+  /** Pages read in the current phase. */
   done: number
-  /** Visits this build has to index; 0 until the build has counted them. */
-  total: number
+  /** Null outside the phases that read pages. */
+  total: number | null
 }
 
 /**
@@ -502,6 +475,13 @@ export interface SemanticIndexState {
   serving: EmbeddingIndexRef | null
   /** The chosen model's index is complete and backups keep it up to date. */
   chosenComplete: boolean
+  /**
+   * The chosen model still has the complete index v0.5 kept, and it can be
+   * moved: the first build here copies its vectors over instead of sending the
+   * texts again, so Settings says so rather than "no index yet". An index made
+   * from an older version of the page text can't be, and reads as none.
+   */
+  olderToMove: boolean
   build: IndexBuildJob | null
 }
 
@@ -756,10 +736,12 @@ export interface AiIndexReport {
   runId?: number | null
   providerId: string
   model: string
-  indexedItems: number
-  updatedItems: number
-  skippedItems: number
-  removedItems: number
+  /** Pages the index holds after the build. */
+  pages: number
+  /** Vectors the embedding service made in the build. */
+  made: number
+  /** Texts the service returned nothing for. */
+  skipped: number
   lastIndexedAt: string
   notes: string[]
 }
@@ -851,6 +833,10 @@ export type AiSearchNote =
   | { code: 'providerResolutionFailed'; reason: string }
   /** Searched the previous model's index; the chosen model's is not complete yet. */
   | { code: 'previousModel'; model: string }
+  /** No page has the exact words, so the word matches are pages spelled close to them. */
+  | { code: 'similarSpellings' }
+  /** The archive was restored or replaced; the semantic index is being checked against it. */
+  | { code: 'archiveReplaced' }
 
 export interface AiSearchResponse {
   total: number
@@ -939,9 +925,25 @@ export interface AiChatCancelResult {
 }
 
 /**
+ * The record of a saved Agent conversation an Ask answer cites, where the reader opens it.
+ * Mirrors the Rust `ConversationCitation` (`#[serde(tag = "kind")]`); `kind` leaves room for
+ * other kinds of record without another optional field on every citation.
+ */
+export interface AiCitationTarget {
+  kind: 'conversation'
+  conversationId: string
+  sourceId: string
+  ordinal: number
+}
+
+/**
  * One cited history page surfaced by the agent run (W-AI-7), streamed in the terminal `citations`
  * chunk. Mirrors the Rust `AiCitation` (camelCase serde). `canonicalUrl` is the W-STAR star key,
  * resolved backend-side, so the UI can star a cited page directly without re-normalizing the url.
+ *
+ * With `target`, it is a record of an Agent conversation instead of a page: `url` is its
+ * `pathkeep://conversation/open?…` link, `title` the first 80 characters of the passage,
+ * `profileId` is `agent-history`, `historyId` is negative and `visitedAt` is empty.
  */
 export interface AiChatCitation {
   historyId: number
@@ -952,6 +954,8 @@ export interface AiChatCitation {
   score?: number | null
   /** W-STAR star key (canonicalized URL). Present on the agent path; absent on legacy citations. */
   canonicalUrl?: string | null
+  /** Set when the citation is an Agent conversation's record; absent for a page. */
+  target?: AiCitationTarget | null
 }
 
 /**
@@ -1071,6 +1075,8 @@ export interface AgentCitation {
   score?: number | null
   /** W-STAR star key (canonicalized url). */
   canonicalUrl?: string | null
+  /** Set when the citation is an Agent conversation's record (see `AiChatCitation`). */
+  target?: AiCitationTarget | null
 }
 
 /**
@@ -1173,10 +1179,13 @@ export interface RenameAgentConversationRequest {
 export interface ExportAgentConversationRequest {
   id: string
   labels: {
+    /** The chat's title when it has none; also a cited conversation's when its title can't be read. */
     untitled: string
     you: string
     assistant: string
     pagesUsed: string
+    /** The heading over the Agent conversations an answer cited, in the interface's language. */
+    conversationsUsed: string
   }
 }
 

@@ -97,6 +97,12 @@ export interface SearchStep {
   snapshotSeq: number
   coverageComplete: boolean
   searchNotes?: AiSearchNote[]
+  /**
+   * No page has the exact words, so the search went on to pages spelled
+   * close to them; these rows and counts are those. Every step after the
+   * switch says so, the first one before any of its rows arrive.
+   */
+  similarSpellings?: boolean
 }
 
 /** How complete the index was for a non-streamed answer (history pages, AI search). */
