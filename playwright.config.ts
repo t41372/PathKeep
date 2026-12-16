@@ -130,9 +130,12 @@ function prepareFixture() {
     CARGO_TARGET_DIR: e2eCargoTargetDir(),
   })
   if (!process.env.PATHKEEP_DEV_SERVER_PORT) {
+    // Both below the ports a system gives to outgoing connections (Linux
+    // from 32768, macOS and Windows from 49152): while a connection has the
+    // app's port, and for a minute after, the app can't bind it.
     const offset = Math.trunc(Math.random() * 2_000)
     process.env.PATHKEEP_DEV_SERVER_PORT = String(15_420 + offset)
-    process.env.PATHKEEP_DEV_IPC_PORT = String(43_118 + offset)
+    process.env.PATHKEEP_DEV_IPC_PORT = String(23_118 + offset)
   }
 }
 

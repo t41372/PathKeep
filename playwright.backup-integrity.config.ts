@@ -95,9 +95,10 @@ if (!process.env.PATHKEEP_BACKUP_INTEGRITY_FIXTURE) {
   copyFileSync(file, path.join(artifacts, 'fixture.json'))
 }
 if (!process.env.PATHKEEP_DEV_SERVER_PORT) {
+  // Why these ranges: playwright.config.ts.
   const offset = Math.trunc(Math.random() * 2000)
   process.env.PATHKEEP_DEV_SERVER_PORT = String(15420 + offset)
-  process.env.PATHKEEP_DEV_IPC_PORT = String(43118 + offset)
+  process.env.PATHKEEP_DEV_IPC_PORT = String(23118 + offset)
 }
 const bridge = resolveDesktopBridgeEnv(process.env)
 const headlessLinux = process.platform === 'linux' && !process.env.DISPLAY

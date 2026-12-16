@@ -69,12 +69,13 @@ if (!process.env.CROSS_VERSION_PREPARED) {
       ),
   })
 }
+// Why these ranges: the repository's playwright.config.ts.
 const devServerPort =
   process.env.PATHKEEP_DEV_SERVER_PORT ??
   String(15_420 + Math.trunc(Math.random() * 2_000))
 const devIpcPort =
   process.env.PATHKEEP_DEV_IPC_PORT ??
-  String(43_118 + Math.trunc(Math.random() * 2_000))
+  String(23_118 + Math.trunc(Math.random() * 2_000))
 process.env.PATHKEEP_DEV_SERVER_PORT = devServerPort
 process.env.PATHKEEP_DEV_IPC_PORT = devIpcPort
 // The launcher's supervised start, as the E2E run uses it: the worker, then

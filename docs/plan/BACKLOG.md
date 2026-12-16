@@ -730,10 +730,6 @@
   - `vault_platform::keyring_get_database_key` 把 `get_password` 的每一種錯誤都當成「沒有」（`Ok(None)`），所以紀錄、首頁和排程失敗的原因分不出「沒存」和「macOS 不給這個程式」。要做：只有「找不到」算沒有，其他錯誤照實報。
   - 發布前要驗（可能擋發布）：用臨時簽章的版本存了密碼之後，換成新建的版本（簽章不同），沒有視窗時排程備份還拿不拿得到密碼。拿不到的話，沒有 Developer ID 簽章的 v0.6.0，每次更新後自動備份都會停到使用者重新存密碼。
 
-- [ ] **WORK-E2E-BRIDGE-PORT-RANGE** — E2E 的 dev bridge 埠在 43118–45117 隨機挑，落在 Linux 給連線的臨時埠範圍（32768–60999）裡（2026-12-03 只記）
-  - 一次完整 gate 在 dev bridge 的 Rust 測試結束後一秒開始 E2E，app 綁不上 45022（`binding PathKeep dev IPC bridge on port 45022`），整輪 E2E 沒跑。當時誰佔著那個埠沒查到；單獨重跑就起得來。
-  - 要做：先查清楚是什麼佔住（臨時埠或上一步留下的程序），再決定改埠段（三個平台的臨時埠範圍之外）或讓 app 自己挑埠再告訴測試。
-
 - [ ] **WORK-E2E-SEARCH-TOPIC-BY-NOW** — `insights.spec.ts`「a search made in several browsers is one row among the searches you came back to most」在某些時間必然失敗（2026-11-14 `WORK-SCHEMA-UPDATE-KILL-TEST` 的 gate 碰到）
   - 失敗在第 716 行，還沒打開 app：spec 假設「台北天氣」那一族在 Chrome · Work 的「最常回頭的搜尋」前五名裡。E2E 的合成資料以 `Date.now()`、`TZ=UTC` 產生，哪些造訪落在哪個設定檔、哪一天，隨 `now` 而變，前五名也跟著變。
   - 證明：用真的 `writeSyntheticBrowsers` 在兩個 UTC 日裡每兩小時產生一次，11-15 00:30–10:30 的每一份都失敗（台北天氣 38 次，第 7 名），其他時間都通過；2026-11-15 再細掃：10:30–11:00 失敗、11:10 通過、11:20 失敗、11:25 以後每分鐘都通過，十分鐘內就會翻轉，避開時間跑不可靠；和失敗那次留下的 `fixture.json` 算出來一樣。跟程式碼無關，main 在這段時間跑也會失敗，CI 碰上就紅。腳本與結果：`artifacts/investigations/2026-11-14-e2e-search-topic-by-now/`。
