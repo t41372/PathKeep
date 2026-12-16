@@ -2,8 +2,12 @@
  * Boot sequence and session state.
  *
  * Responsibilities:
- * - Decide which full-screen state the app is in: locked, archive locked,
- *   recovery, upgrade, onboarding or ready.
+ * - Ask first whether this build may open the archive at all
+ *   (`get_archive_access`). A refused or damaged archive, and a desktop
+ *   started for recovery only, go to the `access` screen before anything
+ *   else is read: in that mode only the recovery commands answer.
+ * - Decide which full-screen state the app is in otherwise: locked, archive
+ *   locked, recovery, upgrade, onboarding or ready.
  * - Unlock (app passcode, Touch ID or archive password), lock, and idle
  *   auto-lock.
  * - Seed the query cache with the snapshot so screens never fetch it again.
@@ -25,15 +29,22 @@ import {
 } from 'react'
 import { appClient } from '@/lib/backend-client/app'
 import { archiveClient } from '@/lib/backend-client/archive'
+import {
+  archiveAccessClient,
+  type ArchiveAccess,
+} from '@/lib/backend-client/archive-access'
 import { securityClient } from '@/lib/backend-client/security'
 import { parseRecoveryReport } from './recovery-report'
 import { describeError } from '@/lib/errors'
 import {
+  CommandInvokeError,
+  ERROR_CODE_ARCHIVE_PASSWORD_WRONG,
   isArchiveClosedError,
   isLockRequiredError,
 } from '@/lib/ipc/command-error'
 import { useI18n } from '@/lib/i18n'
 import { queryClient, queryKeys } from '@/lib/query'
+import { saveConfig } from '@/lib/queries/app'
 import type {
   AppBuildInfo,
   AppSnapshot,
@@ -41,10 +52,12 @@ import type {
   ArchiveUpgradeAssessment,
 } from '@/lib/types'
 import { prefetchInsightsZone } from '@/features/insights/zone'
+import { announceWipeNotices } from './wipe-notices'
 
 export type SessionPhase =
   | 'booting'
   | 'error'
+  | 'access'
   | 'app-locked'
   | 'archive-locked'
   | 'recovery'
@@ -58,6 +71,15 @@ interface SessionValue {
   buildInfo: AppBuildInfo | null
   recovery: ArchiveRecoveryReport | null
   upgrade: ArchiveUpgradeAssessment | null
+  /** Why the archive was not opened, for the `access` screen. */
+  access: ArchiveAccess | null
+  /**
+   * The package the archive was just prepared into for PathKeep 0.5.0. The
+   * app is recovery-only from then on, so it leaves the ordinary screens.
+   */
+  prepared: string | null
+  /** Called once preparing for PathKeep 0.5.0 succeeded. */
+  showPrepared: (packageFolder: string) => Promise<void>
   refresh: () => Promise<void>
   /** Resolves to false when there is no passcode, so nothing was locked. */
   lock: () => Promise<boolean>
@@ -76,6 +98,16 @@ interface SessionValue {
 
 const SessionContext = createContext<SessionValue | null>(null)
 
+/** States the ordinary screens can't start from: the archive was not opened. */
+function refused(access: ArchiveAccess) {
+  return (
+    access.recoveryOnly ||
+    access.state === 'refusedRead' ||
+    access.state === 'refusedWrite' ||
+    access.state === 'needsRecovery'
+  )
+}
+
 /** A plaintext archive that is configured but will not open is damaged. */
 function needsLaunchRecovery(snapshot: AppSnapshot) {
   const status = snapshot.archiveStatus
@@ -85,6 +117,39 @@ function needsLaunchRecovery(snapshot: AppSnapshot) {
     !status.encrypted &&
     Boolean(status.warning)
   )
+}
+
+/**
+ * The unlock screen's "Remember in the system keychain" and Settings' switch
+ * are one thing: the keychain holds the key exactly when the setting says so.
+ * The box once stored the key without the setting, and Settings said the key
+ * was not kept while the app unlocked with it at every start. A keychain that
+ * refuses leaves the setting as it was, as Settings' own switch does, but
+ * not always the keychain: a refused store removes an entry that wouldn't
+ * open this archive (another archive's key), so the archive is read again.
+ *
+ * Answers the archive as it is afterwards, for the boot pass to go on from,
+ * or null when it has to be read again: the snapshot also says whether the
+ * keychain holds the key, and Home and Settings show that.
+ */
+async function rememberInKeychain(
+  password: string,
+  remember: boolean,
+  opened: AppSnapshot,
+): Promise<AppSnapshot | null> {
+  const { config } = opened
+  try {
+    if (remember) await securityClient.storeDatabaseKey(password)
+    else await securityClient.clearDatabaseKey()
+  } catch {
+    return null
+  }
+  if (config.rememberDatabaseKeyInKeyring !== remember)
+    return saveConfig(
+      { ...config, rememberDatabaseKeyInKeyring: remember },
+      config,
+    ).catch(() => null)
+  return opened.keyringStatus.storedSecret === remember ? opened : null
 }
 
 function canAutoUnlock(snapshot: AppSnapshot) {
@@ -98,12 +163,18 @@ function canAutoUnlock(snapshot: AppSnapshot) {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { setPreference, preference } = useI18n()
+  const { setPreference, preference, t } = useI18n()
+  const tRef = useRef(t)
+  useLayoutEffect(() => {
+    tRef.current = t
+  }, [t])
   const [phase, setPhase] = useState<SessionPhase>('booting')
   const [error, setError] = useState<string | null>(null)
   const [buildInfo, setBuildInfo] = useState<AppBuildInfo | null>(null)
   const [recovery, setRecovery] = useState<ArchiveRecoveryReport | null>(null)
   const [upgrade, setUpgrade] = useState<ArchiveUpgradeAssessment | null>(null)
+  const [access, setAccess] = useState<ArchiveAccess | null>(null)
+  const [prepared, setPrepared] = useState<string | null>(null)
   const triedKeyring = useRef(false)
   // What the upgrade check found; 'pending' until the upgrade screen enters
   // the converted archive.
@@ -139,17 +210,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setPhase('app-locked')
   }, [])
 
-  // One pass through the gates below; `refresh` runs them one at a time.
-  const gate = useCallback(async () => {
-    setError(null)
-    try {
+  // The gates before the archive opens, in order. Null when one of them moved
+  // the app to another screen; otherwise the archive as it is now.
+  const beforeTheArchive =
+    useCallback(async (): Promise<AppSnapshot | null> => {
+      // First of all: may this build open the archive? When it may not, the
+      // desktop answers only the recovery commands, so nothing below may run.
+      const archiveAccess = await archiveAccessClient.get()
+      if (refused(archiveAccess)) {
+        setBuildInfo(await appClient.getBuildInfo())
+        // App Lock still guards the recovery actions when its status can be
+        // read; with the settings file missing or unreadable it can't be.
+        const lockStatus = await appClient.getLockStatus().catch(() => null)
+        if (lockStatus)
+          queryClient.setQueryData(queryKeys.lockStatus, lockStatus)
+        if (lockStatus?.locked) {
+          toLocked()
+          return null
+        }
+        setAccess(archiveAccess)
+        setPhase('access')
+        return null
+      }
+      setAccess(null)
+
       const [lockStatus, info] = await Promise.all([
         appClient.getLockStatus(),
         appClient.getBuildInfo(),
       ])
       setBuildInfo(info)
       queryClient.setQueryData(queryKeys.lockStatus, lockStatus)
-      if (lockStatus.locked) return toLocked()
+      if (lockStatus.locked) {
+        toLocked()
+        return null
+      }
 
       // An archive still in the old format can't open, so neither unlocking nor
       // the keychain can help yet: convert it first. Cheap when nothing is due.
@@ -160,7 +254,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // archive password instead (WORK-UPGRADE-LOCKED-FLAKE).
       if (upgradeDue.current === 'pending') {
         setPhase('upgrade')
-        return
+        return null
       }
       if (upgradeDue.current === 'unknown') {
         // The old app's crash journals are finished first; one it cannot
@@ -173,7 +267,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (report) {
             setRecovery(report)
             setPhase('recovery')
-            return
+            return null
           }
           // Not knowing whether the archive is in the old format, the gates
           // below would ask for a password it may not have: show the error,
@@ -188,7 +282,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           )
           setUpgrade(assessment)
           setPhase('upgrade')
-          return
+          return null
         }
         upgradeDue.current = 'none'
       }
@@ -206,56 +300,89 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      queryClient.setQueryData(queryKeys.snapshot, snapshot)
+      return snapshot
+    }, [toLocked])
 
-      if (
-        snapshot.archiveStatus.encrypted &&
-        !snapshot.archiveStatus.unlocked
-      ) {
-        setPhase('archive-locked')
-        return
-      }
+  // One pass through the gates below; `refresh` runs them one at a time.
+  // `opened` is the archive a password unlock just opened.
+  const gate = useCallback(
+    async (opened?: AppSnapshot) => {
+      setError(null)
+      try {
+        // The gates before the password screen (may this build open the
+        // archive, App Lock, its format) ran on the way there. An unlock that
+        // opened the archive changes none of them, and one that could not
+        // open it failed before this. Going through them again cost three
+        // more round trips before Home (WORK-UNLOCK-SHELL-BOOT).
+        let snapshot = opened ?? (await beforeTheArchive())
+        if (!snapshot) return
 
-      if (needsLaunchRecovery(snapshot)) {
-        try {
-          snapshot = await archiveClient.initializeArchive(snapshot.config)
-        } catch (initError) {
-          const report = parseRecoveryReport(initError)
-          if (!report) throw initError
-          setRecovery(report)
-          setPhase('recovery')
+        queryClient.setQueryData(queryKeys.snapshot, snapshot)
+
+        if (
+          snapshot.archiveStatus.encrypted &&
+          !snapshot.archiveStatus.unlocked
+        ) {
+          setPhase('archive-locked')
           return
         }
-      }
 
-      enter(snapshot)
-    } catch (bootError) {
-      if (isLockRequiredError(bootError)) return toLocked()
-      setError(describeError(bootError, 'boot'))
-      setPhase('error')
-    }
-  }, [enter, toLocked])
+        if (needsLaunchRecovery(snapshot)) {
+          try {
+            snapshot = await archiveClient.initializeArchive(snapshot.config)
+          } catch (initError) {
+            const report = parseRecoveryReport(initError)
+            if (!report) throw initError
+            setRecovery(report)
+            setPhase('recovery')
+            return
+          }
+        }
+
+        enter(snapshot)
+        // Said once, after the archive is open: a "Delete all data" that was
+        // undone at startup, files it moved aside, a disk worth checking.
+        void archiveAccessClient
+          .takeWipeNotices()
+          .then((notices) => announceWipeNotices(tRef.current, notices))
+          .catch(() => undefined)
+      } catch (bootError) {
+        if (isLockRequiredError(bootError)) return toLocked()
+        setError(describeError(bootError, 'boot'))
+        setPhase('error')
+      }
+    },
+    [beforeTheArchive, enter, toLocked],
+  )
 
   // A call while a pass runs is answered by one more pass after it, so what
   // it waits for reflects what changed before it was made (an unlock).
   const running = useRef<Promise<void> | null>(null)
   const again = useRef(false)
-  const refresh = useCallback(() => {
-    if (running.current) {
-      again.current = true
+  // `opened` goes to the first pass only: one asked for meanwhile reads again.
+  const runGates = useCallback(
+    (opened?: AppSnapshot) => {
+      if (running.current) {
+        again.current = true
+        return running.current
+      }
+      const passes = async () => {
+        let first = opened
+        do {
+          again.current = false
+          await gate(first)
+          first = undefined
+        } while (again.current)
+      }
+      running.current = passes().finally(() => {
+        running.current = null
+      })
       return running.current
-    }
-    const passes = async () => {
-      do {
-        again.current = false
-        await gate()
-      } while (again.current)
-    }
-    running.current = passes().finally(() => {
-      running.current = null
-    })
-    return running.current
-  }, [gate])
+    },
+    [gate],
+  )
+  // Takes nothing, so a click handler's event can't pass for an archive.
+  const refresh = useCallback(() => runGates(), [runGates])
 
   useEffect(() => {
     void refresh()
@@ -309,12 +436,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const snapshot = await appClient.getSnapshot()
       if (!snapshot.archiveStatus.unlocked) {
         await appClient.clearSessionDatabaseKey()
-        throw new Error('wrong-password')
+        throw new CommandInvokeError('wrong-password', {
+          code: ERROR_CODE_ARCHIVE_PASSWORD_WRONG,
+        })
       }
-      if (remember) {
-        await securityClient.storeDatabaseKey(password).catch(() => undefined)
-      }
+      const current = await rememberInKeychain(password, remember, snapshot)
       void appClient.reconcileArchiveEncryption().catch(() => undefined)
+      await runGates(current ?? undefined)
+    },
+    [runGates],
+  )
+
+  const showPrepared = useCallback(
+    async (packageFolder: string) => {
+      // Every cached read described an archive this app no longer opens.
+      queryClient.clear()
+      setPrepared(packageFolder)
+      setPhase('booting')
       await refresh()
     },
     [refresh],
@@ -340,6 +478,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       buildInfo,
       recovery,
       upgrade,
+      access,
+      prepared,
+      showPrepared,
       refresh,
       lock,
       unlockApp,
@@ -354,6 +495,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       buildInfo,
       recovery,
       upgrade,
+      access,
+      prepared,
+      showPrepared,
       refresh,
       lock,
       unlockApp,

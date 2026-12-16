@@ -1,7 +1,8 @@
 /**
  * Runs a manual backup and reports progress. Lives above the router so Home,
  * Backup, the command palette and onboarding share one run and one progress
- * state.
+ * state. A backup that skipped browsing because it is paused or off says
+ * so, from here and from the menu bar.
  */
 import {
   createContext,
@@ -26,6 +27,7 @@ import {
 import { subscribeToBackupProgress } from '@/lib/ipc/backup-progress'
 import { subscribeToBackupFinished } from '@/lib/ipc/desktop-events'
 import { useI18n } from '@/lib/i18n'
+import { kindSkipReason, kindSkipSentence } from './backup-skips'
 import { queryClient, queryKeys } from '@/lib/query'
 import type { BackupProgressEvent, BackupReport } from '@/lib/types'
 
@@ -35,8 +37,12 @@ export type BackupOutcome =
   | { ok: false; error: unknown; report?: BackupReport }
 
 interface RunOptions {
+  /** The browsing page's own button: it backs browsing up even while paused. */
+  kindSpecific?: boolean
   /** Onboarding shows the result itself, so it turns the toasts off. */
   toast?: boolean
+  /** The caller says itself that browsing was skipped ("Back up everything"). */
+  quietSkip?: boolean
 }
 
 interface BackupRunnerValue {
@@ -97,6 +103,14 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
     },
     [t],
   )
+  /** A run skipped because browsing is paused or off: say so. */
+  const announceSkipped = useCallback(
+    (report: BackupReport) => {
+      const reason = kindSkipReason(report.reasonCode)
+      if (reason) toast(kindSkipSentence(t, { kind: 'browsing', reason }))
+    },
+    [t],
+  )
   /** The translated sentence for a failed run's code, when it has one. */
   const failureCopy = useCallback(
     (error: unknown) =>
@@ -116,40 +130,80 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
     },
     [failureCopy, t],
   )
+  /**
+   * The backup is saved, but the screens still show the archive from before
+   * it. Said after the run's own result, with the way to that run: its sheet
+   * reads the run by id, so it opens even though the refresh failed.
+   */
+  const announceStale = useCallback(
+    (report: BackupReport, error: unknown) => {
+      const runId = report.run?.id
+      toast.warning(t('shell.backup.refreshFailed'), {
+        description: describeError(error, 'app_snapshot'),
+        duration: 10_000,
+        action:
+          runId === undefined
+            ? undefined
+            : {
+                label: t('shell.backup.viewDetails'),
+                onClick: () => openRun(runId),
+              },
+      })
+    },
+    [t],
+  )
 
-  // A backup started from the menu bar icon: show it like our own runs.
+  // Scheduled checks refresh silently. Menu-bar runs also announce their result.
   useEffect(() => {
     const unsubscribe = subscribeToBackupFinished((event) => {
-      if (event.source !== 'menu-bar') return
-      if (event.report) {
-        setLastReport(event.report)
-        announceDone(event.report)
-      } else {
-        announceFailed(event.error)
+      if (event.source === 'app') return
+      if (event.source === 'menu-bar') {
+        if (event.report) {
+          setLastReport(event.report)
+          if (event.report.dueSkipped) announceSkipped(event.report)
+          else announceDone(event.report)
+        } else {
+          announceFailed(event.error)
+        }
       }
       void refreshAfterArchiveChange().catch(() => undefined)
     })
     return () => void unsubscribe.then((stop) => stop())
-  }, [announceDone, announceFailed])
+  }, [announceDone, announceFailed, announceSkipped])
 
   const run = useCallback(
-    async ({ toast: notify = true }: RunOptions = {}) => {
+    async ({
+      toast: notify = true,
+      kindSpecific = false,
+      quietSkip = false,
+    }: RunOptions = {}) => {
       if (runningRef.current) return null
       runningRef.current = true
       setRunning(true)
       setProgress(null)
       const unsubscribe = await subscribeToBackupProgress(setProgress)
       try {
-        const report = await archiveClient.runBackupNow(false)
+        let report: BackupReport
+        try {
+          report = await archiveClient.runBackupNow(false, kindSpecific)
+        } catch (error) {
+          if (notify) announceFailed(error)
+          await refreshAfterArchiveChange().catch(() => undefined)
+          return { ok: false, error } as const
+        }
+        // The run's own result is settled first: a refresh that fails
+        // afterwards must not turn a saved backup into a failed one.
         setLastReport(report)
-        if (notify) announceDone(report)
-        await refreshAfterArchiveChange()
+        if (notify && report.dueSkipped) {
+          if (!quietSkip) announceSkipped(report)
+        } else if (notify) announceDone(report)
+        try {
+          await refreshAfterArchiveChange()
+        } catch (error) {
+          if (notify) announceStale(report, error)
+        }
         // A partial run still saved what it read; its warnings say what it left out.
         return { ok: true, report } as const
-      } catch (error) {
-        if (notify) announceFailed(error)
-        await refreshAfterArchiveChange().catch(() => undefined)
-        return { ok: false, error } as const
       } finally {
         unsubscribe?.()
         runningRef.current = false
@@ -157,7 +211,7 @@ export function BackupRunnerProvider({ children }: { children: ReactNode }) {
         setProgress(null)
       }
     },
-    [announceDone, announceFailed],
+    [announceDone, announceFailed, announceSkipped, announceStale],
   )
 
   const value = useMemo(
