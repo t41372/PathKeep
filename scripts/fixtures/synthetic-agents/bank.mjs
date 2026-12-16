@@ -33,6 +33,13 @@ export const PI_MODELS = [
  * Short coding conversations. A turn is the person's message, then the
  * agent's steps: a string is a reply, `run`/`read` a tool call and its output.
  * `{w}` becomes the conversation's unique word.
+ *
+ * Default data draws its background conversations from these at random, so
+ * a template turns up several times. Presentable data writes each one only
+ * where `presentable` places it (or where a scene does), with a real name
+ * for `{w}`: a template written twice would read as one. It leaves out the
+ * Simplified Chinese and Japanese ones, as one person writes in English and
+ * Traditional Chinese.
  */
 export const TEMPLATES = [
   {
@@ -55,6 +62,7 @@ export const TEMPLATES = [
   },
   {
     stacks: ['rust'],
+    presentable: [{ tool: 'codex', project: 'tidepool', word: 'emit-json' }],
     turns: [
       [
         'Add a `--{w}` flag that prints the tide table as JSON instead of the text table.',
@@ -68,6 +76,7 @@ export const TEMPLATES = [
   },
   {
     stacks: ['rust'],
+    presentable: [{ tool: 'deepseek', project: 'tidepool', word: 'harmonics' }],
     turns: [
       [
         'clippy warns about `needless_collect` in `{w}.rs`. Fix it without changing behaviour.',
@@ -81,6 +90,7 @@ export const TEMPLATES = [
   },
   {
     stacks: ['rust'],
+    presentable: [{ tool: 'codex', project: 'pathkeep', word: 'plugins' }],
     turns: [
       [
         'The release binary is 41 MB. Check the profile, I think the `{w}` feature pulls in too much.',
@@ -94,6 +104,9 @@ export const TEMPLATES = [
   },
   {
     stacks: ['web'],
+    presentable: [
+      { tool: 'claude-code', project: 'notes-site', word: 'routing' },
+    ],
     turns: [
       [
         'The sidebar flickers when I switch routes. It started after the `{w}` refactor.',
@@ -135,6 +148,7 @@ export const TEMPLATES = [
   },
   {
     stacks: ['web'],
+    presentable: [{ tool: 'pi', project: 'notes-site', word: 'solarized' }],
     turns: [
       [
         'Code blocks are unreadable in dark mode. The `{w}` theme should use our color tokens.',
@@ -205,6 +219,7 @@ export const TEMPLATES = [
   },
   {
     stacks: ['ops'],
+    presentable: [{ tool: 'pi', project: 'infra-scripts', word: 'deploy.sh' }],
     turns: [
       [
         '把 `{w}` 部署腳本改成失敗時自動回滾到上一個版本',
@@ -214,6 +229,9 @@ export const TEMPLATES = [
   },
   {
     stacks: ['rust', 'web', 'python', 'ops'],
+    presentable: [
+      { tool: 'claude-code', project: 'pathkeep', word: 'config_cache' },
+    ],
     turns: [
       [
         'Explain what the `{w}` module does. I have not touched it in months.',

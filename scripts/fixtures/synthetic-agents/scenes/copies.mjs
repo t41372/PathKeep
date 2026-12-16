@@ -10,8 +10,8 @@
  */
 
 import { PI_MODELS } from '../bank.mjs'
-import { dayAt, iso, jsonl, newWord, seeded, uuid4, uuid7 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { dayAt, iso, jsonl, seeded, uuid4, uuid7 } from '../basics.mjs'
+import { begin, count, findable, finish, mark, put, word } from '../context.mjs'
 import {
   conversationTotals,
   familyTotals,
@@ -82,7 +82,7 @@ function codexCopies(ctx) {
     PROJECT,
     dayAt(ctx.today, 66, 10, 0),
   )
-  const w = word(c)
+  const w = word(c, 'shopping')
   const thread = uuid7(c.random, c.start)
   const base = { thread, cwd: c.cwd, model: CODEX_MODEL, desktop: true }
   c.state.totals = {}
@@ -113,7 +113,7 @@ function codexCopies(ctx) {
     events: [
       {
         at: 0,
-        prompt: `Add a shopping list for the buttermilk recipes (${w}).`,
+        prompt: `Add a shopping list for the buttermilk recipes${mark(c, w)}.`,
       },
       {
         at: 20,
@@ -153,7 +153,7 @@ function codexCopies(ctx) {
   const childThread = uuid7(childRandom, childStart)
   const childBase = { ...base, thread: childThread }
   const childState = { at: childStart, random: childRandom, totals: {} }
-  const childWord = newWord(ctx.taken, childRandom)
+  const childWord = findable(ctx, c.key, childRandom, 'pantry')
   const handed = [
     {
       timestamp: iso(childStart),
@@ -181,7 +181,7 @@ function codexCopies(ctx) {
     events: [
       {
         at: 0,
-        prompt: `Check shopping-list.md against pantry.md and say what is already at home (${childWord}).`,
+        prompt: `Check shopping-list.md against pantry.md and say what is already at home${mark(c, childWord)}.`,
       },
       {
         at: 9,
@@ -224,7 +224,7 @@ function codexCopies(ctx) {
   // The fork, between the two tasks.
   const forkStart = dayAt(ctx.today, 64, 15, 20)
   const f = begin(ctx, 'codex-copy-fork', 'codex', PROJECT, forkStart)
-  const fw = word(f)
+  const fw = word(f, 'halve')
   const forkThread = uuid7(f.random, forkStart)
   const forkBase = { ...base, thread: forkThread }
   const burst = firstOut.rows.map((row, index) =>
@@ -238,7 +238,10 @@ function codexCopies(ctx) {
     settings: [-2],
     context: true,
     events: [
-      { at: 0, prompt: `Halve the pancake recipe for two people (${fw}).` },
+      {
+        at: 0,
+        prompt: `Halve the pancake recipe for two people${mark(f, fw)}.`,
+      },
       {
         at: 15,
         shell: "sed -n '1,30p' recipes/pancakes.md",
@@ -327,8 +330,8 @@ function codexCopies(ctx) {
 function claudeReplay(ctx) {
   const start = dayAt(ctx.today, 70, 10, 30)
   const c = begin(ctx, 'claude-resume-replay', 'claude-code', PROJECT, start)
-  const w = word(c)
-  const w2 = word(c)
+  const w = word(c, 'Celsius')
+  const w2 = word(c, 'round_temps')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -337,7 +340,7 @@ function claudeReplay(ctx) {
   const firstTurn = [
     {
       at: 0,
-      prompt: `Convert the oven temperatures in recipes/ to Celsius (${w}).`,
+      prompt: `Convert the oven temperatures in recipes/ to Celsius${mark(c, w)}.`,
     },
     {
       at: 6,
@@ -360,7 +363,10 @@ function claudeReplay(ctx) {
   const newer = { ...base, version: '2.1.330' }
   const slug = 'oven-temperatures-in-celsius'
   const secondTurn = [
-    { at: 0, prompt: `Round them to the nearest 10 degrees (${w2}).` },
+    {
+      at: 0,
+      prompt: `Round them to the nearest 10 degrees${mark(c, w2)}.`,
+    },
     {
       at: 8,
       call: 'Bash',
@@ -428,7 +434,7 @@ function claudeReplay(ctx) {
 function piCopies(ctx) {
   const start = dayAt(ctx.today, 75, 9, 10)
   const p = begin(ctx, 'pi-copy-origin', 'pi', PROJECT, start)
-  const w = word(p)
+  const w = word(p, 'index.md')
   const base = { id: uuid7(p.random, start), model: PI_MODELS[0] }
   const header = piHeader(p, base)
   const firstTurn = [
@@ -445,7 +451,10 @@ function piCopies(ctx) {
   const one = piTimeline(base, start, firstTurn, p.state)
   const secondStart = dayAt(ctx.today, 73, 11, 0)
   const secondTurn = [
-    { at: 0, prompt: `Mark the egg-free ones in the index (${w}).` },
+    {
+      at: 0,
+      prompt: `Mark the egg-free ones in the index${mark(p, w)}.`,
+    },
     {
       at: 7,
       call: 'edit',
@@ -479,12 +488,15 @@ function piCopies(ctx) {
 
   const forkStart = dayAt(ctx.today, 74, 10, 0)
   const f = begin(ctx, 'pi-copy-fork', 'pi', PROJECT, forkStart)
-  const fw = word(f)
+  const fw = word(f, 'egg-free list')
   const forkBase = { id: uuid7(f.random, forkStart), model: PI_MODELS[0] }
   const copied = [header[1], ...one.rows]
   f.state.parent = copied.at(-1).id
   const ownTurn = [
-    { at: 30, prompt: `Make the egg-free list printable (${fw}).` },
+    {
+      at: 30,
+      prompt: `Make the egg-free list printable${mark(f, fw)}.`,
+    },
     {
       at: 36,
       call: 'write',

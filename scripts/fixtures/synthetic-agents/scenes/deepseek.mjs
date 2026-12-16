@@ -7,7 +7,15 @@
 
 import { MODELS } from '../bank.mjs'
 import { dayAt, jsonl } from '../basics.mjs'
-import { begin, count, finish, put, unreadWord, word } from '../context.mjs'
+import {
+  begin,
+  count,
+  finish,
+  mark,
+  put,
+  unreadWord,
+  word,
+} from '../context.mjs'
 import {
   deepseekBytes,
   deepseekFile,
@@ -16,7 +24,11 @@ import {
   deepseekTurns,
 } from '../formats/deepseek.mjs'
 
-/** A DeepSeek session started under format v3 and continued under v4. */
+/**
+ * A DeepSeek session started under format v3 and continued under v4.
+ * Presentable data keeps the v4 file only: the app reads v3 in part, and
+ * the Backup page says so.
+ */
 export function deepseekCurrentScene(ctx) {
   const c = begin(
     ctx,
@@ -25,7 +37,11 @@ export function deepseekCurrentScene(ctx) {
     'ledger',
     dayAt(ctx.today, 31, 14, 0),
   )
-  const [w1, w2, w3] = [word(c), word(c), word(c)]
+  const [w1, w2, w3] = [
+    word(c, 'report-draft.csv'),
+    word(c, '標紅'),
+    word(c, '暫時的檔名'),
+  ]
   const base = deepseekSession(c, '月結報表')
   base.model = MODELS.deepseek[0]
   c.state.seq = 0
@@ -42,21 +58,24 @@ export function deepseekCurrentScene(ctx) {
     ],
     c.state,
   )
-  const older = deepseekFile(ctx, base, 'session.v3.jsonl.zstd')
-  put(
-    ctx,
-    'deepseek',
-    'conversation',
-    older,
-    deepseekBytes(deepseekHeader(base, 3), first.frames),
-    c.state.at,
-  )
+  const older = ctx.presentable
+    ? null
+    : deepseekFile(ctx, base, 'session.v3.jsonl.zstd')
+  if (older)
+    put(
+      ctx,
+      'deepseek',
+      'conversation',
+      older,
+      deepseekBytes(deepseekHeader(base, 3), first.frames),
+      c.state.at,
+    )
   c.state.at = dayAt(ctx.today, 5, 10, 20)
   const rest = deepseekTurns(
     base,
     [
       {
-        user: `加上跟上個月的比較，差額超過兩成的分類標紅（${w2}）。`,
+        user: `加上跟上個月的比較，差額超過兩成的分類標紅${mark(c, w2, ['（', '）'])}。`,
         steps: [
           {
             tool: 'run',
@@ -67,7 +86,7 @@ export function deepseekCurrentScene(ctx) {
         ],
       },
       {
-        user: `最後把 ${w3} 這個暫時的檔名改回 monthly.csv。`,
+        user: `最後把${mark(c, w3, [' ', ' 這個'])}暫時的檔名改回 monthly.csv。`,
         steps: [{ text: '改好了，輸出檔名是 monthly.csv。' }],
       },
     ],
@@ -85,12 +104,12 @@ export function deepseekCurrentScene(ctx) {
   )
   count(c, first)
   count(c, rest)
-  c.files.push(older, file)
+  c.files.push(...(older ? [older] : []), file)
   finish(c, base.id, base.title)
   return {
     conversation: c.key,
     file,
-    olderGeneration: older,
+    ...(older ? { olderGeneration: older } : {}),
     frames: frames.length + 1,
   }
 }
@@ -104,7 +123,7 @@ export function deepseekPlainScene(ctx) {
     'tidepool',
     dayAt(ctx.today, 110, 15, 30),
   )
-  const [w1, w2] = [word(c), word(c)]
+  const [w1, w2] = [word(c, 'duplicates'), word(c, 'by-name')]
   const base = deepseekSession(c, 'Station list cleanup')
   c.state.seq = 0
   c.state.turn = 0
@@ -112,7 +131,7 @@ export function deepseekPlainScene(ctx) {
     base,
     [
       {
-        user: `The station list has duplicates. Remove them and keep the newest entry (${w1}).`,
+        user: `The station list has duplicates. Remove them and keep the newest entry${mark(c, w1)}.`,
         steps: [
           {
             text: 'Deduplicated by station id, keeping the row with the latest survey date. 1,204 stations left.',
@@ -150,7 +169,7 @@ export function newerVersionScene(ctx) {
     'tidepool',
     dayAt(ctx.today, 3, 16, 0),
   )
-  const w = unreadWord(c)
+  const w = unreadWord(c, 'Keelung')
   const base = deepseekSession(c)
   c.state.seq = 0
   c.state.turn = 0

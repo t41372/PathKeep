@@ -6,7 +6,7 @@
 
 import { PI_MODELS } from '../bank.mjs'
 import { dayAt, jsonl, uuid7 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, finish, mark, put, word } from '../context.mjs'
 import {
   piFile,
   piHeader,
@@ -33,7 +33,7 @@ export function branchScene(ctx) {
     'notes-site',
     dayAt(ctx.today, 4, 10, 30),
   )
-  const w = word(c)
+  const w = word(c, 'articles')
   const base = { id: uuid7(c.random, c.start), model: PI_MODELS[0] }
   const rows = piHeader(c, base)
   const render = (turn) => {
@@ -59,7 +59,11 @@ export function branchScene(ctx) {
     ],
   })
   const parentId = c.state.parent
-  const [first, second, last] = [word(c), word(c), word(c)]
+  const [first, second, last] = [
+    word(c, 'Writing'),
+    word(c, 'newsletter'),
+    word(c, null),
+  ]
   const firstChild = render({
     user: `Leave out drafts, and give each item a ${first} category.`,
     steps: [
@@ -83,7 +87,7 @@ export function branchScene(ctx) {
         },
       ]).flat(),
       {
-        text: `Each item now has the full post as content:encoded, rendered to HTML, ${second} style. All ${CHECKED_POSTS} posts check out (${last}).`,
+        text: `Each item now has the full post as content:encoded, rendered to HTML, ${second} style. All ${CHECKED_POSTS} posts check out${mark(c, last)}.`,
       },
     ],
   })
@@ -109,7 +113,7 @@ export function piUsageScene(ctx) {
     'infra-scripts',
     dayAt(ctx.today, 12, 9, 50),
   )
-  const [w1, w2] = [word(c), word(c)]
+  const [w1, w2] = [word(c, 'production'), word(c, 'layer caching')]
   writePi(
     c,
     [
@@ -130,7 +134,7 @@ export function piUsageScene(ctx) {
         user: 'Do that.',
         steps: [
           {
-            text: `Switched the upload to the registry with layer caching; a deploy that changes only code now uploads 41 MB (${w2}).`,
+            text: `Switched the upload to the registry with layer caching; a deploy that changes only code now uploads 41 MB${mark(c, w2)}.`,
           },
         ],
       },
@@ -162,7 +166,7 @@ export function piUsageScene(ctx) {
 export function failedEditScene(ctx) {
   const start = dayAt(ctx.today, 4, 8, 10)
   const c = begin(ctx, 'pi-failed-edit', 'pi', 'notes-site', start)
-  const w = word(c)
+  const w = word(c, null)
   const base = { id: uuid7(c.random, start), model: PI_MODELS[0] }
   const rows = piHeader(c, base)
   const error = `Could not find the exact text in src/content/about.md. The old text must match exactly including all whitespace and newlines.`
@@ -170,7 +174,7 @@ export function failedEditScene(ctx) {
     base,
     start,
     [
-      { at: 0, prompt: `Fix the typo in the about page (${w}).` },
+      { at: 0, prompt: `Fix the typo in the about page${mark(c, w)}.` },
       {
         at: 6,
         call: 'edit',

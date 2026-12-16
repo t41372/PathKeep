@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { MODELS, TEMPLATES, turnsFrom } from '../bank.mjs'
 import { dayAt, hex, jsonl, uuid7 } from '../basics.mjs'
-import { begin, count, finish, unreadWord, word } from '../context.mjs'
+import { begin, count, finish, mark, unreadWord, word } from '../context.mjs'
 import {
   codexDesktopTask,
   codexFile,
@@ -41,8 +41,12 @@ export function codexResumedScene(ctx) {
     return out
   }
   // First rollout: two turns kept, the third reverted.
-  const [w1, w2, w3] = [word(c), word(c), word(c)]
-  const [gone1, gone2] = [unreadWord(c), unreadWord(c)]
+  const [w1, w2, w3] = [
+    word(c, 'tide_model'),
+    word(c, 'lazy_static'),
+    word(c, 'predict_week'),
+  ]
+  const [gone1, gone2] = [unreadWord(c, 'async-std'), unreadWord(c, 'moka')]
   const kept0 = segment([
     turn(
       `Port the tide prediction from predict.py to Rust. Call the module ${w1}.`,
@@ -145,7 +149,7 @@ export function codexArchivedScene(ctx) {
     'infra-scripts',
     dayAt(ctx.today, 95, 16, 45),
   )
-  const w = word(c)
+  const w = word(c, 'cloudtrail')
   const { file } = writeCodex(c, turnsFrom(TEMPLATES[12].turns, w), {
     archived: true,
   })
@@ -161,7 +165,7 @@ export function malformedScene(ctx) {
     'pathkeep',
     dayAt(ctx.today, 25, 11, 0),
   )
-  const w = word(c)
+  const w = word(c, 'resumes_interrupted_import')
   let line = -1
   const { file } = writeCodex(c, turnsFrom(TEMPLATES[0].turns, w), {
     model: MODELS.codex[0],
@@ -230,7 +234,7 @@ export function codexDesktopTasksScene(ctx) {
     'garden-plots',
     dayAt(ctx.today, 19, 11, 20),
   )
-  const w = word(c)
+  const w = word(c, 'holder')
   const thread = uuid7(c.random, c.start)
   const base = {
     thread,
@@ -280,7 +284,7 @@ export function codexDesktopTasksScene(ctx) {
       events: [
         {
           at: 0,
-          prompt: `The sign-up page should list the free plots: the rows of plots.csv with nobody in the holder column (${w}).`,
+          prompt: `The sign-up page should list the free plots: the rows of plots.csv with nobody in the holder column${mark(c, w)}.`,
         },
         {
           at: 18,

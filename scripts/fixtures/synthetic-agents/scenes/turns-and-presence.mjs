@@ -15,7 +15,7 @@
 
 import path from 'node:path'
 import { dayAt, jsonl, uuid4, uuid7 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, finish, mark, put, word } from '../context.mjs'
 import {
   PRESENCE_MS,
   conversationTotals,
@@ -134,7 +134,7 @@ function writeCodexTasks(c, base, tasks, person, meta = {}) {
 function codexFollowUp(ctx) {
   const start = dayAt(ctx.today, 23, 8, 40)
   const c = begin(ctx, 'codex-follow-up', 'codex', 'ferry-times', start)
-  const w = word(c)
+  const w = word(c, 'ferries')
   const base = {
     thread: uuid7(c.random, start),
     cwd: c.cwd,
@@ -147,7 +147,7 @@ function codexFollowUp(ctx) {
     events: [
       {
         at: 0,
-        prompt: `Turn timetable.csv into a page that shows the next three ferries from each pier (${w}).`,
+        prompt: `Turn timetable.csv into a page that shows the next three ferries from each pier${mark(c, w)}.`,
       },
       {
         at: 14,
@@ -297,11 +297,11 @@ function codexFollowUp(ctx) {
 function claudeQueued(ctx) {
   const start = dayAt(ctx.today, 21, 14, 10)
   const c = begin(ctx, 'claude-queued', 'claude-code', 'seed-library', start)
-  const w = word(c)
+  const w = word(c, 'packets.csv')
   const base = { sessionId: uuid4(c.random), cwd: c.cwd, model: CLAUDE_MODEL }
   const ask = {
     at: 0,
-    prompt: `Sort the packets in packets.csv by sowing month and write sowing.md, one section per month (${w}).`,
+    prompt: `Sort the packets in packets.csv by sowing month and write sowing.md, one section per month${mark(c, w)}.`,
   }
   const queued = {
     at: 540,
@@ -389,13 +389,14 @@ function claudeQueued(ctx) {
 /**
  * One Claude Code CLI conversation of two turns: the agent works for more
  * than 15 minutes and replies; the person answers `wait` seconds later
- * and gets a short reply.
+ * and gets a short reply. `words.ask` ends the first message with the
+ * conversation's word marked onto it.
  */
 function answeredAfter(ctx, key, start, wait, words) {
   const c = begin(ctx, key, 'claude-code', 'puzzle-hunt', start)
-  const w = word(c)
+  const w = word(c, words.natural)
   const base = { sessionId: uuid4(c.random), cwd: c.cwd, model: CLAUDE_MODEL }
-  const ask = { at: 0, prompt: words.ask(w) }
+  const ask = { at: 0, prompt: words.ask(mark(c, w)) }
   const replied = { at: words.work, say: words.replied }
   const answer = { at: replied.at + wait, prompt: words.answer }
   const again = { at: answer.at + words.again.after, say: words.again.say }
@@ -445,8 +446,9 @@ function reading(ctx) {
     dayAt(ctx.today, 18, 10, 0),
     370,
     {
-      ask: (w) =>
-        `Check every answer in answers.txt against the clue sheet and list the ones that don’t fit (${w}).`,
+      natural: 'answers.txt',
+      ask: (marked) =>
+        `Check every answer in answers.txt against the clue sheet and list the ones that don’t fit${marked}.`,
       work: 1110,
       call: {
         call: 'Bash',
@@ -478,8 +480,9 @@ function reading(ctx) {
     dayAt(ctx.today, 16, 15, 20),
     2400,
     {
-      ask: (w) =>
-        `Make a printable grid from grid.txt with the clue numbers in the corners (${w}).`,
+      natural: 'grid.txt',
+      ask: (marked) =>
+        `Make a printable grid from grid.txt with the clue numbers in the corners${marked}.`,
       work: 1150,
       call: {
         call: 'Bash',
@@ -549,13 +552,14 @@ function programRuns(ctx, workspace) {
   // Codex run by a program: `codex exec`, and Claude Code, which names
   // itself as the originator. Both write the task records Codex Desktop
   // writes.
-  for (const [key, days, meta, prompt, reply] of [
+  for (const [key, days, meta, prompt, reply, natural] of [
     [
       'codex-exec-run',
       30,
       { originator: 'codex_exec', source: 'exec' },
       'Summarise yesterday’s failed jobs from logs/ into report.md.',
       'report.md lists two failed jobs: backup and sync-eu.',
+      'Summarise',
     ],
     [
       'codex-run-by-claude',
@@ -563,11 +567,12 @@ function programRuns(ctx, workspace) {
       { originator: 'Claude Code', source: 'vscode' },
       'Review sync_eu.py for a missing retry and answer in one paragraph.',
       'sync_eu.py gives up after the first timeout: the upload loop has no retry, so one slow response fails the whole job.',
+      'sync_eu.py',
     ],
   ]) {
     const start = dayAt(ctx.today, days, 2, 0)
     const c = begin(ctx, key, 'codex', 'nightly-reports', start)
-    const w = word(c)
+    const w = word(c, natural)
     const base = {
       thread: uuid7(c.random, start),
       cwd: c.cwd,
@@ -577,7 +582,7 @@ function programRuns(ctx, workspace) {
     const task = {
       startedAt: start,
       events: [
-        { at: 0, prompt: `${prompt} (${w})` },
+        { at: 0, prompt: `${prompt}${mark(c, w)}` },
         {
           at: 6,
           shell: 'grep -l FAILED logs/*.log',
@@ -615,7 +620,7 @@ function programRuns(ctx, workspace) {
       'nightly-reports',
       start,
     )
-    const w = word(c)
+    const w = word(c, 'team channel')
     const base = {
       sessionId: uuid4(c.random),
       cwd: c.cwd,
@@ -626,7 +631,7 @@ function programRuns(ctx, workspace) {
       at: 40,
       say: 'Two jobs failed last night: backup and sync-eu.',
     }
-    const asked = `Read report.md and write a one-line summary for the team channel (${w}).`
+    const asked = `Read report.md and write a one-line summary for the team channel${mark(c, w)}.`
     const { file, responses } = writeClaudeCli(
       c,
       base,
@@ -668,7 +673,7 @@ function programRuns(ctx, workspace) {
     const start = dayAt(ctx.today, 27, 7, 0)
     const c = begin(ctx, 'cowork-scheduled', 'claude-code', null, start)
     c.root = 'claude-desktop'
-    const w = word(c)
+    const w = word(c, 'Every morning')
     const session = coworkSession(workspace, c.random)
     c.cwd = session.outputs
     const sessionId = uuid4(c.random)
@@ -683,7 +688,7 @@ function programRuns(ctx, workspace) {
       at: 110,
       say: 'Saved outputs/summary.md: two jobs failed last night, backup and sync-eu.',
     }
-    const fired = `Every morning, read report.md in nightly-reports and save the day’s summary as summary.md (${w}).`
+    const fired = `Every morning, read report.md in nightly-reports and save the day’s summary as summary.md${mark(c, w)}.`
     const timeline = claudeTimeline(
       base,
       start,
@@ -740,12 +745,12 @@ function programRuns(ctx, workspace) {
       'nightly-reports',
       start,
     )
-    const w = word(c)
+    const w = word(c, 'sizes.csv')
     const base = { sessionId: uuid4(c.random), cwd: c.cwd, model: CLAUDE_MODEL }
     const program = { entrypoint: 'sdk-cli' }
     const night = {
       at: 0,
-      prompt: `Compare the backup bucket’s size with last week’s and write the change to size.txt (${w}).`,
+      prompt: `Compare the backup bucket’s size with last week’s and write the change to size.txt${mark(c, w)}.`,
       ...program,
     }
     const measured = {

@@ -26,6 +26,11 @@
  * list prices (prices) and the arithmetic of what they expect (expected),
  * generate and mutators.
  *
+ * `presentable` writes data for pictures people look at, such as the
+ * landing page's demo: real words, each template once, and none of the
+ * scenes that try what the app notes on the Backup page or asks the
+ * person to look at (see `writeSyntheticAgents`).
+ *
  * Output is deterministic for a given `now` and `seed` on one Node version
  * (zlib and zstd output can change between releases). Every date is a day
  * 1 to 120 days before the local day of `now`, at a local time, so the bytes

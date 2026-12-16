@@ -21,11 +21,19 @@ import {
   hex,
   jsonl,
   later,
-  newWord,
   seeded,
   uuid4,
 } from '../basics.mjs'
-import { begin, count, finish, put, unreadWord, word } from '../context.mjs'
+import {
+  begin,
+  count,
+  findable,
+  finish,
+  mark,
+  put,
+  unreadWord,
+  word,
+} from '../context.mjs'
 import {
   claudeMainFile,
   claudeRecord,
@@ -45,7 +53,7 @@ export function subagentScene(ctx) {
     'pathkeep',
     dayAt(ctx.today, 2, 14, 10),
   )
-  const w = word(c)
+  const w = word(c, 'beta')
   const sessionId = uuid4(c.random)
   const base = { sessionId, cwd: c.cwd, model: MODELS['claude-code'][0] }
   const opening = claudeTurns(
@@ -64,21 +72,38 @@ export function subagentScene(ctx) {
   )
   count(c, opening)
   const rows = [...opening.rows]
+  // Each area's file as presentable data has it: the function the subagent
+  // starts with, the file it reads and the line it reports.
   const areas = [
     [
       'scheduler',
       'src-tauri/src/scheduler/mod.rs',
       'A run that starts while the laptop sleeps is marked done without copying anything.',
+      {
+        name: 'start_run',
+        code: 'use crate::backup::{Backup, Outcome};\n\npub fn start_run(backup: &mut Backup, now: Instant) -> Outcome {\n    if backup.missed_while_asleep(now) {\n        return Outcome::Done;\n    }\n    backup.copy_new_visits()\n}',
+        line: 5,
+      },
     ],
     [
       'importer',
       'src-tauri/src/import/queue.rs',
       'A file that fails twice is dropped from the queue with no record of it.',
+      {
+        name: 'retry_or_drop',
+        code: 'pub fn retry_or_drop(queue: &mut Queue, file: QueuedFile) {\n    if file.attempts < 2 {\n        queue.push_back(file.retried());\n    }\n}',
+        line: 2,
+      },
     ],
     [
       'restore path',
       'src-tauri/src/restore/mod.rs',
       'Restore replaces the archive before checking the copy, so a bad copy loses both.',
+      {
+        name: 'replace_archive',
+        code: 'pub fn replace_archive(archive: &Path, copy: &Path) -> io::Result<()> {\n    fs::rename(copy, archive)?;\n    verify(archive)\n}',
+        line: 2,
+      },
     ],
   ]
   const response = {
@@ -117,10 +142,14 @@ export function subagentScene(ctx) {
     sessionId,
     'subagents',
   )
-  areas.forEach(([area, file, finding], index) => {
+  areas.forEach(([area, file, finding, real], index) => {
     const call = calls[index]
     const agentId = hex(c.random, 8)
-    const own = newWord(ctx.taken, c.random)
+    const own = findable(ctx, c.key, c.random, real.name)
+    const code = ctx.presentable
+      ? real.code
+      : `// ${area}\npub fn ${own}(state: &State) -> Next {\n    if state.paused { return Next::Done }\n    Next::Copy\n}`
+    const seen = `${finding} See ${file}:${ctx.presentable ? real.line : 3}.`
     const state = { at: call.at + 2000, random: c.random, parent: null }
     const sub = claudeTurns(
       { sessionId, cwd: c.cwd, model: CLAUDE_SUBAGENT_MODEL, agentId },
@@ -131,12 +160,8 @@ export function subagentScene(ctx) {
             {
               text: `Starting with \`${own}\` in ${file}, the function that decides what the ${area} does next.`,
             },
-            {
-              tool: 'read',
-              arg: file,
-              out: `// ${area}\npub fn ${own}(state: &State) -> Next {\n    if state.paused { return Next::Done }\n    Next::Copy\n}`,
-            },
-            { text: `${finding} See ${file}:3.` },
+            { tool: 'read', arg: file, out: code },
+            { text: seen },
           ],
         },
       ],
@@ -167,7 +192,7 @@ export function subagentScene(ctx) {
       words: [own],
     })
     call.done = state.at
-    call.finding = `${finding} See ${file}:3.`
+    call.finding = seen
   })
   for (const call of calls) {
     c.state.at = Math.max(c.state.at, call.done) + 1000
@@ -239,14 +264,18 @@ export function largeScene(ctx) {
   ]
   const total = 112
   const middle = Math.floor(total / 2)
-  const words = { [0]: word(c), [middle]: word(c), [total - 1]: word(c) }
+  const words = {
+    [0]: word(c, 'tokenizer'),
+    [middle]: word(c, 'fuzzy'),
+    [total - 1]: word(c, 'cache warm'),
+  }
   const turns = Array.from({ length: total }, (_, index) => {
     const lines = Array.from({ length: 220 }, (__, line) => {
       const time = (1 + c.random() * 3).toFixed(4)
       const change = (c.random() * 6 - 3).toFixed(2)
       return `search/${['prefix', 'phrase', 'fuzzy', 'cjk'][line % 4]}/${line.toString().padStart(3, '0')}  time: [${time} ms]  change: [${change}%] (p = ${c.random().toFixed(2)})`
     })
-    const marker = words[index] ? ` (${words[index]})` : ''
+    const marker = words[index] ? mark(c, words[index]) : ''
     return {
       user: `${prompts[index % prompts.length]}${marker}`,
       steps: [
@@ -283,7 +312,7 @@ export function attachmentScene(ctx) {
     dayAt(ctx.today, 7, 16, 40),
   )
   // The second word ends the link report, which only the spilled file keeps whole.
-  const [w1, w2] = [word(c), unreadWord(c)]
+  const [w1, w2] = [word(c, 'screenshot'), unreadWord(c, 'linkinator')]
   const image = screenshot()
   const pages = Array.from(
     { length: 300 },
@@ -296,7 +325,7 @@ export function attachmentScene(ctx) {
     (_, index) =>
       `${index % 211 === 7 ? '[404]' : '[200]'} https://notes.example.com/posts/${2019 + (index % 8)}/note-${String(index % 300).padStart(3, '0')}/#section-${index % 9}`,
   )
-  const linkReport = `${links.join('\n')}\nScanned ${links.length} links, 5 broken (${w2}).`
+  const linkReport = `${links.join('\n')}\nScanned ${links.length} links, 5 broken${mark(c, w2)}.`
   const spill = path.join(
     path.dirname(claudeMainFile(ctx, c.cwd, '-')),
     '{session}',
@@ -305,7 +334,7 @@ export function attachmentScene(ctx) {
   )
   const turns = [
     {
-      user: `This screenshot is from my phone: the header covers the first line of every post. Fix it (${w1}).`,
+      user: `This screenshot is from my phone: the header covers the first line of every post. Fix it${mark(c, w1)}.`,
       steps: [
         {
           text: 'The header is position: fixed and the main column has no top padding, so the first line sits under it. I added padding equal to the header height.',
@@ -391,7 +420,7 @@ export function unknownEventsScene(ctx) {
     'pathkeep',
     dayAt(ctx.today, 20, 11, 15),
   )
-  const w = word(c)
+  const w = word(c, 'PK-412')
   const records = []
   writeClaude(c, turnsFrom(TEMPLATES[15].turns, w), {
     edit: (rows, base) => {
@@ -439,7 +468,7 @@ export function missingFolderScene(ctx) {
     'old-prototype',
     dayAt(ctx.today, 118, 13, 20),
   )
-  const w = word(c)
+  const w = word(c, 'featured')
   writeClaude(c, turnsFrom(TEMPLATES[6].turns, w))
   return { conversation: c.key, folder: c.cwd }
 }
@@ -453,7 +482,7 @@ export function customTitleScene(ctx) {
     'ledger',
     dayAt(ctx.today, 40, 20, 5),
   )
-  const w = word(c)
+  const w = word(c, 'quarterly')
   const title = '匯出金額四捨五入修正'
   writeClaude(c, turnsFrom(TEMPLATES[8].turns, w), { title })
   return { conversation: c.key, title }
