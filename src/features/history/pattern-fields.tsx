@@ -13,7 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
+import { Input, lookupText } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -96,8 +96,7 @@ function PieceRow({
               ? 'historySearch.builder.pattern.oneOfPlaceholder'
               : 'historySearch.builder.pattern.textPlaceholder',
           )}
-          autoComplete="off"
-          spellCheck={false}
+          {...lookupText}
           className="h-8 min-w-0 flex-1 font-mono text-[12px]"
         />
       ) : (

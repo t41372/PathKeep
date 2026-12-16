@@ -38,6 +38,7 @@ import {
   type FixtureVisit,
   type ProfileId,
 } from './support/fixture'
+import { searchFor, searchIndexCaughtUp } from './support/search-box'
 
 const PREVIEW_URL = 'https://news.ycombinator.com/item?id=41502281'
 const PREVIEW_TITLE = 'Hacker News · Why I left tokio'
@@ -137,9 +138,17 @@ test('a note is found by its words, in either script, until it changes', async (
   const log = expected(archivedVisits(), (visit) => visit.url === LOG_URL)
   expect(run.pages * log.pages, 'the fixture visited both pages').toBe(1)
 
-  // No fixture page has these words; after the notes, only the noted pages do.
-  await page.goto('/#/history')
-  await searchBox(page).fill('site:strava.com')
+  // No archived page has these words; after the notes, only the noted pages
+  // do. A spec that adds visits before this one must not use them.
+  for (const word of ['quokka', 'wombat', '设计系统'])
+    expect(
+      archivedVisits().filter((visit) =>
+        `${visit.title} ${visit.url}`.toLowerCase().includes(word),
+      ),
+      `no archived page has "${word}"`,
+    ).toEqual([])
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), 'site:strava.com')
   await expectResults(page, testInfo, 'site:strava.com', onStrava)
   await select(page, RUN_TITLE)
   const note = detail(page).getByRole('textbox', { name: 'Note' })
@@ -148,16 +157,17 @@ test('a note is found by its words, in either script, until it changes', async (
   await select(page, LOG_TITLE)
   await note.fill('设计系统')
   await expectSavedNote(LOG_URL, '设计系统')
+  await searchIndexCaughtUp()
 
   for (const [word, want] of [
     ['quokka', run],
     ['设计系统', log],
     ['note:quokka', run],
   ] as const) {
-    await searchBox(page).fill(word)
+    await searchFor(searchBox(page), word)
     await expectResults(page, testInfo, word, want)
   }
-  await searchBox(page).fill('site:strava.com -note:quokka')
+  await searchFor(searchBox(page), 'site:strava.com -note:quokka')
   await expectResults(page, testInfo, 'site:strava.com -note:quokka', {
     ...onStrava,
     pages: onStrava.pages - 1,
@@ -166,15 +176,16 @@ test('a note is found by its words, in either script, until it changes', async (
   await expect(results(page).filter({ hasText: RUN_TITLE })).toHaveCount(0)
 
   // Changed, the note answers to its new words and not the old ones.
-  await searchBox(page).fill('site:strava.com')
+  await searchFor(searchBox(page), 'site:strava.com')
   await select(page, RUN_TITLE)
   await note.fill('wombat sighting')
   await expectSavedNote(RUN_URL, 'wombat sighting')
-  await searchBox(page).fill('quokka')
+  await searchIndexCaughtUp()
+  await searchFor(searchBox(page), 'quokka')
   await expect(page.getByText('Nothing found')).toBeVisible({
     timeout: 30_000,
   })
-  await searchBox(page).fill('wombat')
+  await searchFor(searchBox(page), 'wombat')
   await expectResults(page, testInfo, 'wombat', run)
 })
 
@@ -216,8 +227,8 @@ function pageOf(profile: ProfileId, taken: string[]): FixtureVisit {
 
 /** Finds `visit`'s page in History and opens its details. */
 async function openDetails(page: Page, visit: FixtureVisit) {
-  await page.goto('/#/history')
-  await searchBox(page).fill(`"${visit.title}"`)
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), `"${visit.title}"`)
   const row = results(page).filter({ hasText: visit.title })
   await expect(row).toHaveCount(1)
   await row.click()
@@ -237,7 +248,7 @@ test('a note typed just before moving to another page is saved on its own page',
   const second = pageOf('chrome:Default', [...starred, first.url])
   const note = detail(page).getByRole('textbox', { name: 'Note' })
   const show = async (visit: FixtureVisit) => {
-    await searchBox(page).fill(`"${visit.title}"`)
+    await searchFor(searchBox(page), `"${visit.title}"`)
     await results(page).filter({ hasText: visit.title }).click()
     await expect(detail(page)).toContainText(visit.url)
   }
@@ -284,6 +295,7 @@ test('stars from two profiles: the Starred list and History agree after a reload
       return status[firefox.url] ?? false
     })
     .toBe(false)
+  await searchIndexCaughtUp()
 
   await page.reload()
   await page.getByRole('tab', { name: /^Starred/ }).click()
@@ -303,7 +315,7 @@ test('stars from two profiles: the Starred list and History agree after a reload
     await expect(row.getByRole('img', { name: 'Starred' })).toHaveCount(
       isStarred ? 1 : 0,
     )
-    await searchBox(page).fill(`"${visit.title}" is:starred`)
+    await searchFor(searchBox(page), `"${visit.title}" is:starred`)
     if (isStarred) {
       await expect(results(page).filter({ hasText: visit.title })).toHaveCount(
         1,
@@ -331,10 +343,10 @@ test('a tag filters History to exactly the tagged page', async ({
   expect(want.pages, 'the fixture visits the page to tag').toBe(1)
 
   // Before tagging, the filter finds nothing.
-  await page.goto(`/#/history?q=${encodeURIComponent(`tag:"${TAG}"`)}`)
+  await page.goto(`/#/browsing/history?q=${encodeURIComponent(`tag:"${TAG}"`)}`)
   await expect(page.getByText('Nothing found')).toBeVisible()
 
-  await searchBox(page).fill('fts5 extension')
+  await searchFor(searchBox(page), 'fts5 extension')
   await results(page).filter({ hasText: TAG_TITLE }).click()
   const panel = detail(page)
   await expect(panel).toContainText(TAG_URL)
@@ -350,6 +362,7 @@ test('a tag filters History to exactly the tagged page', async ({
   await input.press('Backspace')
   await page.keyboard.press('Backspace')
   await expect.poll(() => tagsOf(TAG_URL)).toEqual([TAG])
+  await searchIndexCaughtUp()
 
   // The chip filters History to the tag.
   await panel.getByRole('button', { name: `Show pages tagged ${TAG}` }).click()
@@ -359,14 +372,15 @@ test('a tag filters History to exactly the tagged page', async ({
   await expect(results(page)).toContainText(TAG_TITLE)
 
   // Typed by hand in other letter case, the same page.
-  await searchBox(page).fill('tag:"E2E FTS"')
+  await searchFor(searchBox(page), 'tag:"E2E FTS"')
   await expectResults(page, testInfo, 'typed tag', want)
   await expect(results(page)).toHaveCount(1)
 
   // Removed, the filter finds nothing again.
   await panel.getByRole('button', { name: `Remove tag ${TAG}` }).click()
   await expect.poll(() => tagsOf(TAG_URL)).toEqual([])
-  await searchBox(page).fill(`tag:"${TAG}"`)
+  await searchIndexCaughtUp()
+  await searchFor(searchBox(page), `tag:"${TAG}"`)
   await expect(page.getByText('Nothing found')).toBeVisible()
 })
 
@@ -388,8 +402,8 @@ test('site: with -word returns the pages the fixture predicts', async ({
   expect(want.pages, 'some docs.rs pages remain').toBeGreaterThan(0)
   expect(excluded.pages, 'the exclusion removes something').toBeGreaterThan(0)
 
-  await page.goto('/#/history')
-  await searchBox(page).fill('site:docs.rs -smol')
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), 'site:docs.rs -smol')
   await expectResults(page, testInfo, 'site:docs.rs -smol', want)
   await expect(results(page)).toHaveCount(want.pages)
   for (const title of want.titles) {
@@ -429,22 +443,24 @@ test('removing the last tag of a noted page keeps its note', async ({
   await input.fill(tag)
   await input.press('Enter')
   await expect.poll(() => tagsOf(NOTED_URL)).toEqual([tag])
-  await searchBox(page).fill(`tag:"${tag}"`)
+  await searchIndexCaughtUp()
+  await searchFor(searchBox(page), `tag:"${tag}"`)
   await expectResults(page, testInfo, 'tagged', want)
 
   // The page's only tag goes; its note stays, after a reload too.
   await panel.getByRole('button', { name: `Remove tag ${tag}` }).click()
   await expect.poll(() => tagsOf(NOTED_URL)).toEqual([])
+  await searchIndexCaughtUp()
   await page.reload()
   await openDetails(page, visitTo(NOTED_URL))
   await expect(panel.getByRole('textbox', { name: 'Note' })).toHaveValue(note)
   await expect(panel.getByRole('button', { name: /^Remove tag / })).toHaveCount(
     0,
   )
-  await searchBox(page).fill(`note:"${note}"`)
+  await searchFor(searchBox(page), `note:"${note}"`)
   await expectResults(page, testInfo, `note:"${note}" after the tag went`, want)
   await expect(results(page)).toHaveCount(1)
-  await searchBox(page).fill(`tag:"${tag}"`)
+  await searchFor(searchBox(page), `tag:"${tag}"`)
   await expectNothingFound(page)
 })
 
@@ -463,7 +479,7 @@ test('a tag matches in any letter case, and -tag: leaves out only its page', asy
   expect(tagged.pages, 'the fixture visits the page to tag').toBe(1)
   expect(untagged.pages, 'docs.rs has other pages').toBeGreaterThan(0)
 
-  await page.goto('/#/history?q=tag%3Arust')
+  await page.goto('/#/browsing/history?q=tag%3Arust')
   await expectNothingFound(page)
 
   const row = await openDetails(page, visitTo(RUST_TAG_URL))
@@ -472,15 +488,16 @@ test('a tag matches in any letter case, and -tag: leaves out only its page', asy
   await input.press('Enter')
   await expect.poll(() => tagsOf(RUST_TAG_URL)).toEqual(['Rust'])
   await expect(row).toBeVisible()
+  await searchIndexCaughtUp()
 
   for (const query of ['tag:rust', 'tag:RUST']) {
-    await searchBox(page).fill(query)
+    await searchFor(searchBox(page), query)
     await expectResults(page, testInfo, query, tagged)
     await expect(results(page)).toHaveCount(1)
     await expect(results(page)).toContainText(tagged.titles[0])
   }
 
-  await searchBox(page).fill('site:docs.rs -tag:rust')
+  await searchFor(searchBox(page), 'site:docs.rs -tag:rust')
   await expectResults(page, testInfo, 'site:docs.rs -tag:rust', untagged)
   await expect(results(page)).toHaveCount(untagged.pages)
   for (const title of untagged.titles)
@@ -551,9 +568,9 @@ test('each search operator lists exactly the pages the fixture predicts', async 
   for (const [query, { pages }] of want)
     expect(pages, `${query} finds something`).toBeGreaterThan(0)
 
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   for (const [query, expectedPages] of want) {
-    await searchBox(page).fill(query)
+    await searchFor(searchBox(page), query)
     await expectResults(page, testInfo, query, expectedPages)
     await expect(results(page)).toHaveCount(expectedPages.pages)
     for (const title of expectedPages.titles)
@@ -573,8 +590,22 @@ async function pickDays(page: Page, first: number, last: number) {
     const day = page.locator(
       `[data-day="${new Date(at).toLocaleDateString('en-US')}"]`,
     )
-    for (let back = 0; (await day.count()) === 0 && back < 3; back += 1)
-      await page.getByRole('button', { name: /previous month/i }).click()
+    // The calendar shows one month, with the days of its first and last
+    // weeks that belong to the months beside it. The day wanted is in the
+    // past, but after the first click it can lie later than the month shown
+    // (the 1st, when the first click turned back to the month before), so
+    // the calendar is turned whichever way the day lies.
+    for (let turns = 0; (await day.count()) === 0 && turns < 4; turns += 1) {
+      const shown = page.locator('[data-day]')
+      const lastShown = new Date(
+        (await shown.last().getAttribute('data-day')) ?? '',
+      ).getTime()
+      await page
+        .getByRole('button', {
+          name: at > lastShown ? /next month/i : /previous month/i,
+        })
+        .click()
+    }
     await day.first().click()
   }
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
@@ -639,8 +670,8 @@ test('the browser and date filters set the visits a row counts and the time it s
   ])
   const page1 = (count: number) => ({ pages: 1, visits: count, titles: [] })
 
-  await page.goto('/#/history')
-  await searchBox(page).fill(`"${title}"`)
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), `"${title}"`)
   await expectResults(page, testInfo, 'every browser', page1(visits.length))
   await expectRow(page, title, visits.length, newest(visits).at)
 
@@ -686,8 +717,8 @@ test('a star made on an address with tracking parameters is the star of every sp
       })
   }
   const listSpellings = async () => {
-    await page.goto('/#/history')
-    await searchBox(page).fill(`"${title}"`)
+    await page.goto('/#/browsing/history')
+    await searchFor(searchBox(page), `"${title}"`)
     await expect(results(page).filter({ hasText: title })).toHaveCount(3)
   }
 
@@ -750,9 +781,9 @@ test('Chinese search finds Traditional and Simplified alike, and full-width lett
   expect(inTitle('搜索说明').titles).toEqual([simplified])
   expect(inTitle('台北天氣').pages).toBeGreaterThan(1)
 
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   for (const [query, want] of cases) {
-    await searchBox(page).fill(query)
+    await searchFor(searchBox(page), query)
     await expectResults(page, testInfo, query, want)
     await expect(results(page)).toHaveCount(want.pages)
     for (const title of want.titles)
@@ -768,12 +799,12 @@ test('a regex Rust cannot run is explained and never sent', async ({
 }) => {
   const sent: string[] = []
   page.on('request', (request) => {
-    if (request.url().endsWith('/commands/query_history'))
+    if (/\/commands\/(query_history|start_search)$/.test(request.url()))
       sent.push(request.postData() ?? '')
   })
 
-  await page.goto('/#/history?mode=regex')
-  await searchBox(page).fill('tokio')
+  await page.goto('/#/browsing/history?mode=regex')
+  await searchFor(searchBox(page), 'tokio')
   // The header counts once the regex rows have replaced the timeline.
   const header = page.getByText(/^[\d,]+ pages? · [\d,]+ visits? · Regex$/)
   await expect(header).toBeVisible()
@@ -782,21 +813,21 @@ test('a regex Rust cannot run is explained and never sent', async ({
   expect(before).toBeGreaterThan(0)
 
   sent.length = 0
-  await searchBox(page).fill('tokio(?=::)')
+  await searchFor(searchBox(page), 'tokio(?=::)')
   await expect(page.getByText(/Look-ahead and look-behind/)).toBeVisible()
-  // Past the 250 ms debounce: still nothing sent, and the old rows stay.
+  // A second after Enter: still nothing sent, and the old rows stay.
   await page.waitForTimeout(1_000)
   expect(sent.filter((body) => body.includes('(?='))).toEqual([])
   await expect(results(page)).toHaveCount(before)
   await expect(page.getByText('The search didn’t run')).toHaveCount(0)
 
-  await searchBox(page).fill('(tokio)\\1')
+  await searchFor(searchBox(page), '(tokio)\\1')
   await expect(page.getByText(/Back-references/)).toBeVisible()
   await page.waitForTimeout(1_000)
   expect(sent.filter((body) => body.includes('\\\\1'))).toEqual([])
 
   // A pattern JavaScript rejects but Rust accepts still runs.
-  await searchBox(page).fill('tok+io')
+  await searchFor(searchBox(page), 'tok+io')
   await expect(
     page.getByText(/^[\d,]+ pages? · [\d,]+ visits? · Regex$/),
   ).toBeVisible()
@@ -836,8 +867,8 @@ test('the link preview keeps its size and shows what the archive holds', async (
     await route.continue()
   })
 
-  await page.goto('/#/history')
-  await searchBox(page).fill('why I left tokio')
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), 'why I left tokio')
   await results(page).filter({ hasText: PREVIEW_TITLE }).click()
   const figure = detail(page).getByRole('figure', { name: 'Link preview' })
   await expect(figure).toHaveAttribute('data-preview-state', 'loading')
@@ -899,8 +930,8 @@ test('a stored preview image is drawn and reported as shown', async ({
       (request.postData() ?? '').includes(PREVIEW_URL),
   )
 
-  await page.goto('/#/history')
-  await searchBox(page).fill('why I left tokio')
+  await page.goto('/#/browsing/history')
+  await searchFor(searchBox(page), 'why I left tokio')
   await results(page).filter({ hasText: PREVIEW_TITLE }).click()
   const figure = detail(page).getByRole('figure', { name: 'Link preview' })
   const image = figure.getByRole('img', {
@@ -919,7 +950,7 @@ test('a stored preview image is drawn and reported as shown', async ({
 test('search tips, semantic status and the palette', async ({
   page,
 }, testInfo) => {
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   await page.getByRole('button', { name: 'Search tips' }).click()
   await page
     .getByRole('dialog')
@@ -936,7 +967,7 @@ test('search tips, semantic status and the palette', async ({
   await expectResults(page, testInfo, 'tip: site:docs.rs tokio', want)
 
   // Semantic search is off in this archive: the page says so and why.
-  await page.goto('/#/history?q=tokio&mode=semantic')
+  await page.goto('/#/browsing/history?q=tokio&mode=semantic')
   await expect(
     page.getByText(
       'Semantic search is off. These are full-text results instead.',
@@ -945,7 +976,7 @@ test('search tips, semantic status and the palette', async ({
   await expect(page.getByText(/· Full text$/)).toBeVisible()
 
   await page.keyboard.press('ControlOrMeta+k')
-  await page.getByRole('dialog').getByRole('combobox').fill('tokio')
+  await searchFor(page.getByRole('dialog').getByRole('combobox'), 'tokio')
   await expect(
     page.getByRole('dialog').getByText('Pages', { exact: true }),
   ).toBeVisible()

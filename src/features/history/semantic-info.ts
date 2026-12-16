@@ -10,6 +10,7 @@ import { useSnapshot } from '@/lib/queries/app'
 import {
   BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID,
   type AiSemanticStaleness,
+  type AiServingIndex,
 } from '@/lib/types'
 
 export type SemanticReason =
@@ -54,7 +55,13 @@ function reasonOf(state: string, on: boolean): SemanticReason {
   }
 }
 
-export function useSemanticInfo(): SemanticInfo {
+/**
+ * @param answered the index that answered the results on screen, when a
+ * newer one may have been published since; the line keeps naming it.
+ */
+export function useSemanticInfo(
+  answered: AiServingIndex | null = null,
+): SemanticInfo {
   const { t } = useI18n()
   const snapshot = useSnapshot()
   const ai = snapshot.config.ai
@@ -62,7 +69,7 @@ export function useSemanticInfo(): SemanticInfo {
   const on = ai.enabled && ai.semanticIndexEnabled
   const available = on && status.ready
 
-  const serving = status.serving ?? null
+  const serving = answered ?? status.serving ?? null
   const providerId = serving?.providerId ?? null
   let provider: string | null = null
   if (providerId === BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID) {

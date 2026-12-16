@@ -1,8 +1,8 @@
 /**
  * The line above search results: how much matched and in which mode, or why
  * the regex was not sent. The count is "N+ pages" while the search is still
- * counting and exact once it has counted every match; "still ranking" stays
- * until the order of the rows is final.
+ * counting and exact once it has counted every match ("Searching…" until it
+ * has found one); "still ranking" stays until the order of the rows is final.
  */
 import { TriangleAlert } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
@@ -44,6 +44,9 @@ export function ResultsLine({
   if (!status)
     return list.isPending ? <>{t('history.results.searching')}</> : null
 
+  // "0+ pages" says nothing yet; a stopped search's empty state says what happened.
+  if (!status.pages.exact && status.pages.value === 0)
+    return status.stopped ? null : <>{t('history.results.searching')}</>
   const mode = t(`history.modes.${search.mode}`)
   // Until the count is exact it is a lower bound ("N+ pages").
   const line = !status.pages.exact

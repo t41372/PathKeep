@@ -25,6 +25,7 @@ import {
   type Page,
   type TestInfo,
 } from '@playwright/test'
+import { FIXTURE_SCENES } from '../../scripts/fixtures/synthetic-browsers.mjs'
 import { unlockIfLocked } from './support/app'
 import {
   archivedVisits,
@@ -33,6 +34,7 @@ import {
   parseCount,
   type FixtureVisit,
 } from './support/fixture'
+import { searchFor } from './support/search-box'
 
 interface FoundPage {
   title: string
@@ -253,12 +255,11 @@ test('the sort menu orders results by first or latest visit and keeps the order'
   )
   const top = (pages: FoundPage[]) => pages.slice(0, 5).map((p) => p.title)
   expect(found.length, 'enough pages to see an order').toBeGreaterThan(5)
-  // Sorting by the latest visit, ascending, must not pass for "oldest first",
-  // nor the latest visit for "most visited".
-  expect(top(byFirst)).not.toEqual(top([...byLatest].reverse()))
-  expect(top(byVisits)).not.toEqual(top(byLatest))
+  // Whether these pages' orders differ from each other depends on the day the
+  // fixture was made, so nothing is claimed about that here: the three pages
+  // at the end of this test are made so that theirs always do.
 
-  await visit(page, '/#/history?q=tokio')
+  await visit(page, '/#/browsing/history?q=tokio')
   await expectTotals(page, testInfo, 'tokio', 'Full text', found)
 
   await pickSort(page, 'Best match', 'Oldest first')
@@ -309,6 +310,35 @@ test('the sort menu orders results by first or latest visit and keeps the order'
     page.getByRole('button', { name: 'Sort results: Oldest first' }),
   ).toBeVisible()
   await expectOrder(page, top(byFirst))
+
+  // Three pages made so that the orders cannot stand in for one another
+  // (`FIXTURE_SCENES.sortOrders`): by first visit, by latest visit, by the
+  // latest visit backwards and by number of visits are four different orders.
+  // An order sorted by the wrong date, or by the right one the wrong way
+  // round, shows here whatever day the fixture was made.
+  const { word } = FIXTURE_SCENES.sortOrders
+  const three = pagesMatching((visit) => words(visit).includes(word))
+  const titles = (pages: FoundPage[]) => pages.map((found) => found.title)
+  const oldest = titles([...three].sort((a, b) => a.first - b.first))
+  const newest = titles([...three].sort((a, b) => b.last - a.last))
+  const mostVisited = titles([...three].sort((a, b) => b.visits - a.visits))
+  expect(three).toHaveLength(3)
+  expect(
+    new Set(
+      [oldest, newest, [...newest].reverse(), mostVisited].map((order) =>
+        order.join(' | '),
+      ),
+    ).size,
+    'the four orders differ',
+  ).toBe(4)
+  await visit(page, `/#/browsing/history?q=${word}`)
+  await expectTotals(page, testInfo, word, 'Full text', three)
+  await pickSort(page, 'Best match', 'Oldest first')
+  await expectOrder(page, oldest)
+  await pickSort(page, 'Oldest first', 'Most visited')
+  await expectOrder(page, mostVisited)
+  await pickSort(page, 'Most visited', 'Newest first')
+  await expectOrder(page, newest)
 })
 
 test('a regex search lists every page it matches once, in order, through its last page', async ({
@@ -329,10 +359,11 @@ test('a regex search lists every page it matches once, in order, through its las
       100,
     )
 
-    await visit(page, '/#/history')
-    await searchBox(page).fill('tokio')
+    await visit(page, '/#/browsing/history')
+    // The mode switch shows once there is a search.
+    await searchFor(searchBox(page), 'tokio')
     await page.getByRole('radio', { name: 'Regex' }).click()
-    await searchBox(page).fill(pattern)
+    await searchFor(searchBox(page), pattern)
     await expectTotals(page, testInfo, `regex ${pattern}`, 'Regex', found)
     await expectEveryRow(
       page,
@@ -375,7 +406,7 @@ test('Advanced search writes all, any and none of these words as one query', asy
     (page) => !want.some((other) => other.title === page.title),
   )!
 
-  await visit(page, '/#/history')
+  await visit(page, '/#/browsing/history')
   await page.getByRole('button', { name: 'Advanced search' }).click()
   const form = builder(page)
   await form.getByLabel('All of these words', { exact: true }).fill('tokio')
@@ -420,7 +451,7 @@ test('Advanced search turns pieces into a regex that finds exactly the matching 
     expect(found.length).toBeGreaterThan(0)
   expect(rustWord.length).toBeLessThan(matching(/rust/i).length)
 
-  await visit(page, '/#/history')
+  await visit(page, '/#/browsing/history')
   await page.getByRole('button', { name: 'Advanced search' }).click()
   await builder(page).getByRole('tab', { name: 'Pattern' }).click()
   await builder(page)

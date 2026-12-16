@@ -1,18 +1,29 @@
 /**
- * What Home warns about (`archive.md`: a failing or stalled automatic backup,
- * a browser PathKeep can't read, and the archive password at risk must not
- * stay hidden in Backup or Security). Each alert says what is wrong and links
- * to the place that fixes it; when nothing is wrong there are none.
+ * What the first page of a space warns about (`archive.md`: a failing or
+ * stalled automatic backup, a browser PathKeep can't read, and the archive
+ * password at risk must not stay hidden in Backup or Security;
+ * `data-spaces.md` §3.4). Each alert says what is wrong and links to the
+ * place that fixes it; when nothing is wrong there are none.
+ *
+ * The whole archive's alerts (the schedule, the keychain, the password)
+ * show on the first page of every space, because PathKeep opens on the
+ * space used last and browsing can be off. A browser PathKeep can't read
+ * is browsing's own and shows only on browsing's Home. A scheduler problem
+ * links to Settings › Schedule and background work, where the
+ * automatic-backup card is, whichever space shows it.
  *
  * Responsible for: deciding which alerts apply, from the snapshot and the
  * scheduler's status. Not responsible for: rendering (`alerts-list.tsx`) or
- * the fixes themselves, which live in Backup and Settings → Security.
+ * the fixes themselves, which live in Backup and Settings.
  */
 import { useMemo } from 'react'
-import { scheduleCopy } from '@/features/backup/schedule-copy'
-import { useI18n } from '@/lib/i18n'
+import { scheduleIssueText } from '@/features/backup/schedule-copy'
+import { refusedBrowsers, sourceList } from '@/features/backup/source-list'
+import { useFormat, useI18n } from '@/lib/i18n'
 import { browserDiscoveryState } from '@/lib/platform-guidance'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
+import { isMacOsHost } from '@/lib/runtime'
+import { spaceBackupPath, type SpaceWithPagesId } from '@/lib/spaces'
 import { useScheduleStatus } from '@/lib/queries/schedule'
 
 export interface HomeAlert {
@@ -27,49 +38,78 @@ export interface HomeAlert {
   dismiss?: { label: string; run: () => void }
 }
 
-const BACKUP = '/backup'
 const SECURITY = '/settings/security'
+const SCHEDULE = '/settings/background'
 
-export function useHomeAlerts(): HomeAlert[] {
+export function useHomeAlerts(
+  space: SpaceWithPagesId = 'browsing',
+): HomeAlert[] {
   const { t } = useI18n()
+  const format = useFormat()
   const snapshot = useSnapshot()
   const schedule = useScheduleStatus()
   const { mutate: saveConfig } = useSaveConfig()
 
   return useMemo(() => {
     const alerts: HomeAlert[] = []
-    const openBackup = { label: t('home.alerts.openBackup'), to: BACKUP }
+    const openBackup = {
+      label: t('home.alerts.openBackup'),
+      to: spaceBackupPath(space),
+    }
     const openSecurity = { label: t('home.alerts.openSecurity'), to: SECURITY }
+    const openSchedule = { label: t('home.alerts.openSchedule'), to: SCHEDULE }
 
     for (const issue of schedule.data?.issues ?? []) {
       // Dismissible issues describe what this platform can't check (Linux
       // has no install-status detection), not something gone wrong.
       if (issue.severity === 'info' || issue.dismissible) continue
+      // One that belongs to a kind of data names it; each kind can have
+      // the same problem at once.
+      const text = scheduleIssueText(t, issue)
       alerts.push({
-        id: `schedule:${issue.code}`,
+        id: `schedule:${issue.kind ?? 'all'}:${issue.code}`,
         tone: issue.severity === 'error' ? 'error' : 'warning',
-        title:
-          scheduleCopy(t, issue.titleKey) ?? t('home.alerts.scheduleFallback'),
-        detail:
-          scheduleCopy(t, issue.consequenceKey) ??
-          scheduleCopy(t, issue.detailKey) ??
-          '',
-        action: openBackup,
+        title: text.title ?? t('home.alerts.scheduleFallback'),
+        detail: text.consequence ?? text.detail ?? '',
+        action: openSchedule,
       })
     }
 
-    const discovery = browserDiscoveryState(
-      snapshot.browserDiscoveryIssue,
-      snapshot.browserProfiles.length,
-    )
-    if (discovery === 'full-disk-access' || discovery === 'discovery-error') {
-      const key =
-        discovery === 'full-disk-access' ? 'fullDiskAccess' : 'discoveryError'
+    const discovery =
+      space === 'browsing'
+        ? browserDiscoveryState(
+            snapshot.browserDiscoveryIssue,
+            snapshot.browserProfiles.length,
+          )
+        : null
+    // Browsers the system refuses: a chosen profile, or a folder whose
+    // profiles couldn't even be listed. One left out on purpose isn't named.
+    const refused =
+      space === 'browsing'
+        ? refusedBrowsers(sourceList(snapshot, undefined), { chosenOnly: true })
+        : []
+    if (discovery === 'full-disk-access' || refused.length > 0) {
+      const mac = isMacOsHost()
+      const key = mac ? 'fullDiskAccess' : 'browsersDenied'
       alerts.push({
-        id: `discovery:${discovery}`,
+        id: 'discovery:refused',
         tone: 'warning',
-        title: t(`home.alerts.${key}.title`),
+        title:
+          mac && refused.length === 0
+            ? t('home.alerts.fullDiskAccess.titleUnnamed')
+            : t(`home.alerts.${key}.title`, {
+                browsers: format.list(refused),
+              }),
         detail: t(`home.alerts.${key}.detail`),
+        action: openBackup,
+      })
+    }
+    if (discovery === 'discovery-error') {
+      alerts.push({
+        id: 'discovery:discovery-error',
+        tone: 'warning',
+        title: t('home.alerts.discoveryError.title'),
+        detail: t('home.alerts.discoveryError.detail'),
         action: openBackup,
       })
     }
@@ -114,5 +154,5 @@ export function useHomeAlerts(): HomeAlert[] {
       }
     }
     return alerts
-  }, [t, snapshot, schedule.data, saveConfig])
+  }, [t, format, snapshot, schedule.data, saveConfig, space])
 }
