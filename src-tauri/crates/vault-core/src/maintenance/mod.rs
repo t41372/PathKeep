@@ -4,18 +4,40 @@
 //! cancelled copy replacing originals, mixed generations or old-key search after a swap.
 //! Tests: maintenance::tests and install_tests on real plaintext/encrypted roots.
 mod audit;
+pub mod control_recovery;
+pub mod notices;
+mod restore_trees;
 mod retention;
+pub mod rollback;
+pub(crate) use retention::retained_bytes;
 pub use retention::{preview_retention, prune};
+pub(crate) mod creation;
 pub mod install;
 pub use audit::{record_mode_change, record_restore};
-mod snapshot;
+pub(crate) mod conversation_repair;
+pub(crate) mod snapshot;
+pub use conversation_repair::{
+    ConversationRepairPreview, VerifiedConversationRepair, install_conversation_repair,
+    preview_conversation_repair, preview_conversation_repair_with_cancel, repair_conversations,
+    verify_conversation_repair,
+};
 pub use snapshot::{
-    list_snapshots, recover_native_maintenance, restore_snapshot, restore_snapshot_to, snapshot,
+    RestoreProtection, SnapshotMemberFailure, list_snapshots, manual_snapshot,
+    recover_native_maintenance, restore_snapshot, restore_snapshot_to, restore_with_protection,
+    snapshot,
 };
 #[cfg(test)]
 mod install_tests;
+#[cfg(test)]
+mod move_copies_tests;
+#[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
+mod retention_tests;
 #[cfg(all(test, unix))]
 mod rewrap_crash_tests;
+#[cfg(test)]
+mod safety_copy_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -29,9 +51,6 @@ use std::{
 };
 use vault_crypto::{DataKey, Envelope, KdfParams, write_envelope_file};
 use vault_store::{CancelToken, Db};
-
-pub const DURABLE_DATABASES: [Db; 4] =
-    [Db::Archive, Db::SourceEvidence, Db::Intelligence, Db::Agent];
 
 /// Polling and channel transports share these phase/counter values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,15 +70,19 @@ pub struct InstalledArchive {
     pub vault: Vault,
     pub data_key: Option<DataKey>,
     pub previous_files: PathBuf,
+    /// Why the archive this replaced, kept as a safety copy, could not be sealed, when it could not
+    /// ([`install::Replaced::unsealed`]): the restore or import that made it says so.
+    pub previous_unsealed: Option<String>,
 }
 
 /// Changes only the envelope. Existing database, index and keychain keys stay valid.
 pub fn rewrap_password(vault: &Vault, current: &str, new: &str) -> Result<()> {
     let _operation = crate::archive::ArchiveOpGate::acquire(vault.paths());
+    vault.recheck_root()?;
     let _guard = crate::vault::ENVELOPE_ACCESS.lock().unwrap_or_else(|e| e.into_inner());
     // Keep the established typed wrong-password error at the authentication boundary.
     let _key = Vault::unlock_data_key(vault.paths(), current)?;
-    let path = vault.paths().app_root.join("archive/keys.envelope");
+    let path = vault_layout::path(&vault.paths().app_root, vault_layout::password_envelope());
     let envelope = Envelope::parse(&vault_crypto::read_envelope_file(&path)?)?;
     let wrapped = envelope.rewrap(current.as_bytes(), new.as_bytes(), KdfParams::RECOMMENDED)?;
     write_envelope_file(&path, &wrapped)?;
@@ -68,22 +91,29 @@ pub fn rewrap_password(vault: &Vault, current: &str, new: &str) -> Result<()> {
 
 /// Store preflight authenticates all files; this repairs only a stale mode setting.
 pub fn reconcile(vault: &Vault) -> Result<crate::ReconcileReport> {
-    use std::io::Read;
-    let mut header = [0u8; 16];
-    fs::File::open(&vault.paths().archive_db)?.read_exact(&mut header)?;
-    let mode = if &header == b"SQLite format 3\0" {
-        ArchiveMode::Plaintext
-    } else {
-        ArchiveMode::Encrypted
-    };
-    let previous = vault.config().archive_mode.clone();
+    // A mode change replaces the files whose header this reads.
+    let _operation = crate::archive::ArchiveOpGate::acquire(vault.paths());
+    vault.recheck_root()?;
+    vault.check_available_files()?;
+    let conversations_unreadable = vault.conversation_availability().is_err();
+    let mode =
+        if vault.data_key().is_some() { ArchiveMode::Encrypted } else { ArchiveMode::Plaintext };
+    // The control as it is now, not the vault's copy from when it was opened: a setting saved
+    // since would otherwise be written back over.
+    let gate = crate::ControlGate::acquire(vault.paths());
+    let mut config = crate::load_config(vault.paths())?;
+    let previous = config.archive_mode.clone();
     let repaired = previous != mode;
     if repaired {
-        let mut config = vault.config().clone();
         config.archive_mode = mode.clone();
-        crate::save_config(vault.paths(), &config)?;
+        crate::save_config(&gate, &config)?;
     }
-    Ok(crate::ReconcileReport { repaired, from_mode: repaired.then_some(previous), to_mode: mode })
+    Ok(crate::ReconcileReport {
+        conversations_unreadable,
+        repaired,
+        from_mode: repaired.then_some(previous),
+        to_mode: mode,
+    })
 }
 
 /// Every database is copied and verified before the live owner is closed. A
@@ -97,6 +127,9 @@ pub fn switch_mode(
     progress: impl FnMut(Progress) + Send + 'static,
 ) -> Result<InstalledArchive> {
     let _operation = crate::archive::ArchiveOpGate::acquire(vault.paths());
+    vault.recheck_root()?;
+    crate::storage_volume::require_snapshot_volume(vault.paths())?;
+    vault.require_complete()?;
     cancel.check()?;
     if vault.config().archive_mode == ArchiveMode::Encrypted {
         Vault::unlock_data_key(
@@ -109,12 +142,18 @@ pub fn switch_mode(
         "use password rewrap for the existing mode"
     );
     let stage = staging_root(vault.paths())?;
+    let mode_after = mode.clone();
     let mut config = vault.config().clone();
     config.archive_mode = mode;
     let key = create_envelope(stage.path(), &config, new_password)?;
     let owner = vault.store().owner()?;
-    let pause = vault.store().pause()?;
+    let _producers = vault.pause_conversations();
+    vault.verify_conversion_source(&cancel)?;
+    let pause = vault.pause_store()?;
     let progress = Arc::new(Mutex::new(progress));
+    pause.seal_and_checkpoint()?;
+    let mut files = database_files(vault.layout(), true);
+    let mut expected = install::originals(&vault.paths().app_root, &files)?;
     let copy_progress = progress.clone();
     copy_databases(
         &pause,
@@ -122,9 +161,9 @@ pub fn switch_mode(
         key.as_ref(),
         &cancel,
         move |p| (copy_progress.lock().unwrap())(p),
-        DURABLE_DATABASES.as_slice(),
+        &vault_layout::mode_change_databases(vault.layout()).collect::<Vec<_>>(),
     )?;
-    crate::save_config(&crate::project_paths_with_root(stage.path()), &config)?;
+    crate::config::save_copy_config(vault.paths(), stage.path(), &config)?;
     let staged = Vault::open_staged(
         crate::project_paths_with_root(stage.path()),
         config.clone(),
@@ -149,25 +188,45 @@ pub fn switch_mode(
         processed: 0,
         total: 0,
     });
-    let snapshot_relative = PathBuf::from("raw-snapshots/maintenance")
+    let snapshot_relative = PathBuf::from(vault_layout::NATIVE_COPIES_V06)
         .join(format!("rekey-{}", stage.path().file_name().unwrap().to_string_lossy()));
     snapshot(&staged, &stage.path().join(&snapshot_relative))?;
     staged.close()?;
     cancel.check()?;
     pause.close()?;
-    vault.close()?;
-    let mut files = database_files(true);
+    // The replacement's control is the live one as it is now, with the new mode: a setting saved
+    // while the copy ran is kept. Built and installed under one hold of the control's gate.
+    let control = crate::ControlGate::acquire(vault.paths());
+    let control_file = PathBuf::from("config.json");
+    expected.insert(
+        control_file.clone(),
+        crate::content_identity::of(&vault.paths().app_root.join(control_file))?,
+    );
+    let mut config = crate::load_config(vault.paths())?;
+    config.archive_mode = mode_after;
+    crate::config::save_copy_config(vault.paths(), stage.path(), &config)?;
+    // The live control is read above under its control gate, including intervening settings edits.
+    expected.insert(snapshot_relative.clone(), None);
     files.push(snapshot_relative.clone());
-    install::install(vault.paths(), stage.path(), files, false)?;
+    install::install_bound(&control, stage.path(), files, install::Keep::Nothing, Some(&expected))?;
+    drop(control);
     let previous = vault.paths().app_root.join(snapshot_relative);
     let opened = Vault::open_owned(vault.paths().clone(), config, key.as_ref(), Some(owner))?;
-    Ok(InstalledArchive { vault: opened, data_key: key, previous_files: previous })
+    // The safety snapshot taken before the change is sealed when it is taken.
+    Ok(InstalledArchive {
+        vault: opened,
+        data_key: key,
+        previous_files: previous,
+        previous_unsealed: None,
+    })
 }
 
 /// A private folder for one operation on the archive's file system, removed when dropped.
 pub fn staging_root(paths: &ProjectPaths) -> Result<tempfile::TempDir> {
     fs::create_dir_all(&paths.staging_dir)?;
-    Ok(tempfile::Builder::new().prefix("maintenance-").tempdir_in(&paths.staging_dir)?)
+    Ok(tempfile::Builder::new()
+        .prefix(vault_layout::family_prefix(vault_layout::ArtifactId::MaintenanceStages))
+        .tempdir_in(&paths.staging_dir)?)
 }
 
 pub(crate) fn create_envelope(
@@ -182,8 +241,8 @@ pub(crate) fn create_envelope(
         password.context("new archive password is required")?.as_bytes(),
         KdfParams::RECOMMENDED,
     )?;
-    fs::create_dir_all(root.join("archive"))?;
-    write_envelope_file(&root.join("archive/keys.envelope"), &envelope)?;
+    fs::create_dir_all(vault_layout::path(root, vault_layout::ArtifactId::ArchiveRoot))?;
+    write_envelope_file(&vault_layout::path(root, vault_layout::ArtifactId::Envelope), &envelope)?;
     Ok(Some(key))
 }
 
@@ -197,24 +256,29 @@ pub(crate) fn copy_databases(
     progress: impl FnMut(Progress) + Send + 'static,
     databases: &[Db],
 ) -> Result<()> {
+    copy_database_set(pause, root, key, cancel, progress, databases, false)
+}
+
+pub(crate) fn copy_database_set(
+    pause: &vault_store::Maintenance<'_>,
+    root: &Path,
+    key: Option<&DataKey>,
+    cancel: &CancelToken,
+    progress: impl FnMut(Progress) + Send + 'static,
+    databases: &[Db],
+    portable: bool,
+) -> Result<()> {
     let targets = vault_store::Paths::under(root);
     let progress = Arc::new(Mutex::new(progress));
     for &db in databases {
         let sink = progress.clone();
-        let subkey = key.map(|key| {
-            key.derive(match db {
-                Db::Archive => vault_crypto::KeyPurpose::ArchiveDatabase,
-                Db::SourceEvidence => vault_crypto::KeyPurpose::SourceEvidenceDatabase,
-                Db::Intelligence => vault_crypto::KeyPurpose::IntelligenceDatabase,
-                Db::Agent => vault_crypto::KeyPurpose::AgentDatabase,
-                Db::Scratch => vault_crypto::KeyPurpose::ScratchDatabase,
-            })
-        });
-        pause.copy_database(
+        let subkey = key.map(|key| key.derive(vault_layout::database_spec(db).key));
+        pause.copy_database_except_rows(
             db,
             targets.get(db).into(),
             subkey.as_ref().map(|k| *k.expose_bytes()),
             cancel.clone(),
+            if portable && db == Db::AgentHistoryEvidence { &["ah_file_facts"] } else { &[] },
             move |p| {
                 (sink.lock().unwrap())(Progress {
                     phase: match p.phase {
@@ -234,27 +298,8 @@ pub(crate) fn copy_databases(
     Ok(())
 }
 
-/// The complete installation set also removes WALs and a superseded envelope.
-pub fn database_files(search: bool) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for base in [
-        "archive/history-vault.db",
-        "archive/source-evidence.db",
-        "derived/intelligence.db",
-        "derived/agent.db",
-        "derived/scratch.db",
-    ] {
-        for suffix in ["", "-wal", "-shm", "-tshm"] {
-            files.push(format!("{base}{suffix}").into());
-        }
-    }
-    files.extend(
-        ["archive/keys.envelope", "archive/keys.envelope.pending", "config.json"]
-            .into_iter()
-            .map(PathBuf::from),
-    );
-    if search {
-        files.push("derived/search-index".into());
-    }
-    files
+/// The complete installation set of an archive of `layout`, which also removes WALs and a
+/// superseded envelope.
+pub fn database_files(layout: vault_layout::ArchiveLayout, search: bool) -> Vec<PathBuf> {
+    vault_layout::installation_files(layout, search)
 }

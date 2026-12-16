@@ -9,7 +9,6 @@ use std::{
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 /// Ensures the local audit directory exists with baseline review files.
@@ -65,7 +64,7 @@ fn ensure_parent_dir(path: &Path) -> Result<()> { if let Some(parent) = path.par
 pub fn commit_all(repo_path: &Path, message: &str) -> Result<Option<String>> {
     ensure_repo(repo_path)?;
     run_git(repo_path, ["add", "."])?;
-    let status = Command::new("git")
+    let status = vault_build::command("git")
         .current_dir(repo_path)
         .args(["status", "--short"])
         .output()
@@ -74,7 +73,7 @@ pub fn commit_all(repo_path: &Path, message: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     run_git(repo_path, ["commit", "-m", message])?;
-    let output = Command::new("git")
+    let output = vault_build::command("git")
         .current_dir(repo_path)
         .args(["rev-parse", "HEAD"])
         .output()
@@ -121,7 +120,7 @@ fn run_repo_command<S: AsRef<OsStr>, const N: usize>(
     repo_path: &Path,
     args: [&str; N],
 ) -> Result<()> {
-    let output = Command::new(program)
+    let output = vault_build::command(program)
         .current_dir(repo_path)
         .args(args)
         .output()

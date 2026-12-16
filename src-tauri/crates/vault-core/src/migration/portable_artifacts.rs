@@ -14,10 +14,10 @@ use std::{
 use vault_crypto::DataKey;
 use vault_store::{CancelToken, Db, Priority};
 
-pub(super) const NAME: &str = "archive/portable-artifacts.pkf";
-const ROOTS: [&str; 3] = ["audit", "raw-snapshots", "sidecars"];
+pub(super) const NAME: &str =
+    vault_layout::portable_entry(vault_layout::ArtifactId::PortableArtifacts);
 const ORIGIN: &str = "pathkeep-origin.json";
-const ALIASES: &str = "audit/pathkeep-import-roots.json";
+const ALIASES: &str = vault_layout::spec(vault_layout::ArtifactId::ImportRoots).path.relative();
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +33,7 @@ pub(super) fn pack(
     key: &DataKey,
     cancel: &CancelToken,
 ) -> Result<PathBuf> {
-    fs::create_dir_all(sealed.join("archive"))?;
+    fs::create_dir_all(sealed.join(Path::new(NAME).parent().unwrap()))?;
     vault_crypto::write_artifact(sealed, NAME, key, |output| {
         let result = (|| -> Result<()> {
             let mut tar = tar::Builder::new(CheckedWriter { output, cancel });
@@ -46,15 +46,21 @@ pub(super) fn pack(
             header.set_mode(0o600);
             header.set_cksum();
             tar.append_data(&mut header, ORIGIN, origin.as_slice())?;
-            for root in ROOTS {
+            for id in vault_layout::portable_roots() {
+                let root = vault_layout::spec(id).path.relative();
                 let source = paths.app_root.join(root);
                 if !source.exists() {
                     continue;
                 }
                 let mut directories = Vec::new();
                 // Everything under these roots moves, saved page text included: it is
-                // the user's data, and a page fetched again may have changed or gone.
-                for entry in walkdir::WalkDir::new(&source) {
+                // the user's data, and a page fetched again may have changed or gone. The
+                // safety copies stay: they are this computer's restore points.
+                let stays = super::safety_copies::left_behind(id, &source)?;
+                let walk = walkdir::WalkDir::new(&source)
+                    .into_iter()
+                    .filter_entry(|entry| entry.depth() != 1 || !stays.contains(entry.file_name()));
+                for entry in walk {
                     cancel.check()?;
                     let entry = entry?;
                     let name = entry
@@ -97,7 +103,10 @@ pub(super) fn unpack(stage: &Path, key: &DataKey, cancel: &CancelToken) -> Resul
                 }
                 let relative = super::validate_bundle_relative_path(&name)?;
                 anyhow::ensure!(
-                    ROOTS.iter().any(|root| name == *root || name.starts_with(&format!("{root}/"))),
+                    vault_layout::portable_roots().into_iter().any(|id| {
+                        let root = vault_layout::spec(id).path.relative();
+                        name == root || name.starts_with(&format!("{root}/"))
+                    }),
                     "unsupported artifact root: {name}"
                 );
                 let path = stage.join(relative);
@@ -106,7 +115,7 @@ pub(super) fn unpack(stage: &Path, key: &DataKey, cancel: &CancelToken) -> Resul
                     std::time::UNIX_EPOCH + std::time::Duration::from_secs(entry.header().mtime()?);
                 if kind.is_dir() {
                     fs::create_dir_all(&path)?;
-                    set_directory_time(&path, modified)?;
+                    crate::utils::set_folder_modified(&path, modified)?;
                 } else if kind.is_file() {
                     fs::create_dir_all(path.parent().unwrap())?;
                     let mut file = File::create(&path)?;
@@ -121,10 +130,6 @@ pub(super) fn unpack(stage: &Path, key: &DataKey, cancel: &CancelToken) -> Resul
         })();
         result.map_err(|error| io::Error::other(error.into_boxed_dyn_error()))
     })?)
-}
-
-pub(super) fn roots() -> Vec<PathBuf> {
-    ROOTS.into_iter().map(PathBuf::from).collect()
 }
 
 pub(super) fn remember_origin(stage: &Path, source: &str) -> Result<()> {
@@ -229,7 +234,14 @@ fn relocated(value: &str, from: &str, to: &Path) -> Option<String> {
     let normalized = value.replace('\\', "/");
     let from = from.replace('\\', "/");
     let relative = normalized.strip_prefix(&format!("{}/", from.trim_end_matches('/')))?;
-    Some(to.join(relative).display().to_string())
+    // Joined a part at a time, so the path has this system's separators, as the paths this
+    // computer records itself do: the ledger is looked up by the text of a path. Joined whole, a
+    // path moved to Windows read `C:\…\raw-snapshots/chrome-safe/checkpoint`.
+    let moved = relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(to.to_path_buf(), |path, part| path.join(part));
+    Some(moved.display().to_string())
 }
 fn relocate_json(value: &mut serde_json::Value, from: &str, to: &Path) -> bool {
     let mut changed = false;
@@ -263,19 +275,4 @@ fn relocate_json(value: &mut serde_json::Value, from: &str, to: &Path) -> bool {
         _ => {}
     }
     changed
-}
-
-#[cfg(not(windows))]
-fn set_directory_time(path: &Path, time: std::time::SystemTime) -> io::Result<()> {
-    File::open(path)?.set_times(fs::FileTimes::new().set_modified(time))
-}
-#[cfg(windows)]
-fn set_directory_time(path: &Path, time: std::time::SystemTime) -> io::Result<()> {
-    use std::os::windows::fs::OpenOptionsExt;
-    // A directory-capable handle with FILE_WRITE_ATTRIBUTES preserves its timestamp.
-    fs::OpenOptions::new()
-        .access_mode(0x100)
-        .custom_flags(0x0200_0000)
-        .open(path)?
-        .set_times(fs::FileTimes::new().set_modified(time))
 }

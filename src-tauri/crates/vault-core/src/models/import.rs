@@ -27,6 +27,8 @@ pub struct BrowserHistoryImportRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TakeoutFileReport {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skipped_by_reason: std::collections::BTreeMap<String, usize>,
     pub path: String,
     pub kind: String,
     pub status: String,
@@ -122,6 +124,8 @@ pub struct TakeoutPreviewEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBatchOverview {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skipped_by_reason: std::collections::BTreeMap<String, usize>,
     pub id: i64,
     pub source_kind: String,
     pub source_path: String,
@@ -166,6 +170,8 @@ pub struct ImportBatchDetail {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TakeoutInspection {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skipped_by_reason: std::collections::BTreeMap<String, usize>,
     pub source_path: String,
     pub dry_run: bool,
     pub recognized_files: Vec<TakeoutFileReport>,

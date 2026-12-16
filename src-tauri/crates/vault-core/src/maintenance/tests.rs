@@ -16,7 +16,7 @@ pub(crate) fn encrypted() -> (tempfile::TempDir, Vault, vault_crypto::DataKey) {
         archive_mode: ArchiveMode::Encrypted,
         ..Default::default()
     };
-    crate::save_config(&paths, &config).unwrap();
+    crate::save_config(&crate::ControlGate::acquire(&paths), &config).unwrap();
     let (vault, key) = Vault::open_password(paths, config, "old password", None).unwrap();
     (root, vault, key)
 }
@@ -26,7 +26,7 @@ fn mode_switch_round_trips_all_databases_and_cancel_keeps_original() {
     let vault = Vault::open_temp().unwrap();
     crate::test_support::search::seed_pages(&vault, 2);
     crate::config::ensure_paths(vault.paths()).unwrap();
-    crate::save_config(vault.paths(), vault.config()).unwrap();
+    crate::save_config(&crate::ControlGate::acquire(vault.paths()), vault.config()).unwrap();
     for db in [Db::Archive, Db::SourceEvidence, Db::Intelligence, Db::Agent] {
         vault
             .store()
@@ -165,7 +165,7 @@ fn startup_rolls_back_interrupted_bundle_import_and_snapshot_restore() {
         let paths = vault.paths().clone();
         let config = vault.config().clone();
         let snapshot_path = paths.raw_snapshots_dir.join("maintenance/restore-test");
-        let bundle_path = paths.app_root.join("portable.pathkeep");
+        let bundle_path = paths.app_root.join("exports/pathkeep/format-3/portable.pathkeep");
         snapshot(&vault, &snapshot_path).unwrap();
         if bundle {
             crate::migration::native::export(
@@ -215,48 +215,6 @@ fn startup_rolls_back_interrupted_bundle_import_and_snapshot_restore() {
 }
 
 #[test]
-fn retention_keeps_a_native_safety_snapshot_and_updates_its_native_ledger() {
-    let (_root, vault, _) = encrypted();
-    for name in ["a", "b"] {
-        let path = vault.paths().raw_snapshots_dir.join("maintenance").join(name);
-        snapshot(&vault, &path).unwrap();
-        record_restore(&vault, &path.display().to_string()).unwrap();
-    }
-    let keep = super::list_snapshots(vault.paths())
-        .unwrap()
-        .into_iter()
-        .find(|s| s.verified_openable)
-        .map(|s| std::path::PathBuf::from(s.path));
-    let result = prune(
-        &vault,
-        &crate::RetentionPruneRequest { bucket_ids: vec!["snapshots".into()] },
-        keep.as_deref(),
-        &Default::default(),
-    )
-    .unwrap();
-    assert!(result.deleted_files > 0);
-    let rows = vault
-        .store()
-        .read(Db::Archive, |s| {
-            s.query("SELECT file_path FROM snapshots", (), |r| Ok(r.get::<String>(0)?))
-        })
-        .unwrap();
-    assert_eq!(rows.len(), 1);
-    assert!(std::path::Path::new(&rows[0]).join("snapshot.json").exists());
-    assert_eq!(
-        vault
-            .store()
-            .read(Db::Archive, |s| s.query_one(
-                "SELECT value FROM archive_totals WHERE name='snapshots'",
-                (),
-                |r| Ok(r.get::<i64>(0)?)
-            ))
-            .unwrap(),
-        1
-    );
-}
-
-#[test]
 fn incomplete_snapshot_manifest_cannot_create_empty_replacement_databases() {
     let vault = Vault::open_temp().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -269,4 +227,124 @@ fn incomplete_snapshot_manifest_cannot_create_empty_replacement_databases() {
     fs::remove_file(root.path().join("archive/source-evidence.db")).unwrap();
     assert!(restore_snapshot(&vault, root.path(), None, Default::default()).is_err());
     assert!(vault.store().is_open());
+}
+
+fn plaintext_archive() -> (tempfile::TempDir, crate::ProjectPaths, Vault) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = project_paths_with_root(root.path());
+    crate::config::ensure_paths(&paths).unwrap();
+    let config = AppConfig {
+        initialized: true,
+        git_enabled: false,
+        archive_mode: ArchiveMode::Plaintext,
+        ..Default::default()
+    };
+    crate::save_config(&crate::ControlGate::acquire(&paths), &config).unwrap();
+    let vault = Vault::open(paths.clone(), config, None).unwrap();
+    (root, paths, vault)
+}
+
+fn in_chinese(config: &mut AppConfig) {
+    config.preferred_language = crate::LanguagePreference::ZhTw;
+}
+
+fn is_chinese(config: &AppConfig) -> bool {
+    matches!(config.preferred_language, crate::LanguagePreference::ZhTw)
+}
+
+// The repair compares the files with the control on disk, and changes only the mode on it: the
+// settings the archive was opened with are older than a save made since.
+#[test]
+fn the_at_rest_repair_keeps_a_setting_saved_after_the_archive_opened() {
+    let (_root, paths, vault) = plaintext_archive();
+    {
+        let gate = crate::ControlGate::acquire(&paths);
+        let mut later = crate::load_config(&paths).unwrap();
+        in_chinese(&mut later);
+        later.archive_mode = ArchiveMode::Encrypted; // stale: the files are plaintext
+        crate::save_config(&gate, &later).unwrap();
+    }
+    let report = reconcile(&vault).unwrap();
+    assert!(report.repaired);
+    let on_disk = crate::load_config(&paths).unwrap();
+    assert_eq!(on_disk.archive_mode, ArchiveMode::Plaintext);
+    assert!(is_chinese(&on_disk), "the setting saved after the open is kept");
+}
+
+// The copy takes minutes on a real archive and settings stay usable meanwhile: the replacement's
+// control is the live one at install time with only the mode changed.
+#[test]
+fn a_setting_saved_while_a_mode_change_copies_is_kept() {
+    let (_root, paths, vault) = plaintext_archive();
+    let (paused, copying) = std::sync::mpsc::channel();
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let mut first = true;
+    let switching = std::thread::spawn(move || {
+        let progress = move |_: Progress| {
+            if std::mem::take(&mut first) {
+                paused.send(()).unwrap();
+                resumed.recv().unwrap();
+            }
+        };
+        switch_mode(&vault, None, ArchiveMode::Encrypted, Some("new"), Default::default(), progress)
+            .map(|installed| installed.vault.close())
+    });
+    copying.recv_timeout(std::time::Duration::from_secs(60)).expect("the copy reports progress");
+    {
+        let gate = crate::ControlGate::acquire(&paths);
+        let mut current = crate::load_config(&paths).unwrap();
+        in_chinese(&mut current);
+        crate::save_config(&gate, &current).unwrap();
+    }
+    resume.send(()).unwrap();
+    switching.join().unwrap().unwrap().unwrap();
+    let on_disk = crate::load_config(&paths).unwrap();
+    assert_eq!(on_disk.archive_mode, ArchiveMode::Encrypted);
+    assert!(is_chinese(&on_disk), "the setting saved during the copy is kept");
+}
+
+#[test]
+fn device_policy_survives_rewrap_switch_and_restore_only_on_the_live_archive() {
+    // A safety copy must not acquire the ability to inspect any of these tools.
+    let (_root, vault, _key) = encrypted();
+    let mut config = vault.config().clone();
+    config.dismissed_agent_hints.insert(crate::AgentHint::Intro);
+    config.capture_policy.explicitly_off = true;
+    config.capture_policy.empty_tools_chosen = true;
+    config.capture_policy.read_git = false;
+    config.capture_policy.selection_ref = Some("device-grant".into());
+    config.capture_policy.pending_first_save = Some("authorized-first-save".into());
+    crate::save_config(&crate::ControlGate::acquire(vault.paths()), &config).unwrap();
+    let vault = vault.with_config(config.clone());
+    let snap = vault.paths().raw_snapshots_dir.join("maintenance/policy");
+    snapshot(&vault, &snap).unwrap();
+    let copy_policy = |path: &std::path::Path| {
+        crate::load_config(&crate::project_paths_with_root(path)).unwrap().capture_policy
+    };
+    let hints = |path: &std::path::Path| {
+        crate::load_config(&crate::project_paths_with_root(path)).unwrap().dismissed_agent_hints
+    };
+    assert!(hints(&snap).is_empty());
+    assert_eq!(copy_policy(&snap), Default::default());
+    rewrap_password(&vault, "old password", "new password").unwrap();
+    assert_eq!(copy_policy(&vault.paths().app_root), config.capture_policy);
+    let restored =
+        restore_snapshot(&vault, &snap, Some("old password"), Default::default()).unwrap();
+    assert_eq!(restored.vault.config().capture_policy, config.capture_policy);
+    assert!(hints(&restored.previous_files).is_empty());
+    assert_eq!(hints(&restored.vault.paths().app_root), config.dismissed_agent_hints);
+    assert_eq!(copy_policy(&restored.previous_files), Default::default());
+    let plain = switch_mode(
+        &restored.vault,
+        Some("new password"),
+        ArchiveMode::Plaintext,
+        None,
+        Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(plain.vault.config().capture_policy, config.capture_policy);
+    assert!(hints(&plain.previous_files).is_empty());
+    assert_eq!(hints(&plain.vault.paths().app_root), config.dismissed_agent_hints);
+    assert_eq!(copy_policy(&plain.previous_files), Default::default());
 }
