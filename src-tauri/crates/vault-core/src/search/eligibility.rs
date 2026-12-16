@@ -1,22 +1,88 @@
 //! Responsibilities: canonical same-visit and text constraints, membership and hydration SQL.
 //! Not responsible for: posting retrieval, ranking, indexing or opening databases.
 //! Failure modes: dates and profiles match different visits; revokes leak from stale
-//! index snapshots; wildcard input changes filter meaning; broad filters sort the archive.
-//! Tests: search::tests and the plan assertions below.
+//! index snapshots; wildcard input changes filter meaning; broad filters sort the archive;
+//! a page changed after the snapshot is answered from its stored summary; oldest first
+//! takes the newest visit, or another profile's first, as the scope's first; a scope pass
+//! counts hidden visits or ones after the pin, gives a url row with no visit in scope (or one
+//! twice), or seeks each visit's url row (7 s at 14.4M visits).
+//! Tests: search::tests, search::summary_tests and the plan assertions below.
 use super::{SearchHit, SearchRequest};
 use crate::archive::search_query::ParsedHistorySearchQuery;
 use std::collections::HashMap;
 use vault_store::{Db, Result, Session, Store, Value};
+/// The index's part of a site or domain condition: a page whose URL holds the value
+/// (`instr(lower(p.url),…)`) holds its letters and digits in a row in its compact text, so a
+/// page without them is ruled out before its visits are read. Only ASCII values qualify:
+/// what the URL matched is then ASCII too, and the compact text lowers ASCII the same way.
+/// The last character stays out, because normalization folds it into a combining mark that
+/// follows it in the URL (`e` + U+0301 is `é`). A `|` splits the compact text, so a value
+/// with one gets no filter. Changed pages are read whatever the filter says.
+pub(super) fn url_prefilter(
+    request: &SearchRequest,
+    parsed: &ParsedHistorySearchQuery,
+) -> Option<vault_search::Ast> {
+    let mut parts: Vec<_> = request
+        .domain
+        .iter()
+        .map(|domain| domain.to_lowercase())
+        .chain(parsed.required_sites.iter().cloned())
+        .filter_map(|value| {
+            if !value.is_ascii() || value.contains('|') {
+                return None;
+            }
+            let mut text: String = value
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|character| character.to_ascii_lowercase())
+                .collect();
+            text.pop();
+            (text.len() >= 3).then_some(vault_search::Ast::Substring { text })
+        })
+        .collect();
+    match parts.len() {
+        0 => None,
+        1 => parts.pop(),
+        _ => Some(vault_search::Ast::And(parts)),
+    }
+}
+
 pub(super) const PAGE_VISITS: &str = "pages p CROSS JOIN urls u ON u.page_id=p.id CROSS JOIN visits v INDEXED BY idx_visits_visible_url_time ON v.url_id=u.id JOIN source_profiles sp ON sp.id=v.source_profile_id";
 
 #[derive(Clone)]
 pub(super) struct Scope {
     pub sql: String,
     pub params: Vec<Value>,
+    /// Only visibility, profile and browser decide which visits count: each page's stored
+    /// summary of its visible visits per profile answers the scope without reading them.
+    pub summarized: bool,
+    /// Only those and a date range (both ends included) decide: a page's summary answers it
+    /// when each profile's visits lie wholly inside or wholly outside the range.
+    pub range: Option<(i64, i64)>,
+    /// Nothing but visibility and the pin decides: a pass reads the visits' url index alone.
+    whole: bool,
+    /// The newest visit the scope counts, once pinned.
+    through: Option<i64>,
 }
 impl Scope {
     pub fn new(request: &SearchRequest, parsed: &ParsedHistorySearchQuery) -> Self {
-        let mut scope = Self { sql: "v.reverted_at IS NULL".into(), params: Vec::new() };
+        let mut scope = Self {
+            sql: "v.reverted_at IS NULL".into(),
+            params: Vec::new(),
+            summarized: false,
+            range: None,
+            whole: false,
+            through: None,
+        };
+        let visibility_only = scope.sql.len();
+        if let Some(id) = &request.profile_id {
+            scope.bind("sp.profile_key=", Value::Text(id.clone()));
+        }
+        if let Some(kind) = &request.browser_kind {
+            scope.bind("sp.browser_kind=", Value::Text(kind.clone()));
+        }
+        // Anything added below is a condition no summary holds.
+        let profiles_only = scope.sql.len();
         let start = request.start_time_ms.into_iter().chain(parsed.after_ms).max();
         let end = request.end_time_ms.into_iter().chain(parsed.before_ms).min();
         if let Some(time) = start {
@@ -25,12 +91,7 @@ impl Scope {
         if let Some(time) = end {
             scope.bind("v.visit_time_ms<=", Value::Integer(time));
         }
-        if let Some(id) = &request.profile_id {
-            scope.bind("sp.profile_key=", Value::Text(id.clone()));
-        }
-        if let Some(kind) = &request.browser_kind {
-            scope.bind("sp.browser_kind=", Value::Text(kind.clone()));
-        }
+        let dates_only = scope.sql.len();
         if let Some(domain) = &request.domain {
             scope.contains("lower(p.url)", &domain.to_lowercase(), false);
         }
@@ -96,6 +157,11 @@ impl Scope {
         if request.starred {
             scope.sql.push_str(" AND EXISTS(SELECT 1 FROM star st WHERE (st.entity_kind='url' AND st.entity_key=p.canonical_url) OR (st.entity_kind='domain' AND st.entity_key=p.registrable_domain))");
         }
+        scope.summarized = scope.sql.len() == profiles_only;
+        scope.whole = scope.sql.len() == visibility_only;
+        if scope.sql.len() == dates_only && (start.is_some() || end.is_some()) {
+            scope.range = Some((start.unwrap_or(i64::MIN), end.unwrap_or(i64::MAX)));
+        }
         scope
     }
     fn document_text(&mut self, columns: &[&str], value: &str, negative: bool) {
@@ -111,6 +177,7 @@ impl Scope {
         ));
     }
     pub(super) fn pin_visits(&mut self, through: i64) {
+        self.through = Some(through);
         self.bind("v.id<=", Value::Integer(through));
     }
     fn param(&mut self, value: Value) -> usize {
@@ -178,15 +245,20 @@ impl Membership {
         }
     }
     fn insert(&mut self, id: usize, time: i64) {
-        self.counts[id] += 1;
+        self.insert_visits(id, 1, time, time);
+    }
+    /// Adds `visits` of the page's visits in scope, the newest at `newest` and the first at
+    /// `earliest`.
+    fn insert_visits(&mut self, id: usize, visits: u64, newest: i64, earliest: i64) {
+        self.counts[id] += visits;
         let new = !self.contains(id as u64);
-        if new || self.newest[id] < time {
-            self.newest[id] = time;
+        if new || self.newest[id] < newest {
+            self.newest[id] = newest;
         }
         if let Some(first) = &mut self.first
-            && (new || first[id] > time)
+            && (new || first[id] > earliest)
         {
-            first[id] = time;
+            first[id] = earliest;
         }
         self.bits[id / 64] |= 1u64 << (id % 64);
     }
@@ -217,6 +289,13 @@ fn maximum_page_id(s: &Session<'_>) -> Result<usize> {
     .pop()
     .unwrap_or(0))
 }
+fn maximum_url_id(s: &Session<'_>) -> Result<usize> {
+    Ok(s.query("SELECT id FROM urls ORDER BY id DESC LIMIT 1", (), |r| {
+        Ok(r.get::<i64>(0)? as usize)
+    })?
+    .pop()
+    .unwrap_or(0))
+}
 
 pub(super) fn load(
     store: &Store,
@@ -224,8 +303,27 @@ pub(super) fn load(
     first: bool,
     cancel: vault_store::CancelToken,
 ) -> Result<Membership> {
-    load_visits(store, scope, first, cancel, (), |_, _, _| {}).map(|(membership, ())| membership)
+    load_visits(store, scope, first, cancel, (), |_, _| {}).map(|(membership, ())| membership)
 }
+
+/// A url row with a visit in a search's scope, as a caller of `SearchSession::resolve_scope`
+/// sees it: once each, whichever way the pass reads the visits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScopeUrl {
+    /// What a semantic index gives a vector.
+    pub url: i64,
+    pub page: u64,
+}
+
+/// Every url row's page, from the page index alone.
+const URL_PAGES: &str = "SELECT u.id,u.page_id FROM urls u INDEXED BY idx_urls_page_id";
+/// A whole-archive scope's url rows and their visits in it, counted in one pass over the
+/// visits' url index alone. Seeking each visit's url row from the time index read 14.4M visits
+/// in 7 s of a 7.6 s semantic search (M5 Max, encrypted archive); this read takes 1.25 s (1.4 s
+/// with the first visits) and [`URL_PAGES`] 0.3 s.
+const WHOLE_SCOPE_URLS: &str = "SELECT v.url_id,count(*),max(v.visit_time_ms) FROM visits v INDEXED BY idx_visits_visible_url_time WHERE v.reverted_at IS NULL AND v.id<=?1 GROUP BY v.url_id";
+/// [`WHOLE_SCOPE_URLS`] with each url row's first visit, for the oldest-first order.
+const WHOLE_SCOPE_URLS_FIRST: &str = "SELECT v.url_id,count(*),max(v.visit_time_ms),min(v.visit_time_ms) FROM visits v INDEXED BY idx_visits_visible_url_time WHERE v.reverted_at IS NULL AND v.id<=?1 GROUP BY v.url_id";
 
 pub(super) fn load_visits<T: Send + 'static>(
     store: &Store,
@@ -233,35 +331,91 @@ pub(super) fn load_visits<T: Send + 'static>(
     first: bool,
     cancel: vault_store::CancelToken,
     mut state: T,
-    mut visit: impl FnMut(&mut T, i64, u64) + Send + 'static,
+    mut url: impl FnMut(&mut T, ScopeUrl) + Send + 'static,
 ) -> Result<(Membership, T)> {
     store.read(Db::Archive, move |s| {
-        let max = maximum_page_id(s)?;
-        let mut membership = Membership::new(max, first);
-        s.for_each(
-            &format!(
-                "SELECT v.id,u.page_id,v.visit_time_ms FROM {} WHERE {}",
-                scope.from(),
-                scope.sql
-            ),
-            scope.params,
-            |r| {
+        let mut membership = Membership::new(maximum_page_id(s)?, first);
+        let urls = maximum_url_id(s)?;
+        if scope.whole {
+            // url row -> its page (u32::MAX: none, so a visit without its row counts nowhere, as
+            // in a join). Page ids fit: membership above holds an entry for each of them.
+            let mut pages = vec![u32::MAX; urls + 1];
+            s.for_each(URL_PAGES, (), |r| {
+                cancel.check()?;
+                if let Some(page) = pages.get_mut(r.get::<i64>(0)? as usize) {
+                    *page = u32::try_from(r.get::<i64>(1)?)
+                        .map_err(|error| vault_store::Error::Operation(Box::new(error)))?;
+                }
+                Ok(())
+            })?;
+            let sql = if first { WHOLE_SCOPE_URLS_FIRST } else { WHOLE_SCOPE_URLS };
+            s.for_each(sql, [scope.through.unwrap_or(i64::MAX)], |r| {
                 cancel.check()?;
                 let id = r.get::<i64>(0)?;
-                let page = r.get::<i64>(1)? as usize;
-                membership.insert(page, r.get(2)?);
-                visit(&mut state, id, page as u64);
+                let Some(&page) = pages.get(id as usize).filter(|page| **page != u32::MAX) else {
+                    return Ok(());
+                };
+                let newest = r.get::<i64>(2)?;
+                let earliest = if first { r.get::<i64>(3)? } else { newest };
+                membership.insert_visits(page as usize, r.get::<i64>(1)? as u64, newest, earliest);
+                url(&mut state, ScopeUrl { url: id, page: u64::from(page) });
                 Ok(())
-            },
-        )?;
+            })?;
+        } else {
+            let mut given = vec![0u64; urls / 64 + 1];
+            s.for_each(
+                &format!(
+                    "SELECT u.page_id,v.visit_time_ms,v.url_id FROM {} WHERE {}",
+                    scope.from(),
+                    scope.sql
+                ),
+                scope.params,
+                |r| {
+                    cancel.check()?;
+                    let page = r.get::<i64>(0)? as usize;
+                    membership.insert(page, r.get(1)?);
+                    let id = r.get::<i64>(2)?;
+                    let (word, bit) = (id as usize / 64, 1u64 << (id as usize % 64));
+                    if let Some(word) = given.get_mut(word)
+                        && *word & bit == 0
+                    {
+                        *word |= bit;
+                        url(&mut state, ScopeUrl { url: id, page: page as u64 });
+                    }
+                    Ok(())
+                },
+            )?;
+        }
         membership.complete = true;
         Ok((membership, state))
     })
 }
 
-/// Pages among `ids` whose current text no longer matches. The index snapshot a
-/// session reads can predate a revoke, so its matches are checked against the
-/// canonical documents whenever the archive has moved past that snapshot.
+/// Identify changed candidates in the same transaction that reads their visits and text.
+/// Only a lagging reader needs stamp evidence. An absent stamp then requires verification.
+pub(super) fn changed_pages(
+    s: &Session<'_>,
+    ids: impl IntoIterator<Item = i64>,
+    indexed_seq: u64,
+) -> Result<Vec<i64>> {
+    if super::documents::watermark(s)? <= indexed_seq {
+        return Ok(Vec::new());
+    }
+    let mut params = ids.into_iter().collect::<Vec<_>>();
+    let values = vec!["(?)"; params.len()].join(",");
+    params.push(indexed_seq as i64);
+    s.query(
+        &format!(
+            "WITH requested(id) AS (VALUES {values})
+            SELECT r.id FROM requested r LEFT JOIN search_page_changes c ON c.page_id=r.id
+            WHERE c.last_seq IS NULL OR c.last_seq>?"
+        ),
+        params,
+        |r| Ok(r.get::<i64>(0)?),
+    )
+}
+
+/// A missing or invisible document also invalidates a stale posting.
 fn text_mismatches(
     s: &Session<'_>,
     ids: &[i64],
@@ -269,10 +423,13 @@ fn text_mismatches(
     fuzzy: Option<&super::query::FuzzyQuery>,
 ) -> Result<Vec<u64>> {
     let mut valid = std::collections::HashSet::new();
+    let fields = fuzzy.map_or(super::query::fields_read(ast), |fuzzy| {
+        fuzzy.fields_read().union(super::query::fields_read(ast))
+    });
     s.for_each(
         &format!(
             "SELECT {} FROM search_documents d WHERE d.page_id IN ({}) AND d.newest_visit_ms IS NOT NULL",
-            super::documents::COLUMNS,
+            super::documents::columns(fields),
             vec!["?"; ids.len()].join(",")
         ),
         ids.to_vec(),
@@ -281,6 +438,39 @@ fn text_mismatches(
             let matches = super::query::matches_document(ast, &doc)
                 && fuzzy.is_none_or(|fuzzy| fuzzy.matches(&doc));
             if matches {
+                valid.insert(doc.page_id);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(ids.iter().map(|id| *id as u64).filter(|id| !valid.contains(id)).collect())
+}
+
+/// [`text_mismatches`] of a typo search for pages unchanged since the pinned index, which
+/// answered the walk's own query and each exact part (`evidence`, bits as
+/// [`super::query::FuzzyQuery::evidence`] numbers them): only the misspelled words are left to
+/// look for, so only the fields a misspelling is looked for in are read and tokenized. That
+/// was a typo search's whole time at 14.4M visits: most nominated pages match nothing.
+fn typo_mismatches(
+    s: &Session<'_>,
+    ids: &[i64],
+    evidence: &HashMap<i64, u64>,
+    fuzzy: &super::query::FuzzyQuery,
+) -> Result<Vec<u64>> {
+    let mut valid = std::collections::HashSet::new();
+    s.for_each(
+        &format!(
+            "SELECT {} FROM search_documents d WHERE d.page_id IN ({}) AND d.newest_visit_ms IS NOT NULL",
+            super::documents::columns(super::documents::Fields::TYPO),
+            vec!["?"; ids.len()].join(",")
+        ),
+        ids.to_vec(),
+        |row| {
+            let doc = super::documents::document(row)?;
+            if evidence
+                .get(&(doc.page_id as i64))
+                .is_some_and(|bits| fuzzy.matches_with(*bits, &doc))
+            {
                 valid.insert(doc.page_id);
             }
             Ok(())
@@ -359,8 +549,9 @@ pub(super) fn hydrate(
         }
         Ok(())
     })?;
-    if super::documents::watermark(s)? > text.indexed_seq {
-        let ids = hits.iter().map(|h| h.page_id as i64).collect::<Vec<_>>();
+    let ids = hits.iter().map(|hit| hit.page_id as i64);
+    let ids = changed_pages(s, ids, text.indexed_seq)?;
+    if !ids.is_empty() {
         for id in text_mismatches(s, &ids, &text.ast, text.fuzzy.as_ref())? {
             rows.remove(&(id as i64));
         }
@@ -387,27 +578,87 @@ impl Membership {
     }
     /// Batches bound the SQL request, not the candidate universe. Both ranking and
     /// counting share this session's canonical membership, so a page is read once.
+    ///
+    /// A page unchanged since the pinned index is answered by the index: its text matched
+    /// there, and its stored summary (when the walk read one) is its visible visits in scope.
+    /// Only a changed page, or a matching page without a summary, reads its visits. In a typo
+    /// search the index's postings only nominate a page; one the proof does not hold is read
+    /// and checked as well, unchanged ones only for the misspelled words (`typo_mismatches`).
     pub(super) fn ensure(
         &mut self,
         store: &Store,
         scope: &Scope,
-        ids: &[u64],
+        candidates: &[vault_search::Candidate],
         cancel: &vault_store::CancelToken,
         ast: &vault_search::Ast,
         indexed_seq: u64,
         fuzzy: Option<&super::query::FuzzyQuery>,
     ) -> Result<()> {
-        let ids =
-            ids.iter().filter(|id| !self.resolved(**id)).map(|id| *id as i64).collect::<Vec<_>>();
-        if ids.is_empty() {
+        let pending: Vec<vault_search::Candidate> = candidates
+            .iter()
+            .filter(|candidate| !self.resolved(candidate.hit.page_id))
+            .copied()
+            .collect();
+        if pending.is_empty() {
             return Ok(());
         }
-        let requested = ids.clone();
+        let requested = pending.iter().map(|c| c.hit.page_id as i64).collect::<Vec<_>>();
+        let typo = fuzzy.is_some();
         let ast = ast.clone();
         let fuzzy = fuzzy.cloned();
         let scope = scope.clone();
         let cancel = cancel.clone();
-        let found = store.read(Db::Archive, move |s| {
+        let read = pending.clone();
+        let (found, changed) = store.read(Db::Archive, move |s| {
+            // The dictionary and the summaries describe the pinned projection. A changed or
+            // unstamped page from the legacy posting stream still gets the full check.
+            let changed = changed_pages(s, requested, indexed_seq)?
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            // One pass, since a typo search nominates nearly every page: which pages need
+            // their visits read, whose text is checked first, and how. A set or a map of every
+            // candidate cost a misspelled common word, whose pages the proof nearly all holds,
+            // more than its checks. A walk yields each page once.
+            let mut ids = Vec::new();
+            let mut whole = Vec::new();
+            let mut typo_only = Vec::new();
+            let mut evidence = HashMap::new();
+            for c in &read {
+                let id = c.hit.page_id as i64;
+                let changed_page = changed.contains(&id);
+                if !(changed_page || (c.possible && (c.summary.is_none() || (typo && !c.proven)))) {
+                    continue;
+                }
+                ids.push(id);
+                // The text first: grams only nominate fuzzy candidates, so a typo search
+                // nominates nearly every page and few match. Check every one the proof does not
+                // hold on its first resolution, and every changed page; read visits only for
+                // those that pass.
+                let checked = changed_page || (typo && !c.proven);
+                if !checked {
+                    continue;
+                }
+                // An unchanged page from a walk that answered the exact parts is checked only
+                // for the misspelled words; a changed one, or one without answers, whole.
+                match c.evidence.filter(|_| typo && !changed_page) {
+                    Some(bits) => {
+                        evidence.insert(id, bits);
+                        typo_only.push(id);
+                    }
+                    None => whole.push(id),
+                }
+            }
+            let mut mismatched = std::collections::HashSet::new();
+            if !whole.is_empty() {
+                mismatched.extend(text_mismatches(s, &whole, &ast, fuzzy.as_ref())?);
+            }
+            if let Some(fuzzy) = fuzzy.as_ref().filter(|_| !typo_only.is_empty()) {
+                mismatched.extend(typo_mismatches(s, &typo_only, &evidence, fuzzy)?);
+            }
+            ids.retain(|id| !mismatched.contains(&(*id as u64)));
+            if ids.is_empty() {
+                return Ok((HashMap::new(), changed));
+            }
             let mut params = scope.params;
             let keys = ids
                 .iter()
@@ -433,15 +684,23 @@ impl Membership {
                 entry.2 = entry.2.min(time);
                 Ok(())
             })?;
-            if fuzzy.is_some() || super::documents::watermark(s)? > indexed_seq {
-                for id in text_mismatches(s, &ids, &ast, fuzzy.as_ref())? {
-                    pages.remove(&(id as usize));
-                }
-            }
-            Ok(pages)
+            Ok((pages, changed))
         })?;
-        for id in requested {
-            let id = id as usize;
+        let mut found = found;
+        for candidate in &pending {
+            let id = candidate.hit.page_id as usize;
+            if let Some(summary) = candidate.summary
+                && candidate.possible
+                && (!typo || candidate.proven)
+                && summary.visits > 0
+                && !changed.contains(&(id as i64))
+            {
+                found
+                    .insert(id, (summary.visits, summary.newest_visit_ms, summary.oldest_visit_ms));
+            }
+        }
+        for candidate in pending {
+            let id = candidate.hit.page_id as usize;
             if id >= self.newest.len() {
                 self.newest.resize(id + 1, 0);
                 if let Some(first) = &mut self.first {
@@ -475,6 +734,148 @@ impl Membership {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vault_store::{CancelToken, Priority, params};
+
+    /// Visits 1–9: page 1 has two url rows in one profile, the second with only a hidden
+    /// visit; page 2 one row in each profile; page 3 only a hidden visit; page 4 only a visit
+    /// after the pin; page 5 one before it and one after. Returns the pin.
+    fn seed_scope(vault: &crate::Vault) -> i64 {
+        vault
+            .store()
+            .write(Db::Archive, Priority::Batch, |s| {
+                for (id, key) in [(1, "chrome:Default"), (2, "firefox:other")] {
+                    s.execute("INSERT INTO source_profiles(id,profile_key,browser_kind,profile_name,profile_path,discovered_at) VALUES(?1,?2,?2,'test','test','now')", params![id, key])?;
+                }
+                for page in 1..=5i64 {
+                    let url = format!("https://scope.test/{page}");
+                    s.execute(
+                        "INSERT INTO pages(id,url,canonical_url) VALUES(?1,?2,?2)",
+                        params![page, url.as_str()],
+                    )?;
+                }
+                // (url row, page, profile)
+                let urls = [(1, 1, 1), (2, 1, 1), (3, 2, 2), (4, 2, 1), (5, 3, 1), (6, 4, 1), (7, 5, 1)];
+                for (url, page, profile) in urls {
+                    let text = format!("https://scope.test/{page}");
+                    s.execute("INSERT INTO urls(id,page_id,url,title,source_profile_id,source_url_id,first_visit_ms,first_visit_iso,last_visit_ms,last_visit_iso,created_by_run_id) VALUES(?1,?2,?3,'t',?4,?1,0,'then',0,'then',0)", params![url, page, text.as_str(), profile])?;
+                }
+                // (visit, url row, time, hidden)
+                for (id, url, time, hidden) in [
+                    (1, 1, 100, false),
+                    (2, 1, 300, false),
+                    (3, 2, 200, true),
+                    (4, 3, 150, false),
+                    (5, 4, 50, false),
+                    (6, 5, 400, true),
+                    (7, 7, 700, false),
+                    (8, 6, 500, false),
+                    (9, 7, 900, false),
+                ] {
+                    let profile = urls.iter().find(|row| row.0 == url).unwrap().2;
+                    s.execute("INSERT INTO visits(id,url_id,source_profile_id,visit_time_ms,visit_time_iso,created_by_run_id,reverted_at) VALUES(?1,?2,?3,?4,'then',0,?5)", params![id, url, profile, time, hidden.then_some("2026-01-01")])?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        7
+    }
+
+    /// The pages in scope as (page, visits, newest, first), and the url rows the pass gave.
+    /// A pass without first visits must agree on everything else.
+    fn pass(
+        vault: &crate::Vault,
+        request: SearchRequest,
+        through: i64,
+    ) -> (Vec<(u64, u64, i64, i64)>, Vec<i64>) {
+        let read = |first: bool| {
+            let mut scope = Scope::new(&request, &ParsedHistorySearchQuery::default());
+            scope.pin_visits(through);
+            let (membership, mut urls) = load_visits(
+                vault.store(),
+                scope,
+                first,
+                CancelToken::new(),
+                Vec::new(),
+                |urls: &mut Vec<i64>, url| urls.push(url.url),
+            )
+            .unwrap();
+            urls.sort_unstable();
+            let pages = (1..=5)
+                .filter(|page| membership.contains(*page))
+                .map(|page| {
+                    (page, membership.count(page), membership.newest(page), membership.first(page))
+                })
+                .collect::<Vec<_>>();
+            (pages, urls)
+        };
+        let (with_first, without) = (read(true), read(false));
+        let unordered = |pages: &[(u64, u64, i64, i64)]| {
+            pages.iter().map(|page| (page.0, page.1, page.2)).collect::<Vec<_>>()
+        };
+        assert_eq!((unordered(&with_first.0), &with_first.1), (unordered(&without.0), &without.1));
+        with_first
+    }
+
+    #[test]
+    fn scope_passes_count_visible_pinned_visits_and_give_each_url_row_once() {
+        let vault = crate::Vault::open_temp().unwrap();
+        let through = seed_scope(&vault);
+        // The whole archive: page 1's row 2, page 3 and whatever came after the pin stay out.
+        assert_eq!(
+            pass(&vault, SearchRequest::default(), through),
+            (vec![(1, 2, 300, 100), (2, 2, 150, 50), (5, 1, 700, 700)], vec![1, 3, 4, 7])
+        );
+        // One profile: page 2's row in the other one stays out.
+        let profile =
+            SearchRequest { profile_id: Some("chrome:Default".into()), ..Default::default() };
+        assert_eq!(
+            pass(&vault, profile, through),
+            (vec![(1, 2, 300, 100), (2, 1, 50, 50), (5, 1, 700, 700)], vec![1, 4, 7])
+        );
+        // Dates, both ends included.
+        let dates = SearchRequest {
+            start_time_ms: Some(100),
+            end_time_ms: Some(300),
+            ..Default::default()
+        };
+        assert_eq!(
+            pass(&vault, dates, through),
+            (vec![(1, 2, 300, 100), (2, 1, 150, 150)], vec![1, 3])
+        );
+    }
+
+    #[test]
+    fn whole_archive_passes_read_the_url_and_page_indexes_alone() {
+        let vault = crate::Vault::open_temp().unwrap();
+        for (sql, index, params) in [
+            (WHOLE_SCOPE_URLS, "idx_visits_visible_url_time", vec![Value::Integer(1)]),
+            (WHOLE_SCOPE_URLS_FIRST, "idx_visits_visible_url_time", vec![Value::Integer(1)]),
+            (URL_PAGES, "idx_urls_page_id", Vec::new()),
+        ] {
+            let explain = format!("EXPLAIN QUERY PLAN {sql}");
+            let plan = vault
+                .store()
+                .read(Db::Archive, move |s| s.query(&explain, params, |r| Ok(r.get::<String>(3)?)))
+                .unwrap()
+                .join("\n");
+            assert!(plan.contains(&format!("COVERING INDEX {index}")), "{plan}");
+            // Turso says "USE SORTER FOR GROUP BY" when the index order does not serve the
+            // grouping: the read would then hold every visit before giving a row.
+            let plan = plan.to_lowercase();
+            assert!(!plan.contains("sorter") && !plan.contains("temp b-tree"), "{plan}");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_scope_pass_stops() {
+        let vault = crate::Vault::open_temp().unwrap();
+        let through = seed_scope(&vault);
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let mut scope = Scope::new(&SearchRequest::default(), &ParsedHistorySearchQuery::default());
+        scope.pin_visits(through);
+        assert!(load_visits(vault.store(), scope, false, cancel, (), |_, _| {}).is_err());
+    }
     #[test]
     fn posting_batches_seek_page_urls_and_visible_visits_without_archive_scans() {
         let vault = crate::Vault::open_temp().unwrap();

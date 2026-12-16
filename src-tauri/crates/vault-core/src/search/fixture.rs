@@ -47,6 +47,7 @@ impl Archive {
     }
     pub fn walk(&self, mut query: HistoryQuery, limit: u32) -> Vec<HistoryEntry> {
         query.limit = Some(limit);
+        query.continuation = Some(true);
         let mut rows = Vec::new();
         loop {
             let page = self.search(query.clone());

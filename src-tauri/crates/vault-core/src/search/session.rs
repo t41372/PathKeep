@@ -4,8 +4,8 @@
 //! Failure modes: canonical scans delay every first result; counts block ranking;
 //! provisional cursors escape; backup/revocation moves pages across cursors;
 //! revokes leak during hydration; a stream of writes keeps restarting a search;
-//! close retains handles.
-//! Tests: search::tests, ported_grouped, ported_regex, engine canonical contracts.
+//! close retains handles; summaries answer a scope they do not hold (dates, pages).
+//! Tests: search::tests, summary_tests, ported_grouped, ported_regex, engine contracts.
 use super::{
     Indexer, SearchCount, SearchProgress, SearchRequest, SearchStep,
     eligibility::{self, Membership, Scope},
@@ -71,6 +71,9 @@ pub(super) struct RunningSession {
     cancel: CancelToken,
     regex: Option<super::regex::Scan>,
     fallback: Option<SearchRequest>,
+    /// The exact words matched no page, so this is the typo search that took over: every step
+    /// says so, and the screen labels its rows as similar spellings.
+    similar_spellings: bool,
 }
 impl RunningSession {
     pub(super) fn start_owned(
@@ -78,6 +81,10 @@ impl RunningSession {
         indexer: &Arc<Indexer>,
         request: SearchRequest,
         cancel: CancelToken,
+        // Whether the index may settle unchanged pages on its own: their visit summaries, the
+        // URL check, the typo filter and the typo proof. Off only for the archive-reading test
+        // baseline.
+        from_index: bool,
     ) -> Result<Self> {
         anyhow::ensure!(request.page_size > 0, "page size must be positive");
         let mut query = if request.regex {
@@ -87,6 +94,64 @@ impl RunningSession {
         };
         let request = SearchRequest { starred: request.starred || query.starred, ..request };
         let mut scope = Scope::new(&request, &query.filters);
+        let order = sort_order(request.sort.as_deref());
+        let profile_id = if let Some(profile) = request.profile_id.clone() {
+            let ids = store.read(Db::Archive, move |s| {
+                s.query("SELECT id FROM source_profiles WHERE profile_key=?1", [profile], |r| {
+                    Ok(r.get::<i64>(0)? as u64)
+                })
+            })?;
+            let id = ids.into_iter().next();
+            if id.is_none() {
+                query.ast = vault_search::Ast::Or(Vec::new());
+            }
+            id
+        } else {
+            None
+        };
+        // A date range the index's summaries can answer resolves per posting batch like any
+        // other search. Other date scopes read every visit in range up front through the
+        // canonical range indexes; fuzzy candidates are validated per batch.
+        let ranged = from_index && !request.regex && scope.range.is_some();
+        // Ranking and counting read each unchanged page's visits from the index. A typo search
+        // reads the candidates the index cannot prove (`FuzzyQuery::proof`); dates, sites, tags,
+        // notes, words and stars are conditions on visits or pages that no summary holds.
+        let summary = if from_index && !request.regex && (scope.summarized || ranged) {
+            if request.profile_id.is_none() && request.browser_kind.is_none() {
+                Some(vault_search::ProfileScope::All)
+            } else {
+                let (key, kind) = (request.profile_id.clone(), request.browser_kind.clone());
+                let ids = store.read(Db::Archive, move |s| {
+                    s.query(
+                        "SELECT id FROM source_profiles WHERE (?1 IS NULL OR profile_key=?1) AND (?2 IS NULL OR browser_kind=?2)",
+                        vault_store::params![key, kind],
+                        |r| Ok(r.get::<i64>(0)? as u64),
+                    )
+                })?;
+                Some(vault_search::ProfileScope::Only(ids.into()))
+            }
+        } else {
+            None
+        };
+        let filters = vault_search::Filters {
+            order,
+            profile_id,
+            range: scope.range.filter(|_| summary.is_some()),
+            summary,
+            ..Default::default()
+        };
+        // The index's reader before the archive's visits: the archive holds every write the
+        // reader does, so a page written in between is one the reader is behind on, and the
+        // session reads it from the archive (`changed_pages`). The other way round, a backup in
+        // between left a reader newer than the pinned visits, and its summaries ranked and
+        // counted visits the session never shows.
+        let pinned = if request.regex {
+            None
+        } else {
+            Some(indexer.index()?.search(query.ast.clone(), filters.clone())?)
+        };
+        #[cfg(test)]
+        run_between_snapshots();
         let (canonical_seq, through) = store.read(Db::Archive, |s| {
             let through = s
                 .query("SELECT id FROM visits ORDER BY id DESC LIMIT 1", (), |r| {
@@ -97,7 +162,6 @@ impl RunningSession {
             Ok((super::documents::watermark(s)?, through))
         })?;
         scope.pin_visits(through);
-        let order = sort_order(request.sort.as_deref());
         let regex = if request.regex {
             Some(super::regex::Scan::new(
                 &request.query,
@@ -113,39 +177,65 @@ impl RunningSession {
         let fuzzy = query.fuzzy.clone();
         let fallback = (!request.fuzzy && fuzzy.is_some() && regex.is_none())
             .then(|| SearchRequest { fuzzy: true, ..request.clone() });
-        // Date scopes use canonical range indexes; fuzzy candidates are validated per batch.
-        // Ordinary ranking starts immediately; each posting batch resolves its own pages.
         let eager = !request.fuzzy
+            && !ranged
             && (request.start_time_ms.is_some()
                 || request.end_time_ms.is_some()
                 || query.filters.after_ms.is_some()
                 || query.filters.before_ms.is_some());
         let first = order == SortOrder::Oldest;
-        let indexed_seq = indexer.index()?.last_applied_seq()?;
+        // What the pinned reader holds, never the index's newest commit: a commit lands on disk
+        // before new sessions get its reader.
+        let indexed_seq = pinned.as_ref().map_or(0, vault_search::SearchSession::last_applied_seq);
         let membership = if eager && regex.is_none() && indexed_seq >= canonical_seq {
             eligibility::load(store, scope.clone(), first, cancel.clone())?
         } else {
             Membership::empty(store, first)?
         };
-        let profile_id = if let Some(profile) = request.profile_id.clone() {
-            let ids = store.read(Db::Archive, move |s| {
-                s.query("SELECT id FROM source_profiles WHERE profile_key=?1", [profile], |r| {
-                    Ok(r.get::<i64>(0)? as u64)
-                })
-            })?;
-            let id = ids.into_iter().next();
-            if id.is_none() {
-                query.ast = vault_search::Ast::Or(Vec::new());
-            }
-            id
-        } else {
-            None
-        };
-        let reader = if regex.is_none() {
-            Some(indexer.index()?.search(
-                query.ast.clone(),
-                vault_search::Filters { order, profile_id, ..Default::default() },
-            )?)
+        let reader = if let Some(reader) = pinned {
+            // The index's newest visits are the archive's only while it holds every write the
+            // session counts.
+            let reader = match scope.range {
+                Some((start, _)) if filters.summary.is_some() && indexed_seq >= canonical_seq => {
+                    reader.requery(
+                        query.ast.clone(),
+                        vault_search::Filters { newer_than: Some(start), ..filters },
+                    )?
+                }
+                _ => reader,
+            };
+            let typo = fuzzy
+                .as_ref()
+                .filter(|_| request.fuzzy && from_index)
+                .and_then(query::FuzzyQuery::candidate_filter);
+            let url =
+                from_index.then(|| eligibility::url_prefilter(&request, &query.filters)).flatten();
+            let filter = match (typo, url) {
+                (Some(typo), Some(url)) => Some(vault_search::Ast::And(vec![typo, url])),
+                (typo, url) => typo.or(url),
+            };
+            let reader = match filter {
+                Some(filter) => reader.with_verifier_filter(filter)?,
+                None => reader,
+            };
+            let proof = fuzzy
+                .as_ref()
+                .filter(|_| request.fuzzy && from_index)
+                .and_then(query::FuzzyQuery::proof);
+            let reader = match proof {
+                Some(proof) => reader.with_proof_filter(proof)?,
+                None => reader,
+            };
+            // The exact parts of a typo search, which the index answers for a page unchanged
+            // since this pin: such a page is read only for the misspelled words.
+            let evidence = fuzzy
+                .as_ref()
+                .filter(|_| request.fuzzy && from_index)
+                .and_then(query::FuzzyQuery::evidence);
+            Some(match evidence {
+                Some(evidence) => reader.with_evidence_filters(evidence)?,
+                None => reader,
+            })
         } else {
             None
         };
@@ -181,6 +271,7 @@ impl RunningSession {
             cancel,
             regex,
             fallback,
+            similar_spellings: false,
         })
     }
     pub fn step(&mut self, budget: Duration) -> Result<SearchStep> {
@@ -205,16 +296,32 @@ impl RunningSession {
             self.matched_visits = regex.visits;
             self.rank_progress = regex.progress();
             self.count_progress = regex.progress();
+        } else if self.held_for_tests() {
+            std::thread::sleep(budget);
         } else {
+            // No indexed candidate and no newer canonical text is an exact zero. Test the
+            // watermark at resolution: a write can land after the session pins this reader.
+            if let Some(segments) =
+                self.rank.as_mut().context("search closed")?.prove_empty_filter(budget / 4)?
+                && store.read(Db::Archive, super::documents::watermark)?
+                    <= self.reader.as_ref().context("search closed")?.last_applied_seq()
+            {
+                self.rank_done = true;
+                self.count_done = true;
+                for progress in [&mut self.rank_progress, &mut self.count_progress] {
+                    progress.segments_completed = segments;
+                    progress.segments_total = segments;
+                }
+            }
             let rank_started = std::time::Instant::now();
             while !self.rank_done {
                 let step = self
                     .rank
                     .as_mut()
                     .context("search closed")?
-                    .step(budget / 2, CANDIDATE_BATCH)?;
+                    .verifier_step(budget / 2, CANDIDATE_BATCH)?;
                 self.resolve(&store, &step.hits)?;
-                for mut hit in step.hits {
+                for vault_search::Candidate { mut hit, .. } in step.hits {
                     if self.membership.contains(hit.page_id)
                         && !already_returned(&self.returned, hit.page_id)
                     {
@@ -241,9 +348,9 @@ impl RunningSession {
                     .count
                     .as_mut()
                     .context("search closed")?
-                    .step(budget / 2, CANDIDATE_BATCH)?;
+                    .verifier_step(budget / 2, CANDIDATE_BATCH)?;
                 self.resolve(&store, &step.hits)?;
-                for hit in step.hits {
+                for vault_search::Candidate { hit, .. } in step.hits {
                     if self.membership.contains(hit.page_id) {
                         self.matched_pages += 1;
                         self.matched_visits += self.membership.count(hit.page_id);
@@ -258,7 +365,9 @@ impl RunningSession {
             if self.rank_done && self.count_done && self.matched_pages == 0 {
                 if let Some(request) = self.fallback.take() {
                     let indexer = self.indexer.upgrade().context("search owner closed")?;
-                    *self = Self::start_owned(&store, &indexer, request, self.cancel.clone())?;
+                    *self =
+                        Self::start_owned(&store, &indexer, request, self.cancel.clone(), true)?;
+                    self.similar_spellings = true;
                     return self.step(budget);
                 }
             }
@@ -320,14 +429,25 @@ impl RunningSession {
             snapshot_seq,
             coverage_complete,
             search_notes: self.notes.clone(),
+            similar_spellings: self.similar_spellings,
         })
     }
-    fn resolve(&mut self, store: &Store, hits: &[Hit]) -> Result<()> {
-        let ids = hits.iter().map(|h| h.page_id).collect::<Vec<_>>();
+    /// Debug builds only: a typo search that took over waits, reading nothing, while E2E holds
+    /// it (`Indexer::hold_similar_spellings_for_tests`).
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
+    fn held_for_tests(&self) -> bool {
+        self.similar_spellings
+            && self.indexer.upgrade().is_some_and(|indexer| indexer.similar_spellings_held())
+    }
+    #[cfg(not(any(test, debug_assertions, feature = "test-fixtures")))]
+    fn held_for_tests(&self) -> bool {
+        false
+    }
+    fn resolve(&mut self, store: &Store, hits: &[vault_search::Candidate]) -> Result<()> {
         self.membership.ensure(
             store,
             &self.scope,
-            &ids,
+            hits,
             &self.cancel,
             &self.ast,
             self.reader.as_ref().map_or(0, |reader| reader.last_applied_seq()),
@@ -345,15 +465,17 @@ impl RunningSession {
         let mut hits = Vec::new();
         loop {
             self.cancel.check()?;
-            let step = walker.step(Duration::from_millis(8), CANDIDATE_BATCH)?;
+            let step = walker.verifier_step(Duration::from_millis(8), CANDIDATE_BATCH)?;
             self.resolve(&store, &step.hits)?;
-            hits.extend(step.hits.into_iter().filter_map(|mut hit| {
-                if !self.membership.contains(hit.page_id) {
-                    return None;
-                }
-                hit.visit_ms = self.membership.newest(hit.page_id);
-                Some(hit)
-            }));
+            hits.extend(step.hits.into_iter().filter_map(
+                |vault_search::Candidate { mut hit, .. }| {
+                    if !self.membership.contains(hit.page_id) {
+                        return None;
+                    }
+                    hit.visit_ms = self.membership.newest(hit.page_id);
+                    Some(hit)
+                },
+            ));
             if !step.provisional {
                 break;
             }
@@ -362,7 +484,8 @@ impl RunningSession {
             && let Some(request) = self.fallback.take()
         {
             let indexer = self.indexer.upgrade().context("search owner closed")?;
-            *self = Self::start_owned(&store, &indexer, request, self.cancel.clone())?;
+            *self = Self::start_owned(&store, &indexer, request, self.cancel.clone(), true)?;
+            self.similar_spellings = true;
             return self.collect_matches();
         }
         hits.sort_unstable_by(|a, b| b.cmp(a));
@@ -371,7 +494,7 @@ impl RunningSession {
     fn resolve_scope<T: Send + 'static>(
         &mut self,
         state: T,
-        visit: impl FnMut(&mut T, i64, u64) + Send + 'static,
+        url: impl FnMut(&mut T, eligibility::ScopeUrl) + Send + 'static,
     ) -> Result<T> {
         let store = self.store.upgrade().context("search owner closed")?;
         let (membership, state) = eligibility::load_visits(
@@ -380,7 +503,7 @@ impl RunningSession {
             self.order == SortOrder::Oldest,
             self.cancel.clone(),
             state,
-            visit,
+            url,
         )?;
         self.membership = membership;
         self.ast = vault_search::Ast::And(Vec::new());
@@ -476,9 +599,32 @@ pub(super) fn already_returned(bits: &[u64], id: u64) -> bool {
 pub struct SearchSession {
     inner: Arc<Mutex<Option<RunningSession>>>,
 }
+#[cfg(test)]
+thread_local! {
+    /// Runs once between a session's two snapshots, so a test can land a backup there.
+    static BETWEEN_SNAPSHOTS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+pub(super) fn between_snapshots(hook: impl FnOnce() + 'static) {
+    BETWEEN_SNAPSHOTS.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+#[cfg(test)]
+fn run_between_snapshots() {
+    if let Some(hook) = BETWEEN_SNAPSHOTS.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
+
 impl SearchSession {
     pub fn start(vault: &crate::Vault, request: SearchRequest) -> Result<Self> {
         Self::start_owned(vault.store(), vault.search(), request, CancelToken::new())
+    }
+    /// The same search, reading every candidate's visits and text from the archive: what the
+    /// index's summaries, URL check and typo proof must agree with.
+    #[cfg(test)]
+    pub(crate) fn start_from_archive(vault: &crate::Vault, request: SearchRequest) -> Result<Self> {
+        Self::start_with(vault.store(), vault.search(), request, CancelToken::new(), false)
     }
     pub(super) fn start_owned(
         store: &Arc<Store>,
@@ -486,15 +632,24 @@ impl SearchSession {
         request: SearchRequest,
         cancel: CancelToken,
     ) -> Result<Self> {
-        let running = RunningSession::start_owned(store, indexer, request, cancel.clone())
-            .inspect_err(|error| {
-                if error
-                    .downcast_ref::<vault_search::Error>()
-                    .is_some_and(|error| matches!(error, vault_search::Error::RebuildNeeded { .. }))
-                {
-                    indexer.request_repair();
-                }
-            })?;
+        Self::start_with(store, indexer, request, cancel, true)
+    }
+    fn start_with(
+        store: &Arc<Store>,
+        indexer: &Arc<Indexer>,
+        request: SearchRequest,
+        cancel: CancelToken,
+        from_index: bool,
+    ) -> Result<Self> {
+        let running =
+            RunningSession::start_owned(store, indexer, request, cancel.clone(), from_index)
+                .inspect_err(|error| {
+                    if error.downcast_ref::<vault_search::Error>().is_some_and(|error| {
+                        matches!(error, vault_search::Error::RebuildNeeded { .. })
+                    }) {
+                        indexer.request_repair();
+                    }
+                })?;
         let inner = Arc::new(Mutex::new(Some(running)));
         indexer.track_session(Arc::downgrade(&inner), cancel)?;
         Ok(Self { inner })
@@ -540,18 +695,19 @@ impl SearchSession {
     pub(crate) fn install_scores(&mut self, scores: Scores) -> Result<()> {
         self.inner.lock().unwrap().as_mut().context("search session closed")?.install_scores(scores)
     }
-    /// Resolves the pinned same-visit scope once before semantic page selection.
+    /// Resolves the pinned same-visit scope once before semantic page selection, giving each
+    /// url row with a visit in it once.
     pub(crate) fn resolve_scope<T: Send + 'static>(
         &mut self,
         state: T,
-        visit: impl FnMut(&mut T, i64, u64) + Send + 'static,
+        url: impl FnMut(&mut T, eligibility::ScopeUrl) + Send + 'static,
     ) -> Result<T> {
         self.inner
             .lock()
             .unwrap()
             .as_mut()
             .context("search session closed")?
-            .resolve_scope(state, visit)
+            .resolve_scope(state, url)
     }
     /// How many pages the regex scan has memory for between pages.
     #[cfg(test)]
@@ -576,3 +732,7 @@ pub(super) struct RetainedSession {
     pub slot: Weak<Mutex<Option<RunningSession>>>,
     pub cancel: CancelToken,
 }
+
+#[cfg(test)]
+#[path = "typo_tests.rs"]
+mod typo_tests;

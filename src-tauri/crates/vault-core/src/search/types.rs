@@ -94,6 +94,10 @@ pub struct SearchStep {
     pub indexer: IndexerState,
     pub snapshot_seq: u64,
     pub coverage_complete: bool,
+    /// The exact words matched no page, so these rows and counts are the typo search's: pages
+    /// spelled close to the query. The screen says so the moment it switches, and on every page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub similar_spellings: bool,
 }
 
 /// Distinguishes exact counts within a pinned reader from complete archive coverage.

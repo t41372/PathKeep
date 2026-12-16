@@ -47,9 +47,9 @@ enum Command {
     Rebuild(mpsc::SyncSender<Result<()>>, ProgressSink, CancelToken),
     Stop,
     Repair,
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     Pause(mpsc::SyncSender<()>),
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     Resume,
 }
 
@@ -63,6 +63,8 @@ pub struct Indexer {
     sessions: Mutex<Vec<super::session::RetainedSession>>,
     repair_requested: Arc<std::sync::atomic::AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
+    similar_spellings_held: std::sync::atomic::AtomicBool,
 }
 impl Indexer {
     pub(crate) fn open(
@@ -111,7 +113,7 @@ impl Indexer {
                 } else {
                     worker.cycle()
                 };
-                #[cfg(any(test, debug_assertions))]
+                #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                 let mut paused = false;
                 loop {
                     if let Err(error) = &result {
@@ -138,18 +140,18 @@ impl Indexer {
                             worker_repair.store(false, std::sync::atomic::Ordering::Release);
                             result
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         Some(Command::Pause(reply)) => {
                             paused = true;
                             let _ = reply.send(());
                             Ok(())
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         Some(Command::Resume) => {
                             paused = false;
                             Ok(())
                         }
-                        #[cfg(any(test, debug_assertions))]
+                        #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
                         None if paused => continue,
                         None if deferred => continue,
                         Some(Command::Cycle(reply)) => {
@@ -188,6 +190,8 @@ impl Indexer {
             repair_requested,
             sessions: Mutex::new(Vec::new()),
             thread: Mutex::new(Some(thread)),
+            #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
+            similar_spellings_held: std::sync::atomic::AtomicBool::new(false),
         })
     }
     pub(super) fn request_repair(&self) {
@@ -221,7 +225,7 @@ impl Indexer {
     /// Debug builds only: holds outbox replay so E2E can observe a search whose
     /// coverage is incomplete (the notice shown while the index catches up).
     /// Pausing returns once the indexer has stopped between cycles.
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
     pub fn set_paused_for_tests(&self, paused: bool) {
         if paused {
             let (tx, rx) = mpsc::sync_channel(1);
@@ -231,6 +235,17 @@ impl Indexer {
         } else {
             let _ = self.sender.send(Command::Resume);
         }
+    }
+    /// Debug builds only: holds every typo search that takes over from an exact search with
+    /// no match, before it reads anything, so E2E can stop one while it looks. A small
+    /// archive's typo search ends in milliseconds otherwise.
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
+    pub fn hold_similar_spellings_for_tests(&self, held: bool) {
+        self.similar_spellings_held.store(held, std::sync::atomic::Ordering::Release);
+    }
+    #[cfg(any(test, debug_assertions, feature = "test-fixtures"))]
+    pub(super) fn similar_spellings_held(&self) -> bool {
+        self.similar_spellings_held.load(std::sync::atomic::Ordering::Acquire)
     }
     pub fn state(&self) -> IndexerState {
         self.state.lock().unwrap().clone()
@@ -311,6 +326,12 @@ impl Indexer {
         if let Some(thread) = self.thread.lock().unwrap().take() {
             let _ = thread.join();
         }
+        // Whoever closes the archive may copy, move or replace its folder next: the merges the
+        // writer started end first.
+        let index = self.index.lock().unwrap().clone();
+        if let Some(index) = index {
+            index.release_writer();
+        }
     }
 }
 impl Drop for Indexer {
@@ -349,6 +370,8 @@ impl Worker {
     }
     fn repair(&mut self) -> Result<()> {
         *self.cancel.lock().unwrap() = CancelToken::new();
+        // The old generation's merges end before it is retired, as before a rebuild.
+        self.index.release_writer();
         let (name, index) = self.generations.create()?;
         self.generations.publish(name, &self.index)?;
         self.index = Arc::new(index);
@@ -381,7 +404,7 @@ impl Worker {
         }
         // Includes a crash after publication but before pruning. Once pruned through `after`
         // there is nothing left to remove, and the poll runs ten times a second: a write that
-        // deletes nothing still makes the archive writer checkpoint and keep readers out.
+        // deletes nothing would still be a commit on the archive writer, ten times a second.
         if self.pruned != Some(after) {
             self.acknowledge(after)?;
         }
@@ -389,6 +412,22 @@ impl Worker {
         state.applied_seq = after;
         state.phase = if after >= target { IndexerPhase::Ready } else { IndexerPhase::Updating };
         state.error = None;
+        Ok(())
+    }
+    /// A summary the archive kept that is not what the page's visits say would come back
+    /// into the index with the page's next change. Recount those pages in the archive; the
+    /// index has their counted values already, and the recount queues them again.
+    fn repair_summaries(&self, pages: Vec<i64>) -> Result<()> {
+        for chunk in pages.chunks(1000) {
+            self.stop.check()?;
+            let chunk = chunk.to_vec();
+            self.store.write(Db::Archive, Priority::Batch, move |s| {
+                for page in chunk {
+                    crate::archive::search_documents::refresh(s, page)?;
+                }
+                Ok(())
+            })?;
+        }
         Ok(())
     }
     fn acknowledge(&mut self, seq: u64) -> Result<()> {
@@ -420,6 +459,7 @@ impl Worker {
         let cancel = self.cancel.lock().unwrap().clone();
         let source =
             documents::Source::new(self.store.clone(), cancel.clone(), self.stop.clone(), through);
+        let drifted = source.drifted();
         if initial {
             let state = self.state.clone();
             self.index.build_initial(
@@ -477,6 +517,7 @@ impl Worker {
             self.acknowledge(applied)?;
         }
         self.generations.collect()?;
+        self.repair_summaries(std::mem::take(&mut *drifted.lock().unwrap()))?;
         self.cycle()?;
         let documents = self.index.num_documents();
         {

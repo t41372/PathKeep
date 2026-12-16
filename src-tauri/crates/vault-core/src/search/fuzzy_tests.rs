@@ -44,7 +44,10 @@ fn fuzzy_prefilters_equal_brute_force_even_without_a_shared_trigram() {
             .store()
             .read(Db::Archive, |s| {
                 s.query(
-                    &format!("SELECT {} FROM search_documents d", documents::COLUMNS),
+                    &format!(
+                        "SELECT {} FROM search_documents d",
+                        documents::columns(documents::Fields::ALL)
+                    ),
                     (),
                     documents::document,
                 )
@@ -217,4 +220,55 @@ fn operators_still_bind_a_misspelled_query() {
 fn punctuation_between_words_is_not_a_word_to_match() {
     let archive = typo_archive();
     assert_eq!(titles(&archive, "tutorial & pythn"), ["Python Tutorial"]);
+}
+
+/// When the exact words match no page, the typo search that takes over says so, on every step
+/// that shows its rows and on every later page, and so does the one-page history query ⌘K
+/// reads. Failure modes, written down before the code: the switch isn't reported, so the
+/// screen says nothing while the typo search runs and then shows its rows as exact matches; a
+/// later page forgets it; a search whose words match exactly, or a regex (which never falls
+/// back), says it; a typo search that finds nothing either doesn't say it, so the screen can't
+/// tell the person that nothing is spelled close to the words either.
+#[test]
+fn the_typo_search_that_takes_over_says_so_on_every_page() {
+    let archive = Archive::with_key(Some([116; 32]));
+    for id in 1..=5 {
+        archive.url(id, CHROME, &format!("https://w.test/{id}"), &format!("story {id}"), &[id]);
+    }
+    archive.url(6, CHROME, "https://w.test/calm", "calm sea", &[6]);
+    archive.index();
+    let steps = |query: &str, regex: bool| {
+        let request =
+            SearchRequest { query: query.into(), regex, page_size: 2, ..Default::default() };
+        let mut session = SearchSession::start(&archive.vault, request).unwrap();
+        let mut steps = Vec::new();
+        loop {
+            let step = session.step(std::time::Duration::from_micros(200)).unwrap();
+            let settled = !step.provisional && step.count.exact;
+            let cursor = step.cursor.clone();
+            steps.push(step);
+            if settled {
+                match cursor {
+                    Some(cursor) => session.next_page(&cursor).unwrap(),
+                    None => break,
+                }
+            }
+        }
+        steps
+    };
+    // No page has "storx"; the typo search finds the five "story" pages, two to a page.
+    let typo = steps("storx", false);
+    let switched = typo.iter().position(|step| step.similar_spellings).expect("never said");
+    assert!(typo[..switched].iter().all(|step| step.items.is_empty()), "typo rows went unlabelled");
+    assert!(typo[switched..].iter().all(|step| step.similar_spellings), "a later step forgot it");
+    let last = typo.last().unwrap();
+    assert_eq!((last.page, last.count.value), (3, 5));
+    for (query, regex) in [("story", false), ("st.ry", true)] {
+        assert!(steps(query, regex).iter().all(|step| !step.similar_spellings), "{query}");
+    }
+    let nothing = steps("qqzzk", false);
+    let last = nothing.last().unwrap();
+    assert_eq!((last.count.value, last.count.exact, last.similar_spellings), (0, true, true));
+    assert!(archive.words("storx").similar_spellings);
+    assert!(!archive.words("story").similar_spellings);
 }

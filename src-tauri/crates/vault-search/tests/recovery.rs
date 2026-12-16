@@ -2,7 +2,9 @@
 //! Not responsible for: canonical outbox transactions or cryptographic algorithms.
 //! Failure modes: a stale batch rolls back the watermark; duplicate upserts survive;
 //! an incomplete/cancelled rebuild replaces the old index; missing/versioned/corrupt
-//! files are mistaken for an empty index; reload/cache settings are ignored.
+//! files are mistaken for an empty index; reload/cache settings are ignored; a writer let go
+//! while a merge runs leaves the merge writing into the folder, and its result, never
+//! committed, as files no commit names.
 mod support;
 use std::path::Path;
 use support::*;
@@ -204,4 +206,66 @@ fn an_engine_oversize_token_cannot_be_silently_acknowledged() {
         vec![3]
     );
     assert_eq!(ids(&session(&index, Ast::And(vec![]))), vec![2, 3]);
+}
+
+/// Segments the folder's last commit names.
+fn committed_segments(path: &Path) -> std::collections::BTreeSet<String> {
+    raw(path).searchable_segment_ids().unwrap().iter().map(|id| id.uuid_string()).collect()
+}
+/// Segments with a file in the folder.
+fn segments_on_disk(path: &Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(path)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            let (segment, _) = name.split_once('.')?;
+            (segment.len() == 32 && segment.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| segment.to_owned())
+        })
+        .collect()
+}
+fn listing(path: &Path) -> Vec<(String, u64, std::time::SystemTime)> {
+    let mut files: Vec<_> = std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (entry.file_name().to_string_lossy().into_owned(), meta.len(), meta.modified().unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// An owner lets the writer go to close the archive or to build another generation, then
+/// copies, moves or removes the folder.
+#[test]
+fn a_released_writer_ends_the_merges_it_started_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let index = create(tmp.path(), vec![page(1, "first")]);
+    // Each batch commits a segment; Tantivy merges small segments in the background once
+    // eight wait. Commit until a merge is writing: its segment has files and no commit names it.
+    let mut committed = committed_segments(tmp.path());
+    let (mut seq, mut next) = (1, 2);
+    loop {
+        let on_disk = segments_on_disk(tmp.path());
+        committed.extend(committed_segments(tmp.path()));
+        if on_disk.iter().any(|segment| !committed.contains(segment)) {
+            break;
+        }
+        assert!(seq < 200, "no merge started");
+        seq += 1;
+        let upserts = (next..next + 2_000).map(|id| page(id, "merged")).collect();
+        next += 2_000;
+        index.apply(Batch { last_seq: seq, upserts, deletes: vec![] }).unwrap();
+    }
+    index.release_writer();
+    assert!(
+        committed_segments(tmp.path()).iter().any(|segment| !committed.contains(segment)),
+        "the running merge was dropped, not committed"
+    );
+    let files = listing(tmp.path());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(listing(tmp.path()), files, "the folder changed after the writer was let go");
+    assert_eq!(session(&index, term("merged")).count().unwrap(), next - 2);
 }

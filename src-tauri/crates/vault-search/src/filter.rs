@@ -26,6 +26,31 @@ pub struct Filters {
     /// by. The index stores no counts, so without these every page counts zero.
     pub visit_count: Option<Arc<dyn Fn(u64) -> u64 + Send + Sync>>,
     pub eligibility: Option<Arc<dyn Fn(u64) -> bool + Send + Sync>>,
+    /// Read each candidate's visible visits in these profiles from the index
+    /// ([`crate::Candidate::summary`]), so an owner can skip the archive for unchanged pages.
+    pub summary: Option<ProfileScope>,
+    /// Count only visits at these times, both ends included. A profile's visits lie between
+    /// its first and newest one, so a summary answers when each profile in scope has all of
+    /// them inside or none; a page with one that straddles an end stores no answer.
+    pub range: Option<(i64, i64)>,
+    /// Leave out pages whose newest visit is before this time. Only for a snapshot that holds
+    /// every visit the owner counts: a stale newest would drop a page.
+    pub newer_than: Option<i64>,
+}
+
+/// Which profiles' visits a summary adds up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileScope {
+    All,
+    Only(Arc<[u64]>),
+}
+impl ProfileScope {
+    pub(crate) fn contains(&self, profile: u64) -> bool {
+        match self {
+            ProfileScope::All => true,
+            ProfileScope::Only(ids) => ids.contains(&profile),
+        }
+    }
 }
 
 /// Exposes the selected plan so measurement can distinguish query and collector work.

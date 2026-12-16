@@ -1,7 +1,8 @@
 //! Responsibilities: preserve grouped search behavior on the owner engine.
 //! Not responsible for: FTS5 SQL or archive timeline reads.
 //! Failure modes: tie cursor loss, one page shown as several rows across a long walk, and
-//! tag-only searches that read every page. Ported from history/grouped.
+//! tag-only searches that read every page, a one-page read that keeps its session open.
+//! Ported from history/grouped.
 use super::fixture::{Archive, CHROME, FIREFOX};
 use crate::{HistoryEntry, HistoryQuery};
 fn urls(rows: &[HistoryEntry]) -> Vec<&str> {
@@ -109,4 +110,31 @@ fn tag_pages_start_from_tag_postings_not_every_page() {
         .unwrap();
     assert_eq!(candidates, 1);
     assert_eq!(archive.words("tag:chosen").total, 1);
+}
+
+#[test]
+fn a_caller_that_reads_one_page_leaves_no_search_open() {
+    // The command palette reads one page and never asks for the next. A session kept for a
+    // cursor nobody sends holds its index reader until the archive closes.
+    let archive = Archive::new();
+    archive
+        .url(1, CHROME, "https://a.test/tokio", "tokio page", &[1_000])
+        .url(2, CHROME, "https://b.test/tokio", "tokio page", &[2_000])
+        .url(3, FIREFOX, "https://c.test/tokio", "tokio page", &[3_000])
+        .index();
+    let open = || archive.vault.search_sessions().open_count();
+    let query = HistoryQuery { q: Some("tokio".into()), limit: Some(1), ..Default::default() };
+    let first = archive.search(query.clone());
+    assert!(first.has_next, "more pages match");
+    assert_eq!(first.next_cursor, None);
+    assert_eq!(open(), 0, "the first page ended its session");
+    let second = archive.search(HistoryQuery { page: Some(2), ..query.clone() });
+    assert!(second.has_next);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(open(), 0, "walking to a later page ended its session too");
+    let kept = archive.search(HistoryQuery { continuation: Some(true), ..query.clone() });
+    assert!(kept.next_cursor.is_some());
+    assert_eq!(open(), 1, "a caller that pages keeps its session");
+    assert_eq!(archive.walk(query, 1).len(), 3);
+    assert_eq!(open(), 1, "the last page of a walk ends its session");
 }

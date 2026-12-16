@@ -204,16 +204,13 @@ fn an_indexer_with_nothing_to_do_does_not_write_to_the_archive() {
     let vault = Vault::open_temp().unwrap();
     super::tests::seed(&vault, 25);
     vault.search().cycle().unwrap();
-    // Let the writer finish the checkpoint that follows the last real write.
-    std::thread::sleep(Duration::from_millis(500));
     let before = vault.store().metrics(vault_store::Db::Archive);
     // Ten polls of the indexer.
     std::thread::sleep(Duration::from_secs(1));
     let after = vault.store().metrics(vault_store::Db::Archive);
     assert_eq!(
-        (after.passive_checkpoints, after.truncate_checkpoints),
-        (before.passive_checkpoints, before.truncate_checkpoints),
-        "the idle indexer kept the archive writer checkpointing"
+        after.write_jobs, before.write_jobs,
+        "the idle indexer submitted a write to the archive"
     );
     crate::test_support::assert_search_handoff(&vault);
 }

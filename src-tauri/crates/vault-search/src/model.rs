@@ -54,9 +54,24 @@ pub struct PageDocument {
     pub page_id: u64,
     pub text: [String; 10],
     pub compact_text: String,
+    /// Distinct folded ASCII pairs used only to nominate typo candidates.
+    pub typo_bigrams: String,
     pub newest_visit_ms: i64,
     pub domain: String,
-    pub profile_ids: Vec<u64>,
+    /// The page's visible visits in each browser profile that has any. The caller counts
+    /// them from the same visits a search would read, so the index can rank and count a
+    /// page without the archive while the page is unchanged.
+    pub profiles: Vec<ProfileVisits>,
+}
+
+/// One browser profile's visible visits to a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileVisits {
+    pub profile_id: u64,
+    pub visits: u64,
+    pub newest_visit_ms: i64,
+    /// The first of them, for the oldest-first order.
+    pub oldest_visit_ms: i64,
 }
 impl PageDocument {
     /// Starts an empty projection so callers can fill all applicable fields explicitly.
@@ -65,9 +80,10 @@ impl PageDocument {
             page_id,
             text: Default::default(),
             compact_text: String::new(),
+            typo_bigrams: String::new(),
             newest_visit_ms: 0,
             domain: String::new(),
-            profile_ids: vec![],
+            profiles: vec![],
         }
     }
 }

@@ -34,6 +34,18 @@ pub struct SearchIndex {
     directory: Option<EncryptedDirectory>,
 }
 
+impl Drop for SearchIndex {
+    fn drop(&mut self) {
+        let slot = match self.writer.get_mut() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(writer) = slot.take() {
+            let _ = writer.wait_merging_threads();
+        }
+    }
+}
+
 struct PublishedReader {
     reader: IndexReader,
     last_seq: u64,
@@ -301,9 +313,16 @@ impl SearchIndex {
     pub fn generation_lease(&self) -> std::sync::Weak<()> {
         Arc::downgrade(&self.lease)
     }
-    /// A retired writer need not retain indexing arenas while old readers finish.
+    /// Lets the writer go once the merges it started in the background have ended. A merge
+    /// keeps writing segment files and `.managed.json` into the folder, and a writer only
+    /// dropped never commits it: the owner copies, moves or removes the folder next. A retired
+    /// writer need not retain indexing arenas while old readers finish either.
     pub fn release_writer(&self) {
-        self.writer.lock().expect("search writer lock").take();
+        let mut slot = self.writer.lock().expect("search writer lock");
+        if let Some(writer) = slot.take() {
+            // A failed merge leaves only files no commit names; the next writer collects them.
+            let _ = writer.wait_merging_threads();
+        }
     }
     pub fn num_documents(&self) -> u64 {
         self.reader.read().expect("search publication lock").reader.searcher().num_docs()
@@ -318,6 +337,9 @@ impl SearchIndex {
             self.directory.as_ref(),
         )?;
         Ok(SearchSession {
+            verifier_filter: None,
+            proof_filter: None,
+            evidence_filters: None,
             snapshot: Arc::new(Snapshot {
                 searcher,
                 _lease: self.lease.clone(),
