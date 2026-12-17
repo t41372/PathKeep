@@ -6,13 +6,14 @@ use super::{all, capture, fixtures, native, write};
 use agent_history::Archive;
 use serde_json::{Value, json};
 
-/// The calls of an exported page: whether each names its tool, and its HTML.
+/// The calls of an exported page: whether each names its tool (an output kept
+/// without its call is only called that), and its HTML.
 pub(super) fn exported_calls(html: &str) -> Vec<(bool, String)> {
     html.split("<li><details class=\"call\">")
         .skip(1)
         .map(|call| {
             let call = call.split("</div></details></li>").next().unwrap();
-            (call.contains("<span class=\"name\">"), call.to_owned())
+            (!call.contains("<span class=\"name\">tool output</span>"), call.to_owned())
         })
         .collect()
 }

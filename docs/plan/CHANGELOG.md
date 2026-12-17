@@ -3877,3 +3877,10 @@ Codex 讀過 v0.6.0 全部改動後，用戶挑了九條要修。
   - Agent 洞察年度卡片的三行說明，英文介面裡被截成「Several at once count o…」，現在會換行。
   - 右下角通知區念給螢幕閱讀器聽的名稱一直是英文，現在跟著介面語言。
 - 測試先寫，在舊程式上都失敗，改完才通過：`home.spec.ts`、`insights-drill.spec.ts`、`insights.spec.ts`、`agent-insights-1-report.spec.ts`，三種語言各跑一遍。`support/whole-text.ts` 檢查文字有沒有被切掉，其他畫面也能用。
+
+## 2026-12-16 — 沒有名稱的工具，和一個漏改的標題（Claude）
+
+- 閱讀器和 HTML 匯出：工具只留下輸出、沒有呼叫時，那一列寫「工具輸出」。之前一片空白：Codex 桌面 app 的對話常以「用了 2 次工具」開頭，點開來兩列都沒有名稱（用戶的真實資料約有 188 處）。
+- 紀錄自己其實帶著名稱（`codex_apps_open_page`），現在沒有用：名稱要在解析時存進閱讀資料，等於把所有 Codex 對話重讀一遍，不值得在發布前做。
+- Agent 洞察簡體中文的「依项目」改成「按项目」，跟其他地方一致。
+- 兩個檢查先寫，在舊程式上都因為名稱是空的失敗，改完通過：`agent-chats-2-reader.spec.ts`（閱讀器）、`agent-chats-7-actions.spec.ts`（HTML 匯出）。簡體標題只改了字，沒有測試。

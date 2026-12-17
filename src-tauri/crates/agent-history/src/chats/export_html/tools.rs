@@ -34,7 +34,7 @@ impl Page<'_> {
         }
         let w = self.words;
         let mut names: Vec<(&str, u64)> = Vec::new();
-        for name in calls.iter().filter_map(|call| shown_name(w, call)) {
+        for name in calls.iter().map(|call| shown_name(w, call)) {
             match names.iter_mut().find(|(seen, _)| *seen == name) {
                 Some((_, count)) => *count += 1,
                 None => names.push((name, 1)),
@@ -106,12 +106,9 @@ impl Page<'_> {
             "<li><details class=\"call\"><summary><i class=\"i i-{}\"></i>",
             icon(call)
         ))?;
-        if let Some(name) = shown_name(w, call) {
-            self.put("<span class=\"name\">")?;
-            self.text(name)?;
-            self.put("</span>")?;
-        }
-        self.put("<span class=\"arg\">")?;
+        self.put("<span class=\"name\">")?;
+        self.text(shown_name(w, call))?;
+        self.put("</span><span class=\"arg\">")?;
         self.text(&call.label)?;
         self.put("</span><span class=\"end num\">")?;
         if let Some(edit) = call.edit
@@ -257,9 +254,10 @@ impl Page<'_> {
     }
 }
 
-/// The tool's own name, or the word for a command Codex ran.
-fn shown_name<'a>(w: ExportLocale, call: &'a Call<'_>) -> Option<&'a str> {
-    if call.command { Some(w.ran_command()) } else { call.name }
+/// The tool's own name, or the word for a command Codex ran. An output kept
+/// without its call names no tool, so it is called what it is.
+fn shown_name<'a>(w: ExportLocale, call: &'a Call<'_>) -> &'a str {
+    if call.command { w.ran_command() } else { call.name.unwrap_or(w.tool_output()) }
 }
 
 fn failed(call: &Call<'_>) -> bool {

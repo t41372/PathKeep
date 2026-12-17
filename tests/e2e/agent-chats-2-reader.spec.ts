@@ -35,8 +35,10 @@
  *   is not said to be missing;
  * - each command Codex's exec tool ran is a step of its own beside the exec
  *   call, by name with what it ran, whether it failed and how long it took,
- *   the one that ended after its call answered too; none is a tool with no
- *   name;
+ *   the one that ended after its call answered too;
+ * - what Codex Desktop notes about its open app page, two outputs with no
+ *   call and so no tool's name, is called a tool's output, in the group's
+ *   summary and on each row;
  * - a conversation whose working folder is gone says so in Continue and
  *   in the info panel;
  * - "Open full page" opens it at its own address with the outline, with
@@ -537,8 +539,7 @@ test('each command Codex’s exec tool ran is a named step with its exit and its
   for (const group of await groups.all())
     if ((await group.getAttribute('aria-expanded')) === 'false')
       await group.click()
-  // Both are listed by name: a group's summary leaves out a tool with no
-  // name.
+  // Both are listed by name, neither as an output without its call.
   await expect(
     view.locator('p').filter({ hasText: /^exec · command/ }),
   ).toHaveCount(2)
@@ -554,6 +555,34 @@ test('each command Codex’s exec tool ran is a named step with its exit and its
   await command.click()
   await expect(view.getByText(/Interrupted\./)).toBeVisible()
   await testInfo.attach('the commands Codex’s exec tool ran', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+})
+
+test('an output kept without its call is called a tool’s output', async ({
+  page,
+}, testInfo) => {
+  const scene = fixture().agents.scenes.codexDesktopTasks
+  const chat = await savedChat(agentChat(scene.conversation))
+  await openChat(page, chat.id)
+  await readerRow(page, scene.commands.before)
+  // The last task starts with them.
+  const group = transcript(page)
+    .getByRole('button', { name: /^Used 2 tools$/ })
+    .last()
+  await expect(group).toBeVisible()
+  // ("Fold tool calls" may be off after the settings spec: open only a
+  // closed group.)
+  if ((await group.getAttribute('aria-expanded')) === 'false')
+    await group.click()
+  const opened = group.locator('xpath=..')
+  await expect(opened.locator('p').first()).toHaveText('tool output ×2')
+  const rows = opened.locator('li > button')
+  await expect(rows).toHaveText(['tool output', 'tool output'])
+  await rows.first().click()
+  await expect(opened.getByText('No app page is open.')).toBeVisible()
+  await testInfo.attach('outputs kept without their call', {
     body: await page.screenshot(),
     contentType: 'image/png',
   })

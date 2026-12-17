@@ -196,6 +196,10 @@ impl ExportLocale {
     pub(super) fn ran_command(self) -> &'static str {
         self.words("command", "命令", "指令")
     }
+    /// An output kept without its call, where a tool's name goes.
+    pub(super) fn tool_output(self) -> &'static str {
+        self.words("tool output", "工具输出", "工具輸出")
+    }
     pub(super) fn changed(self, added: u64, removed: u64) -> String {
         match self {
             Self::English => format!("changed +{added} −{removed} lines"),

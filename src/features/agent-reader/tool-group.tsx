@@ -50,9 +50,13 @@ function CallIcon({ call }: { call: ToolCall }) {
   return <Wrench className={className} aria-hidden />
 }
 
-/** The tool's own name, or the word for a command Codex ran. */
+/**
+ * The tool's own name, or the word for a command Codex ran. An output kept
+ * without its call names no tool, so it is called what it is.
+ */
 function shownName(t: Translator, call: ToolCall) {
-  return call.command ? t('agentReader.rows.ranCommand') : call.name
+  if (call.command) return t('agentReader.rows.ranCommand')
+  return call.name || t('agentReader.rows.toolOutput')
 }
 
 function failed(call: ToolCall) {
@@ -201,7 +205,6 @@ function CallRow({ call }: { call: ToolCall }) {
   // A failed or denied edit changed no lines.
   const added = failed(call) ? null : call.edit?.addedLines
   const removed = failed(call) ? null : call.edit?.removedLines
-  const name = shownName(t, call)
   return (
     <li>
       <button
@@ -211,11 +214,9 @@ function CallRow({ call }: { call: ToolCall }) {
         className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] transition-colors duration-150 hover:bg-muted"
       >
         <CallIcon call={call} />
-        {name && (
-          <span className="shrink-0 font-mono text-[11.5px] font-medium">
-            {name}
-          </span>
-        )}
+        <span className="shrink-0 font-mono text-[11.5px] font-medium">
+          {shownName(t, call)}
+        </span>
         <span
           data-part={call.inputToken ?? undefined}
           className="truncate font-mono text-[11.5px] text-muted-foreground"
@@ -271,7 +272,6 @@ export function ToolGroup({
   const counts = new Map<string, number>()
   for (const call of calls) {
     const name = shownName(t, call)
-    if (!name) continue
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   // Commands Codex ran aren't calls the agent made: counted on their own.

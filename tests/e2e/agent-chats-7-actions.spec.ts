@@ -21,6 +21,8 @@
  *   subagents fold into one "Sent 3 subagents" group with their type and
  *   Agent-hours, closed until clicked, then a card for each by name; the
  *   bubble flips with the system's dark mode;
+ * - an output kept without its call is called a tool's output in the HTML
+ *   too, not left without a name;
  * - Stop on a running export: the notice offers it while the file is
  *   written; the backend takes it, the export ends as stopped, the notice
  *   says nothing was written and a file already there is as it was, and
@@ -318,6 +320,30 @@ test('the HTML export reads like the reader: the prompt, the replies, a step of 
     path: html.path,
     contentType: 'text/html',
   })
+  await view.close()
+})
+
+test('the HTML export names an output kept without its call as the reader does', async ({
+  page,
+}) => {
+  const scene = fixture().agents.scenes.codexDesktopTasks
+  const chat = await savedChat(agentChat(scene.conversation))
+  await openChat(page, chat.id)
+  const html = await exportAs(page, /^HTML/, 'html')
+  const view = await openExport(page, html.path)
+  const groups = view.locator('details.tools', {
+    hasText: 'No app page is open.',
+  })
+  await expect(groups).toHaveCount(
+    scene.tasks.filter((task) => task.appsPage).length,
+  )
+  for (const group of await groups.all()) {
+    await expect(group.locator('p.names')).toHaveText('tool output ×2')
+    await expect(group.locator('.call .name')).toHaveText([
+      'tool output',
+      'tool output',
+    ])
+  }
   await view.close()
 })
 

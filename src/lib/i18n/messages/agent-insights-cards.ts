@@ -187,7 +187,7 @@ export const agentInsightsCards = defineMessages({
       week: '{day} 起的一周',
     },
     projects: {
-      title: '依项目',
+      title: '按项目',
       subtitle: '{span}，总工时最多的项目',
       all_one: '全部 {count} 个',
       all_other: '全部 {count} 个',

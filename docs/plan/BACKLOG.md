@@ -294,12 +294,6 @@
   - 為什麼不去配呼叫：位置和指令文字都配不準（一次 `exec` 跑零到三條以上，指令可能在呼叫回覆之後才結束，指令文字只在 1,717 / 4,866 筆裡剛好對到一次 `exec` 的輸入），而直接呼叫 `exec_command` 那種 ID 對得上的，紀錄本身也看不出來，解析又是一筆一筆的。
   - 做了（Claude）：每一筆 `CommandExecution` 都是自己那一步 `指令`（新的 `Operation::Command`，放在最後，存下的舊頁照樣讀得懂），參數是它跑的指令，狀態照 Codex 記的（拒絕的是「你拒絕了」），時長讀 `{secs, nanos}` 或 `duration_ms`，輸出是 `aggregated_output`；呼叫和結果用從原 ID 衍生的 ID，不會搶走 ID 相同的那次呼叫的輸出。輪次統計和洞察只算 Agent 自己的呼叫，指令失敗也不算失敗的呼叫；那一組寫 `用了 n 次工具 · 執行了 m 條指令`，閱讀器和 HTML 匯出一樣。Codex 解析版本 14 → 15，存檔裡的 Codex 對話會在背景重讀一次。
   - 測試先紅：`tests/chat_screens/codex_commands.rs`（code mode 三條指令：一條失敗、一條在呼叫回覆後才結束、一條被拒絕；直接呼叫 `exec_command`、ID 相同的那種）；E2E：`agent-chats-2-reader.spec.ts` 的 Codex Desktop 第三個任務改成用 `exec` 跑指令。
-- [ ] **WORK-AH-CODEX-APP-PAGE-RECORDS** — Codex Desktop 在任務開頭寫的兩筆 app 頁面紀錄，閱讀器畫成一組兩個沒有名稱的工具（2026-12-13，Claude 看 E2E 的頁面快照時發現，只記錄）
-  - 現象：Codex Desktop 在某些任務開頭、你的訊息之前，寫兩筆 `function_call_output`（`codex_apps_open_page`、`codex_apps_selected_page_part_1_of_1`），沒有 `call_id`，前面也沒有呼叫。閱讀器照「配不到呼叫的輸出」的規則（`agent-history.md`）畫成一組「用了 2 次工具」，兩個工具都沒有名稱，展開後摘要那行是空的。
-  - 這兩筆自己帶著 `name`。方向：用紀錄自己的名稱；或者既然它們是 Codex 放進去的頁面狀態、不是 Agent 的呼叫，就像「工具加入的文字」一樣另列，不算工具次數。先數真實資料裡有幾筆、還有哪些名稱（只數數量）。
-  - 重現：E2E fixture 的 `codexDesktopTasks`（`task.appsPage`）。
-  - 這台 Mac 的真實資料（2026-12-13，只數數量）：3,075 個 Codex 對話檔裡，沒有 `call_id` 的 `function_call_output` 有 141 對 app 頁面紀錄，另有 47 筆 `automation_update`；閱讀器裡約 188 處是「用了 n 次工具」而工具沒有名稱。`automation_update` 是什麼還沒查。
-
 - [ ] **WORK-AH-CODEX-DIRECT-COMMAND** — Agent 直接呼叫 `exec_command` 時，同一條指令畫成兩列：那次呼叫（模型看到的輸出）和它的指令（全部輸出、結束碼、時長）（2026-12-13，只記錄）
   - 要合成一列，得在解析時知道前面有沒有同 ID 的呼叫；操作和 parts 都是一筆一筆算的，只有 reducer 知道。方向：fact pages 的 `Writer` 記下這段對話出現過的呼叫 ID，指令紀錄對得上時當成那次呼叫的第二份輸出（接 `WORK-AH-READER-MULTI-OUTPUT`），parts、閱讀器、找和匯出照同一個判斷。
   - 測試資料的 Codex 指令形狀也要跟著對齊：`tests/support/real_shape/codex/tools.rs` 寫的是直接呼叫 `exec_command` 那種，但指令是字串、時長是 `duration_ms`，真的 Codex 寫字串陣列和 `{secs, nanos}`；E2E fixture 只有 Codex Desktop 最後一個任務用 `exec`，其他還是舊版的 `function_call shell`。
@@ -745,6 +739,7 @@
 
 - [ ] **WORK-STATUS-SCREEN-OVERFLOW** — 置中的全螢幕畫面不能捲動，內容比視窗高時上下被切掉（2026-11-14 `WORK-WINDOW-FRAME-EVERY-SCREEN` 時看到，沒有重現）
   - 啟動、啟動失敗、升級、復原畫面（`status-screens.tsx` 的 `Centered`）與鎖定畫面是 `fixed inset-0 flex items-center`，沒有捲動。最可能碰到的是復原畫面：快照多時，在 760 px 高的視窗大約放不下十個以上。
+  - 2026-12-16 讀程式確認：復原畫面只在 0.3／0.4 的舊格式存檔當機後修不回來時出現，很少見，所以 v0.6.0 沒有改。
   - 要做：先在最小視窗下排出那些畫面最長的內容，確認會不會發生；會，就改成可捲動，內容放得下時仍然置中。
 
 - [ ] **WORK-E2E-WINDOW-FRAME-DEFAULT** — E2E 預設在一個沒有任何平台會出現的外框下跑（2026-11-14 `WORK-WINDOW-FRAME-EVERY-SCREEN` 找到「為什麼一直沒被測到」時看到）
