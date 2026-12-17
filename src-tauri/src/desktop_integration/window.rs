@@ -16,9 +16,11 @@
 //!   unless work someone is waiting on is running: then the window stays and
 //!   asks first (`quit.rs`).
 //! - On Windows and Linux the window has no system title bar: the app draws
-//!   its window buttons (`src/app/shell/window-controls.tsx`), so the window
-//!   is the same two layers as on macOS (`back-forward-window-frame-tradeoff.md`
-//!   D). It is turned off before the window first shows.
+//!   its window buttons on every screen (`src/app/window-chrome/`), so the
+//!   window is the same two layers as on macOS
+//!   (`back-forward-window-frame-tradeoff.md` D). The window is created
+//!   without it (`lib.rs`). On Linux the band along its edges that resizes it
+//!   is PathKeep's (`resize_edges.rs`).
 //!
 //! ## Responsibilities
 //! - Startup visibility, the close-button policy, and bringing the window back.
@@ -36,6 +38,12 @@ use super::tray::TRAY_ID;
 
 /// Label of the main window in `tauri.conf.json`.
 pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// The supervised tests on a developer's desktop drive Chromium, even to answer a quit request.
+pub(crate) fn hide_e2e_window() -> bool {
+    cfg!(all(debug_assertions, feature = "devtools-bridge", any(target_os = "macos", windows)))
+        && std::env::args_os().skip(1).any(|arg| arg == "--e2e-hidden-window")
+}
 
 /// What setup does with the (initially hidden) main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,16 +68,16 @@ pub(crate) fn startup_window(
 
 /// Carries out [`startup_window`] for this launch.
 pub(crate) fn apply_startup_window<R: Runtime>(app: &AppHandle<R>, startup: StartupWindow) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    #[cfg(target_os = "linux")]
+    super::resize_edges::attach(&window);
     match startup {
-        StartupWindow::Show => show_main_window(app),
+        StartupWindow::Show => focus(&window),
         StartupWindow::StayHidden => {}
         StartupWindow::Minimized => {
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                frame(&window);
-                let _ = window.minimize();
-                let _ = window.show();
-                let _ = window.minimize();
-            }
+            let _ = window.minimize();
+            let _ = window.show();
+            let _ = window.minimize();
         }
     }
 }
@@ -79,37 +87,47 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     // Background owners create their first webview only when explicitly opened.
     let window = app.get_webview_window(MAIN_WINDOW).or_else(|| {
         let config = app.config().app.windows.iter().find(|window| window.label == MAIN_WINDOW)?;
-        tauri::WebviewWindowBuilder::from_config(app, config)
+        let window = tauri::WebviewWindowBuilder::from_config(app, config)
             .and_then(|builder| builder.build())
             .inspect_err(|error| log::error!("opening main window: {error}"))
-            .ok()
+            .ok();
+        #[cfg(target_os = "linux")]
+        if let Some(window) = &window {
+            super::resize_edges::attach(window);
+        }
+        window
     });
     if let Some(window) = window {
-        frame(&window);
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        focus(&window);
     }
 }
 
-/// Off macOS, the window without the system's title bar (see the module header). macOS keeps its
-/// overlay title bar and traffic lights (`titleBarStyle: "Overlay"`).
-fn frame<R: Runtime>(window: &tauri::WebviewWindow<R>) {
-    #[cfg(not(target_os = "macos"))]
-    if let Err(error) = window.set_decorations(false) {
-        log::warn!("could not turn off the system title bar: {error}");
+fn focus<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    if hide_e2e_window() {
+        return;
     }
-    #[cfg(target_os = "macos")]
-    let _ = window;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
-/// The close button: while the menu bar icon exists it hides the main window instead of closing
-/// it; without the icon closing quits, so running work first gets its question (`quit.rs`),
-/// asked in this window, which therefore stays open.
+/// Check the open owner on foreground entry. Closing hides a tray window or starts normal quit.
 pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = event
-        && window.label() == MAIN_WINDOW
-    {
+    if window.label() != MAIN_WINDOW {
+        return;
+    }
+    if matches!(event, WindowEvent::Focused(true)) {
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some(vault) =
+                app.try_state::<crate::session::SessionState>().and_then(|s| s.current_vault())
+                && let Err(error) = vault.store().preserve_observed_displacements()
+            {
+                log::warn!("Could not protect a held conversation file on window focus: {error}");
+            }
+        });
+    }
+    if let WindowEvent::CloseRequested { api, .. } = event {
         if window.app_handle().tray_by_id(TRAY_ID).is_some() {
             api.prevent_close();
             let _ = window.hide();

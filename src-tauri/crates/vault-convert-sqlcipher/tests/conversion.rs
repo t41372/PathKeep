@@ -19,7 +19,7 @@ fn fixture() -> (tempfile::TempDir, vault_core::ProjectPaths, AppConfig) {
         ..Default::default()
     };
     vault_core::config::ensure_paths(&paths).unwrap();
-    vault_core::save_config(&paths, &config).unwrap();
+    vault_core::save_config(&vault_core::ControlGate::acquire(&paths), &config).unwrap();
     vault_convert_sqlcipher::test_support::seed_reader_pages(
         &paths,
         &config,
@@ -260,3 +260,6 @@ fn evidence_stored_again_by_each_import_is_kept_once_also_after_a_stop() {
         .unwrap();
     assert_eq!(durations, vec![(4_000, true), (9_000, true)]);
 }
+
+#[path = "conversion/replaced_index.rs"]
+mod replaced_index;

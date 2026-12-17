@@ -5,7 +5,7 @@
 //! deterministic counts, actual resident bytes, and checks disk size during construction.
 use std::path::Path;
 use std::process::Command;
-use vault_search::{PageDocument, TextField};
+use vault_search::{PageDocument, ProfileVisits, TextField};
 
 pub const PAGES: u64 = 2_900_000;
 const TITLES: [&str; 16] = [
@@ -64,11 +64,17 @@ pub fn page(id: u64) -> PageDocument {
     }
     p.compact_text = p.text.iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
     p.domain = domain;
-    p.profile_ids = vec![1 + id % 3];
-    if id % 10 == 0 {
-        p.profile_ids.push(9);
-    }
     p.newest_visit_ms = 1_700_000_000_000 + (id % 600_000) as i64 * 1000;
+    let profile = |profile_id| ProfileVisits {
+        profile_id,
+        visits: 1,
+        newest_visit_ms: p.newest_visit_ms,
+        oldest_visit_ms: p.newest_visit_ms,
+    };
+    p.profiles = vec![profile(1 + id % 3)];
+    if id % 10 == 0 {
+        p.profiles.push(profile(9));
+    }
     p
 }
 pub fn disk_bytes(path: &Path) -> u64 {

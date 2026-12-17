@@ -42,7 +42,9 @@ pub(super) const ROWS: &[Fixture] = &[
     Fixture {
         table: "visits",
         columns: "id, url_id, source_visit_id, visit_time_ms, visit_time_iso, transition_type, visit_duration_ms, source_profile_id, created_by_run_id, reverted_at, reverted_by_run_id, from_visit, is_known_to_sync, visited_link_id, external_referrer_url, app_id, event_fingerprint, payload_hash, recorded_at, import_batch_id",
-        values: "1, 1, 'sample', 1, 'sample', 1, 1, 1, 1, 'sample', 1, 1, 1, 1, 'sample', 'sample', 'sample', 'sample', 'sample', 1",
+        // Visible (not reverted), so the page's visit summary below describes it: a
+        // rebuilt search index recounts summaries and would repair one that doesn't.
+        values: "1, 1, 'sample', 1, 'sample', 1, 1, 1, 1, NULL, NULL, 1, 1, 1, 'sample', 'sample', 'sample', 'sample', 'sample', 1",
     },
     Fixture {
         table: "downloads",
@@ -104,5 +106,6 @@ pub(super) const ROWS: &[Fixture] = &[
         columns: "page_id, source_profile_id, visible_visit_count, newest_visit_ms",
         values: "1, 1, 1, 1",
     },
+    Fixture { table: "search_page_changes", columns: "page_id, last_seq", values: "1, 1" },
     Fixture { table: "search_outbox", columns: "seq, page_id, change", values: "1, 1, 'upsert'" },
 ];

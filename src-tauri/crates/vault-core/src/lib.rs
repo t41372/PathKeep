@@ -17,6 +17,7 @@
 //! - worker orchestration glue that combines multiple subsystems for one UI
 //!   action
 
+pub mod admission;
 pub mod agent_store;
 pub mod ai;
 pub mod ai_queue;
@@ -28,6 +29,7 @@ pub mod browser_access;
 mod browser_retention;
 pub mod chrome;
 pub mod config;
+mod content_identity;
 pub mod conversion;
 pub mod diagnostics;
 pub mod durable_io;
@@ -43,10 +45,16 @@ pub mod maintenance;
 pub mod migration;
 pub mod models;
 pub(crate) mod pages;
+pub mod persisted_schema;
+mod recorded_path;
 pub mod schedule_attempts;
 pub mod semantic_index;
 mod snapshot_reads;
 pub mod stars;
+/// Release version embedded in move files and previous-version handoffs.
+pub const APP_VERSION: &str = env!("PATHKEEP_APP_VERSION");
+
+pub mod storage_volume;
 pub mod store_schema;
 pub mod takeout;
 pub mod test_support;
@@ -59,7 +67,9 @@ pub use ai::{
     SimilarSearches, related_pages, search_groups_card, similar_searches,
     warm_search_group_snapshots,
 };
-pub use vault::{ArchivePasswordWrong, BackupAlreadyRunning, EnvelopeMissing, Vault};
+pub use vault::{
+    ArchivePasswordWrong, BackupAlreadyRunning, ConversationPause, EnvelopeMissing, Vault,
+};
 
 pub use agent_store::{
     AgentCitationRecord, AgentRunStatus, AgentRunTrace, AgentStepRecord, AppendAgentStep,
@@ -69,28 +79,22 @@ pub use agent_store::{
 };
 pub use ai::{
     AgentJournal, AgentRunOutcome, AgentSystemContext, AgentToolContext, AiIntegrationPreview,
-    AiProviderRuntime, AiRunCancelled, AiRunControl, AnyEmbeddingProvider, BinaryPlane,
-    CandidateSignals, CodeOutcome, DEFAULT_MAX_ITERATIONS, DEFAULT_STATIC_MODEL_FILES,
-    DEFAULT_STATIC_MODEL_REPO, DEFAULT_TOKEN_BUDGET, EMBEDDING_FINGERPRINT_VERSION,
-    EmbeddingDescriptor, EmbeddingDtype, EmbeddingFingerprint, EmbeddingPooling, EmbeddingProvider,
-    EmbeddingRole, EmbeddingServiceError, ExternalEmbeddingProvider, FlatVectorIndex,
-    HostCallRecord, IndexBackfillLedger, IndexBackfillProgress, Int8Plane, Int8Vector, LimitsHit,
-    LlmCapabilities, LlmChatRequest, LlmChatResponse, LlmChunkStream, LlmMessage, LlmProvider,
-    LlmResponseFormat, LlmRole, LlmStreamChunk, LlmToolCall, LlmToolDef, LlmUsage, MAX_FETCH_IDS,
-    MAX_GUEST_MEMORY_BYTES, MAX_HOST_CALLS, MAX_OUTPUT_BYTES, MAX_ROWS_PER_CALL,
-    ModelDownloadProgress, ModelFile, NoopDownloadProgress, PlaneBuildReport, PlaneHeader,
-    ReverseMapHeader, ReverseVisitMap, RigLlmProvider, STATIC_INAPP_BASE_URL,
-    STATIC_MAX_INPUT_TOKENS, StaticEmbeddingMatrix, StaticEmbeddingProvider, ToolRegistry,
-    VectorIndex, VectorStore, VectorStoreHeader, VisitContentMap, WALL_TIME_BUDGET,
-    WorkingSetCandidate, WorkingSetConfig, WorkingSetPage, ai_index_status, ai_queue_status,
-    binarize, binary_bytes_for_dim, build_agent_system_context, build_ai_index,
-    build_ai_index_with_control, build_dedup_content_hash, build_planes_from_store,
-    chat_context_length, collect_index_generations, collect_index_generations_in_background,
-    content_key_from_hash, dequantize_int8, deregister_ai_chat_run, dot_product, drive_agent_run,
+    AiProviderRuntime, AiRunCancelled, AiRunControl, AnyEmbeddingProvider, CandidateSignals,
+    CodeOutcome, DEFAULT_MAX_ITERATIONS, DEFAULT_STATIC_MODEL_FILES, DEFAULT_STATIC_MODEL_REPO,
+    DEFAULT_TOKEN_BUDGET, EmbeddingDescriptor, EmbeddingDtype, EmbeddingPooling, EmbeddingProvider,
+    EmbeddingRole, EmbeddingServiceError, ExternalEmbeddingProvider, HostCallRecord,
+    IndexBuildLedger, Int8Vector, LimitsHit, LlmCapabilities, LlmChatRequest, LlmChatResponse,
+    LlmChunkStream, LlmMessage, LlmProvider, LlmResponseFormat, LlmRole, LlmStreamChunk,
+    LlmToolCall, LlmToolDef, LlmUsage, MAX_FETCH_IDS, MAX_GUEST_MEMORY_BYTES, MAX_HOST_CALLS,
+    MAX_OUTPUT_BYTES, MAX_ROWS_PER_CALL, ModelDownloadProgress, ModelFile, NoopDownloadProgress,
+    RigLlmProvider, STATIC_INAPP_BASE_URL, STATIC_MAX_INPUT_TOKENS, StaticEmbeddingMatrix,
+    StaticEmbeddingProvider, ToolRegistry, WALL_TIME_BUDGET, WorkingSetCandidate, WorkingSetConfig,
+    WorkingSetPage, ai_index_status, ai_queue_status, build_agent_system_context, build_ai_index,
+    build_ai_index_with_control, chat_context_length, deregister_ai_chat_run, drive_agent_run,
     drive_ai_chat_stream, ensure_model_downloaded, estimate_reembed, estimate_request_tokens,
-    estimate_tokens, forget_unconfigured_indexes, hamming_distance, list_provider_models,
-    model_dir_for_repo, model_files_present, model_is_present_and_verified, parse_static_config,
-    planes_are_stale, preview_ai_integrations, probe_tool_capability, provider_capabilities,
+    estimate_tokens, forget_unconfigured_indexes, list_provider_models, model_dir_for_repo,
+    model_files_present, model_is_present_and_verified, model_list_origin, parse_static_config,
+    preview_ai_integrations, probe_tool_capability, provider_capabilities,
     provider_connection_failure_report, quantize_int8, reconcile_ai_queue_controls,
     recoverable_ai_jobs, register_ai_chat_run, request_ai_chat_cancel,
     request_cancel_all_ai_chat_runs, resolve_agent_system_context, run_code_in_sandbox,
@@ -107,19 +111,21 @@ pub use app_lock::{
     lock_app_session, set_app_lock_passcode, unlock_app_session, unlock_app_session_with_biometric,
     validate_app_lock_change, validate_app_lock_config_with_biometric,
 };
+#[cfg(test)]
+pub use archive::run_backup;
 pub use archive::{
     ARCHIVE_RECOVERY_REQUIRED_PREFIX, ArchiveRecoveryKind, ArchiveRecoveryReport,
     DiskEncryptionMode, ExportCancelled, LaunchRecovery, McpQueryPage, McpQueryRecord,
-    ReconcileReport, RunPage, WipeOutsideState, append_run_warnings, archive_availability,
-    archive_status, backup_due_anchor, cancel_export, data_wipe_interrupted, derived_health,
-    detect_disk_encryption_mode, doctor, export_history, finish_interrupted_data_wipe,
-    get_export_progress, get_url_detail, is_visited_url, last_finished_backup, list_history,
-    load_audit_run_detail, load_dashboard_snapshot, load_history_favicons, load_mcp_queries,
-    load_recent_runs, load_site_favicons, load_source_stats, next_scheduled_backup_at, og_images,
-    og_images_fetch, preview_data_wipe, preview_snapshot_restore, record_export_failure,
-    recover_archive_on_launch, repair_health_issues, request_running_jobs_stop, run_backup,
-    run_backup_with_progress, run_snapshot_restore, search_history, suggested_export_name,
-    wipe_all_data,
+    ReconcileReport, RunPage, SettledWipe, WipeOutsideState, append_run_warnings,
+    archive_availability, archive_status, backup_due_anchor, cancel_export, data_wipe_interrupted,
+    derived_health, detect_disk_encryption_mode, doctor, export_history,
+    finish_interrupted_data_wipe, get_export_progress, get_url_detail, is_visited_url,
+    last_finished_backup, list_history, load_audit_run_detail, load_dashboard_snapshot,
+    load_history_favicons, load_mcp_queries, load_recent_runs, load_site_favicons,
+    load_source_stats, next_scheduled_backup_at, og_images, og_images_fetch, preview_data_wipe,
+    preview_snapshot_restore, record_export_failure, recover_archive_on_launch,
+    repair_health_issues, request_running_jobs_stop, run_backup_with_progress,
+    run_snapshot_restore, search_history, suggested_export_name, wipe_all_data,
 };
 pub use browser_access::{
     DISCOVERY_ISSUE_DISCOVERY_ERROR, DISCOVERY_ISSUE_FULL_DISK_ACCESS,
@@ -127,7 +133,9 @@ pub use browser_access::{
     is_permission_denied,
 };
 pub use chrome::discover_profiles;
-pub use config::{ProjectPaths, load_config, project_paths, project_paths_with_root, save_config};
+pub use config::{
+    ControlGate, ProjectPaths, load_config, project_paths, project_paths_with_root, save_config,
+};
 pub use diagnostics::{load_runtime_diagnostics, record_frontend_error, record_rust_panic};
 pub use enrichment::content_fetch_api::{
     content_fetch_schedule_eta_secs, content_fetch_settings, drain_one_content_fetch_job,
@@ -189,4 +197,6 @@ pub use utils::{file_sha256_hex, sha256_hex};
 
 pub mod search;
 
-pub use vault::upgrade::{register_archive_upgrade_listener, with_archive_upgrade_progress};
+pub use vault::upgrade::{
+    register_archive_upgrade_listener, schema_update_running, with_archive_upgrade_progress,
+};

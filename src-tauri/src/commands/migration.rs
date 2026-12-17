@@ -31,8 +31,14 @@ pub(crate) async fn get_maintenance_progress()
 
 #[cfg(not(test))]
 #[tauri::command]
-pub(crate) async fn cancel_maintenance() -> Result<bool, CommandError> {
-    run_blocking_command("cancel_maintenance", worker_bridge::cancel_maintenance_impl).await
+pub(crate) async fn cancel_maintenance(
+    state: State<'_, SessionState>,
+) -> Result<bool, CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("cancel_maintenance", move || {
+        worker_bridge::cancel_maintenance_impl(&session)
+    })
+    .await
 }
 
 #[cfg(not(test))]
@@ -58,7 +64,7 @@ pub(crate) async fn export_app_data(
 /// destructive overwrite.
 pub(crate) async fn preview_app_data_import(
     bundle_path: String,
-) -> Result<vault_core::ImportPreview, CommandError> {
+) -> Result<vault_worker::DeviceImportPreview, CommandError> {
     let bundle = PathBuf::from(bundle_path);
     run_blocking_command("preview_app_data_import", move || {
         worker_bridge::preview_app_data_import_impl(bundle)
@@ -75,11 +81,37 @@ pub(crate) async fn apply_app_data_import(
     state: State<'_, SessionState>,
     bundle_path: String,
     options: vault_core::ApplyImportOptions,
+    current_password: Option<String>,
 ) -> Result<vault_core::ImportResult, CommandError> {
     let key_state = state.inner().clone();
     let bundle = PathBuf::from(bundle_path);
     run_blocking_command("apply_app_data_import", move || {
-        worker_bridge::apply_app_data_import_impl(&key_state, bundle, options)
+        worker_bridge::apply_app_data_import_impl(&key_state, bundle, options, current_password)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub(crate) async fn list_conversation_imports(
+    state: State<'_, SessionState>,
+) -> Result<Vec<serde_json::Value>, CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("list_conversation_imports", move || {
+        worker_bridge::conversation_imports_impl(&session)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub(crate) async fn undo_conversation_import(
+    import_id: String,
+    state: State<'_, SessionState>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("undo_conversation_import", move || {
+        worker_bridge::undo_conversation_import_impl(&session, import_id)
     })
     .await
 }

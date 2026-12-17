@@ -12,7 +12,7 @@
 //! ## Dependencies
 //! - Parent scheduler facade for shared status initialization.
 //! - `audit` for audit artifact writes.
-//! - `std::process::Command` for production `schtasks.exe` calls.
+//! - `vault_build::command` for production `schtasks.exe` calls, so no console window opens.
 //! - A file-backed `schtasks` emulator when the debug sandbox is active
 //!   (`crate::sandbox`): registered tasks are XML files under
 //!   `<sandbox>/TaskScheduler`.
@@ -25,7 +25,7 @@
 use crate::test_support::TEST_WINDOWS_USER_ID_ENV;
 use anyhow::{Context, Result};
 #[cfg(not(test))]
-use std::process::{Command, Output};
+use std::process::Output;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -80,6 +80,8 @@ pub(super) fn windows_schedule_plan(
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <Enabled>true</Enabled>
   </Settings>
@@ -210,8 +212,9 @@ fn configured_windows_task_user_id() -> Option<String> {
 
 #[cfg(all(not(test), target_os = "windows"))]
 fn whoami_windows_user_id() -> Result<Option<String>> {
-    let output =
-        Command::new("whoami").output().context("resolving current Windows user with whoami")?;
+    let output = vault_build::command("whoami")
+        .output()
+        .context("resolving current Windows user with whoami")?;
     if !output.status.success() {
         return Ok(None);
     }
@@ -367,6 +370,7 @@ pub(super) fn windows_schedule_status(
                 .warnings
                 .push("Installed Task Scheduler XML no longer matches the current PathKeep schedule plan.".to_string());
             status.issues.push(ScheduleIssue {
+                kind: None,
                 code: "windows-task-mismatch".to_string(),
                 severity: "warning".to_string(),
                 title_key: "schedule.issueTaskMismatchTitle".to_string(),
@@ -406,6 +410,7 @@ pub(super) fn windows_schedule_status(
         plan.label, outcome.status_description
     ));
     status.issues.push(ScheduleIssue {
+        kind: None,
         code: if access_denied {
             "windows-task-access-denied"
         } else {
@@ -536,7 +541,8 @@ fn sandbox_schtasks(store: &Path, args: &[String]) -> Result<SchtasksOutcome> {
 
 #[cfg(not(test))]
 fn native_schtasks(args: &[String]) -> Result<SchtasksOutcome> {
-    let output = Command::new("schtasks").args(args).output().context("running schtasks.exe")?;
+    let output =
+        vault_build::command("schtasks").args(args).output().context("running schtasks.exe")?;
     let status_description = describe_process_output("schtasks", &args.join(" "), &output);
     Ok(SchtasksOutcome {
         success: output.status.success(),
@@ -603,6 +609,8 @@ struct WindowsTaskSemantics {
     logon_type: Option<String>,
     run_level: Option<String>,
     start_when_available: Option<bool>,
+    disallow_start_if_on_batteries: bool,
+    stop_if_going_on_batteries: bool,
 }
 
 impl WindowsTaskSemantics {
@@ -614,7 +622,13 @@ impl WindowsTaskSemantics {
         let settings = xml_element(task, "Settings").unwrap_or_default();
         let interval = xml_text(&time_trigger, "Interval")?;
 
+        let battery_setting = |tag| {
+            xml_text(&settings, tag).map_or(Some(true), |value| parse_windows_xml_bool(&value))
+        };
+
         Some(Self {
+            disallow_start_if_on_batteries: battery_setting("DisallowStartIfOnBatteries")?,
+            stop_if_going_on_batteries: battery_setting("StopIfGoingOnBatteries")?,
             command: normalize_windows_command(&xml_text(&exec, "Command")?),
             arguments: normalize_windows_arguments(&xml_text(&exec, "Arguments")?),
             repetition_minutes: parse_windows_iso_minutes(&interval)?,
@@ -627,7 +641,9 @@ impl WindowsTaskSemantics {
     }
 
     fn matches_expected(&self, expected: &Self) -> bool {
-        self.command == expected.command
+        self.disallow_start_if_on_batteries == expected.disallow_start_if_on_batteries
+            && self.stop_if_going_on_batteries == expected.stop_if_going_on_batteries
+            && self.command == expected.command
             && self.arguments == expected.arguments
             && self.repetition_minutes == expected.repetition_minutes
             && self.has_logon_trigger == expected.has_logon_trigger
@@ -802,6 +818,8 @@ mod tests {
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <Enabled>true</Enabled>
   </Settings>
@@ -854,6 +872,20 @@ mod tests {
     </Exec>
   </Actions>
 </Task>"#;
+
+    #[test]
+    fn windows_task_with_default_battery_restrictions_needs_reinstall() {
+        let on_battery = CANONICAL_TASK_XML.replace("Batteries>true", "Batteries>false");
+        assert!(windows_task_matches_plan(&on_battery, EXPECTED_TASK_XML));
+        for setting in ["DisallowStartIfOnBatteries", "StopIfGoingOnBatteries"] {
+            let element = format!("<{setting}>false</{setting}>");
+            assert!(
+                !windows_task_matches_plan(&on_battery.replace(&element, ""), EXPECTED_TASK_XML),
+                "{setting}"
+            );
+        }
+        assert!(!windows_task_matches_plan(CANONICAL_TASK_XML, EXPECTED_TASK_XML));
+    }
 
     #[test]
     fn windows_task_semantics_reject_behavior_drift() {

@@ -38,15 +38,16 @@ closing the Vault releases all sessions. App Lock keeps the Vault open.
 ### 現在的 History
 
 - **三個視圖**：時間線（依天分組，同一天內相隔 30 分鐘以上切成 session）、網站（所選範圍內去過的網站，按瀏覽次數，每次載 200 個、捲到底再載，沒有上限；每列帶該網站最近一頁的連結預覽縮圖，點一個切回時間線並篩選）、已加星（頁面與整個網站，附連結預覽縮圖、最多三個標籤與筆記預覽）。「整個網站」是照公共後綴清單切的網站（`deterministic-intelligence.md` §5.1）：舊版用「最後兩段」切，在舊版替 `*.github.io` 某一頁的網站加的星存成 `github.io`，涵蓋所有 `*.github.io`。現在每個 `*.github.io` 各是一個網站，那顆星會換成它底下每個造訪過的網站各一顆星，時間與設定檔照舊（用戶 2026-10-10 決定；`archive::sites`）；之後才第一次去的 `*.github.io` 網站不會自動有星。搜尋時改為結果列表，同一頁面只列一行並標出符合的瀏覽次數。
-- **搜尋框**：一個輸入框，打字 250 ms 後才寫進 URL 並查詢。三種方式：
-  - **全文**（預設）：串流的搜尋 session（`start_search` / `next_search_page` / `cancel_search`，[search.md](../architecture/search.md)），每頁一列，依相關度排序；§1 的進階語法（`site:`、`-詞`、`"片語"`、`OR`、`intitle:`、`inurl:`、`filetype:`、`after:` / `before:`、`note:` / `tag:`）由後端解析。搜尋框裡的「?」（點擊、鍵盤或滑鼠停留）打開語法速查（`search-help.tsx`）：每個運算子一個例子，點一下就填進搜尋框並切回全文；日期例子固定是上個月。只有 `tag:` 而沒有關鍵字的搜尋從 `url_tags` 找候選，不掃整個 `urls`（[ipc-performance.md](../architecture/ipc-performance.md) §6）。
+- **搜尋框**：一個輸入框，按 Enter 或框裡的搜尋鈕（無障礙名稱「搜尋」）才寫進 URL 並查詢，打字本身不查（用戶 2026-12-05：每次搜尋都搜整個 archive，見 [ux-principles.md](../design/ux-principles.md)「搜尋什麼時候開始」）。輸入法組字中的 Enter 是選字，不送出。搜尋鈕跟 Enter 一樣：框裡有還沒送出的字時亮起來；字已經搜過時淡灰但能按，按了（或 Enter）就重新搜尋一次，因為結果不會自己更新；框空著時不能按。點標籤、例子或進階搜尋開始的搜尋寫進網址之前又打的字，網址跟上時照樣留著。改了字還沒送出時，畫面照舊是上一次的結果，結果數下面一行「下面是「{上次的字}」的結果 · 按 Enter 搜尋新打的字」。Esc、清除鈕或把字刪光，馬上回到時間線。換搜尋方式或排序也算送出：用框裡現在的字照新的方式搜。送出新的搜尋時，上一次的結果淡化留著，新結果的第一批到了才換掉。三種方式：
+  - **全文**（預設）：串流的搜尋 session（`start_search` / `next_search_page` / `cancel_search`，[search.md](../architecture/search.md)），每頁一列，依相關度排序；§1 的進階語法（`site:`、`-詞`、`"片語"`、`OR`、`intitle:`、`inurl:`、`filetype:`、`after:` / `before:`、`note:` / `tag:`）由後端解析。搜尋框裡的「?」（點擊、鍵盤或滑鼠停留）打開語法速查（`search-help.tsx`）：每個運算子一個例子，點一下就填進搜尋框、切回全文並馬上搜尋；日期例子固定是上個月。只有 `tag:` 而沒有關鍵字的搜尋從 `url_tags` 找候選，不掃整個 `urls`（[ipc-performance.md](../architecture/ipc-performance.md) §6）。
   - **Regex**：同一個搜尋 session 加 `regex`，依選的排序（預設新到舊）。把查詢用 `/…/` 包起來時，不管選了哪種方式都當 regex。前端用 Rust `regex` 的規則檢查（`regex-dialect.ts`：群組、巢狀字元類、跳脫字元、重複次數），擋下 look-around、反向參照、atomic / 條件群組、Rust 不認得的跳脫字元與不是重複次數的 `{`，用白話說明哪裡不支援，不送出查詢，畫面保留上一批結果（淡化）。不再用 JavaScript `RegExp`：它會擋下 Rust 接受的寫法（`a++`、`(?i)`、`(?P<name>…)`）。只有編譯時才知道的錯誤（不存在的 Unicode 屬性、反向範圍、大小上限）仍會送到後端，畫面顯示「這個正規表示式無法執行」與 Rust 的訊息，不再是「搜尋沒有執行成功」。
     - **完整掃描**：逐段掃描全部符合篩選的訪問，漸進回傳去重後的頁面與目前計數；完成前不把計數標為精確。完成後的游標接續全域排序，分頁不重複頁面。取消或關閉 Vault 會終止搜尋。
   - **語意**：`search_ai_history`（AI 搜尋），只有 `ai.enabled`、`semanticIndexEnabled` 都開而且索引就緒時可選；否則自動退回全文。不可選時，按鈕的提示與結果數下方一行說明原因（未開啟、建立中、等待建立、已暫停、索引是空的、建立失敗、無法使用、archive 未設定），並連到 Settings → AI；可用時同一行寫出 provider 與模型、已索引頁數、更新時間，索引過期時提示去重建。日期、瀏覽器與網站篩選都交給後端（`search_ai_history`），先篩每次造訪再排名，所以頁面與筆數都是篩過的。
-- **進階搜尋**（搜尋框裡的滑桿圖示，2026-10-25）：不用記語法就能組出搜尋。「關鍵字」分頁照 Google 進階搜尋的欄位：包含所有這些字、完整詞組、其中任一個字、不包含這些字，再加只看某網站、標題或網址裡有的字、檔案類型、標籤（逗號分開，要全部都有）、備註提到的字、只看已加星；「樣式」分頁把 regex 拆成一段一段（這段文字、其中之一、一串數字、一個字、到下一個 / 為止的任何內容、任何內容），加上「從開頭開始」「到結尾為止」「區分大小寫」，並有幾個範例（GitHub 的 pull request 和 issue、Hacker News 討論串、YouTube 影片、Stack Overflow 問題）可以從那裡改。下方即時顯示會搜尋的字串；按「搜尋」就填進搜尋框並切到全文或 Regex。只組字串、不從搜尋框反推回表單（`words-query.ts`、`regex-pieces.ts`）；打開時如果搜尋框只有一般的字，會先填進「包含所有這些字」。
+- **進階搜尋**（搜尋框裡的滑桿圖示，2026-10-25）：不用記語法就能組出搜尋。「關鍵字」分頁照 Google 進階搜尋的欄位：包含所有這些字、完整詞組、其中任一個字、不包含這些字，再加只看某網站、標題或網址裡有的字、檔案類型、標籤（逗號分開，要全部都有）、備註提到的字、只看已加星；「樣式」分頁把 regex 拆成一段一段（這段文字、其中之一、一串數字、一個字、到下一個 / 為止的任何內容、任何內容），加上「從開頭開始」「到結尾為止」「區分大小寫」，並有幾個範例（GitHub 的 pull request 和 issue、Hacker News 討論串、YouTube 影片、Stack Overflow 問題）可以從那裡改。下方即時顯示會搜尋的字串；按「搜尋」就填進搜尋框、切到全文或 Regex 並馬上搜尋。只組字串、不從搜尋框反推回表單（`words-query.ts`、`regex-pieces.ts`）；打開時如果搜尋框只有一般的字，會先填進「包含所有這些字」。
 - **排序**（搜尋時篩選列右邊，URL `sort`）：最相關（全文預設）、最新的在前（依每個頁面最近一次瀏覽，regex 預設）、最早的在前（依每個頁面第一次瀏覽，列上顯示那一次）、最常瀏覽（依每個頁面在這次搜尋的範圍〔日期、瀏覽器等篩選〕內的瀏覽次數，一樣多的照最近一次；列上的次數就是排序用的那個數）。Regex 沒有「最相關」，語意搜尋只依意思排序（它的日期排序會變成關鍵字結果，`AiSearchSort`），選單裡照樣列出、不能選，並說明原因。選的排序在支援它的方式之間保留。
 - **篩選**：日期（今天、昨天、最近 7 天、最近 30 天、自訂起訖日）、瀏覽器（依瀏覽器種類，不是單一 profile）、網站（從網站視圖或 Insights 帶入的 chip）。全部寫在 URL（`date`、`browser`、`domain`），可一鍵清除。
-- **列表**：虛擬化、固定列高；cursor 分頁，捲到接近底部自動載下一頁（每頁 100 筆，語意每頁 50 筆）。全文與 regex 的結果數跟著串流更新：還沒數完時是「N+ 頁」（下限），數完換成精確的頁數與瀏覽次數。Regex 的下一頁接著第一頁讀到的排，不再每頁把整個 archive 重讀一次（2026-11-08，`architecture/search.md`）。
+- **畫面上的搜尋不會自己重來**（2026-12-05）：搜尋讀的是它開始那一刻的索引。之後備份、匯入、筆記或標籤寫進來，或索引追上了，結果照舊留著，結果上方一行「最近的變更不在這些結果裡。」和「重新搜尋」，按了才再搜（`useSearchStream` 只回頭看索引的進度：`search_indexer_state` 的 `appliedSeq` 超過這次搜尋的 `snapshotSeq` 就是有新的）。語意搜尋也一樣：新的語意索引發布時（更新或換了模型）結果不換，說明模型與索引的那行照舊寫回答這些結果的那個索引，同一則「最近的變更不在這些結果裡。」與「重新搜尋」出現在結果上方。下一頁載不出來（錯誤或游標失效）時，已載入的列都留著，清單最後寫「沒辦法載入更多結果。」和「重新搜尋」。
+- **列表**：虛擬化、固定列高；cursor 分頁，捲到接近底部自動載下一頁（每頁 100 筆，語意每頁 50 筆），新的一頁接在已載入的下面，前面的不動。全文與 regex 的結果數跟著串流更新：還沒數完時是「N+ 頁」（下限），數完換成精確的頁數與瀏覽次數；一筆都還沒找到時寫「正在搜尋…」，列表是載入中，數完之前不說「沒有找到結果」。精確的字沒有符合、改找拼法相近的頁面時，結果數下面多一行說明：找的時候「沒有完全符合「…」的結果，正在找拼法相近的頁面…」加「停止」（停下後已找到的留著，改成「已停止找拼法相近的頁面」加「重新搜尋」），找完是「沒有完全符合「…」的結果，這些是拼法相近的頁面」；語意搜尋的字詞部分換成拼法相近的時也說。Regex 的下一頁接著第一頁讀到的排，不再每頁把整個 archive 重讀一次（2026-11-08，`architecture/search.md`）。
 - **詳情面板**：標題、網址；在瀏覽器打開、加星 / 取消、複製連結；連結預覽（og:image，固定 1.91 : 1 的框，見 [og-images.md](og-images.md) §4）；總瀏覽次數、第一次與最近一次瀏覽、來源瀏覽器（`get_url_detail`）；最近 12 週每週瀏覽數；同一 session 的其他頁面；標籤（點標籤就搜尋 `tag:名稱`，見 [annotations.md](annotations.md) §4）；備註。
 - **鍵盤**：↑↓ 移動選取、Enter 在瀏覽器打開、Esc 關閉面板。
 - **回滾**：介面上只有匯入批次（Takeout 與瀏覽器檔案）能「復原」與「還原」（Backup → 近期匯入）。
@@ -60,8 +61,8 @@ closing the Vault releases all sessions. App Lock keeps the Vault open.
 - §1 依頁面類型、來源途徑、run / 匯入批次篩選；依單一 profile 篩選（現在只能依瀏覽器種類）。
 - §1 單條記錄的可選顯示欄位（訪問次數、來源途徑、分類、provenance、metadata versions…）與其設定。
 - §1 詳情面板的 typed count、來源途徑與 referrer、provenance（run id）、標題歷史版本與 diff。
-- §1 從 History 直接匯出目前篩選結果（Settings → Storage 只能匯出整個歷史）。
-- §2 Audit Ledger 的 run timeline 篩選、與上一筆的 summary delta、展開預覽某次 run 寫入的記錄、回滾 / 取消回滾**備份** run（現在只有匯入批次能復原）、archive 快照的手動觸發。Settings → Storage「從安全副本還原」可列出並還原整個 archive 快照。
+- §1 從 History 直接匯出目前篩選結果（Settings → 瀏覽紀錄只能匯出整個歷史）。
+- §2 Audit Ledger 的 run timeline 篩選、與上一筆的 summary delta、展開預覽某次 run 寫入的記錄、回滾 / 取消回滾**備份** run（現在只有匯入批次能復原）、archive 快照的手動觸發。Settings → Storage「從安全副本還原」可列出 archive 快照，並還原其中的瀏覽紀錄（Agent 對話不動）。
 
 ---
 
@@ -92,7 +93,7 @@ closing the Vault releases all sessions. App Lock keeps the Vault open.
 - **虛擬滾動**：列表使用虛擬化（只渲染可見區域的 DOM），無論總記錄數多大，渲染成本恆定。
 - **分頁加載**：列表和搜尋結果走 cursor-based pagination，永遠只加載一頁。UI 必須在結果列表上方與底部分頁列都直接顯示「當前頁 / 總頁數」，提供第一頁 / 上一頁 / 下一頁 / 最後一頁、跳頁與每頁筆數控制（例如 25 / 50 / 100 / 200），避免用戶在跳頁時失去定位。每頁筆數選擇屬於 Explorer 偏好，離開頁面或重啟 app 後都要保留。
 - **時間軸不觸發全表掃描**：拖動時的密度可視化來自聚合表，點擊展開某一天才查詢該天的具體記錄。
-- **搜尋完整覆蓋**：Unicode 正規化、繁簡及重音 folding、短別名、前綴、片語與 CJK 形式維持一致。一般搜尋沒有結果時可使用拼字容錯；模糊搜尋也必須檢查全部符合候選，不能截斷後再排名。
+- **搜尋完整覆蓋**：Unicode 正規化、繁簡及重音 folding、短別名、前綴、片語與 CJK 形式維持一致。一般搜尋沒有完全符合的結果時，自動改找拼法相近的頁面（Claude 2026-12-14 決定「自動找，但馬上說」）：切換的那一刻畫面就說「沒有完全符合「…」的結果，正在找拼法相近的頁面…」，可以停下或改字；找到的結果標明是拼法相近的，什麼都沒找到時也說連拼法相近的都沒有。模糊搜尋也必須檢查全部符合候選，不能截斷後再排名。
 - **Favicon 不進主列表 payload**：Explorer 的主 `query_history` response 只回 row metadata；列表先用 placeholder reveal，再以 page-scoped batched lookup 補 icon，避免 favicon bytes / base64 序列化卡住首屏與翻頁。
 - **Favicon 導入去重**：新導入的 favicon image bytes 必須在 ingest 階段去重存放，避免同一張 icon 在 archive 裡被重複寫入多次，拖高磁盤與後續 recall payload 成本。
 - **Favicon domain fallback 必須是 lazy、indexed、time-aware**：當某筆 history row 沒有可用的 exact page icon 時，hydration 允許依序嘗試同 profile / 跨 profile 的同 host、同 registrable domain 已保存 icon；exact page lookup 必須維持快路徑，host / registrable-domain fallback 只能在 miss 後分級嘗試，每級都必須用 indexed `LIMIT 1` 先選出候選後才讀取 `favicon_blobs`。fallback 查詢必須只走 `favicons` 的 page / host / registrable-domain 索引，不得把 favicon bytes 拉進主列表查詢，也不得做全表掃描或把多級候選合成會擴大排序面的 monolithic SQL。只要 lookup 帶 visit time，所有候選 icon 的 `last_updated_ms` 都必須早於或等於該 visit time，避免網站多年後換 icon 時把舊訪問紀錄在讀取層刷成新 icon。
@@ -113,7 +114,7 @@ closing the Vault releases all sessions. App Lock keeps the Vault open.
   - 不支援 Google 的 language / region / usage rights / related / image-only operators，因為 v0.1 archive 不保存或不能本地證明這些 web-index 屬性。
 - **Regex 搜尋**：Explorer 提供顯式的正則模式，用於 URL / title 的手動進階檢索。
   - **切換按鈕**：搜尋列旁有 toggle button，讓用戶在 關鍵詞模式和 regex 模式之間切換。切換時保留目前輸入的搜尋字串。（v0.4：三種方式共用一個 placeholder。）
-  - **Client-side regex 驗證**：每次輸入變更時即時驗證 pattern 合法性。Regex dialect 以後端 Rust `regex` crate 為準；look-around / backreference 這類 JavaScript 可接受但 Rust 不支援的語法必須在 UI 先擋下。Invalid regex 直接在 UI 阻止查詢並顯示錯誤訊息（如 "Invalid regex: unterminated group"），同時保留目前可見的搜尋結果不被清空。
+  - **Client-side regex 驗證**：送出時（Enter、搜尋鈕）先驗證 pattern 合法性，不合法就不送到後端（2026-12-05 起不再邊打邊搜，驗證跟著送出走）。Regex dialect 以後端 Rust `regex` crate 為準；look-around / backreference 這類 JavaScript 可接受但 Rust 不支援的語法必須在 UI 先擋下。Invalid regex 直接在 UI 阻止查詢並顯示錯誤訊息（如 "Invalid regex: unterminated group"），同時保留目前可見的搜尋結果不被清空。
   - **URL 參數**：regex 模式透過 `?regex=1` query string 持久化，讓搜尋結果可分享、可書籤、可重新載入。與其他 Explorer filter 參數（`q`、`profileId`、`domain` 等）正交組合。
   - 這個模式必須清楚標示自己不是 day-one 快速路徑；UI 先驗證 pattern，再執行 scoped query。
 - **複合篩選**，可疊加使用：
@@ -138,7 +139,7 @@ closing the Vault releases all sessions. App Lock keeps the Vault open.
 
 - M1 已交付：Explorer 的 regex toggle、client-side validation、`?regex=1` URL 參數、post-filter 執行路徑。（v0.4：History 的 `?mode=regex`，後端執行。）
 - 目前 regex 支援 URL 和 title 欄位的匹配；不支援 page content 或 enrichment 欄位。
-- regex 搜尋結果與 關鍵詞搜尋結果共用相同的 list / detail 介面，切換模式不改變下游 UX。（v0.4 的 History 沒有匯出；整個 archive 的匯出在 Settings → Storage。）
+- regex 搜尋結果與 關鍵詞搜尋結果共用相同的 list / detail 介面，切換模式不改變下游 UX。（v0.4 的 History 沒有匯出；整個歷史的匯出在 Settings → 瀏覽紀錄。）
 
 ### 單條記錄顯示
 

@@ -37,67 +37,116 @@ export const settingsAi = defineMessages({
         ready:
           'The index made with {model} is complete, so semantic search uses it right away.',
         newIndex:
-          '{model} needs its own index: {count} visits, read in the background once you choose Build index. Nothing starts before that.',
+          '{model} needs its own index: {count} pages, read in the background once you choose Build index. Nothing starts before that.',
         newIndexCounting:
           '{model} needs its own index, read from your history in the background once you choose Build index. Nothing starts before that.',
         newIndexLater:
-          '{model} needs its own index: {count} visits, read in the background once semantic search is on.',
+          '{model} needs its own index: {count} pages, read in the background once semantic search is on.',
         newIndexLaterCounting:
           '{model} needs its own index, read from your history in the background once semantic search is on.',
         replaces:
           'Once it is complete, the index made with {old} is deleted. Going back to {old} means building that index again.',
         dropsUnfinished_one:
-          'The unfinished index made with {model} ({count} visit) is not kept: it is deleted the next time an index is built or updated.',
+          'The unfinished index made with {model} ({count} page) is not kept: it is deleted the next time an index is built or updated.',
         dropsUnfinished_other:
-          'The unfinished index made with {model} ({count} visits) is not kept: it is deleted the next time an index is built or updated.',
+          'The unfinished index made with {model} ({count} pages) is not kept: it is deleted the next time an index is built or updated.',
         service:
           'From then on every semantic search goes to {name}. When it isn’t running or can’t be reached, semantic search doesn’t work and no other model stands in; keyword search still works.',
         static:
           'It is a static embedding model: very fast, but it finds pages by meaning less well than the usual contextual embedding models.',
         download: 'Building its index first downloads it once, about {size}.',
+        diskWhileBuilding:
+          'While it is built, both indexes are on this computer; the one you have now takes {size}.',
+        diskNow: 'The index on this computer takes {size} now.',
+        diskWhileOff:
+          'Semantic search is off, so no new index is built, and the one you have now stays on this computer: {size}. To get the space back, use Free… in Settings › AI, or Free up space in Settings › Storage.',
       },
       modelChange:
-        'Another model needs its own index ({count} visits). Nothing starts until you build it in Settings → AI; until it is complete, semantic search keeps using {old}.',
+        'Another model needs its own index ({count} pages). Nothing starts until you build it in Settings → AI; until it is complete, semantic search keeps using {old}.',
       modelChangeCounting:
         'Another model needs its own index. Nothing starts until you build it in Settings → AI; until it is complete, semantic search keeps using {old}.',
       modelChangeLater:
-        'Another model needs its own index ({count} visits). You can build it once semantic search is on.',
+        'Another model needs its own index ({count} pages). You can build it once semantic search is on.',
       modelChangeLaterCounting:
         'Another model needs its own index. You can build it once semantic search is on.',
       description:
         'Find pages by meaning, not only by keywords. The model runs on this computer. It downloads once, about {size}.',
       offNote: 'Turning it off keeps the downloaded model.',
+      kept: {
+        line: 'The index is still on this computer, unused: {size}.',
+        free: 'Free…',
+        freeLabel: 'Free the semantic search index kept on this computer',
+        title: 'Free the semantic search index?',
+        reading: 'Reading the index’s size…',
+        body: 'This deletes the semantic search index from this computer, for every model it was built with: {size}. If you turn semantic search on later, the index is built again from the start, which can take a long time on a big archive. Your visits, full-text search and saved page text stay.',
+        nothing: 'There’s nothing to free: the index is already gone.',
+        changed:
+          'The index changed since its size was read. Here is its size now.',
+        confirm: 'Free {size}',
+        freeing: 'Freeing…',
+        done: 'Freed {size}',
+        busy: 'An index job or another archive task is running. Try again after it ends.',
+        inUse:
+          'Semantic search is on again, so the index is in use and can’t be freed.',
+        readFailed: 'Could not read the index’s size: {message}',
+        failed: 'Could not free the index: {message}',
+      },
       downloading: 'Downloading the language model…',
       downloadProgress: '{done} of {total}',
       cancel: 'Cancel',
       downloadFailed: 'The download did not finish. {message}',
+      downloadStalled_one:
+        'The download did not finish: nothing came from it for {count} minute.',
+      downloadStalled_other:
+        'The download did not finish: nothing came from it for {count} minutes.',
+      waitingArchive: 'Waiting for another archive task to finish…',
+      waitingPrevious: 'Waiting for the previous download to stop…',
+      stopping: 'Stopping the download…',
+      choiceChanged: {
+        service:
+          'Another window chose {name} for semantic search, so nothing was downloaded or built here. Nothing was sent to {name}.',
+        inApp:
+          'Another window chose the in-app static model for semantic search, so nothing was built here.',
+      },
       modelMissing: 'The model is not downloaded yet.',
       download: 'Download',
       retry: 'Try again',
-      indexed_one: '{count} visit indexed',
-      indexed_other: '{count} visits indexed',
+      indexed_one: '{count} page indexed',
+      indexed_other: '{count} pages indexed',
       lastIndexed: 'Last indexed {when}',
       nothingIndexed: 'Nothing indexed yet.',
+      phases: {
+        planning: 'Preparing the index…',
+        pages: 'Reading every page…',
+        changes: 'Reading the pages that changed…',
+        searches: 'Indexing search terms…',
+        merging: 'Combining the index’s files…',
+      },
+      pausedPhase: 'Paused during: {phase}',
       indexing: 'Building the index…',
-      indexProgress: '{done} of {total} visits',
-      speed: '{rate} a second',
-      etaSoon: 'under a minute left',
-      etaMinutes_one: 'about {count} minute left',
-      etaMinutes_other: 'about {count} minutes left',
-      etaHours: 'about {hours} h {minutes} min left',
+      indexProgress: '{done} of {total} pages',
+      speed: '{rate} pages read/s',
+      etaSoon: 'under a minute left in this step',
+      etaMinutes_one: 'about {count} minute left in this step',
+      etaMinutes_other: 'about {count} minutes left in this step',
+      etaHours: 'about {hours} h {minutes} min left in this step',
       indexWaiting: 'Waiting for other background work to finish…',
       needsBuild:
-        '{model} has no index yet. Building it reads {count} visits in the background, and you can pause it at any time.',
+        '{model} has no index yet. Building it reads {count} pages in the background, and you can pause it at any time.',
       needsBuildCounting:
         '{model} has no index yet. Building it reads your history in the background, and you can pause it at any time.',
+      movesOlder:
+        'This version keeps the semantic index a different way. Choose Build index to move the old index over; the texts it already has are not sent to the embeddings service again.',
+      movesOlderInApp:
+        'This version keeps the semantic index a different way. Choose Build index to move the old index over.',
       unfinished_one:
-        'The index made with {model} is not finished: {count} visit so far.',
+        'The index made with {model} is not finished: {count} page so far.',
       unfinished_other:
-        'The index made with {model} is not finished: {count} visits so far.',
+        'The index made with {model} is not finished: {count} pages so far.',
       meanwhilePrevious:
         'Until it is complete, semantic search keeps using {model}.',
       meanwhilePartial:
-        'Until it is complete, searching by meaning only finds visits already indexed.',
+        'Until it is complete, searching by meaning only finds pages already indexed.',
       meanwhileCurrent_one:
         'Until this finishes, search uses the index you have now: {count} page.',
       meanwhileCurrent_other:
@@ -105,21 +154,21 @@ export const settingsAi = defineMessages({
       olderText:
         'This index was made from an older version of the page text, which also carried visit times and leftover page code. It still works; rebuilt, it finds pages by meaning more reliably.',
       olderTextUnfinished:
-        'The visits indexed so far were read the older way. Start over to read every visit the current way, or continue and keep them.',
+        'The pages indexed so far were read the older way. Start over to read every page the current way, or continue and keep them.',
       rebuildIndex: 'Rebuild index',
       startOver: 'Start over',
       build: 'Build index',
       continue: 'Continue',
       pause: 'Pause',
       cancelBuild: 'Cancel',
-      inBackground: 'Background work',
-      pausedByUser: 'Paused at {done} of {total} visits.',
+      inBackground: 'Background tasks',
+      pausedByUser: 'Paused at {done} of {total} pages.',
       pausedByService:
         '{name} could not run the model, so building the index is paused. It said: {message}',
       pausedByQueue:
         'All background work is paused. Building the index goes on when it resumes.',
       actionFailed: 'Could not do that. {message}',
-      autoUpdate: 'Index new visits after each backup',
+      autoUpdate: 'Update the index after each backup',
       autoUpdateNote: 'Starts once the index is complete.',
       indexFailed: 'Indexing failed. Rebuild the search index to try again.',
       indexIncomplete: 'The index is incomplete. Rebuild it to fix this.',
@@ -195,6 +244,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           'Optional: only for a server on this computer that asks for one. It is kept in the system keychain.',
         apiKeyKeep: 'Leave it empty to keep the saved key.',
+        apiKeyNotSent:
+          'The saved key was for another server or service, so it is not sent here. Type this one’s key if it needs one.',
         optionalLater:
           'You can finish setup, including the API key and a connection test, later in Settings → AI.',
       },
@@ -203,6 +254,7 @@ export const settingsAi = defineMessages({
         search: 'Find a model',
         empty: 'No model matches.',
         loading: 'Reading the service’s models…',
+        keyForThisAddress: 'Type this service’s API key to see its models.',
         found_one: '{count} model on this service. Pick it, or type a name.',
         found_other:
           '{count} models on this service. Pick one, or type a name.',
@@ -274,9 +326,9 @@ export const settingsAi = defineMessages({
       needsSemantic: 'Turn on local semantic search first.',
       dialogTitle: 'Rebuild the search index?',
       dialogBody_one:
-        'This indexes {count} visit again, in the background: you can keep using PathKeep, and its progress shows here. Search keeps using the current index until the new one is ready, so the disk holds both until then. Your history is not changed.',
+        'This indexes {count} page again, in the background: you can keep using PathKeep, and its progress shows here. Search keeps using the current index until the new one is ready, so the disk holds both until then. Your history is not changed.',
       dialogBody_other:
-        'This indexes {count} visits again, in the background: you can keep using PathKeep, and its progress shows here. Search keeps using the current index until the new one is ready, so the disk holds both until then. Your history is not changed.',
+        'This indexes {count} pages again, in the background: you can keep using PathKeep, and its progress shows here. Search keeps using the current index until the new one is ready, so the disk holds both until then. Your history is not changed.',
       dialogBodyUnknown:
         'This indexes your whole history again. It can take a while. Search keeps using the current index until the new one is ready, so the disk holds both until then. Your history is not changed.',
       confirm: 'Rebuild',
@@ -346,72 +398,115 @@ export const settingsAi = defineMessages({
         onSave: '保存后，语义搜索就换成这个模型：',
         ready: '用 {model} 建立的索引已经完整，语义搜索会直接用它。',
         newIndex:
-          '{model} 需要自己的索引：在后台读取 {count} 条访问记录，等你点“建立索引”才开始，在此之前什么都不会做。',
+          '{model} 需要自己的索引：在后台读取 {count} 个页面，等你点“建立索引”才开始，在此之前什么都不会做。',
         newIndexCounting:
           '{model} 需要自己的索引：在后台读取你的历史，等你点“建立索引”才开始，在此之前什么都不会做。',
         newIndexLater:
-          '{model} 需要自己的索引：开启语义搜索后在后台读取 {count} 条访问记录。',
+          '{model} 需要自己的索引：开启语义搜索后在后台读取 {count} 个页面。',
         newIndexLaterCounting:
           '{model} 需要自己的索引：开启语义搜索后在后台读取你的历史。',
         replaces:
           '新索引完成后，用 {old} 建立的索引会被删除。之后想换回 {old}，就得重新建立它的索引。',
         dropsUnfinished_one:
-          '用 {model} 建立、还没完成的索引（{count} 条访问记录）不会保留：下次建立或更新索引时就会删除。',
+          '用 {model} 建立、还没完成的索引（{count} 个页面）不会保留：下次建立或更新索引时就会删除。',
         dropsUnfinished_other:
-          '用 {model} 建立、还没完成的索引（{count} 条访问记录）不会保留：下次建立或更新索引时就会删除。',
+          '用 {model} 建立、还没完成的索引（{count} 个页面）不会保留：下次建立或更新索引时就会删除。',
         service:
           '之后每次语义搜索都要经过 {name}。它没开或连不上时，语义搜索就用不了，也没有别的模型顶替；关键词搜索照常可用。',
         static:
           '它是静态嵌入模型：非常快，但找意思相近的页面不如一般的上下文嵌入模型。',
         download: '建立索引前要先下载一次，约 {size}。',
+        diskWhileBuilding:
+          '建立期间，两份索引都在这台电脑上；现在这份占用 {size}。',
+        diskNow: '这台电脑上的索引现在占用 {size}。',
+        diskWhileOff:
+          '语义搜索已关闭，所以不会建立新索引，现在的索引会留在这台电脑上：{size}。要拿回这些空间，可以用“设置 › AI”里的“释放…”，或“设置 › 存储”里的“释放空间”。',
       },
       modelChange:
-        '换成别的模型需要它自己的索引（{count} 条访问记录）。要在“设置 → AI”里建立才会开始；建好之前，语义搜索继续用 {old}。',
+        '换成别的模型需要它自己的索引（{count} 个页面）。要在“设置 → AI”里建立才会开始；建好之前，语义搜索继续用 {old}。',
       modelChangeCounting:
         '换成别的模型需要它自己的索引。要在“设置 → AI”里建立才会开始；建好之前，语义搜索继续用 {old}。',
       modelChangeLater:
-        '换成别的模型需要它自己的索引（{count} 条访问记录）。打开语义搜索后就能建立。',
+        '换成别的模型需要它自己的索引（{count} 个页面）。打开语义搜索后就能建立。',
       modelChangeLaterCounting:
         '换成别的模型需要它自己的索引。打开语义搜索后就能建立。',
       description:
         '按含义而不只是关键词来查找页面。模型在这台电脑上运行，只需下载一次，约 {size}。',
       offNote: '关闭后会保留已下载的模型。',
+      kept: {
+        line: '索引还留在这台电脑上，没有被用到：{size}。',
+        free: '释放…',
+        freeLabel: '释放留在这台电脑上的语义搜索索引',
+        title: '释放语义搜索索引？',
+        reading: '正在读取索引的大小…',
+        body: '这会从这台电脑删除语义搜索索引，包括用每个模型建立的：{size}。之后再打开语义搜索，索引会从头建立，存档大时可能要很久。你的访问记录、全文搜索和保存的网页正文都会保留。',
+        nothing: '没有可以释放的：索引已经不在了。',
+        changed: '读取大小之后索引有了变化。这是它现在的大小。',
+        confirm: '释放 {size}',
+        freeing: '正在释放…',
+        done: '已释放 {size}',
+        busy: '有索引任务或其他存档任务正在进行。等它结束再试。',
+        inUse: '语义搜索又打开了，索引正在使用，不能释放。',
+        readFailed: '无法读取索引的大小：{message}',
+        failed: '无法释放索引：{message}',
+      },
       downloading: '正在下载语言模型…',
       downloadProgress: '{done} / {total}',
       cancel: '取消',
       downloadFailed: '下载没有完成。{message}',
+      downloadStalled_one: '下载没有完成：已经 {count} 分钟没有任何动静。',
+      downloadStalled_other: '下载没有完成：已经 {count} 分钟没有任何动静。',
+      waitingArchive: '正在等另一项存档任务完成…',
+      waitingPrevious: '正在等上一次下载停止…',
+      stopping: '正在停止下载…',
+      choiceChanged: {
+        service:
+          '另一个窗口已把语义搜索改用 {name}，所以这里没有下载也没有建立索引，也没有任何内容发送给 {name}。',
+        inApp:
+          '另一个窗口已把语义搜索改用应用内置静态模型，所以这里没有建立索引。',
+      },
       modelMissing: '模型还没有下载。',
       download: '下载',
       retry: '重试',
-      indexed_one: '已索引 {count} 条访问记录',
-      indexed_other: '已索引 {count} 条访问记录',
+      indexed_one: '已索引 {count} 个页面',
+      indexed_other: '已索引 {count} 个页面',
       lastIndexed: '上次索引：{when}',
       nothingIndexed: '还没有索引任何内容。',
+      phases: {
+        planning: '正在准备索引…',
+        pages: '正在读取每个页面…',
+        changes: '正在读取有变动的页面…',
+        searches: '正在为搜索词建立索引…',
+        merging: '正在合并索引文件…',
+      },
+      pausedPhase: '已暂停：{phase}',
       indexing: '正在建立索引…',
-      indexProgress: '{done} / {total} 条访问记录',
-      speed: '每秒 {rate} 条',
-      etaSoon: '剩不到一分钟',
-      etaMinutes_one: '大约还要 {count} 分钟',
-      etaMinutes_other: '大约还要 {count} 分钟',
-      etaHours: '大约还要 {hours} 小时 {minutes} 分钟',
-      indexWaiting: '正在等其他后台任务完成…',
+      indexProgress: '{done} / {total} 个页面',
+      speed: '每秒读取 {rate} 个页面',
+      etaSoon: '本阶段剩不到一分钟',
+      etaMinutes_one: '本阶段大约还要 {count} 分钟',
+      etaMinutes_other: '本阶段大约还要 {count} 分钟',
+      etaHours: '本阶段大约还要 {hours} 小时 {minutes} 分钟',
+      indexWaiting: '正在等其他后台工作完成…',
       needsBuild:
-        '{model} 还没有索引。建立索引会在后台读取 {count} 条访问记录，随时可以暂停。',
+        '{model} 还没有索引。建立索引会在后台读取 {count} 个页面，随时可以暂停。',
       needsBuildCounting:
         '{model} 还没有索引。建立索引会在后台读取你的历史，随时可以暂停。',
-      unfinished_one:
-        '用 {model} 建立的索引还没完成：目前 {count} 条访问记录。',
-      unfinished_other:
-        '用 {model} 建立的索引还没完成：目前 {count} 条访问记录。',
+      movesOlder:
+        '这个版本用不同的方式保存语义索引。点“建立索引”把旧索引搬过来，旧索引已有的文字不会再发送给嵌入服务。',
+      movesOlderInApp:
+        '这个版本用不同的方式保存语义索引。点“建立索引”把旧索引搬过来。',
+      unfinished_one: '用 {model} 建立的索引还没完成：目前 {count} 个页面。',
+      unfinished_other: '用 {model} 建立的索引还没完成：目前 {count} 个页面。',
       meanwhilePrevious: '完成之前，语义搜索继续用 {model}。',
-      meanwhilePartial: '完成之前，按含义搜索只找得到已经建立索引的访问记录。',
+      meanwhilePartial: '完成之前，按含义搜索只找得到已经建立索引的页面。',
       meanwhileCurrent_one: '完成之前，搜索继续用现有的索引：{count} 个页面。',
       meanwhileCurrent_other:
         '完成之前，搜索继续用现有的索引：{count} 个页面。',
       olderText:
         '这份索引是用旧版的页面文字建立的，里面还夹着访问时间和网页代码残片。它照样能用；重建之后，按含义搜索会找得更准。',
       olderTextUnfinished:
-        '目前已经建立索引的访问记录是用旧方式读的。可以从头重来，用现在的方式读每一条访问记录；也可以继续，保留已经建好的部分。',
+        '目前已经建立索引的页面是用旧方式读的。可以从头重来，用现在的方式读每一个页面；也可以继续，保留已经建好的部分。',
       rebuildIndex: '重建索引',
       startOver: '从头重来',
       build: '建立索引',
@@ -419,12 +514,12 @@ export const settingsAi = defineMessages({
       pause: '暂停',
       cancelBuild: '取消',
       inBackground: '后台任务',
-      pausedByUser: '已暂停：{done} / {total} 条访问记录。',
+      pausedByUser: '已暂停：{done} / {total} 个页面。',
       pausedByService:
         '{name} 没能运行这个模型，建立索引已暂停。它的回复：{message}',
-      pausedByQueue: '所有后台任务都已暂停，恢复后会继续建立索引。',
+      pausedByQueue: '所有后台工作都已暂停，恢复后会继续建立索引。',
       actionFailed: '没能完成这个操作。{message}',
-      autoUpdate: '每次备份后为新的访问记录建立索引',
+      autoUpdate: '每次备份后更新索引',
       autoUpdateNote: '索引完成后才会开始。',
       indexFailed: '建立索引失败。请重建搜索索引再试一次。',
       indexIncomplete: '索引不完整。请重建索引来修复。',
@@ -492,6 +587,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           '可不填：只有这台电脑上要求密钥的服务器才需要。密钥保存在系统钥匙串里。',
         apiKeyKeep: '留空就保留已保存的密钥。',
+        apiKeyNotSent:
+          '已保存的密钥是给另一台服务器或另一种服务的，不会送到这里。这里需要密钥的话，请输入它的密钥。',
         optionalLater:
           '之后可以在「设置 → AI」里完成设置，包括 API 密钥和连接测试。',
       },
@@ -500,6 +597,7 @@ export const settingsAi = defineMessages({
         search: '查找模型',
         empty: '没有相符的模型。',
         loading: '正在读取服务上的模型…',
+        keyForThisAddress: '输入这个服务的 API 密钥，才能看到它的模型。',
         found_one: '服务上有 {count} 个模型。选一个，或输入名称。',
         found_other: '服务上有 {count} 个模型。选一个，或输入名称。',
         none: '服务上还没有模型。先在那里下载或加载一个，或输入名称。',
@@ -568,9 +666,9 @@ export const settingsAi = defineMessages({
       needsSemantic: '请先开启本地语义搜索。',
       dialogTitle: '要重建搜索索引吗？',
       dialogBody_one:
-        '这会在后台重新索引 {count} 条访问记录，期间可以照常使用 PathKeep，进度显示在这里。新索引建好之前，搜索继续用现有的索引，所以这段时间磁盘上会同时有两份。你的历史不会被更改。',
+        '这会在后台重新索引 {count} 个页面，期间可以照常使用 PathKeep，进度显示在这里。新索引建好之前，搜索继续用现有的索引，所以这段时间磁盘上会同时有两份。你的历史不会被更改。',
       dialogBody_other:
-        '这会在后台重新索引 {count} 条访问记录，期间可以照常使用 PathKeep，进度显示在这里。新索引建好之前，搜索继续用现有的索引，所以这段时间磁盘上会同时有两份。你的历史不会被更改。',
+        '这会在后台重新索引 {count} 个页面，期间可以照常使用 PathKeep，进度显示在这里。新索引建好之前，搜索继续用现有的索引，所以这段时间磁盘上会同时有两份。你的历史不会被更改。',
       dialogBodyUnknown:
         '这会重新索引你的全部历史，可能要花一些时间。新索引建好之前，搜索继续用现有的索引，所以这段时间磁盘上会同时有两份。你的历史不会被更改。',
       confirm: '重建',
@@ -580,7 +678,7 @@ export const settingsAi = defineMessages({
     tuning: {
       title: '搜索排序',
       description:
-        '在“历史”中按意思搜索时，结果如何排序。它会合并两份列表：文字相符的网页和意思相近的网页，再把加星的网页稍微往前排。',
+        '在“记录”中按意思搜索时，结果如何排序。它会合并两份列表：文字相符的网页和意思相近的网页，再把加星的网页稍微往前排。',
       needsSemantic: '只在开启本机语意搜索时使用。现在也可以先设置。',
       k: {
         label: '排名平滑',
@@ -639,83 +737,128 @@ export const settingsAi = defineMessages({
         onSave: '儲存後，語意搜尋就換成這個模型：',
         ready: '用 {model} 建立的索引已經完整，語意搜尋會直接用它。',
         newIndex:
-          '{model} 要有自己的索引：在背景讀取 {count} 次造訪，等你按「建立索引」才開始，在那之前什麼都不會做。',
+          '{model} 要有自己的索引：在背景讀取 {count} 個頁面，等你按「建立索引」才開始，在那之前什麼都不會做。',
         newIndexCounting:
           '{model} 要有自己的索引：在背景讀取你的歷史，等你按「建立索引」才開始，在那之前什麼都不會做。',
         newIndexLater:
-          '{model} 要有自己的索引：開啟語意搜尋後在背景讀取 {count} 次造訪。',
+          '{model} 要有自己的索引：開啟語意搜尋後在背景讀取 {count} 個頁面。',
         newIndexLaterCounting:
           '{model} 要有自己的索引：開啟語意搜尋後在背景讀取你的歷史。',
         replaces:
           '新索引完成後，用 {old} 建立的索引會被刪除。之後想換回 {old}，就得重新建它的索引。',
         dropsUnfinished_one:
-          '用 {model} 建立、還沒完成的索引（{count} 次造訪）不會保留：下次建立或更新索引時就會刪除。',
+          '用 {model} 建立、還沒完成的索引（{count} 個頁面）不會保留：下次建立或更新索引時就會刪除。',
         dropsUnfinished_other:
-          '用 {model} 建立、還沒完成的索引（{count} 次造訪）不會保留：下次建立或更新索引時就會刪除。',
+          '用 {model} 建立、還沒完成的索引（{count} 個頁面）不會保留：下次建立或更新索引時就會刪除。',
         service:
           '之後每次語意搜尋都要經過 {name}。它沒開或連不上時，語意搜尋就不能用，也沒有別的模型頂替；關鍵字搜尋照常可用。',
         static:
           '它是靜態嵌入模型：非常快，但找意思相近的頁面不如一般的上下文嵌入模型。',
         download: '建索引前要先下載一次，約 {size}。',
+        diskWhileBuilding:
+          '建立期間，兩份索引都在這台電腦上；現在這份佔用 {size}。',
+        diskNow: '這台電腦上的索引現在佔用 {size}。',
+        diskWhileOff:
+          '語意搜尋關著，所以不會建立新索引，現在的索引會留在這台電腦上：{size}。要拿回這些空間，可以用「設定 › AI」裡的「釋放…」，或「設定 › 儲存」裡的「釋放空間」。',
       },
       modelChange:
-        '換成別的模型需要它自己的索引（{count} 次造訪）。要在「設定 → AI」裡建立才會開始；建好之前，語意搜尋繼續用 {old}。',
+        '換成別的模型需要它自己的索引（{count} 個頁面）。要在「設定 → AI」裡建立才會開始；建好之前，語意搜尋繼續用 {old}。',
       modelChangeCounting:
         '換成別的模型需要它自己的索引。要在「設定 → AI」裡建立才會開始；建好之前，語意搜尋繼續用 {old}。',
       modelChangeLater:
-        '換成別的模型需要它自己的索引（{count} 次造訪）。開啟語意搜尋後就能建立。',
+        '換成別的模型需要它自己的索引（{count} 個頁面）。開啟語意搜尋後就能建立。',
       modelChangeLaterCounting:
         '換成別的模型需要它自己的索引。開啟語意搜尋後就能建立。',
       description:
         '依含義而不只是關鍵字來尋找頁面。模型在這台電腦上執行，只需下載一次，約 {size}。',
       offNote: '關閉後會保留已下載的模型。',
+      kept: {
+        line: '索引還留在這台電腦上，沒有被用到：{size}。',
+        free: '釋放…',
+        freeLabel: '釋放留在這台電腦上的語意搜尋索引',
+        title: '釋放語意搜尋索引？',
+        reading: '正在讀取索引的大小…',
+        body: '這會從這台電腦刪除語意搜尋索引，包括用每個模型建立的：{size}。之後再打開語意搜尋，索引會從頭建立，存檔大時可能要很久。你的造訪記錄、全文搜尋和儲存的網頁內文都會保留。',
+        nothing: '沒有可以釋放的：索引已經不在了。',
+        changed: '讀取大小之後索引有了變化。這是它現在的大小。',
+        confirm: '釋放 {size}',
+        freeing: '正在釋放…',
+        done: '已釋放 {size}',
+        busy: '有索引工作或其他存檔工作正在進行。等它結束再試。',
+        inUse: '語意搜尋又打開了，索引正在使用，不能釋放。',
+        readFailed: '無法讀取索引的大小：{message}',
+        failed: '無法釋放索引：{message}',
+      },
       downloading: '正在下載語言模型…',
       downloadProgress: '{done} / {total}',
       cancel: '取消',
       downloadFailed: '下載沒有完成。{message}',
+      downloadStalled_one: '下載沒有完成：已經 {count} 分鐘沒有任何動靜。',
+      downloadStalled_other: '下載沒有完成：已經 {count} 分鐘沒有任何動靜。',
+      waitingArchive: '正在等另一項存檔工作完成…',
+      waitingPrevious: '正在等上一次下載停止…',
+      stopping: '正在停止下載…',
+      choiceChanged: {
+        service:
+          '另一個視窗已把語意搜尋改用 {name}，所以這裡沒有下載也沒有建立索引，也沒有任何內容傳送給 {name}。',
+        inApp:
+          '另一個視窗已把語意搜尋改用 App 內建靜態模型，所以這裡沒有建立索引。',
+      },
       modelMissing: '模型還沒有下載。',
       download: '下載',
       retry: '重試',
-      indexed_one: '已建立 {count} 次造訪的索引',
-      indexed_other: '已建立 {count} 次造訪的索引',
+      indexed_one: '已建立 {count} 個頁面的索引',
+      indexed_other: '已建立 {count} 個頁面的索引',
       lastIndexed: '上次建立索引：{when}',
       nothingIndexed: '還沒有建立任何索引。',
+      phases: {
+        planning: '正在準備索引…',
+        pages: '正在讀取每個頁面…',
+        changes: '正在讀取有變動的頁面…',
+        searches: '正在為搜尋詞建立索引…',
+        merging: '正在合併索引檔案…',
+      },
+      pausedPhase: '已暫停：{phase}',
       indexing: '正在建立索引…',
-      indexProgress: '{done} / {total} 次造訪',
-      speed: '每秒 {rate} 次',
-      etaSoon: '剩不到一分鐘',
-      etaMinutes_one: '大約還要 {count} 分鐘',
-      etaMinutes_other: '大約還要 {count} 分鐘',
-      etaHours: '大約還要 {hours} 小時 {minutes} 分鐘',
+      indexProgress: '{done} / {total} 個頁面',
+      speed: '每秒讀取 {rate} 個頁面',
+      etaSoon: '本階段剩不到一分鐘',
+      etaMinutes_one: '本階段大約還要 {count} 分鐘',
+      etaMinutes_other: '本階段大約還要 {count} 分鐘',
+      etaHours: '本階段大約還要 {hours} 小時 {minutes} 分鐘',
       indexWaiting: '正在等其他背景工作完成…',
       needsBuild:
-        '{model} 還沒有索引。建立索引會在背景讀取 {count} 次造訪，隨時可以暫停。',
+        '{model} 還沒有索引。建立索引會在背景讀取 {count} 個頁面，隨時可以暫停。',
       needsBuildCounting:
         '{model} 還沒有索引。建立索引會在背景讀取你的歷史，隨時可以暫停。',
-      unfinished_one: '用 {model} 建立的索引還沒完成：目前 {count} 次造訪。',
-      unfinished_other: '用 {model} 建立的索引還沒完成：目前 {count} 次造訪。',
+      movesOlder:
+        '這一版用不同的方式存語意索引。點「建立索引」把舊索引搬過來，舊索引已經有的文字不會再送去嵌入服務。',
+      movesOlderInApp:
+        '這一版用不同的方式存語意索引。點「建立索引」把舊索引搬過來。',
+      unfinished_one: '用 {model} 建立的索引還沒完成：目前 {count} 個頁面。',
+      unfinished_other: '用 {model} 建立的索引還沒完成：目前 {count} 個頁面。',
       meanwhilePrevious: '完成之前，語意搜尋繼續用 {model}。',
-      meanwhilePartial: '完成之前，依意思搜尋只找得到已經建立索引的造訪。',
+      meanwhilePartial: '完成之前，依意思搜尋只找得到已經建立索引的頁面。',
       meanwhileCurrent_one: '完成之前，搜尋繼續用現有的索引：{count} 個頁面。',
       meanwhileCurrent_other:
         '完成之前，搜尋繼續用現有的索引：{count} 個頁面。',
       olderText:
         '這份索引是用舊版的頁面文字建立的，裡面還夾著造訪時間和網頁程式碼殘片。它照樣能用；重建之後，依意思搜尋會找得更準。',
       olderTextUnfinished:
-        '目前已經建立索引的造訪是用舊方式讀的。可以從頭重來，用現在的方式讀每一次造訪；也可以繼續，保留已經建好的部分。',
+        '目前已經建立索引的頁面是用舊方式讀的。可以從頭重來，用現在的方式讀每一個頁面；也可以繼續，保留已經建好的部分。',
       rebuildIndex: '重建索引',
       startOver: '從頭重來',
       build: '建立索引',
       continue: '繼續',
       pause: '暫停',
       cancelBuild: '取消',
-      inBackground: '背景工作',
-      pausedByUser: '已暫停：{done} / {total} 次造訪。',
+      inBackground: '背景任務',
+      pausedByUser: '已暫停：{done} / {total} 個頁面。',
       pausedByService:
         '{name} 沒能執行這個模型，建立索引已暫停。它的回覆：{message}',
       pausedByQueue: '所有背景工作都已暫停，恢復後會繼續建立索引。',
       actionFailed: '沒能完成這個操作。{message}',
-      autoUpdate: '每次備份後為新的造訪建立索引',
+      autoUpdate: '每次備份後更新索引',
       autoUpdateNote: '索引完成後才會開始。',
       indexFailed: '建立索引失敗。請重建搜尋索引再試一次。',
       indexIncomplete: '索引不完整。請重建索引來修復。',
@@ -783,6 +926,8 @@ export const settingsAi = defineMessages({
         apiKeyOptional:
           '可不填：只有這台電腦上要求金鑰的伺服器才需要。金鑰儲存在系統鑰匙圈裡。',
         apiKeyKeep: '留空就保留已儲存的金鑰。',
+        apiKeyNotSent:
+          '已儲存的金鑰是給另一台伺服器或另一種服務的，不會送到這裡。這裡需要金鑰的話，請輸入它的金鑰。',
         optionalLater:
           '之後可以在「設定 → AI」裡完成設定，包括 API 金鑰和連線測試。',
       },
@@ -791,6 +936,7 @@ export const settingsAi = defineMessages({
         search: '尋找模型',
         empty: '沒有相符的模型。',
         loading: '正在讀取服務上的模型…',
+        keyForThisAddress: '輸入這個服務的 API 金鑰，才看得到它的模型。',
         found_one: '服務上有 {count} 個模型。選一個，或輸入名稱。',
         found_other: '服務上有 {count} 個模型。選一個，或輸入名稱。',
         none: '服務上還沒有模型。先在那裡下載或載入一個，或輸入名稱。',
@@ -859,9 +1005,9 @@ export const settingsAi = defineMessages({
       needsSemantic: '請先開啟本機語意搜尋。',
       dialogTitle: '要重建搜尋索引嗎？',
       dialogBody_one:
-        '這會在背景重新索引 {count} 次造訪，期間可以照常使用 PathKeep，進度顯示在這裡。新索引建好之前，搜尋繼續用現有的索引，所以這段時間磁碟上會同時有兩份。你的歷史不會被變更。',
+        '這會在背景重新索引 {count} 個頁面，期間可以照常使用 PathKeep，進度顯示在這裡。新索引建好之前，搜尋繼續用現有的索引，所以這段時間磁碟上會同時有兩份。你的歷史不會被變更。',
       dialogBody_other:
-        '這會在背景重新索引 {count} 次造訪，期間可以照常使用 PathKeep，進度顯示在這裡。新索引建好之前，搜尋繼續用現有的索引，所以這段時間磁碟上會同時有兩份。你的歷史不會被變更。',
+        '這會在背景重新索引 {count} 個頁面，期間可以照常使用 PathKeep，進度顯示在這裡。新索引建好之前，搜尋繼續用現有的索引，所以這段時間磁碟上會同時有兩份。你的歷史不會被變更。',
       dialogBodyUnknown:
         '這會重新索引你的全部歷史，可能要花一些時間。新索引建好之前，搜尋繼續用現有的索引，所以這段時間磁碟上會同時有兩份。你的歷史不會被變更。',
       confirm: '重建',
@@ -871,7 +1017,7 @@ export const settingsAi = defineMessages({
     tuning: {
       title: '搜尋排序',
       description:
-        '在「歷史」中依意思搜尋時，結果如何排序。它會合併兩份清單：文字相符的網頁和意思相近的網頁，再把加星的網頁稍微往前排。',
+        '在「紀錄」中依意思搜尋時，結果如何排序。它會合併兩份清單：文字相符的網頁和意思相近的網頁，再把加星的網頁稍微往前排。',
       needsSemantic: '只在開啟本機語意搜尋時使用。現在也可以先設定。',
       k: {
         label: '排名平滑',

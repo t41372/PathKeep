@@ -50,11 +50,6 @@ pub(super) const ROWS: &[Fixture] = &[
         values: "1,1,'sample','sample','sample', 1",
     },
     Fixture {
-        table: "ai_embedding_totals",
-        columns: "provider_id,model,item_count,content_bytes,metadata_bytes,last_indexed_at,lineage",
-        values: "'sample','sample',1,1,1,'sample','legacy'",
-    },
-    Fixture {
         table: "visit_derived_facts_rows",
         columns: "generation, visit_id, profile_id, registrable_domain, canonical_url, domain_category, page_category, search_engine, search_query, is_new_domain, is_search_event, evidence_tier, taxonomy_source, taxonomy_pack, taxonomy_version, computed_at",
         values: "1, 1, 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 1, 1, 'sample', 'sample', 'sample', 'sample', 'sample'",
@@ -145,6 +140,11 @@ pub(super) const ROWS: &[Fixture] = &[
         values: "1, 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 1, 'sample', 'sample', 'sample', 'sample', 1, 'sample', 'sample', 1",
     },
     Fixture {
+        table: "enrichment_changes",
+        columns: "canonical_url, last_seq",
+        values: "'sample', 1",
+    },
+    Fixture {
         table: "site_dictionary_overrides",
         columns: "id, target_kind, target_value, domain_category, page_category, interaction_kind, display_name, search_engine, is_noisy, note, created_at, updated_at",
         values: "1, 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 1, 'sample', 'sample', 'sample'",
@@ -178,11 +178,6 @@ pub(super) const ROWS: &[Fixture] = &[
         table: "deterministic_module_runtime",
         columns: "module_id, version, status, depends_on_json, derived_tables_json, last_run_id, last_built_at, last_invalidated_at, stale_reason, stale_reason_code, notes_json, updated_at, invalidation_revision",
         values: "'sample', 'sample', 'sample', 'sample', 'sample', 1, 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 1",
-    },
-    Fixture {
-        table: "ai_embeddings",
-        columns: "id, history_id, profile_id, url, title, domain, visited_at, content_hash, content_bytes, provider_id, model, indexed_at, metadata_bytes, lineage",
-        values: "1, 1, 'sample', 'sample', 'sample', 'sample', 'sample', 'sample', 1, 'sample', 'sample', 'sample', 1, 'legacy'",
     },
     Fixture {
         table: "ai_assistant_runs",

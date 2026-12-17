@@ -2,11 +2,11 @@
 //! serve kept windows without linkage, and custom/profile windows on the command's worker. A read
 //! that finds windows not computed yet says so (`needs_warm`); the worker crate starts the warm.
 //! Not responsible for: embeddings, archive schema, titles, or Ask's output format.
-//! Failure modes: stale generations publish, two warmers race, undone imports survive, model/store
-//! recreation or mapping-only passes leave old groups. Tests: search_group_snapshots_tests (written
+//! Failure modes: stale Insights generations publish, two warmers race, undone imports survive, a
+//! rebuilt index or one published again while grouping leaves old groups. Tests: search_group_snapshots_tests (written
 //! first), semantic-index.spec.ts (real builds and card); search_groups_bench (complete timings).
 use super::{
-    AiProviderRuntime, AiRunControl, search_group_signatures, search_groups, search_vectors,
+    AiProviderRuntime, AiRunControl, page_vectors::Serving, search_group_signatures, search_groups,
 };
 use crate::{
     DateRange, ScopedDateRangeRequest, Vault,
@@ -158,32 +158,25 @@ pub(super) fn publish_if_current(
         Ok(true)
     })
 }
-fn signature(vault: &Vault, provider: &AiProviderRuntime, scope: &SnapshotScope) -> Result<String> {
-    let (paths, provider, range) = (vault.paths().clone(), provider.clone(), scope.range.clone());
-    let files = search_group_signatures::files(&paths, &provider)?;
-    let expected = vault.generation_lease.as_ref().map(|lease| lease.relative().to_owned());
-    vault.read(Db::Intelligence, move |s| {
-        ensure!(
-            super::generations::pointer(s, &provider.config.id, &provider.config.default_model)?
-                == expected,
-            "search index changed while reading groups; retry"
-        );
-        search_group_signatures::cheap(s, &files, &provider, &range)
-    })
+/// The window's inputs as of `serving`'s publication: a later publication moves the signature.
+fn signature(vault: &Vault, serving: &Serving, scope: &SnapshotScope) -> Result<String> {
+    let (files, range) = (search_group_signatures::files(serving), scope.range.clone());
+    vault.read(Db::Intelligence, move |s| search_group_signatures::cheap(s, &files, &range))
 }
 fn compute(
     vault: &Vault,
     provider: &AiProviderRuntime,
+    serving: &Serving,
     scope: &SnapshotScope,
     profile: Option<&str>,
     control: Option<&Arc<dyn AiRunControl>>,
 ) -> Result<MonthGroups> {
-    let input = prepare(vault, provider, scope, profile, control)?;
+    let input = prepare(vault, serving, scope, profile, control)?;
     group(vault, provider, input, control)
 }
 fn prepare(
     vault: &Vault,
-    provider: &AiProviderRuntime,
+    serving: &Serving,
     scope: &SnapshotScope,
     profile: Option<&str>,
     control: Option<&Arc<dyn AiRunControl>>,
@@ -193,7 +186,13 @@ fn prepare(
         let zone = InsightsZone::for_reading(s)?;
         Ok((zone, zone.range_bounds(&range)?))
     })?;
-    search_groups::prepare(vault, provider, bounds, zone, profile, control)
+    search_groups::prepare(vault, serving, bounds, zone, profile, control)
+}
+/// The index the groups read, when it has keyword searches to group.
+fn searchable(vault: &Vault, provider: &AiProviderRuntime) -> Result<Option<Serving>> {
+    Ok(Serving::for_provider(vault, provider, &vault_store::CancelToken::new())?
+        .ok()
+        .filter(|serving| serving.generation.queries > 0))
 }
 fn group(
     vault: &Vault,
@@ -263,60 +262,46 @@ fn warm(
     control: Option<&Arc<dyn AiRunControl>>,
 ) -> Result<()> {
     let _warming = WARMER.enter();
-    let Some(pinned) = super::generations::serving_vault(
-        vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    else {
+    let Some(serving) = searchable(vault, provider)? else {
         return Ok(());
     };
-    let vault = &pinned;
     let zone = vault.read(Db::Intelligence, InsightsZone::for_reading)?;
-    let index = search_vectors::available(vault.paths(), provider)?;
-    if search_vectors::open(vault.paths(), provider, index.dim())?.is_empty() {
-        return Ok(());
-    }
     let mut scopes =
         vec![SnapshotScope::rolling(zone.today(), 7), SnapshotScope::rolling(zone.today(), 30)];
     scopes.extend(months(archive_start(vault, zone)?, zone.today())?);
-    warm_scopes(vault, provider, control, scopes)
+    warm_scopes(vault, provider, &serving, control, scopes)
 }
 
 /// The complete recomputation step, kept measurable independently of archive age.
 pub(super) fn warm_scopes(
     vault: &Vault,
     provider: &AiProviderRuntime,
+    serving: &Serving,
     control: Option<&Arc<dyn AiRunControl>>,
     scopes: Vec<SnapshotScope>,
 ) -> Result<()> {
-    let Some(pinned) = super::generations::serving_vault(
-        vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    else {
-        return Ok(());
-    };
-    let vault = &pinned;
     for scope in scopes {
         super::control::checkpoint_ai_run(control, "updating search groups")?;
-        let cheap = signature(vault, provider, &scope)?;
+        let cheap = signature(vault, serving, &scope)?;
         let previous = load(vault, &scope)?;
         if !needs_read(previous.as_ref().map(|r| &r.fingerprint), &cheap) {
             continue;
         }
-        let input = prepare(vault, provider, &scope, None, control)?;
+        let input = prepare(vault, serving, &scope, None, control)?;
         let digest = input.digest.clone();
         let payload = if needs_group(previous.as_ref().map(|r| &r.fingerprint), &digest) {
             group(vault, provider, input, control)?
         } else {
             previous.unwrap().payload
         };
-        let (paths, pair, range) = (vault.paths().clone(), provider.clone(), scope.range.clone());
-        let files = search_group_signatures::files(&paths, &pair)?;
+        // Groups read from a publication replaced meanwhile would carry its stamp, so a reader
+        // would only find them out of date: the next warm computes them from the new one.
+        if !serving.is_current()? {
+            return Ok(());
+        }
+        let (files, range) = (search_group_signatures::files(serving), scope.range.clone());
         publish_if_current(vault, &scope, &Fingerprint { cheap, digest }, &payload, move |s| {
-            search_group_signatures::cheap(s, &files, &pair, &range)
+            search_group_signatures::cheap(s, &files, &range)
         })?;
     }
     Ok(())
@@ -332,21 +317,9 @@ pub fn search_groups_card(
     if !vault.config().ai.enabled || !vault.config().ai.semantic_index_enabled {
         return Ok(SearchGroupsCard::unavailable());
     }
-    let Some(pinned) = super::generations::serving_vault(
-        vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    else {
+    let Some(serving) = searchable(vault, provider)? else {
         return Ok(SearchGroupsCard::unavailable());
     };
-    let vault = &pinned;
-    let Ok(pages) = search_vectors::available(vault.paths(), provider) else {
-        return Ok(SearchGroupsCard::unavailable());
-    };
-    if search_vectors::open(vault.paths(), provider, pages.dim())?.is_empty() {
-        return Ok(SearchGroupsCard::unavailable());
-    }
     let zone = vault.read(Db::Intelligence, InsightsZone::for_reading)?;
     let start = NaiveDate::parse_from_str(&request.date_range.start, "%Y-%m-%d")?;
     let end = NaiveDate::parse_from_str(&request.date_range.end, "%Y-%m-%d")?;
@@ -370,7 +343,7 @@ pub fn search_groups_card(
         }
         let kept = !scope.key.is_empty();
         let (payload, updating) = if kept {
-            let cheap = signature(vault, provider, &scope)?;
+            let cheap = signature(vault, &serving, &scope)?;
             let row = load(vault, &scope)?;
             match row {
                 Some(row) if !needs_read(Some(&row.fingerprint), &cheap) => {
@@ -382,7 +355,10 @@ pub fn search_groups_card(
                 _ => (MonthGroups::default(), true),
             }
         } else {
-            (compute(vault, provider, &scope, request.profile_id.as_deref(), None)?, false)
+            (
+                compute(vault, provider, &serving, &scope, request.profile_id.as_deref(), None)?,
+                false,
+            )
         };
         searches += payload.searches as i64;
         stale |= updating;

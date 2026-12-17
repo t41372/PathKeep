@@ -72,4 +72,11 @@ impl EmbeddingProvider for AnyEmbeddingProvider {
             Self::Static(provider) => provider.descriptor(),
         }
     }
+
+    fn in_process(&self) -> bool {
+        match self {
+            Self::External(provider) => provider.in_process(),
+            Self::Static(provider) => provider.in_process(),
+        }
+    }
 }

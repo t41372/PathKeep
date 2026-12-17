@@ -9,7 +9,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -32,10 +32,16 @@ import { useDebouncedValue } from '@/lib/hooks/use-debounced-value'
 import { useI18n } from '@/lib/i18n'
 import type {
   AiModelKind,
+  AiProviderConfig,
   AiProviderModel,
   AiProviderPurpose,
 } from '@/lib/types'
-import { contextSize, presetFor, type ProviderDraft } from './providers'
+import {
+  contextSize,
+  keyGoesTo,
+  presetFor,
+  type ProviderDraft,
+} from './providers'
 
 /** Kinds offered for each purpose; a model the service does not type is offered for both. */
 const FITS: Record<AiProviderPurpose, readonly AiModelKind[]> = {
@@ -47,36 +53,52 @@ export function ModelField({
   id,
   draft,
   purpose = 'llm',
-  providerId,
+  saved,
   placeholder,
   onChange,
 }: {
   id: string
   draft: ProviderDraft
   purpose?: AiProviderPurpose
-  /** The saved service being edited, whose stored key is used when none is typed. */
-  providerId?: string | null
+  /**
+   * The saved service being edited. Its stored key lists the models when
+   * none is typed, but only while the form points at its server.
+   */
+  saved?: AiProviderConfig | null
   placeholder?: string
   onChange: (model: string) => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const preset = presetFor(draft.kind, purpose)
-  // Read once typing stops; the key itself stays out of the query key.
-  const where = useDebouncedValue(
-    { format: preset.requestFormat, baseUrl: draft.baseUrl.trim() },
-    500,
+  // Read once typing stops. The address and the key settle together, so a
+  // key typed after the address changed never goes to the address before it.
+  // The key itself stays out of the query key.
+  const typed = useMemo(
+    () => ({
+      format: preset.requestFormat,
+      baseUrl: draft.baseUrl.trim(),
+      key: draft.apiKey.trim(),
+    }),
+    [preset.requestFormat, draft.baseUrl, draft.apiKey],
   )
-  const key = useDebouncedValue(draft.apiKey.trim(), 500)
+  const where = useDebouncedValue(typed, 500)
+  const key = where.key
+  // Decided on the same values the request carries, never on newer ones.
+  const keyFollows =
+    saved != null && keyGoesTo(saved, where.format, where.baseUrl, purpose)
+  const providerId = keyFollows ? saved.id : null
+  const hasAddress = where.baseUrl !== '' || preset.baseUrlHint !== ''
+  const needsTypedKey =
+    preset.needsKey && key === '' && Boolean(saved?.apiKeySaved) && !keyFollows
   const ready =
-    (where.baseUrl !== '' || preset.baseUrlHint !== '') &&
-    (!preset.needsKey || key !== '' || Boolean(providerId))
+    hasAddress && (!preset.needsKey || key !== '' || Boolean(providerId))
   const models = useQuery({
     queryKey: [
       'ai-provider-models',
       where.format,
       where.baseUrl,
-      providerId ?? null,
+      providerId,
       key.length,
     ],
     queryFn: () =>
@@ -84,7 +106,7 @@ export function ModelField({
         purpose,
         requestFormat: where.format,
         baseUrl: where.baseUrl || null,
-        providerId: providerId ?? null,
+        providerId,
         apiKey: key || null,
       }),
     enabled: ready,
@@ -168,6 +190,7 @@ export function ModelField({
       </Popover>
       <ListStatus
         ready={ready}
+        needsTypedKey={hasAddress && needsTypedKey}
         loading={models.isFetching}
         error={models.error}
         count={offered.length}
@@ -205,6 +228,7 @@ function ModelFacts({ model }: { model: AiProviderModel }) {
 
 function ListStatus({
   ready,
+  needsTypedKey,
   loading,
   error,
   count,
@@ -212,6 +236,8 @@ function ListStatus({
   purpose,
 }: {
   ready: boolean
+  /** The saved key stays with the saved server, and none is typed for this one. */
+  needsTypedKey: boolean
   loading: boolean
   error: unknown
   count: number
@@ -219,6 +245,12 @@ function ListStatus({
   purpose: AiProviderPurpose
 }) {
   const { t } = useI18n()
+  if (needsTypedKey)
+    return (
+      <p aria-live="polite" className="text-xs text-muted-foreground">
+        {t('settingsAi.provider.models.keyForThisAddress')}
+      </p>
+    )
   if (!ready) return null
   const text = loading
     ? t('settingsAi.provider.models.loading')

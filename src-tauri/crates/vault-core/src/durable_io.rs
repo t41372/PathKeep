@@ -10,6 +10,11 @@
 //!   happens when a rename is persisted while the data write behind it is not.
 //! - Sweep orphaned `.pk-durable-*` temps left when the process is `SIGKILL`ed
 //!   between temp-create and persist (Drop can't run on SIGKILL).
+//! - Wait, briefly, for a file another program holds open on Windows before a move, a delete or
+//!   the open that flushes a file gives up (`vault_fs`). One held longer makes the operation fail:
+//!   before its commit it is undone, after it the next start finishes it.
+//! - Flush a file written earlier through a handle Windows flushes: one that may write
+//!   (`open_to_flush`).
 //!
 //! ## Not responsible for
 //! - SQLite-internal durability (PRAGMA synchronous / WAL checkpointing).
@@ -67,13 +72,19 @@ fn next_fsync_fault() -> Option<i32> {
 }
 
 /// Queues per-`full_fsync` fault directives for the current test thread (replacing any prior queue).
-#[cfg(all(unix, test))]
+#[cfg(all(unix, any(test, feature = "test-fixtures")))]
 pub(crate) fn inject_fsync_faults(faults: Vec<Option<i32>>) {
     FSYNC_FAULTS.with(|queue| {
         let mut queue = queue.borrow_mut();
         queue.clear();
         queue.extend(faults);
     });
+}
+
+/// Exercise the complete save-command result on Unix without replacing its actual rename.
+#[cfg(all(unix, feature = "test-fixtures"))]
+pub fn fail_next_atomic_parent_sync() {
+    inject_fsync_faults(vec![None, Some(libc::EIO)]);
 }
 
 /// `true` when `errno` means the filesystem/handle cannot provide a real platter barrier, so we
@@ -170,6 +181,12 @@ fn fsync_parent_dir(_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The rename succeeded. Callers publishing settings must apply the visible value even
+/// though its survival across power loss is uncertain.
+#[derive(Debug, thiserror::Error)]
+#[error("replacement is visible but syncing its parent directory failed: {0:#}")]
+pub(crate) struct PublishedButUnsynced(#[source] anyhow::Error);
+
 /// Atomically + durably writes `contents` to `path`.
 ///
 /// Writes to a uniquely-named temp in the SAME directory (so the final rename is atomic on one
@@ -184,6 +201,20 @@ pub fn atomic_durable_write(path: &Path, contents: &[u8]) -> Result<()> {
     })
 }
 
+/// The live config save distinguishes a failed write from an installed config whose
+/// directory flush failed. Inject its E2E fault at that exact boundary.
+pub(crate) fn write_live_config(path: &Path, contents: &[u8]) -> Result<()> {
+    atomic_write_with_sync(
+        path,
+        |writer| writer.write_all(contents).context("write temp contents"),
+        |path| {
+            #[cfg(debug_assertions)]
+            crate::fault_inject::checkpoint("config-save-parent-sync")?;
+            fsync_parent_dir(path)
+        },
+    )
+}
+
 /// Atomically + durably writes a file whose contents `write` produces piece by piece.
 ///
 /// For files too large to build in memory first (a 14.4M-visit history export is gigabytes).
@@ -193,10 +224,18 @@ pub fn atomic_durable_write_with(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
+    atomic_write_with_sync(path, write, fsync_parent_dir)
+}
+
+fn atomic_write_with_sync(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> Result<()>,
+    sync_parent: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let parent =
         path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     let tmp = tempfile::Builder::new()
-        .prefix(".pk-durable-")
+        .prefix(vault_layout::family_prefix(vault_layout::ArtifactId::AtomicTemps))
         .tempfile_in(parent)
         .with_context(|| format!("create temp beside {}", path.display()))?;
     {
@@ -206,10 +245,8 @@ pub fn atomic_durable_write_with(
     }
     full_fsync(tmp.as_file())?;
     // persist() = rename onto the destination (atomic on the same filesystem).
-    tmp.persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("rename temp onto {}", path.display()))?;
-    fsync_parent_dir(path)
+    vault_fs::persist(tmp, path).with_context(|| format!("rename temp onto {}", path.display()))?;
+    sync_parent(path).map_err(|error| PublishedButUnsynced(error).into())
 }
 
 /// Durably installs an already-built file (`built`) as `dest`.
@@ -228,10 +265,10 @@ pub fn atomic_durable_write_with(
 pub fn install_file_durably(built: &Path, dest: &Path) -> Result<()> {
     {
         let file =
-            File::open(built).with_context(|| format!("open built file {}", built.display()))?;
+            open_to_flush(built).with_context(|| format!("open built file {}", built.display()))?;
         full_fsync(&file)?;
     }
-    fs::rename(built, dest)
+    vault_fs::rename(built, dest)
         .with_context(|| format!("rename {} -> {}", built.display(), dest.display()))?;
     fsync_parent_dir(dest)
 }
@@ -244,8 +281,16 @@ pub fn install_file_durably(built: &Path, dest: &Path) -> Result<()> {
 /// renames themselves issue with that barrier already paid — shrinking the window
 /// in which a crash leaves one canonical DB swapped and the other not.
 pub(crate) fn fsync_file_durably(path: &Path) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("open {} for fsync", path.display()))?;
+    let file = open_to_flush(path).with_context(|| format!("open {} for fsync", path.display()))?;
     full_fsync(&file)
+}
+
+/// Opens a file written earlier so it can be flushed. Windows flushes only through a handle that
+/// may write: `FlushFileBuffers` requires `GENERIC_WRITE` and refuses a read-only handle ("access
+/// denied"). Elsewhere a read-only handle flushes the same, and the file is opened as before. A
+/// program that holds the file for a moment, as one does right after it is written, is waited for.
+fn open_to_flush(path: &Path) -> io::Result<File> {
+    vault_fs::retry_while_held(|| fs::OpenOptions::new().read(true).write(cfg!(windows)).open(path))
 }
 
 /// Durably removes the file at `path`: a no-op when already absent (idempotent),
@@ -260,8 +305,131 @@ pub fn remove_file_durably(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
-    fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?;
+    match vault_fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+    .with_context(|| format!("remove {}", path.display()))?;
     fsync_parent_dir(path)
+}
+
+/// Renames `from` to `to` only if nothing is at `to`. Recovery puts a file back, or moves one in,
+/// only where nothing is; a plain rename replaces what is there, so a file that appeared after
+/// recovery looked (a sync client, a file browser, a person) would be deleted.
+///
+/// In one step where the system offers it: `renamex_np` with `RENAME_EXCL` on macOS,
+/// `renameat2` with `RENAME_NOREPLACE` on Linux, `MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING` on Windows. A file system that rejects the flag (some network and
+/// FUSE ones, Linux before 3.15) gets a look first and then the rename: only a program writing into
+/// the data folder in that instant is not caught there.
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    vault_fs::retry_while_held(|| rename_no_replace_once(from, to))
+}
+
+fn rename_no_replace_once(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(result) = exclusive_rename(from, to) {
+        return result;
+    }
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} is already there", to.display()),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path with a NUL byte"))
+}
+
+/// The system's own no-replace rename; `None` when the file system or kernel does not offer it.
+#[cfg(target_os = "macos")]
+fn exclusive_rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    let (from, to) = match (c_path(from), c_path(to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
+    };
+    // SAFETY: two NUL-terminated paths that outlive the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Some(Ok(()));
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENOTSUP) => None,
+        _ => Some(Err(error)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exclusive_rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    let (from, to) = match (c_path(from), c_path(to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
+    };
+    // The system call itself: glibc wraps it only from 2.28, the kernel has it from 3.15.
+    // SAFETY: two NUL-terminated paths that outlive the call; the flag is the documented one.
+    let renamed = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if renamed == 0 {
+        return Some(Ok(()));
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS) => None,
+        _ => Some(Err(error)),
+    }
+}
+
+#[cfg(windows)]
+fn exclusive_rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let (from, to) = match (verbatim(from), verbatim(to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
+    };
+    // No flags: without MOVEFILE_REPLACE_EXISTING it fails when `to` exists, file or folder.
+    // SAFETY: two NUL-terminated wide paths that outlive the call.
+    Some(if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    })
+}
+
+/// A path in the `\\?\` form, NUL-terminated, as the standard library passes its own: a data
+/// folder deep enough to pass 260 characters is not refused.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+    let utf16 = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let mut verbatim = if wide.starts_with(&utf16(r"\\?\")) || wide.starts_with(&utf16(r"\\.\")) {
+        wide
+    } else if let Some(share) = wide.strip_prefix(&utf16(r"\\")[..]) {
+        [utf16(r"\\?\UNC\"), share.to_vec()].concat()
+    } else {
+        [utf16(r"\\?\"), wide].concat()
+    };
+    verbatim.push(0);
+    Ok(verbatim)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn exclusive_rename(_from: &Path, _to: &Path) -> Option<io::Result<()>> {
+    None
 }
 
 /// Removes orphaned `.pk-durable-*` temp files left in `dir` when the process was killed between
@@ -271,8 +439,17 @@ pub fn remove_file_durably(path: &Path) -> Result<()> {
 /// time. Returns the number removed. A missing `dir` is not an error (nothing to sweep). Nothing
 /// sweeps the archive directory at startup yet; history export sweeps its own directory by age.
 pub fn sweep_temps_older_than(dir: &Path, min_age: Duration) -> Result<usize> {
+    sweep_aged(dir, min_age, false)
+}
+
+/// Export destinations can contain the published twin of a durable temporary file.
+pub fn sweep_export_temps(dir: &Path, min_age: Duration) -> Result<usize> {
+    sweep_aged(dir, min_age, true)
+}
+
+fn sweep_aged(dir: &Path, min_age: Duration, preserve_twins: bool) -> Result<usize> {
     let now = SystemTime::now();
-    sweep_temps_matching(dir, |entry| {
+    sweep_temps_matching(dir, preserve_twins, |entry| {
         entry
             .metadata()
             .and_then(|metadata| metadata.modified())
@@ -282,7 +459,11 @@ pub fn sweep_temps_older_than(dir: &Path, min_age: Duration) -> Result<usize> {
     })
 }
 
-fn sweep_temps_matching(dir: &Path, stale: impl Fn(&fs::DirEntry) -> bool) -> Result<usize> {
+fn sweep_temps_matching(
+    dir: &Path,
+    preserve_twins: bool,
+    stale: impl Fn(&fs::DirEntry) -> bool,
+) -> Result<usize> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -293,9 +474,13 @@ fn sweep_temps_matching(dir: &Path, stale: impl Fn(&fs::DirEntry) -> bool) -> Re
     let mut removed = 0usize;
     for entry in entries {
         let entry = entry.with_context(|| format!("read entry in {}", dir.display()))?;
-        if entry.file_name().to_string_lossy().starts_with(".pk-durable-") && stale(&entry) {
+        if vault_layout::family_pattern(vault_layout::ArtifactId::AtomicTemps)
+            .matches(&entry.file_name().to_string_lossy())
+            && stale(&entry)
+            && (!preserve_twins || !has_published_twin(dir, &entry)?)
+        {
             let temp = entry.path();
-            fs::remove_file(&temp)
+            vault_fs::remove_file(&temp)
                 .with_context(|| format!("remove stale temp {}", temp.display()))?;
             removed += 1;
         }
@@ -303,9 +488,103 @@ fn sweep_temps_matching(dir: &Path, stale: impl Fn(&fs::DirEntry) -> bool) -> Re
     Ok(removed)
 }
 
+// A non-journaling volume can retain both names of a published file. Length eliminates
+// unrelated files without opening them. Hash the temp only if there is a candidate.
+fn has_published_twin(dir: &Path, temp: &fs::DirEntry) -> Result<bool> {
+    let length = temp.metadata()?.len();
+    let mut digest = None;
+    for sibling in fs::read_dir(dir)? {
+        let sibling = sibling?;
+        if !sibling.file_type()?.is_file()
+            || vault_layout::family_pattern(vault_layout::ArtifactId::AtomicTemps)
+                .matches(&sibling.file_name().to_string_lossy())
+            || sibling.metadata()?.len() != length
+        {
+            continue;
+        }
+        if digest.is_none() {
+            digest = Some(crate::file_sha256_hex(&temp.path())?);
+        }
+        if digest.as_ref() == Some(&crate::file_sha256_hex(&sibling.path())?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows refuses to move, replace or delete a file another program has open without delete
+    /// sharing, as an antivirus scan holds a file it reads right after it was written. Each waits
+    /// for the program to let go; one that never does makes it fail, not hang.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_for_a_moment_is_still_moved_replaced_and_deleted() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let open = |path: &Path| {
+            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).expect("held")
+        };
+        let hold = |path: &Path| {
+            let file = open(path);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(file);
+            })
+        };
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::write(&a, b"a").expect("seed");
+        let held = hold(&a);
+        rename_no_replace(&a, &b).expect("moved once let go");
+        held.join().expect("let go");
+        let held = hold(&b);
+        atomic_durable_write(&b, b"replaced").expect("replaced once let go");
+        held.join().expect("let go");
+        assert_eq!(fs::read(&b).expect("read"), b"replaced");
+        let held = hold(&b);
+        remove_file_durably(&b).expect("deleted once let go");
+        held.join().expect("let go");
+        assert!(!a.exists() && !b.exists());
+
+        let c = dir.path().join("c");
+        fs::write(&c, b"c").expect("seed");
+        let kept = open(&c);
+        let started = std::time::Instant::now();
+        remove_file_durably(&c).expect_err("held throughout");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        drop(kept);
+        assert!(c.exists());
+    }
+
+    /// What a plain rename would do, and this one must not: replace a file, or an empty folder (a
+    /// rename onto an empty folder replaces it on Unix). Onto nothing it moves, folders included.
+    #[test]
+    fn a_rename_that_never_replaces_leaves_what_is_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        fs::write(&from, b"moving").expect("seed");
+        fs::write(&to, b"there").expect("seed");
+        let error = rename_no_replace(&from, &to).expect_err("a file was replaced");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&from).expect("read"), b"moving");
+        assert_eq!(fs::read(&to).expect("read"), b"there");
+
+        let (folder, empty) = (dir.path().join("folder"), dir.path().join("empty"));
+        fs::create_dir(&folder).expect("seed");
+        fs::write(folder.join("inside"), b"inside").expect("seed");
+        fs::create_dir(&empty).expect("seed");
+        let error = rename_no_replace(&folder, &empty).expect_err("an empty folder was replaced");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(folder.join("inside").exists() && empty.is_dir());
+
+        let moved = dir.path().join("moved");
+        rename_no_replace(&folder, &moved).expect("moved");
+        assert_eq!(fs::read(moved.join("inside")).expect("read"), b"inside");
+        assert!(!folder.exists());
+    }
 
     /// An export that fails halfway (archive locked, disk full) must not leave a truncated file
     /// where the old one was, nor a partial temp.

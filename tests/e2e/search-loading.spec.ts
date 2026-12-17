@@ -10,11 +10,12 @@
  * `start_search`), so the in-between state lasts as long as the test needs.
  */
 import { expect, test } from '@playwright/test'
+import { searchFor } from './support/search-box'
 
 test('a loading search never shows the timeline as its results', async ({
   page,
 }) => {
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   const timeline = page
     .getByRole('listbox', { name: 'History timeline' })
     .getByRole('option')
@@ -30,9 +31,10 @@ test('a loading search never shows the timeline as its results', async ({
     await route.continue()
   })
 
-  await page
-    .getByRole('searchbox', { name: 'Search history' })
-    .fill('why I left tokio')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'why I left tokio',
+  )
   await searchSent
   const results = page
     .getByRole('listbox', { name: 'History results' })

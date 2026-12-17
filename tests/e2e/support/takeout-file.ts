@@ -1,8 +1,9 @@
 /**
  * The Google Takeout folders `takeout-import.spec` imports: Chrome's
  * `BrowserHistory.json` in the shape Takeout writes it (a `Browser History`
- * array, times in Unix microseconds, one record without a time, which the
- * import leaves out and says so), plus files that must stay out: My
+ * array, times in Unix microseconds, one record without a time and one
+ * without an address, which the import leaves out and says so), plus files
+ * that must stay out: My
  * Activity's Chrome entries in HTML (Takeout's default), Search's My Activity,
  * JSON Lines and the archive index; My Activity's Chrome entries in JSON, in a
  * Traditional Chinese account's folder; and a download as Google sends it, one
@@ -57,15 +58,19 @@ export function writeTakeoutFolder() {
   writeFileSync(
     path.join(root, 'Chrome', 'BrowserHistory.json'),
     JSON.stringify({
+      // Newest first, as Google writes it; another order gets a note that
+      // same-instant visits may have merged.
       'Browser History': [
-        ...takeoutVisits().map((visit) => ({
-          favicon_url: '',
-          page_transition: 'LINK',
-          title: visit.title,
-          url: visit.url,
-          client_id: 'e2e-takeout-client',
-          time_usec: visit.at * 1000,
-        })),
+        ...[...takeoutVisits()]
+          .sort((a, b) => b.at - a.at)
+          .map((visit) => ({
+            favicon_url: '',
+            page_transition: 'LINK',
+            title: visit.title,
+            url: visit.url,
+            client_id: 'e2e-takeout-client',
+            time_usec: visit.at * 1000,
+          })),
         // No time, so it is not a visit PathKeep can place. It carries the
         // title prefix: if it were imported, the search would count it.
         {
@@ -74,6 +79,16 @@ export function writeTakeoutFolder() {
           title: `${TAKEOUT_TITLE} untimed`,
           url: 'https://takeout.example/ledger/untimed',
           client_id: 'e2e-takeout-client',
+        },
+        // No address: nothing to save. The title prefix again, so an import
+        // of it would show in the search.
+        {
+          favicon_url: '',
+          page_transition: 'LINK',
+          title: `${TAKEOUT_TITLE} nowhere`,
+          url: '',
+          client_id: 'e2e-takeout-client',
+          time_usec: (fixture().now - 59 * DAY_MS) * 1000,
         },
       ],
     }),
@@ -131,6 +146,25 @@ function writeMyActivity(root: string) {
     path.join(root, 'My Activity', 'Chrome', 'MyActivity.html'),
     `<html><body>${entries}</body></html>`,
   )
+}
+
+/**
+ * A Takeout folder whose Chrome history Google left out: with Chrome sync
+ * encrypted by a passphrase, Takeout writes its "data is encrypted" marker
+ * in place of the records.
+ */
+export function writeWithheldFolder() {
+  const root = path.join(fixture().root, 'Takeout-withheld')
+  mkdirSync(path.join(root, 'Chrome'), { recursive: true })
+  writeFileSync(
+    path.join(root, 'Chrome', 'BrowserHistory.json'),
+    JSON.stringify({
+      'Browser History': [
+        { Encrypted: 'Your data is encrypted and cannot be exported' },
+      ],
+    }),
+  )
+  return root
 }
 
 /** A Takeout folder with only My Activity's Chrome entries. */
@@ -251,14 +285,17 @@ export function zipPageCount() {
 export function writeTakeoutZip() {
   const visits = zipVisits()
   const history = {
-    'Browser History': visits.map((visit) => ({
-      favicon_url: '',
-      page_transition: 'LINK',
-      title: visit.title,
-      url: visit.url,
-      client_id: 'e2e-zip-client',
-      time_usec: visit.at * 1000,
-    })),
+    // Newest first, as Google writes it.
+    'Browser History': [...visits]
+      .sort((a, b) => b.at - a.at)
+      .map((visit) => ({
+        favicon_url: '',
+        page_transition: 'LINK',
+        title: visit.title,
+        url: visit.url,
+        client_id: 'e2e-zip-client',
+        time_usec: visit.at * 1000,
+      })),
   }
   const activity = [...visits]
     .sort((a, b) => b.at - a.at)
@@ -320,11 +357,12 @@ export function writeContinuedFolder() {
   const folder = path.join(fixture().root, 'takeout-continued')
   mkdirSync(path.join(folder, 'Chrome'), { recursive: true })
   const start = fixture().now - 400 * DAY_MS
+  // Newest first, as Google writes it.
   const records = Array.from({ length: continuedVisitCount() }, (_, n) => ({
     url: `https://continued.example/page-${n % 2_000}`,
     title: `Continued page ${n % 2_000}`,
     time_usec: (start + n * 60_000) * 1_000,
-  }))
+  })).reverse()
   writeFileSync(
     path.join(folder, 'Chrome', 'BrowserHistory.json'),
     JSON.stringify({ 'Browser History': records }),

@@ -100,6 +100,10 @@ function main() {
     if (reply === null) {
       throw new Error("query_history refused by host");
     }
+    // A refusal the script can act on: a search that has ended is started again.
+    if (typeof reply.refused === "string") {
+      throw new Error(reply.refused);
+    }
     return reply;
   };
   globalThis.fetch_visits = function (ids) {

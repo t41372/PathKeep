@@ -40,7 +40,7 @@ use vault_core::{
     },
     list_history, load_audit_run_detail, load_dashboard_snapshot,
     preview_derived_intelligence_clear, preview_import_batch, repair_health_issues,
-    restore_import_batch, revert_import_batch, run_backup_with_progress,
+    restore_import_batch, revert_import_batch,
 };
 
 use std::collections::HashMap;
@@ -71,28 +71,54 @@ pub fn run_snapshot_restore_plan(
 /// A keyless filesystem scan: no archive open, no key.
 pub fn list_recovery_snapshots() -> Result<Vec<vault_core::RecoverySnapshot>> {
     let paths = vault_core::project_paths()?;
+    // The recovery screen lists these for an archive whose control is damaged. An archive that
+    // needs a newer PathKeep is not damaged, and nothing here may be offered to replace it.
+    vault_core::admission::refuse_newer(&paths.app_root)?;
     let mut snapshots = vault_core::maintenance::list_snapshots(&paths)?;
     snapshots.extend(vault_convert_sqlcipher::list_legacy_snapshots(&paths)?);
+    snapshots.extend(vault_core::maintenance::rollback::detached_snapshots(&paths)?);
     snapshots.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.path.cmp(&a.path)));
     Ok(snapshots)
 }
 
-/// Runs the one-click full-archive restore (D1): quarantine the broken canonical files, install +
-/// verify the chosen snapshot, reconcile config, rebuild an empty source-evidence.
+/// Restores the archive from a safety copy PathKeep lists. Its browsing data comes back under the
+/// archive's own encryption and password, the agent conversations stay, and the archive it
+/// replaces becomes a safety copy (`vault_core::maintenance::restore_snapshot_to`).
 ///
-/// The canonical archive may be un-openable (that is the whole point of this recovery), so the
-/// config falls back to default rather than failing the restore on a `load_unlocked_config` error.
+/// The archive may not open (that is when a restore is needed most), so its config falls back to
+/// default rather than failing the restore on a `load_unlocked_config` error.
 pub fn run_full_archive_restore(
     session: &crate::VaultSession,
     password: Option<&str>,
     request: &vault_core::SnapshotRestoreRequest,
 ) -> Result<vault_core::FullArchiveRestoreReport> {
+    restore_with_current_password(session, password, None, false, false, request)
+}
+
+/// A damaged live control can prevent a session from opening. Authenticate the live envelope
+/// directly so the installed generation retains its encryption and password.
+pub fn restore_with_current_password(
+    session: &crate::VaultSession,
+    password: Option<&str>,
+    current_password: Option<&str>,
+    undo_conversations: bool,
+    use_copy_encryption: bool,
+    request: &vault_core::SnapshotRestoreRequest,
+) -> Result<vault_core::FullArchiveRestoreReport> {
     // Until the restored archive is installed and its key stored, not only while the copy
     // runs: a quit that waited for the copy alone would leave the keychain behind.
     let _running = crate::foreground_work::begin(crate::ForegroundWork::Restore);
+    // A wipe cut short finishes first, as before initialization: the user confirmed it, and an
+    // archive installed under its record would be deleted by it at the next start.
+    crate::data_wipe::finish_interrupted_data_wipe()?;
     let paths = vault_core::project_paths()?;
+    vault_core::admission::refuse_newer(&paths.app_root)?;
     if let Ok(config) = vault_core::load_config(&paths) {
         vault_core::ensure_app_lock_unlocked(&paths, &config)?;
+    }
+    let current = session.current_vault();
+    if let Some(vault) = &current {
+        vault.check_browsing_files()?;
     }
     let source = std::path::Path::new(&request.snapshot_path);
     // A restore replaces the archive with whatever it is given, so it takes only a snapshot
@@ -104,8 +130,34 @@ pub fn run_full_archive_restore(
         listed && source.exists(),
         "snapshot-not-listed: restore only from a safety snapshot PathKeep lists"
     );
-    let current = session.current_vault();
+    let undo_id =
+        if undo_conversations {
+            let vault = current
+                .as_ref()
+                .context("agent-history-key-required: unlock conversations before undo")?;
+            let name =
+                source.file_name().and_then(|n| n.to_str()).context("invalid safety copy name")?;
+            Some(vault_core::migration::conversations::imports(vault)?.into_iter()
+            .find(|batch|batch["previousCopy"].as_str()==Some(name))
+            .and_then(|batch|batch["id"].as_str().map(str::to_owned))
+            .context("conversation-import-not-found: no conversation import belongs to this copy")?)
+        } else {
+            None
+        };
+    let live_key = match current_password {
+        Some(password) => Some(std::sync::Arc::new(Vault::unlock_data_key(&paths, password)?)),
+        None => session.data_key(),
+    };
+    // The archive keeps its password (`restore_snapshot_to`); `password` opens only the copy.
+    let archive_password =
+        current_password.map(str::to_owned).or(session.get_key().map_err(anyhow::Error::msg)?);
     let legacy = source.is_file();
+    // Nothing opens the archive while it is replaced, until the restored one is published.
+    anyhow::ensure!(
+        !use_copy_encryption || (!legacy && live_key.is_none() && !undo_conversations),
+        "archive-copy-protection-unavailable: requires a native safety copy and a closed archive"
+    );
+    let lease = session.begin_maintenance().map_err(anyhow::Error::msg)?;
     let installed = crate::maintenance_jobs::run(
         &paths.app_root,
         "restoring",
@@ -118,16 +170,22 @@ pub fn run_full_archive_restore(
                     session.owner(),
                     source,
                     password,
+                    live_key.as_deref(),
                     cancel,
                     progress,
                 );
             }
-            vault_core::maintenance::restore_snapshot_to(
+            vault_core::maintenance::restore_with_protection(
                 &paths,
                 current.as_ref(),
                 session.owner(),
                 source,
                 password,
+                if use_copy_encryption {
+                    vault_core::maintenance::RestoreProtection::FromCopy
+                } else {
+                    vault_core::maintenance::RestoreProtection::Current(live_key.as_deref())
+                },
                 cancel,
             )
         },
@@ -142,43 +200,58 @@ pub fn run_full_archive_restore(
             )],
         ),
     };
-    let report = vault_core::FullArchiveRestoreReport {
+    let mut report = vault_core::FullArchiveRestoreReport {
         run_id,
         restored_snapshot_path: request.snapshot_path.clone(),
         restored_mode: installed.vault.config().archive_mode.clone(),
         quarantine_dir: installed.previous_files.display().to_string(),
         source_evidence_rebuilt: legacy,
         warnings,
+        previous_copy_unchecked: installed.previous_unsealed.clone(),
+    };
+    // An archive kept under its own key keeps its password. One that had none takes the copy's
+    // encryption, and the copy's password is then the archive's.
+    let password_after = match (&installed.data_key, &live_key) {
+        (None, _) => None,
+        (Some(_), Some(_)) => archive_password,
+        (Some(_), None) => password.map(str::to_owned),
     };
     session.install_archive(
         installed,
-        password.map(str::to_owned),
+        password_after,
         crate::session::KeychainAfterInstall::AsSaved,
     )?;
+    drop(lease);
+    if let Some(id) = undo_id {
+        let restored = session.vault().map_err(anyhow::Error::msg)?;
+        if let Err(e) = vault_core::migration::conversations::undo(&restored, id) {
+            report.warnings.push(format!("conversation-import-undo-failed: {e:#}"));
+        }
+    }
     Ok(report)
 }
 
-/// Builds the manual-first retention preview for local rebuildable artifacts.
-pub fn preview_retention_plan(vault: Option<&Vault>) -> Result<vault_core::RetentionPreview> {
+/// Builds the manual-first retention preview: local rebuildable artifacts, and each safety copy
+/// the restore list offers as a row of its own.
+pub fn preview_retention_plan() -> Result<vault_core::RetentionPreview> {
     let paths = vault_core::project_paths()?;
     load_unlocked_config(&paths)?;
-    vault_core::maintenance::preview_retention(&paths, vault)
+    vault_core::maintenance::preview_retention(&paths, &list_recovery_snapshots()?)
 }
 
-/// Prunes artifacts through the same native owner used by backups.
+/// Prunes artifacts through the same native owner used by backups, and the safety copies the
+/// request names, each only while the restore list offers it.
 pub fn run_retention_plan(
     vault: &Vault,
     request: &vault_core::RetentionPruneRequest,
 ) -> Result<vault_core::RetentionPruneResult> {
-    let keep = list_recovery_snapshots()?
-        .into_iter()
-        .find(|snapshot| snapshot.verified_openable)
-        .map(|snapshot| std::path::PathBuf::from(snapshot.path));
     crate::maintenance_jobs::run(
         &vault.paths().app_root,
         "pruning",
         crate::ForegroundWork::FreeUpSpace,
-        |cancel, _| vault_core::maintenance::prune(vault, request, keep.as_deref(), &cancel),
+        |cancel, _| {
+            vault_core::maintenance::prune(vault, request, list_recovery_snapshots, &cancel)
+        },
     )
 }
 
@@ -206,6 +279,17 @@ pub fn run_backup_now_with_progress<F>(
 where
     F: FnMut(BackupProgressEvent),
 {
+    run_browsing_backup(vault, session_database_key, due_only, true, report_progress)
+}
+
+/// Admit the explicit browsing request separately from tray, palette and all-now dispatch.
+pub fn run_browsing_backup(
+    vault: &Vault,
+    session_database_key: Option<&str>,
+    due_only: bool,
+    kind_specific: bool,
+    report_progress: impl FnMut(BackupProgressEvent),
+) -> Result<vault_core::BackupReport> {
     let _running = crate::foreground_work::begin(crate::ForegroundWork::Backup);
     let paths = vault_core::project_paths()?;
     let config = load_unlocked_config(&paths)?;
@@ -214,8 +298,15 @@ where
         &paths,
         &config,
         session_database_key,
-        due_only,
+        if due_only {
+            BrowsingTrigger::Scheduled
+        } else if kind_specific {
+            BrowsingTrigger::Kind
+        } else {
+            BrowsingTrigger::Shared
+        },
         report_progress,
+        |_, _| {},
     )
 }
 
@@ -223,11 +314,27 @@ where
 pub(crate) fn run_scheduled_backup_with_progress(
     vault: &Vault,
     paths: &vault_core::ProjectPaths,
-    config: &vault_core::AppConfig,
     database_key: Option<&str>,
     progress: impl FnMut(BackupProgressEvent),
+    receipt: impl FnOnce(i64, &[vault_core::BackupProfileSummary]),
 ) -> Result<vault_core::BackupReport> {
-    run_backup_with_loaded_config(vault, paths, config, database_key, true, progress)
+    let latest = crate::context::load_background_backup_config(paths)?;
+    run_backup_with_loaded_config(
+        vault,
+        paths,
+        &latest,
+        database_key,
+        BrowsingTrigger::Scheduled,
+        progress,
+        receipt,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BrowsingTrigger {
+    Kind,
+    Shared,
+    Scheduled,
 }
 
 fn run_backup_with_loaded_config<F>(
@@ -235,18 +342,33 @@ fn run_backup_with_loaded_config<F>(
     paths: &vault_core::ProjectPaths,
     config: &vault_core::AppConfig,
     session_database_key: Option<&str>,
-    due_only: bool,
-    mut report_progress: F,
+    trigger: BrowsingTrigger,
+    report_progress: F,
+    receipt: impl FnOnce(i64, &[vault_core::BackupProfileSummary]),
 ) -> Result<vault_core::BackupReport>
 where
     F: FnMut(BackupProgressEvent),
 {
-    let wake_interval =
-        due_only.then(|| vault_platform::ScheduleParameters::from(config).wake_interval(None));
-    let mut report =
-        run_backup_with_progress(&vault.with_config(config.clone()), wake_interval, |event| {
-            report_progress(event);
-        })?;
+    if let Some(reason) = config
+        .capture_policy
+        .backup_skip_reason(vault_core::DataKind::Browsing, trigger == BrowsingTrigger::Kind)
+    {
+        return Ok(vault_core::BackupReport {
+            due_skipped: true,
+            reason_code: Some(reason.into()),
+            ..Default::default()
+        });
+    }
+    let wake_interval = (trigger == BrowsingTrigger::Scheduled)
+        .then(|| vault_platform::ScheduleParameters::from(config).wake_interval(None));
+    let mut report = vault_core::archive::run_backup_with_receipt(
+        &vault.with_config(config.clone()),
+        wake_interval,
+        &Default::default(),
+        || vault_platform::discover_browser_profiles(Some(vault)),
+        report_progress,
+        receipt,
+    )?;
     // The run record holds the warnings up to here; what the follow-ups add is saved at the end.
     let recorded = report.warning_details.len();
     if !report.due_skipped
@@ -265,25 +387,37 @@ where
     {
         maybe_spawn_ai_queue_drain(vault, paths, config, session_database_key, 1);
     }
-    if !report.due_skipped && backup_changed_archive(report.run.as_ref()) {
+    let corrected = report
+        .profiles
+        .iter()
+        .filter(|p| p.corrected_arrival)
+        .map(|p| p.profile_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    if !report.due_skipped && (!corrected.is_empty() || backup_changed_archive(report.run.as_ref()))
+    {
         // Sources whose copies of a visit a backed-up visit now stands in for count fewer
         // visits, so their Insights are built again too.
         let mut dirty_profiles = report
             .profiles
             .iter()
             .filter(|profile| {
-                profile.new_visits > 0 || profile.new_urls > 0 || profile.new_downloads > 0
+                profile.corrected_arrival
+                    || profile.new_visits > 0
+                    || profile.new_urls > 0
+                    || profile.new_downloads > 0
             })
             .map(|profile| profile.profile_id.clone())
             .chain(report.profiles.iter().flat_map(|profile| profile.replaced_profiles.clone()))
             .collect::<Vec<_>>();
         dirty_profiles.sort();
         dirty_profiles.dedup();
-        append_core_refresh_backup_result(
-            &mut report,
-            enqueue_and_spawn_deterministic_refresh(vault, &dirty_profiles),
-        );
-        if config.ai.content_fetch_enabled {
+        let mut scopes = core_refresh_rebuild_scopes(&dirty_profiles);
+        for request in &mut scopes {
+            request.full_rebuild =
+                request.profile_id.as_deref().is_some_and(|id| corrected.contains(id));
+        }
+        append_core_refresh_backup_result(&mut report, enqueue_refresh_scopes(vault, &scopes));
+        if config.ai.content_fetch_enabled && backup_changed_archive(report.run.as_ref()) {
             match vault_core::reoffer_archived_candidates(vault) {
                 Ok(count) if count > 0 => {
                     crate::intelligence::maybe_spawn_content_fetch_drain(vault, config)
@@ -943,7 +1077,8 @@ fn refresh_after_visibility_change(
 
 /// Runs doctor checks against the current archive.
 pub fn doctor_report(vault: &Vault) -> Result<HealthReport> {
-    let mut report = doctor(vault)?;
+    let discovery = vault_platform::discover_browser_profiles(Some(vault));
+    let mut report = doctor(vault, discovery)?;
     report.checks.push(vault_core::derived_health(vault)?);
     Ok(report)
 }
@@ -961,14 +1096,29 @@ fn enqueue_and_spawn_deterministic_refresh(
     vault: &Vault,
     dirty_profiles: &[String],
 ) -> Result<Vec<i64>> {
+    enqueue_refresh_scopes(vault, &core_refresh_rebuild_scopes(dirty_profiles))
+}
+
+fn enqueue_refresh_scopes(
+    vault: &Vault,
+    rebuild_scopes: &[CoreIntelligenceRebuildRequest],
+) -> Result<Vec<i64>> {
     mark_all_deterministic_modules_stale(
         vault,
         vault_core::DERIVED_STALE_ARCHIVE_DATA_CHANGED,
         "Archive data changed and Core Intelligence refresh jobs were queued.",
     )?;
-    let rebuild_scopes = core_refresh_rebuild_scopes(dirty_profiles);
     let mut job_ids = Vec::with_capacity(rebuild_scopes.len() * 3);
-    for request in &rebuild_scopes {
+    for request in rebuild_scopes {
+        if request.full_rebuild {
+            job_ids.push(enqueue_core_intelligence_job(
+                vault,
+                vault_core::intelligence_runtime::FULL_REBUILD_JOB_TYPE,
+                request,
+                "Archive data changed and Core Intelligence refresh jobs were queued.",
+            )?);
+            continue;
+        }
         let scope_label = request.profile_id.as_deref().unwrap_or("all profiles").to_string();
         job_ids.push(enqueue_core_intelligence_job(
             vault,

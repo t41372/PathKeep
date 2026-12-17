@@ -1,10 +1,24 @@
 import * as React from 'react'
 import { cn } from '@/lib/cn'
 
+/**
+ * For text that is looked up rather than written: a search, a filter, a
+ * pattern. macOS would otherwise correct and capitalize a word as it is
+ * typed (`cse355` becomes `Cse355`), and the search would run on a word the
+ * user never wrote. Search fields get it by default.
+ */
+export const lookupText = {
+  autoComplete: 'off',
+  autoCorrect: 'off',
+  autoCapitalize: 'off',
+  spellCheck: false,
+} as const
+
 function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
   return (
     <input
       type={type}
+      {...(type === 'search' ? lookupText : {})}
       data-slot="input"
       className={cn(
         'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30',

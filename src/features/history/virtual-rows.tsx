@@ -22,6 +22,10 @@ interface Props<T> {
   scrollToIndex?: number | null
   /** Scrolls back to the top when this changes (new query, new filters). */
   resetKey?: string
+  /** Drawn after the last row, inside the scroll (why the list stops there). */
+  footer?: ReactNode
+  /** The rows are an earlier answer, kept while a new one is on its way. */
+  busy?: boolean
   className?: string
 }
 
@@ -34,6 +38,8 @@ export function VirtualRows<T>({
   onEndReached,
   scrollToIndex,
   resetKey,
+  footer,
+  busy = false,
   className,
 }: Props<T>) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -84,6 +90,7 @@ export function VirtualRows<T>({
       <div
         role="listbox"
         aria-label={label}
+        aria-busy={busy || undefined}
         className="relative w-full"
         style={{ height: virtualizer.getTotalSize() }}
       >
@@ -101,6 +108,7 @@ export function VirtualRows<T>({
           </div>
         ))}
       </div>
+      {footer}
     </div>
   )
 }

@@ -53,8 +53,11 @@ pub fn configure_app_lock_passcode(
     request: &vault_core::SetAppLockPasscodeRequest,
 ) -> Result<AppLockStatus> {
     let paths = vault_core::project_paths()?;
+    // The passcode is recorded in the control as well: read and written under its gate.
+    let control = vault_core::ControlGate::acquire(&paths);
     let mut config = load_unlocked_config(&paths)?;
-    set_app_lock_passcode(&paths, &mut config, request)?;
+    set_app_lock_passcode(&control, &mut config, request)?;
+    drop(control);
     resolved_app_lock_status(&paths, &config)
 }
 
@@ -66,16 +69,24 @@ pub fn configure_app_lock_passcode(
 /// not this normal-path mutation.
 pub fn remove_app_lock_passcode() -> Result<AppLockStatus> {
     let paths = vault_core::project_paths()?;
+    // Clearing the passcode is recorded in the control as well: read and written under its gate.
+    let control = vault_core::ControlGate::acquire(&paths);
     let mut config = load_unlocked_config(&paths)?;
-    clear_app_lock_passcode(&paths, &mut config)?;
+    clear_app_lock_passcode(&control, &mut config)?;
+    drop(control);
     resolved_app_lock_status(&paths, &config)
 }
 
 /// Locks the current UI session.
 pub fn lock_app_ui_session(reason: Option<&str>) -> Result<AppLockStatus> {
     let paths = vault_core::project_paths()?;
+    let _gate = vault_core::ControlGate::acquire(&paths);
     let config = load_hydrated_config(&paths)?;
     lock_app_session(&paths, &config, reason)?;
+    if config.app_lock.enabled {
+        crate::data_kinds::delivery::revoke(&paths.app_root);
+        crate::data_kinds::preview::revoke(&paths.app_root);
+    }
     resolved_app_lock_status(&paths, &config)
 }
 
@@ -116,6 +127,9 @@ pub fn preview_rekey_archive(request: &RekeyRequest) -> Result<vault_core::Rekey
     );
     crate::current_password::verified_current_key(&paths, &config, request)?;
     let rewrap = config.archive_mode == request.new_mode;
+    if !rewrap {
+        vault_core::storage_volume::require_snapshot_volume(&paths)?;
+    }
     let copy = rekey_copy(&config.preferred_language);
     let mut preview = vault_core::RekeyPreview {
         current_mode: config.archive_mode,
@@ -124,7 +138,7 @@ pub fn preview_rekey_archive(request: &RekeyRequest) -> Result<vault_core::Rekey
         snapshot_path: if rewrap {
             String::new()
         } else {
-            paths.raw_snapshots_dir.join("maintenance/rekey-<id>").display().to_string()
+            paths.raw_snapshots_dir.join("maintenance/v06/rekey-<id>").display().to_string()
         },
         temp_database_path: if rewrap {
             String::new()
@@ -174,12 +188,13 @@ fn rekey_copy(language: &vault_core::LanguagePreference) -> [&'static str; 5] {
 
 /// Reads the stored archive key from the native keyring, if present.
 pub fn read_database_key_from_keyring() -> Result<Option<zeroize::Zeroizing<String>>> {
+    crate::context::usable_root()?;
     Ok(keyring_get_database_key()?.map(zeroize::Zeroizing::new))
 }
 
 /// Stores the archive key in the native keyring and returns the updated keyring status.
 pub fn write_database_key_to_keyring(key: &str) -> Result<KeyringStatusReport> {
-    let paths = vault_core::project_paths()?;
+    let paths = crate::context::usable_root()?;
     let data_key = vault_core::Vault::unlock_data_key(&paths, key)?;
     store_data_key_in_keyring(&data_key)
 }
@@ -214,13 +229,23 @@ fn opens_with(held: &str, encoded: &str) -> bool {
 
 /// Clears the stored archive key from the native keyring.
 pub fn clear_database_key_from_keyring() -> Result<KeyringStatusReport> {
+    crate::context::usable_root()?;
     keyring_clear_database_key()?;
     Ok(keyring_status())
 }
 
 /// Returns the current native keyring status snapshot.
 pub fn keyring_report() -> KeyringStatusReport {
-    keyring_status()
+    match crate::context::usable_root() {
+        Ok(_) => keyring_status(),
+        // The keychain is not asked about an archive this build may not use.
+        Err(error) => KeyringStatusReport {
+            available: false,
+            backend: String::new(),
+            stored_secret: false,
+            message: Some(format!("{error:#}")),
+        },
+    }
 }
 
 /// Stores an AI provider secret and returns a refreshed app snapshot. The snapshot is read
@@ -231,7 +256,19 @@ pub fn store_ai_provider_api_key(
     vault: Option<&vault_core::Vault>,
     session_database_key: Option<&str>,
 ) -> Result<vault_core::AppSnapshot> {
+    let paths = crate::context::usable_root()?;
+    // "Delete all data" clears the keys of the providers the control lists, and holds the
+    // control's gate from reading that list to its last removal. A key is stored under the same
+    // gate and only for a provider the control lists now, so none outlives a wipe.
+    let control = vault_core::ControlGate::acquire(&paths);
+    let config = vault_core::load_config(&paths)?;
+    let listed = vault_core::WipeOutsideState::from_config(&config, None).provider_ids;
+    anyhow::ensure!(
+        listed.contains(&input.provider_id),
+        "ai-provider-unknown: save the provider before its key; nothing was stored"
+    );
     keyring_set_provider_api_key(&input.provider_id, &input.api_key)?;
+    drop(control);
     crate::app_snapshot_with_vault(vault, session_database_key)
 }
 
@@ -242,6 +279,7 @@ pub fn clear_ai_provider_api_key(
     vault: Option<&vault_core::Vault>,
     session_database_key: Option<&str>,
 ) -> Result<vault_core::AppSnapshot> {
+    crate::context::usable_root()?;
     keyring_clear_provider_api_key(provider_id)?;
     crate::app_snapshot_with_vault(vault, session_database_key)
 }

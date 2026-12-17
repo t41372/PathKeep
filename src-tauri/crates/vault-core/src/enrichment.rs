@@ -87,8 +87,8 @@ pub(crate) struct EnrichmentResult {
 /// Caps a candidate summary to [`ENRICHMENT_SUMMARY_CHAR_CAP`] characters on a UTF-8 boundary.
 ///
 /// PURE → unit-tested. Whitespace is normalized first (so a multi-line description collapses to one
-/// clean line) and an empty result yields `None` (an empty summary must contribute the SAME empty
-/// dedup segment as no summary, mirroring `build_dedup_content_hash`). Truncation counts CHARACTERS
+/// clean line) and an empty result yields `None`, so an empty summary and no summary give a page
+/// the same text. Truncation counts CHARACTERS
 /// (CJK-safe) and trims any trailing partial whitespace so the stored summary never ends mid-space.
 pub(crate) fn build_enrichment_summary(candidate: Option<&str>) -> Option<String> {
     let normalized = normalize_whitespace(candidate?);
@@ -241,6 +241,8 @@ fn finish_if_enrichment_cancelled(connection: &Session<'_>, job_id: i64) -> Resu
 
 /// The order that picks a page's best enrichment: a successful fetch, then the
 /// most specific source, then the newest. Shared by every reader that needs one.
+/// It ends on the source name, which is unique per page, so two reads of the same rows
+/// always pick the same one: the semantic index compares texts read at different times.
 pub(crate) const BEST_ENRICHMENT_ORDER: &str =
     "CASE fetch_status WHEN 'success' THEN 0 WHEN 'empty' THEN 1 ELSE 2 END,
                CASE content_source
@@ -251,79 +253,51 @@ pub(crate) const BEST_ENRICHMENT_ORDER: &str =
                  WHEN 'title-normalization' THEN 4
                  ELSE 5
                END,
-               fetched_at DESC";
+               fetched_at DESC,
+               content_source";
 
-pub(crate) fn load_best_enrichment_map_by_history_ids(
+/// The best enrichment of each canonical address, its readable text capped as an embedding
+/// reads it. The browsing semantic index renders a page's text from this; only the best row's
+/// text file is read.
+pub(crate) fn load_best_enrichments_by_canonical(
     paths: &ProjectPaths,
     connection: &vault_store::Session<'_>,
-    history_ids: &[i64],
-) -> Result<HashMap<i64, StoredEnrichment>> {
-    if history_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
+    canonicals: &[&str],
+) -> Result<HashMap<String, StoredEnrichment>> {
     let mut map = HashMap::new();
-    let mut bodies = HashMap::<String, Option<String>>::new();
-    for chunk in history_ids.chunks(SQLITE_BATCH_SIZE) {
+    for chunk in canonicals.chunks(SQLITE_BATCH_SIZE) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let sql = format!(
-            "SELECT v.id, fetch_status, fetched_at, readable_title, readable_text_blob_path,
+            "SELECT canonical_url, fetch_status, fetched_at, readable_title, readable_text_blob_path,
                     snippet_json, enrichment_summary, extractor_version
-             FROM archive.visits v CROSS JOIN archive.urls u ON u.id=v.url_id
-             CROSS JOIN archive.pages p ON p.id=u.page_id
-             JOIN page_content_enrichments e ON e.canonical_url=p.canonical_url
-             WHERE v.id IN ({placeholders})
-             ORDER BY v.id ASC, {BEST_ENRICHMENT_ORDER}"
+             FROM page_content_enrichments
+             WHERE canonical_url IN ({placeholders})
+             ORDER BY canonical_url, {BEST_ENRICHMENT_ORDER}"
         );
         let mut statement = connection.prepare(&sql)?;
-        let params = chunk.iter().copied();
-        let rows = statement.query_map(vault_store::params_from_iter(params), |row| {
-            Ok((
-                row.get::<i64>(0)?,
-                row.get::<String>(1)?,
-                row.get::<String>(2)?,
-                row.get::<Option<String>>(3)?,
-                row.get::<Option<String>>(4)?,
-                row.get::<String>(5)?,
-                row.get::<Option<String>>(6)?,
-                row.get::<Option<i64>>(7)?,
-            ))
-        })?;
-        for row in rows {
-            let (
-                history_id,
-                fetch_status,
-                fetched_at,
-                readable_title,
-                blob_path,
-                snippet_json,
-                enrichment_summary,
-                extractor_version,
-            ) = row?;
-            let readable_text = if let Some(path) = blob_path.as_deref() {
-                if !bodies.contains_key(path) {
-                    bodies.insert(
-                        path.to_owned(),
-                        load_readable_text_blob(paths, Some(path))?
-                            .map(|text| cap_embedding_text(&text)),
-                    );
-                }
-                bodies[path].clone()
-            } else {
-                None
-            };
-            map.entry(history_id).or_insert(StoredEnrichment {
-                fetch_status,
-                fetched_at,
-                readable_title,
-                readable_text,
-                snippet_json,
-                enrichment_summary,
-                extractor_version,
-            });
+        let mut rows = statement.query(vault_store::params_from_iter(chunk.iter().copied()))?;
+        while let Some(row) = rows.next()? {
+            let canonical = row.get::<String>(0)?;
+            if map.contains_key(&canonical) {
+                continue;
+            }
+            let blob_path = row.get::<Option<String>>(4)?;
+            let readable_text = load_readable_text_blob(paths, blob_path.as_deref())?
+                .map(|text| cap_embedding_text(&text));
+            map.insert(
+                canonical,
+                StoredEnrichment {
+                    fetch_status: row.get(1)?,
+                    fetched_at: row.get(2)?,
+                    readable_title: row.get(3)?,
+                    readable_text,
+                    snippet_json: row.get(5)?,
+                    enrichment_summary: row.get(6)?,
+                    extractor_version: row.get(7)?,
+                },
+            );
         }
     }
-
     Ok(map)
 }
 
@@ -506,6 +480,27 @@ pub(crate) fn store_enrichment_with_cache(
             refetch_after,
             http_status,
         ],
+    )?;
+    record_enrichment_change(connection, canonical_url)?;
+    Ok(())
+}
+
+/// Moves the page past every earlier number of the enrichment change feed, in the transaction
+/// that stores its enrichment, so the semantic index reads its text again
+/// (`store_schema::enrichment_changes`).
+pub(crate) fn record_enrichment_change(
+    connection: &Session<'_>,
+    canonical_url: &str,
+) -> vault_store::Result<()> {
+    let next = connection.query_one(
+        "SELECT COALESCE(MAX(last_seq),0)+1 FROM enrichment_changes",
+        (),
+        |row| Ok(row.get::<i64>(0)?),
+    )?;
+    connection.execute(
+        "INSERT INTO enrichment_changes(canonical_url,last_seq) VALUES(?1,?2)
+         ON CONFLICT(canonical_url) DO UPDATE SET last_seq=excluded.last_seq",
+        params![canonical_url, next],
     )?;
     Ok(())
 }
@@ -736,6 +731,9 @@ fn readable_element_text(node: scraper::ElementRef<'_>) -> String {
     normalize_whitespace(&text)
 }
 
+#[cfg(test)]
+#[path = "enrichment/change_feed_tests.rs"]
+mod change_feed_tests;
 #[cfg(test)]
 #[path = "enrichment/html_text_tests.rs"]
 mod html_text_tests;

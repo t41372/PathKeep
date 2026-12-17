@@ -149,6 +149,21 @@ export interface AppConfig {
   insightsZoneKeptFor?: string | null
   /** The user keeps the archive password safe themselves; Home stops warning about it. */
   passwordKeptElsewhere?: boolean
+  /**
+   * What an unfinished setup chose, kept on this computer before the
+   * archive exists (`save_onboarding_choices`); creating the archive
+   * applies it and clears it. Absent: nothing saved.
+   */
+  onboardingChoices?: OnboardingChoicesConfig
+}
+
+/** Setup's choices before the archive exists; mirror of `vault_core::OnboardingChoices`. */
+export interface OnboardingChoicesConfig {
+  /** Kebab-case kind ids (`browsing`, `agent-history`), sorted by the backend. */
+  kinds: string[]
+  /** Kebab-case Agent tool ids, sorted by the backend. */
+  agentTools: string[]
+  readGit: boolean
 }
 
 /**
@@ -169,11 +184,12 @@ export interface OgImageSettingsConfig {
   dailyRefetchBudget: number
   newVisitPrefetchBudget: number
   blockedHosts: string[]
+  /** As persisted: the mode is camelCase, its fields snake_case. */
   cleanup:
     | { mode: 'off' }
-    | { mode: 'timeTtl'; maxAgeDays: number }
-    | { mode: 'sizeCap'; maxBytes: number }
-    | { mode: 'lru'; maxBytes: number }
+    | { mode: 'timeTtl'; max_age_days: number }
+    | { mode: 'sizeCap'; max_bytes: number }
+    | { mode: 'lru'; max_bytes: number }
 }
 
 /**
@@ -311,12 +327,30 @@ export interface RuntimeDiagnostics {
   latestCrashReport?: CrashReportSummary | null
 }
 
+export interface BrowserDiscoveryIssue {
+  browserKey: string
+  rootPath: string
+  profileId: string | null
+  code: 'source-permission-denied' | 'source-unreadable'
+}
+
+export interface SelectedBrowserSource {
+  profileId: string
+  availability: 'readable' | 'missing' | 'denied' | 'unresolved'
+  lastKnownDisplayName: string | null
+}
+
 /**
  * Defines the typed shape for app snapshot.
  *
  * These type contracts are read directly by routes, helper modules, and preview fixtures, so a reader should be able to understand the shape without hunting through call sites.
  */
 export interface AppSnapshot {
+  /**
+   * Only in `save_config`'s answer: the new settings are in effect, but the disk did not confirm
+   * they will survive a power loss (a diagnostic). Shown once, by `saveConfig` in `lib/queries/app`.
+   */
+  configDurabilityWarning?: string | null
   directories: AppDirectories
   runtimeDiagnostics: RuntimeDiagnostics
   config: AppConfig
@@ -327,18 +361,13 @@ export interface AppSnapshot {
   intelligenceStatus: IntelligenceStatus
   browserProfiles: BrowserProfile[]
   /**
-   * Optional discovery-outcome marker set by the backend when browser discovery
-   * could not honestly report the machine's browsers. Absent/`null` means
-   * discovery succeeded (a genuine empty machine is still a `null` here, NOT a
-   * permission problem). Known markers:
-   * - `"macos-full-disk-access"` — a Full Disk Access denial was detected, so the
-   *   real cause of "no browsers" is a missing OS permission, not the machine.
-   * - `"discovery-error"` — discovery failed for some other reason; surface it as
-   *   an error instead of disguising it as "no browsers".
-   * Additive/optional so older snapshots and the frozen preview fixture keep
-   * working. Consume via `browserDiscoveryState` in `platform-guidance`.
+   * App-wide diagnosis when discovery returns no profiles. `macos-full-disk-access` identifies
+   * a permission denial and `discovery-error` covers other discovery failures. A populated list
+   * can still carry individual failures in `browserDiscoveryIssues`.
    */
   browserDiscoveryIssue?: string | null
+  browserDiscoveryIssues?: BrowserDiscoveryIssue[]
+  selectedBrowserSources?: SelectedBrowserSource[]
   recentRuns: BackupRunOverview[]
   recentImportBatches: ImportBatchOverview[]
 }

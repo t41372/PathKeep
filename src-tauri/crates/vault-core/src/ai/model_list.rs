@@ -36,39 +36,24 @@ pub async fn list_provider_models(
         .build()
         .context("building the model list client")?;
     let fetch = Fetch { client: &client, api_key };
+    let root = service_root(format, base_url)?;
     let mut models = match format {
         AiRequestFormat::LmStudio | AiRequestFormat::Ollama if api_root_only => {
-            let root = openai_api_root(base_url.context("this service needs an address")?, format);
             parse_openai(&fetch.get(&format!("{root}/models")).await?)?
         }
         AiRequestFormat::LmStudio => {
-            let root = openai_api_root(base_url.context("LM Studio needs an address")?, format);
             match fetch.get(&format!("{}/api/v0/models", origin(&root))).await {
                 Ok(body) => parse_lm_studio(&body)?,
                 // LM Studio before 0.3.6 has only the OpenAI-compatible list.
                 Err(_) => parse_openai(&fetch.get(&format!("{root}/models")).await?)?,
             }
         }
-        AiRequestFormat::Ollama => {
-            let root = openai_api_root(base_url.context("Ollama needs an address")?, format);
-            list_ollama(&fetch, &origin(&root)).await?
-        }
-        AiRequestFormat::OpenAi => {
-            let root = base_url
-                .map(|base| openai_api_root(base, format))
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-            parse_openai(&fetch.get(&format!("{root}/models")).await?)?
-        }
+        AiRequestFormat::Ollama => list_ollama(&fetch, &origin(&root)).await?,
+        AiRequestFormat::OpenAi => parse_openai(&fetch.get(&format!("{root}/models")).await?)?,
         AiRequestFormat::Anthropic => {
-            let root = base_url.unwrap_or("https://api.anthropic.com").trim_end_matches('/');
-            let root = root.strip_suffix("/v1").unwrap_or(root);
             parse_anthropic(&fetch.anthropic(&format!("{root}/v1/models?limit=1000")).await?)?
         }
         AiRequestFormat::Google => {
-            let root = base_url
-                .unwrap_or("https://generativelanguage.googleapis.com")
-                .trim_end_matches('/');
-            let root = root.strip_suffix("/v1beta").unwrap_or(root);
             parse_google(&fetch.google(&format!("{root}/v1beta/models?pageSize=1000")).await?)?
         }
     };
@@ -76,6 +61,44 @@ pub async fn list_provider_models(
         b.loaded.unwrap_or(false).cmp(&a.loaded.unwrap_or(false)).then_with(|| a.id.cmp(&b.id))
     });
     Ok(models)
+}
+
+/// The root every request of `format`'s model list goes under: the API root of `base_url`, or the
+/// service's own address when there is none. LM Studio and Ollama have no address of their own.
+fn service_root(format: &AiRequestFormat, base_url: Option<&str>) -> Result<String> {
+    Ok(match format {
+        AiRequestFormat::LmStudio => {
+            openai_api_root(base_url.context("LM Studio needs an address")?, format)
+        }
+        AiRequestFormat::Ollama => {
+            openai_api_root(base_url.context("Ollama needs an address")?, format)
+        }
+        AiRequestFormat::OpenAi => base_url
+            .map(|base| openai_api_root(base, format))
+            .unwrap_or_else(|| "https://api.openai.com/v1".to_string()),
+        AiRequestFormat::Anthropic => {
+            let root = base_url.unwrap_or("https://api.anthropic.com").trim_end_matches('/');
+            root.strip_suffix("/v1").unwrap_or(root).to_string()
+        }
+        AiRequestFormat::Google => {
+            let root = base_url
+                .unwrap_or("https://generativelanguage.googleapis.com")
+                .trim_end_matches('/');
+            root.strip_suffix("/v1beta").unwrap_or(root).to_string()
+        }
+    })
+}
+
+/// The scheme, host and port that `format`'s model list at `base_url` is read from, or `None`
+/// when the address names no such server.
+///
+/// Exists so a stored key goes only to the server it was saved for: Settings lists models for an
+/// address that is still being typed, and the worker sends a saved service's key only when this
+/// is the same for the typed address as for the saved one.
+pub fn model_list_origin(format: &AiRequestFormat, base_url: Option<&str>) -> Option<String> {
+    let root = service_root(format, base_url).ok()?;
+    let origin = reqwest::Url::parse(&root).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
 }
 
 /// `scheme://host:port` of an API root: LM Studio's and Ollama's own APIs sit beside `/v1`.

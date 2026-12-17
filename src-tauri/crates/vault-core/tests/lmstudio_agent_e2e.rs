@@ -324,8 +324,10 @@ async fn lmstudio_agent_runs_the_full_tool_loop_and_journals_a_durable_cited_tra
     // test — without it the model has no clock (the sandbox `Date.now()` is 0) and guesses the wrong
     // year, searches empty date ranges, and loops. The retrieval guidance then tells it to enumerate
     // recent visits via an EMPTY query (the other half of the fix), which the seeded rows satisfy.
-    let system_context =
-        build_agent_system_context(&resolve_agent_system_context(&context.vault), "");
+    let system_context = build_agent_system_context(
+        &resolve_agent_system_context(&context.vault, &context.config.capture_policy),
+        "",
+    );
     eprintln!("agent e2e: injected system context = {system_context:?}");
     let request = LlmChatRequest::new(vec![
         LlmMessage::new(LlmRole::System, system_context),

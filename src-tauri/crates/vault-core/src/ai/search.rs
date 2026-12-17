@@ -113,28 +113,8 @@ pub(super) const MATCH_REASON_STARRED_SUFFIX: &str = "+starred";
 // adding a code here degrades to a visible token rather than a silently wrong translation. Codes are
 // therefore additive-only: renaming one is a breaking wire change that must land with the catalog.
 
-/// Resolves result content_keys → their visits via the keyed `.pkrev` sidecar, falling back to scan.
-///
-/// The bounded hydration join: when the keyed sidecars are usable this is O(k'·log n)
-/// binary-search seeks over the few result content_keys; otherwise it degrades to the authoritative
-/// `.pkmap` full scan (correct, just the old O(n) cost) so an older/torn index still serves the EXACT
-/// same history_ids. Both paths return identical results — the sidecar is the SAME
-/// Embeds the query, runs the flat two-stage vector index, and hydrates hits to representative visits.
-///
-/// The real semantic-retrieval path (W-AI-5, 05 §3): embed the query (f32, Query role) → the
-/// [`FlatVectorIndex`] does binary Hamming recall → int8 rescore over the derived planes → returns
-/// `(content_key, score)` → hydrate each unique page to its MOST-RECENT visible visit through the
-/// `.pkmap` fan-out + one batched archive lookup (no N+1). Profile/domain facets are applied as a
-/// post-hydration filter over an EXPANDED top-k so a tight facet still surfaces enough true matches.
-///
-/// `starred_content_keys` is the `is:starred` facet's allowlist (W-AI-6): when `Some`, semantic recall
-/// is restricted to those deduped content vectors via the index's content_key post-filter (the seam
-/// W-AI-5 left). `None` is unconstrained; an empty allowlist honestly returns no hits (nothing starred
-/// is indexed) rather than ignoring the facet.
-///
-/// Honest degradation, never a panic: a missing/empty index yields no hits with a clear note; a stale
-/// ledger adds the staleness reason so the user knows to rebuild. The vectors live ONLY on the derived
-/// planes — this never reads a vector from SQLite.
+/// Embeds the query, scores every vector of the serving index and gives each page of the search's
+/// scope the best score of its url rows, for the semantic-only tests.
 #[cfg(test)]
 pub(super) async fn semantic_matches(
     vault: &crate::Vault,
@@ -143,60 +123,25 @@ pub(super) async fn semantic_matches(
     _key: Option<&str>,
     provider: &AiProviderRuntime,
     request: &AiSearchRequest,
-    starred_content_keys: Option<&[u64]>,
 ) -> Result<SemanticMatchReport> {
-    super::search_ranking::semantic_page(vault, paths, provider, request, starred_content_keys)
-        .await
+    super::search_ranking::semantic_page(vault, paths, provider, request).await
 }
 
-/// Returns an honest degradation note when the live embedding config no longer matches the planes.
-///
-/// The query-path counterpart to the build-time fingerprint stamp (D1, 05 §10). Two distinct drifts
-/// would otherwise let a meaningless score reach the result merge:
-/// - **dim change** (user-mutable `provider.config.dimensions`, MRL truncation): the query binarizes to
-///   a DIFFERENT byte width than the stored bits, so `hamming_distance` would compare only the shared
-///   prefix and the int8 rescore would dot mismatched lengths — pure noise. We detect it directly by
-///   comparing the embedded query length to the loaded plane `dim`.
-/// - **same-dim fingerprint drift** (pooling / normalization / instruction / dtype changed but the dim
-///   held): the bytes line up but the GEOMETRY is different, so scores are still meaningless. We build
-///   the LIVE fingerprint from the selected engine's descriptor (stamped exactly as the build path does
-///   in `vector_store_for_chunk`: the engine's real dtype/pooling/instruction, keyed by the provider
-///   config id/model, with the observed query dim) and ask [`planes_are_stale`] whether it matches the
-///   plane's stamp.
-///
-/// Returns `Some(note)` (caller degrades to lexical-only) on either drift, `None` when the planes are
-/// usable. An empty index is handled by the caller before this is reached, so a `None` here means a
-/// real, dimension- and fingerprint-matched index ready to search.
-pub(super) fn semantic_config_drift_reason(
-    paths: &ProjectPaths,
+/// Why `serving` can't score a query vector of `dimension` made by `provider`, if it can't: the
+/// vector has another length, or the index was made with another service or dimension setting,
+/// so the scores would be noise. Search then matches words only, with this note.
+pub(super) fn serving_drift(
+    serving: &super::page_vectors::Serving,
     provider: &AiProviderRuntime,
-    engine: &super::embedding_engine::AnyEmbeddingProvider,
-    index: &FlatVectorIndex,
-    query_dim: usize,
-) -> Result<Option<AiSearchNote>> {
-    // Dim mismatch: the binarized query byte width differs from the plane's, so a search would
-    // prefix-compare and score garbage. Reject loudly with a rebuild note.
-    if query_dim != index.dim() {
-        return Ok(Some(AiSearchNote::ConfigDriftDimension));
+    dimension: usize,
+) -> Option<AiSearchNote> {
+    if dimension != serving.generation.dimension {
+        return Some(AiSearchNote::ConfigDriftDimension);
     }
-
-    // Same-dim fingerprint drift: build the live fingerprint exactly as the build path stamps it and
-    // ask whether the planes are stale against it. The selected engine carries the real
-    // dtype/normalized/pooling/instruction (the build path uses these via `vector_store_for_chunk`);
-    // we override the provider id/model + observed dim so the comparison keys match the stored stamp.
-    let live = EmbeddingFingerprint::from_descriptor(&EmbeddingDescriptor {
-        provider_id: provider.config.id.clone(),
-        model_id: provider.config.default_model.clone(),
-        effective_dim: Some(query_dim),
-        ..engine.descriptor()
-    })
-    // `from_descriptor` only returns None when no dim is known; we just supplied the observed query
-    // dim, so this is infallible — an unwrap rather than a dead else-branch keeps the invariant honest.
-    .expect("live fingerprint always has the observed query dim");
-    if planes_are_stale(paths, &provider.config.id, &provider.config.default_model, &live)? {
-        return Ok(Some(AiSearchNote::ConfigDriftFingerprint));
+    if !serving.generation.matches(&provider.config) {
+        return Some(AiSearchNote::ConfigDriftFingerprint);
     }
-    Ok(None)
+    None
 }
 
 /// Resolves optional `"YYYY-MM-DD"` date filters on the request to the Unix-millisecond range

@@ -35,6 +35,7 @@ if (!process.env.PATHKEEP_BACKUP_INTEGRITY_FIXTURE) {
     projectRoot: path.join(root, 'project-root'),
     keyring: path.join(root, 'keyring'),
     noSafari: path.join(root, 'no-safari'),
+    noAgentTools: path.join(root, 'no-agent-tools'),
     osSandbox: path.join(root, 'os-sandbox'),
   }
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
@@ -65,6 +66,13 @@ if (!process.env.PATHKEEP_BACKUP_INTEGRITY_FIXTURE) {
       before,
     }),
   )
+  // The healthy archive is still at version 1: schema-update-quit.spec quits
+  // during its update, which this file holds until the spec deletes it.
+  if (variant === 'healthy') {
+    const hold = path.join(root, 'hold-schema-update')
+    writeFileSync(hold, '')
+    process.env.PATHKEEP_TEST_HOLD_SCHEMA_UPDATE = hold
+  }
   Object.assign(process.env, {
     PATHKEEP_BACKUP_INTEGRITY_FIXTURE: file,
     PATHKEEP_E2E_FIXTURE: file,
@@ -72,6 +80,10 @@ if (!process.env.PATHKEEP_BACKUP_INTEGRITY_FIXTURE) {
     CHB_CHROME_USER_DATA_DIR: path.join(root, 'browsers/chrome'),
     CHB_FIREFOX_PROFILES_DIR: path.join(root, 'browsers/firefox/Profiles'),
     CHB_SAFARI_ROOT: dirs.noSafari,
+    // No agent tools here: without this the app would look for them in the
+    // real home folder of whoever runs the suite. A folder, not an empty
+    // value, because Windows drops empty variables.
+    CHB_AGENT_TOOLS_HOME: dirs.noAgentTools,
     CHB_TEST_KEYRING_DIR: dirs.keyring,
     PATHKEEP_PLATFORM_TEST_SANDBOX_DIR: dirs.osSandbox,
     PATHKEEP_TEST_BLOCK_NETWORK: '1',
@@ -83,9 +95,10 @@ if (!process.env.PATHKEEP_BACKUP_INTEGRITY_FIXTURE) {
   copyFileSync(file, path.join(artifacts, 'fixture.json'))
 }
 if (!process.env.PATHKEEP_DEV_SERVER_PORT) {
+  // Why these ranges: playwright.config.ts.
   const offset = Math.trunc(Math.random() * 2000)
   process.env.PATHKEEP_DEV_SERVER_PORT = String(15420 + offset)
-  process.env.PATHKEEP_DEV_IPC_PORT = String(43118 + offset)
+  process.env.PATHKEEP_DEV_IPC_PORT = String(23118 + offset)
 }
 const bridge = resolveDesktopBridgeEnv(process.env)
 const headlessLinux = process.platform === 'linux' && !process.env.DISPLAY
@@ -124,13 +137,24 @@ export default defineConfig({
     ['json', { outputFile: `${artifacts}/results.json` }],
     ['./tests/e2e/support/thread-stacks-reporter.ts'],
   ],
-  projects: [
-    {
-      name: 'backup-integrity',
-      testMatch:
-        variant === 'healthy'
-          ? 'backup-integrity.spec.ts'
-          : 'backup-integrity-damaged.spec.ts',
-    },
-  ],
+  projects:
+    variant === 'healthy'
+      ? [
+          // First, while the archive still needs its update.
+          {
+            name: 'schema-update-quit',
+            testMatch: 'schema-update-quit.spec.ts',
+          },
+          {
+            name: 'backup-integrity',
+            testMatch: 'backup-integrity.spec.ts',
+            dependencies: ['schema-update-quit'],
+          },
+        ]
+      : [
+          {
+            name: 'backup-integrity',
+            testMatch: 'backup-integrity-damaged.spec.ts',
+          },
+        ],
 })

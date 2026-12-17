@@ -1,77 +1,59 @@
 //! Responsibilities: cheap invalidation of search-group windows and stable input identities.
 //! Not responsible for: linkage, snapshot publication, or marking data dirty with separate flags.
-//! Failure modes: undo, search-rule rebuilds, same-model rebuilds, or mapping-only passes go unseen.
+//! Failure modes: undo, search-rule rebuilds, same-model rebuilds, or a publication that changed
+//! only which pages read which vectors go unseen.
 //! Tests: search_group_snapshots_tests; grouping digests the actual inputs after this guard moves.
-use super::{AiProviderRuntime, FlatVectorIndex, ReverseVisitMap, search_vectors};
-use crate::{
-    ProjectPaths,
-    intelligence::{
-        InsightsZone, incremental::load_archive_delta_signature,
-        intelligence_overview_snapshot::load_search_rule_signature,
-    },
+use super::page_vectors::Serving;
+use crate::intelligence::{
+    InsightsZone, incremental::load_archive_delta_signature,
+    intelligence_overview_snapshot::load_search_rule_signature,
 };
 use anyhow::Result;
 use serde::Serialize;
 use vault_store::{Session, params_owned as params};
 
-const RULE_VERSION: u32 = 1;
+/// Version 2 reads the browsing index's publications, one for pages and searches alike.
+const RULE_VERSION: u32 = 2;
 
 #[derive(Clone, Serialize)]
 pub(super) struct Identity {
     version: u32,
     zone: String,
-    model: String,
-    pages: String,
-    searches: String,
+    /// The cheap guard holds the publication's stamp, the digest the vectors' lineage.
+    index: String,
 }
 
-pub(super) fn identity(
-    paths: &ProjectPaths,
-    _provider: &AiProviderRuntime,
-    zone: &str,
-) -> Result<Identity> {
-    let metadata = super::generations::serving_metadata(paths)?;
-    let (pages, model) =
-        metadata.pages.map(|h| (h.store_id, h.fingerprint_hash)).unwrap_or_default();
-    let searches = metadata.searches.map(|h| h.store_id).unwrap_or_default();
-    Ok(Identity { version: RULE_VERSION, zone: zone.into(), model, pages, searches })
+/// The cheap guard's: every publication moves it, so the month is read again.
+pub(super) fn identity(serving: &Serving, zone: &str) -> Identity {
+    Identity { version: RULE_VERSION, zone: zone.into(), index: serving.stamp() }
 }
 
-/// Immutable file inputs captured under the caller's lease, before opening a DB session.
+/// The digest's: the vectors' lineage. An update that changed only other pages publishes
+/// again yet keeps every unchanged month's grouping; a rebuild or another model makes the
+/// vectors again, and every month is grouped again.
+pub(super) fn grouping_identity(serving: &Serving, zone: &str) -> Identity {
+    Identity { version: RULE_VERSION, zone: zone.into(), index: serving.generation.lineage.clone() }
+}
+
+/// The index inputs, captured from the publication before a database session opens.
 #[derive(Serialize)]
 pub(super) struct Files {
     identity: Identity,
-    pages: usize,
-    searches: usize,
-    forward: Option<(String, u64)>,
-    page_projection: String,
-    search_projection: String,
+    vectors: u64,
+    searches: u64,
 }
-pub(super) fn files(paths: &ProjectPaths, provider: &AiProviderRuntime) -> Result<Files> {
-    let pages = FlatVectorIndex::open(paths, &provider.config.id, &provider.config.default_model)?;
-    let searches = FlatVectorIndex::open(
-        paths,
-        &search_vectors::identity(provider),
-        &provider.config.default_model,
-    )?;
-    let forward =
-        ReverseVisitMap::for_provider(paths, &provider.config.id, &provider.config.default_model)
-            .projection_header(pages.fingerprint_hash())?;
-    Ok(Files {
-        identity: identity(paths, provider, "")?,
-        pages: pages.len(),
-        searches: searches.len(),
-        forward,
-        page_projection: pages.projection_id().to_owned(),
-        search_projection: searches.projection_id().to_owned(),
-    })
+pub(super) fn files(serving: &Serving) -> Files {
+    Files {
+        identity: identity(serving, ""),
+        vectors: serving.generation.vectors,
+        searches: serving.generation.queries,
+    }
 }
 
 /// Counts/maxima seek the month; this function performs only database work.
 pub(super) fn cheap(
     session: &Session<'_>,
     files: &Files,
-    provider: &AiProviderRuntime,
     range: &crate::DateRange,
 ) -> Result<String> {
     let zone = InsightsZone::for_reading(session)?;
@@ -96,10 +78,9 @@ pub(super) fn cheap(
          ) SELECT COUNT(*),COALESCE(MAX(m.visit_id),0) FROM trails t
          CROSS JOIN search_trail_members_rows m ON m.generation=t.generation AND m.trail_id=t.trail_id AND m.profile_id=t.profile_id",
         params![bounds.0,bounds.1], |r| Ok((r.get::<i64>(0)?,r.get::<i64>(1)?)))?;
-    // Projection IDs also reject a reader racing publication at unchanged vector counts.
+    // The publication's stamp also rejects a reader racing publication at unchanged counts.
     Ok(crate::utils::sha256_hex(&serde_json::to_vec(&(
         Identity { zone: zone.name().into(), ..files.identity.clone() },
-        super::generations::pointer(session, &provider.config.id, &provider.config.default_model)?,
         &range.start,
         &range.end,
         generations,
@@ -107,10 +88,7 @@ pub(super) fn cheap(
         load_archive_delta_signature(session)?,
         events,
         members,
-        files.pages,
+        files.vectors,
         files.searches,
-        &files.forward,
-        &files.page_projection,
-        &files.search_projection,
     ))?))
 }

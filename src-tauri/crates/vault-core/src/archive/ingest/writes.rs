@@ -14,7 +14,7 @@ use browser_history_parser::{
     ParsedDownload, ParsedFavicon, ParsedSearchTerm, ParsedUrl, ParsedVisit,
 };
 use std::collections::HashMap;
-use vault_store::{Result, Session, params};
+use vault_store::{OptionalRow, Result, Session, params};
 
 /// Buffers visit-time bounds per canonical URL so one post-pass can update URL ranges.
 #[derive(Debug)]
@@ -230,7 +230,7 @@ pub(super) fn upsert_url(
 pub(super) type HiddenBehind = Option<i64>;
 
 /// Inserts one canonical visit row; its id, or `None` when a row without a browser time
-/// (Takeout's) was already there. A row with a browser time is written once `identity` found no
+/// was already there. A row with a browser time is written once `identity` found no
 /// archived visit it is.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn insert_visit(
@@ -243,14 +243,16 @@ pub(super) fn insert_visit(
     hidden: HiddenBehind,
     parent: Option<i64>,
 ) -> Result<Option<i64>> {
-    let fingerprint = visit_event_fingerprint(
-        "chromium-history",
-        &visit.url,
-        unix_micros_to_chrome_time(visit.visit_time_ms.saturating_mul(1_000)),
-        visit.title.as_deref(),
-        visit.transition,
-        visit.app_id.as_deref(),
-    );
+    let fingerprint = visit.source_visit_time.is_none().then(|| {
+        visit_event_fingerprint(
+            "chromium-history",
+            &visit.url,
+            unix_micros_to_chrome_time(visit.visit_time_ms.saturating_mul(1_000)),
+            visit.title.as_deref(),
+            visit.transition,
+            visit.app_id.as_deref(),
+        )
+    });
     write_visit(
         archive,
         run_id,
@@ -258,7 +260,7 @@ pub(super) fn insert_visit(
         url_id,
         visit,
         payload_hash,
-        &fingerprint,
+        fingerprint.as_deref(),
         None,
         hidden,
         parent,
@@ -286,6 +288,22 @@ pub(super) fn insert_import_visit(
         visit.transition,
         visit.app_id.as_deref(),
     );
+    let keep_fingerprint = if origin.source_kind == "takeout" {
+        // The writer owns this transaction through the insert. A hidden or undone visit
+        // still holds its 0.5 fingerprint. Include the partial index predicate for Turso.
+        archive
+            .query_one(
+                "SELECT 1 FROM visits INDEXED BY idx_visits_profile_event_fingerprint
+             WHERE source_profile_id=?1 AND event_fingerprint=?2
+               AND event_fingerprint IS NOT NULL AND event_fingerprint != '' LIMIT 1",
+                params![source_profile_id, fingerprint.as_str()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_none()
+    } else {
+        visit.source_visit_time.is_none()
+    };
     write_visit(
         archive,
         run_id,
@@ -293,7 +311,7 @@ pub(super) fn insert_import_visit(
         url_id,
         visit,
         payload_hash,
-        &fingerprint,
+        keep_fingerprint.then_some(fingerprint.as_str()),
         Some(origin.batch_id),
         hidden,
         parent,
@@ -308,15 +326,12 @@ fn write_visit(
     url_id: i64,
     visit: &ParsedVisit,
     payload_hash: &str,
-    fingerprint: &str,
+    fingerprint: Option<&str>,
     batch_id: Option<i64>,
     hidden: HiddenBehind,
     parent: Option<i64>,
 ) -> Result<Option<i64>> {
     let hidden_at = hidden.map(|_| now_rfc3339());
-    // A row with a browser time is identified by it (`identity`). Its fingerprint, built from the
-    // millisecond, would make two visits less than a millisecond apart one, so it has none.
-    let fingerprint = visit.source_visit_time.is_none().then(|| fingerprint.to_owned());
     archive.insert(
         "INSERT OR IGNORE INTO visits (
                url_id,
@@ -353,7 +368,7 @@ fn write_visit(
             visit.visit_duration_ms,
             source_profile_id,
             run_id,
-            visit.from_visit,
+            visit.effective_arrival(),
             visit.is_known_to_sync as i64,
             visit.visited_link_id,
             visit.external_referrer_url.clone(),
@@ -387,6 +402,10 @@ pub(super) enum Refresh {
     SameCapture,
 }
 
+pub(super) fn corrects_arrival(archived: &super::identity::Archived, visit: &ParsedVisit) -> bool {
+    archived.from_visit == Some(0) && visit.opener_visit.is_some()
+}
+
 /// Brings an archived visit up to this read of it. Writes nothing when the row's payload is the
 /// one already saved. An opener once named stays, as its row id and transition do: a later read
 /// that cannot name it (its row expired from the browser) does not make the visit unopened, and
@@ -405,6 +424,7 @@ pub(super) fn refresh_visit(
     if !stamp
         && refresh == Refresh::Latest
         && archived.payload_hash.as_deref() == Some(payload_hash)
+        && !corrects_arrival(archived, visit)
     {
         if parent.is_some() && archived.parent_visit_id.is_none() {
             archive.execute(
@@ -422,7 +442,8 @@ pub(super) fn refresh_visit(
                  THEN ?2 ELSE visit_duration_ms END,
                is_known_to_sync=MAX(is_known_to_sync,?3), visited_link_id=COALESCE(visited_link_id,?4),
                payload_hash=?5, parent_visit_id=COALESCE(parent_visit_id,?6),
-               source_visit_time=COALESCE(source_visit_time,?7)
+               source_visit_time=COALESCE(source_visit_time,?7),
+               from_visit=CASE WHEN from_visit=0 THEN COALESCE(?8,from_visit) ELSE from_visit END
              WHERE id=?1",
             params![
                 archived.id,
@@ -432,6 +453,7 @@ pub(super) fn refresh_visit(
                 payload_hash,
                 parent,
                 stamp.then(|| visit.source_visit_time.clone()).flatten(),
+                visit.opener_visit,
             ],
         )?,
         Refresh::SameCapture => archive.execute(
@@ -455,12 +477,19 @@ pub(super) fn refresh_visit(
 /// Names the visit that opened `child`, once the read that found it is over: the opener came
 /// later in the browser file than its child (Sync writes older visits after newer ones), or
 /// before the rows this backup read.
-pub(super) fn set_parent(archive: &Session<'_>, child: i64, parent: i64) -> Result<()> {
-    archive.execute(
+pub(super) fn set_parent(
+    archive: &Session<'_>,
+    link: super::identity::PendingOpener,
+    parent: i64,
+) -> Result<bool> {
+    if link.child == parent {
+        return Ok(false);
+    }
+    let changed = archive.execute(
         "UPDATE visits SET parent_visit_id=?2 WHERE id=?1 AND parent_visit_id IS NULL",
-        params![child, parent],
+        params![link.child, parent],
     )?;
-    Ok(())
+    Ok(changed > 0 && link.corrects_arrival)
 }
 
 /// Saves one download: a new row, or the newest state of one the archive has. Chrome numbers a

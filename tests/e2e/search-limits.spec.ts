@@ -8,13 +8,15 @@
  * - while the search index is still catching up, results say so: a note
  *   written while the indexer is held is not found yet, the screen says some
  *   recent changes aren't searchable yet (never just "nothing found"), and
- *   once the indexer runs again the page appears without searching again.
+ *   once the indexer runs again the results stay as they are and offer to
+ *   search again, which finds the page (a search never starts over by itself).
  *
  * The indexer is held through a debug-build bridge command
  * (`debug_set_search_indexer_paused`), so no other spec slows down.
  */
 import { expect, test } from '@playwright/test'
 import { archivedVisits, backend } from './support/fixture'
+import { searchFor } from './support/search-box'
 
 const count = (n: number) => n.toLocaleString('en-US')
 
@@ -28,8 +30,11 @@ test('a word on every page lists every page with an exact count', async ({
   ).toBe(true)
   const pages = new Set(visits.map((visit) => visit.url)).size
 
-  await page.goto('/#/history')
-  await page.getByRole('searchbox', { name: 'Search history' }).fill('https')
+  await page.goto('/#/browsing/history')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'https',
+  )
 
   await expect(
     page.getByText(
@@ -47,12 +52,12 @@ test('a regex finds every visit of a page, the oldest included', async ({
   const visits = archivedVisits().filter((visit) => visit.url === url)
   expect(visits.length, 'the page has several visits').toBeGreaterThan(1)
 
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   const search = page.getByRole('searchbox', { name: 'Search history' })
-  // The mode switch shows once there is text to search.
-  await search.fill('tokio')
+  // The mode switch shows once there is a search.
+  await searchFor(search, 'tokio')
   await page.getByRole('radio', { name: 'Regex' }).click()
-  await search.fill('item\\?id=41502281$')
+  await searchFor(search, 'item\\?id=41502281$')
 
   await expect(
     page.getByText(`1 page · ${count(visits.length)} visits · Regex`, {
@@ -81,8 +86,11 @@ test('results and the palette say so while the search index is catching up', asy
   try {
     await backend('set_url_notes', { request: { url, notes: word } })
 
-    await page.goto('/#/history')
-    await page.getByRole('searchbox', { name: 'Search history' }).fill(word)
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      word,
+    )
 
     await expect(
       page.getByRole('status').filter({
@@ -95,10 +103,10 @@ test('results and the palette say so while the search index is catching up', asy
       0,
     )
 
-    // The command palette's page results say the same.
+    // The command palette's page results say the same, once searched.
     await page.keyboard.press('ControlOrMeta+k')
     const palette = page.getByRole('dialog')
-    await palette.getByRole('combobox').fill(word)
+    await searchFor(palette.getByRole('combobox'), word)
     await expect(
       palette.getByRole('status').filter({
         hasText: 'Some recent changes aren’t searchable yet.',
@@ -108,6 +116,12 @@ test('results and the palette say so while the search index is catching up', asy
     await expect(palette).toHaveCount(0)
 
     await backend('debug_set_search_indexer_paused', { paused: false })
+    // The results on screen stay; the screen offers to search again.
+    const newer = page.getByRole('status').filter({
+      hasText: 'Newer changes aren’t in these results.',
+    })
+    await expect(newer).toBeVisible({ timeout: 30_000 })
+    await newer.getByRole('button', { name: 'Search again' }).click()
     await expect(
       page
         .getByRole('listbox', { name: 'History results' })

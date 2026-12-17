@@ -377,7 +377,7 @@ PathKeep 現在的 intelligence，不是一個單一功能，而是三層東西�
 現在的實際做法（W-AI-4/5/6 已交付，off by default）：
 
 - `semantic` / `hybrid` 在 `ai.enabled && semantic_index_enabled` 開啟後可用；未開時誠實退回 keyword / regex / lexical recall v2。
-- 向量走自製 `FlatVectorIndex`（binary-recall → int8-rescore），寫在 `derived/vectors/` sidecar plane，**不連結 LanceDB**，也不做全庫 cosine 掃描。
+- 向量是自製的分段索引，一頁的文字一個 int8 向量，寫在 `derived/semantic-index/`（存檔加密時用存檔的金鑰加密），**不連結 LanceDB**；搜尋時每個向量都跟查詢算一次分。
 - hybrid 用 RRF 融合 lexical + semantic，加 bounded starred boost；支援 `is:starred` facet。RRF k / weights / starred boost 是 Settings consent knob（W-AI-9-A）。
 - 不允許在 request path 偷偷依賴 SQLite metadata 當假 semantic。
 - result 會顯示 score band、match reason、visited time、profile、deep-link。
@@ -398,7 +398,7 @@ PathKeep 現在的 intelligence，不是一個單一功能，而是三層東西�
 兩者要分清楚：
 
 - **Integrations preview**（deterministic intelligence external-output）：在 Integrations 做 manual review / copy-export（embed cards / widget / public snapshot / `browser-snippet-v1` trusted local host）。定位是給使用者 review，不是假裝已自動安裝。
-- **AI MCP server**（W-AI-9-B，已交付）：localhost stdio MCP server，opt-in、hard-default-OFF（`mcp_enabled`）、unlock-gated、**read-only**（`search-history` / `archive-status` / `usage-guide`），SQLCipher key 不外洩，每次外部查詢 audited 為 `mcp_query`。skills（W-AI-9-C）的 usage-guide JSON gated on `skill_enabled`。邊界見 [../architecture/ai-security-posture.md](../architecture/ai-security-posture.md) §3。
+- **AI MCP server**（W-AI-9-B，已交付）：localhost stdio MCP server，opt-in、hard-default-OFF（`mcp_enabled`）、unlock-gated、**read-only**（`search-history` / `archive-status` / `usage-guide`；另外允許讀 Agent 對話時可用 `search-conversations` 與 `read-conversation`），SQLCipher key 不外洩，每次外部查詢 audited 為 `mcp_query`。skills（W-AI-9-C）的 usage-guide JSON gated on `skill_enabled`。邊界見 [../architecture/ai-security-posture.md](../architecture/ai-security-posture.md) §3。
 
 ---
 
@@ -524,9 +524,9 @@ cancel 也不是假裝立即中止，而是 cooperative stop：
 
 舊的 Dashboard / Explorer / Assistant / Intelligence / Jobs / Maintenance / Integrations 與 sidebar 工作條都已刪除。現在用到 intelligence 的畫面（逐卡的內容見 [screens-and-nav.md](../design/screens-and-nav.md)）：
 
-- **Home**：最近 30 天趨勢（`get_discovery_trend`）、On this day、「你的一年」日曆熱力圖（某年的 `get_discovery_trend`，點某天進 Insights 的 day，`/insights/day/D`）、「常回來的主題」（90 天 reopened investigations，點進 search 或 page drill-in，範圍 90 天）。
+- **Home**：最近 30 天趨勢（`get_discovery_trend`）、On this day、「你的一年」日曆熱力圖（某年的 `get_discovery_trend`，點某天進 Insights 的 day，`/browsing/insights/day/D`）、「常回來的主題」（90 天 reopened investigations，點進 search 或 page drill-in，範圍 90 天）。
 - **History**：「語意」搜尋方式（`search_ai_history`，需開啟本機語意搜尋且索引就緒）；網站視圖用 top sites。
-- **Insights**：唯一的分析頁。範圍 全部時間（預設）/ 1 年 / 90 天 / 30 天 / 7 天 / 自訂，可只看一個瀏覽器設定檔（`?profile=`）。進頁讀 primary 與 secondary overview 兩批；全部時間與到今天為止的最近範圍由快照回答。drill-in：day、site、search、page（`/insights/day|site|search|page/…`）。每張卡的 ⓘ 說明計算時間、範圍、狀態與算法；背景重算中卡片顯示「正在更新」並每 5 秒重拉。
+- **Insights**：唯一的分析頁。範圍 全部時間（預設）/ 1 年 / 90 天 / 30 天 / 7 天 / 自訂，可只看一個瀏覽器設定檔（`?profile=`）。進頁讀 primary 與 secondary overview 兩批；全部時間與到今天為止的最近範圍由快照回答。drill-in：day、site、search、page（`/browsing/insights/day|site|search|page/…`）。每張卡的 ⓘ 說明計算時間、範圍、狀態與算法；背景重算中卡片顯示「正在更新」並每 5 秒重拉。
 - **Ask**：串流對話（`ai_chat_send` + 串流事件 + `ai_chat_cancel`），對話存在 `derived/agent.sqlite`，清單可改名、刪除。不經過 AI queue。
 - **Settings → AI**：本機語意搜尋（模型下載、建索引進度）、AI 服務、MCP 伺服器、重建搜尋索引。**Settings → Background work**：洞察與搜尋索引 / 助理兩個背景佇列的工作（重試、取消）、暫停 / 繼續、同時跑幾個工作、重建洞察（`queue_core_intelligence_rebuild`，full rebuild）。
 
@@ -669,7 +669,7 @@ UI 只有：
 
 ### 9.4 還沒完全收尾的前端 truth
 
-- `/intelligence` / `/intelligence/day/:date` / `/intelligence/domain/:domain` 的 route、scope、time-range、runtime digest 與 `/insights` 命名漂移，現在已經收斂回一致的 shipping truth
+- `/intelligence` / `/intelligence/day/:date` / `/intelligence/domain/:domain` 的 route、scope、time-range、runtime digest 與 `/browsing/insights` 命名漂移，現在已經收斂回一致的 shipping truth
 - grouped Explorer 目前仍以 deterministic date window + profile scope 為主，不會把 keyword query / regex 再硬套進 session / trail API 假裝有 backend 支援
 - habit / path-flow explainability 目前只有在明確 profile-scoped view 下才會出現，因為 backend explain contract 需要 `<profile_id>::...` entity id
 - external output payload 現在已有 Integrations manual review / copy-export consumer，且第一個 `browser-snippet-v1` trusted local host 已交付；剩下 deferred 的是 OS widget、localhost/public host API、以及其他 alternate hosts，這不再算 `WORK-CI-F` 的未完成漂移

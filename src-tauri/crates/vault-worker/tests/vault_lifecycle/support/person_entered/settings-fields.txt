@@ -1,0 +1,86 @@
+[app-lock-passcode.json]
+app-lock hashHex recoveryHint saltHex
+
+[app-lock-state.json]
+bookkeeping lastUnlockedAt lockReason locked lockedAt
+
+[config.json]
+app-lock appLock
+bookkeeping captureInstallation initialized
+capture capturePolicy
+encryption archiveMode
+hints dismissedAgentHints
+keychain-choice rememberDatabaseKeyInKeyring
+onboarding onboardingChoices
+schedule dueAfterHours scheduleCheckIntervalHours
+settings ai captureFavicons checkpointDays deterministic enrichment explorerBackgroundPrefetchPages
+settings gitEnabled insightsTimeZone insightsZoneKeptFor menuBarIcon ogImage passwordKeptElsewhere
+settings preferredLanguage selectedProfileIds
+viewer agentViewer
+
+[config.json.agentViewer]
+viewer assistantMayRead buildSemanticIndex mcpMayRead readerCollapseToolCalls readerShowThinking
+viewer scratchLocations
+
+[config.json.ai]
+settings assistantEnabled assistantSystemPrompt autoIndexAfterBackup contentFetchDomains
+settings contentFetchEnabled contentFetchExtractors embeddingProviderId embeddingProviders enabled
+settings enrichmentEnabled enrichmentPlugins hybridRrfK jobQueueConcurrency jobQueuePaused lexicalWeight
+settings llmProviderId llmProviders mcpEnabled retrievalTopK semanticIndexEnabled semanticWeight
+settings skillEnabled starredBoost
+
+[config.json.ai.contentFetchDomains]
+settings allowed domain
+
+[config.json.ai.contentFetchExtractors]
+settings enabled extractorId
+
+[config.json.ai.embeddingProviders]
+bookkeeping apiKeySaved
+settings baseUrl defaultModel dimensions enabled id modelCatalog name notes purpose requestFormat
+
+[config.json.ai.enrichmentPlugins]
+settings enabled pluginId
+
+[config.json.ai.llmProviders]
+bookkeeping apiKeySaved
+settings baseUrl defaultModel dimensions enabled id modelCatalog name notes purpose requestFormat
+
+[config.json.appLock]
+app-lock biometricEnabled enabled idleTimeoutMinutes passcodeEnabled recoveryHint
+bookkeeping passcodeConfigured
+
+[config.json.archiveMode]
+bookkeeping compatibility formatVersion
+encryption mode
+
+[config.json.archiveMode.compatibility]
+bookkeeping minReader minWriter revision
+
+[config.json.capturePolicy]
+bookkeeping pendingFirstSave
+capture agentHistory browsing emptyToolsChosen enabledTools explicitlyOff readGit selectionRef
+
+[config.json.deterministic]
+settings modules
+
+[config.json.deterministic.modules]
+bookkeeping version
+settings enabled id
+
+[config.json.enrichment]
+settings plugins
+
+[config.json.enrichment.plugins]
+bookkeeping version
+settings enabled id
+
+[config.json.ogImage]
+settings blockedHosts cleanup dailyRefetchBudget fetchEnabled fetchMode newVisitPrefetchBudget
+
+[config.json.ogImage.cleanup]
+settings max_age_days max_bytes mode
+
+[config.json.onboardingChoices]
+onboarding agentTools kinds readGit
+

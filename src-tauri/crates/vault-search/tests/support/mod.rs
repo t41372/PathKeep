@@ -24,7 +24,23 @@ pub fn page(id: u64, title: &str) -> PageDocument {
     page.compact_text = title.into();
     page.newest_visit_ms = (id % 7) as i64;
     page.domain = if id % 3 == 0 { "other.test" } else { "docs.test" }.into();
-    page.profile_ids = if id % 2 == 0 { vec![1, 9] } else { vec![9] };
+    // Profile 9 has every page and its newest visit; even pages also have older visits in 1,
+    // whose first visit is sometimes before profile 9's and sometimes after.
+    let newest = page.newest_visit_ms;
+    page.profiles = vec![ProfileVisits {
+        profile_id: 9,
+        visits: 1 + id % 3,
+        newest_visit_ms: newest,
+        oldest_visit_ms: newest - 2 - (id % 3) as i64,
+    }];
+    if id % 2 == 0 {
+        page.profiles.push(ProfileVisits {
+            profile_id: 1,
+            visits: 2,
+            newest_visit_ms: newest - (id % 5) as i64,
+            oldest_visit_ms: newest - (id % 5) as i64 - 1 - (id % 4) as i64,
+        });
+    }
     page
 }
 pub fn create(path: &Path, docs: Vec<PageDocument>) -> SearchIndex {

@@ -121,6 +121,7 @@ impl<'a> History<'a> {
             title,
             visit_time_ms: visit_ms,
             visit_time_iso: iso,
+            opener_visit: None,
             from_visit: None,
             transition: Some(805306368),
             visit_duration_ms: Some(0),

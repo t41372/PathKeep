@@ -17,13 +17,13 @@ mod tests;
 pub(crate) fn refresh(s: &Session<'_>, page_id: i64) -> Result<()> {
     refresh_text(s, page_id)?;
     refresh_memberships(s, page_id)?;
-    enqueue(s, page_id)
+    enqueue(s, &[page_id])
 }
 
 /// Metadata edits do not rescan all historical visits to an unchanged page.
 pub(crate) fn text_changed(s: &Session<'_>, page_id: i64) -> Result<()> {
     refresh_text(s, page_id)?;
-    enqueue(s, page_id)
+    enqueue(s, &[page_id])
 }
 
 /// What one ingest transaction wrote, brought into the documents once it is all written: the
@@ -37,7 +37,8 @@ pub(crate) fn pages_written(
     text: &BTreeSet<i64>,
     added: &BTreeMap<i64, (i64, i64)>,
 ) -> Result<()> {
-    for &page_id in text.union(&added.keys().copied().collect()) {
+    let pages: Vec<_> = text.union(&added.keys().copied().collect()).copied().collect();
+    for &page_id in &pages {
         refresh_text(s, page_id)?;
         if let Some((count, newest)) = added.get(&page_id) {
             s.execute("INSERT INTO search_document_profiles(page_id,source_profile_id,visible_visit_count,newest_visit_ms)
@@ -46,9 +47,8 @@ pub(crate) fn pages_written(
                 newest_visit_ms=MAX(search_document_profiles.newest_visit_ms,excluded.newest_visit_ms)",params![page_id,profile,count,newest])?;
             update_newest(s, page_id)?;
         }
-        enqueue(s, page_id)?;
     }
-    Ok(())
+    enqueue(s, &pages)
 }
 
 // The recency index satisfies the ORDER BY but scans every URL for one page.
@@ -118,13 +118,57 @@ pub(crate) fn set_enrichment(s: &Session<'_>, page_id: i64, text: &str) -> Resul
     )?;
     if changed > 0 {
         refresh_text(s, page_id)?;
-        enqueue(s, page_id)?;
+        enqueue(s, &[page_id])?;
     }
     Ok(())
 }
 
-fn enqueue(s: &Session<'_>, page_id: i64) -> Result<()> {
-    s.execute("INSERT INTO search_outbox(page_id,change) VALUES(?1,'upsert')", [page_id])?;
+/// These writers have just published the document in this transaction.
+pub(crate) fn enqueue(s: &Session<'_>, pages: &[i64]) -> Result<()> {
+    enqueue_events(s, pages, "'upsert'")
+}
+
+/// Doctor may also need to retire an index entry whose document disappeared.
+pub(super) fn reconcile_outbox(s: &Session<'_>, pages: &[i64]) -> Result<()> {
+    enqueue_events(
+        s,
+        pages,
+        "CASE WHEN EXISTS(SELECT 1 FROM search_documents d WHERE d.page_id=r.id)
+                              THEN 'upsert' ELSE 'delete' END",
+    )
+}
+
+fn enqueue_events(s: &Session<'_>, pages: &[i64], change: &'static str) -> Result<()> {
+    // Ingest can touch thousands of pages in one transaction. Bound bind parameters while
+    // committing each returned (page, sequence) pair together with its actual event.
+    for batch in pages.chunks(512) {
+        let ids = (0..batch.len()).map(|i| format!("({i},?)")).collect::<Vec<_>>().join(",");
+        let insert = format!(
+            "WITH requested(position,id) AS (VALUES {ids})
+            INSERT INTO search_outbox(page_id,change)
+            SELECT r.id,{change} FROM requested r"
+        );
+        let events = if let [page] = batch {
+            // Undo and conversion refresh one page at a time. RETURNING opens a temp file
+            // on every such insert; the writer connection already has this one row's sequence.
+            let seq = s.insert(&insert, [*page])?.expect("unconditional outbox insert");
+            vec![[*page, seq]]
+        } else {
+            s.query(
+                &format!("{insert} ORDER BY r.position RETURNING page_id,seq"),
+                batch.to_vec(),
+                |row| Ok([row.get::<i64>(0)?, row.get::<i64>(1)?]),
+            )?
+        };
+        let pairs = vec!["(?,?)"; events.len()].join(",");
+        s.execute(
+            &format!(
+                "INSERT INTO search_page_changes(page_id,last_seq) VALUES {pairs}
+                ON CONFLICT(page_id) DO UPDATE SET last_seq=MAX(last_seq,excluded.last_seq)"
+            ),
+            events.into_iter().flatten().collect::<Vec<_>>(),
+        )?;
+    }
     Ok(())
 }
 

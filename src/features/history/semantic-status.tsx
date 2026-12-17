@@ -9,14 +9,14 @@
 import { Info, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useFormat, useI18n } from '@/lib/i18n'
-import type { AiSearchNote } from '@/lib/types'
+import type { SemanticSearchNote } from './queries'
 import type { SemanticInfo } from './semantic-info'
 
 const settingsLink =
   'shrink-0 rounded text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50'
 
 function noteText(
-  note: AiSearchNote,
+  note: SemanticSearchNote,
   t: ReturnType<typeof useI18n>['t'],
 ): string {
   switch (note.code) {
@@ -38,7 +38,7 @@ export function SemanticNote({
   /** Semantic results are on screen (otherwise: asked for, but fell back). */
   active: boolean
   /** What the search that produced these results reported. */
-  notes: AiSearchNote[]
+  notes: SemanticSearchNote[]
 }) {
   const { t } = useI18n()
   const format = useFormat()

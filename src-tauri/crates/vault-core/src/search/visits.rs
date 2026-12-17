@@ -11,26 +11,26 @@ pub fn visits(vault: &Vault, ids: &[i64]) -> anyhow::Result<Vec<HistoryEntry>> {
     Ok(evidence(vault, ids, &SearchRequest::default())?.into_iter().map(|hit| hit.visit).collect())
 }
 /// Related pages show a candidate page by its newest visible visit, which may be newer than the
-/// index pass; a page with no visible visit left is dropped. `ids` holds one visit of each
-/// candidate (its key in the result), so the cost follows the candidates, not how often each page
-/// was visited: one seek per URL of the page, under the unfiltered search scope.
-pub(crate) fn newest_visible_by_page(
+/// index pass; a page with no visible visit left is dropped. `urls` holds the url rows that read
+/// a candidate vector (each one's key in the result), so the cost follows the candidates, not how
+/// often each page was visited: one seek per url row of the page, under the unfiltered search
+/// scope.
+pub(crate) fn newest_visible_by_url_page(
     vault: &Vault,
-    ids: &[i64],
+    urls: &[i64],
 ) -> anyhow::Result<Vec<(i64, HistoryEntry)>> {
     let mut result = Vec::new();
-    for ids in ids.chunks(512) {
+    for ids in urls.chunks(512) {
         let ids = ids.to_vec();
         result.extend(vault.store().read(Db::Archive, move |s| {
             let scope = Scope::new(&SearchRequest::default(), &Default::default());
             let placeholders = vec!["?"; ids.len()].join(",");
             let pairs = s.query(
                 &format!(
-                    "SELECT cv.id,(SELECT v.id FROM visits v INDEXED BY idx_visits_visible_url_time
+                    "SELECT cu.id,(SELECT v.id FROM visits v INDEXED BY idx_visits_visible_url_time
                  WHERE v.url_id=u.id AND {} ORDER BY v.visit_time_ms DESC,v.id DESC LIMIT 1)
-                 FROM visits cv CROSS JOIN urls cu ON cu.id=cv.url_id
-                 CROSS JOIN urls u INDEXED BY idx_urls_page_id ON u.page_id=cu.page_id
-                 WHERE cv.id IN ({placeholders})",
+                 FROM urls cu CROSS JOIN urls u INDEXED BY idx_urls_page_id ON u.page_id=cu.page_id
+                 WHERE cu.id IN ({placeholders})",
                     scope.sql
                 ),
                 ids,

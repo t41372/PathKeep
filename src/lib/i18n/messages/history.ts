@@ -72,6 +72,11 @@ export const history = defineMessages({
       noResultsTitle: 'Nothing found',
       noResultsBody:
         'No visits match “{query}”. Try fewer words, or another search mode.',
+      noResultsSimilarBody:
+        'No visits match “{query}”, and no page has a similar spelling. Try fewer words, or another search mode.',
+      noExactTitle: 'No exact match',
+      similarStoppedBody:
+        'Looking for pages spelled like “{query}” stopped before it found any.',
       noSitesTitle: 'No sites in this range',
       noStarredTitle: 'No starred pages yet',
       noStarredBody: 'Star a page from the detail panel to keep it here.',
@@ -202,6 +207,10 @@ export const history = defineMessages({
       noResultsTitle: '没有找到结果',
       noResultsBody:
         '没有记录符合“{query}”。试试更少的关键词，或换一种搜索方式。',
+      noResultsSimilarBody:
+        '没有记录符合“{query}”，也没有拼写相近的页面。试试更少的关键词，或换一种搜索方式。',
+      noExactTitle: '没有完全符合的结果',
+      similarStoppedBody: '还没找到和“{query}”拼写相近的页面就停止了。',
       noSitesTitle: '这个范围内没有网站',
       noStarredTitle: '还没有加星的页面',
       noStarredBody: '在右侧详情里点星标，重要的页面就会出现在这里。',
@@ -330,6 +339,10 @@ export const history = defineMessages({
       noResultsTitle: '沒有找到結果',
       noResultsBody:
         '沒有記錄符合「{query}」。試試更少的關鍵字，或換一種搜尋方式。',
+      noResultsSimilarBody:
+        '沒有記錄符合「{query}」，也沒有拼法相近的頁面。試試更少的關鍵字，或換一種搜尋方式。',
+      noExactTitle: '沒有完全符合的結果',
+      similarStoppedBody: '還沒找到和「{query}」拼法相近的頁面就停止了。',
       noSitesTitle: '這個範圍內沒有網站',
       noStarredTitle: '還沒有加星的頁面',
       noStarredBody: '在右側詳情裡點星號，重要的頁面就會出現在這裡。',

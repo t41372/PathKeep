@@ -103,7 +103,7 @@ const GUEST_WASM: &[u8] = include_bytes!("code_mode_guest/harness.wasm");
 /// `javy build harness.js -o harness.wasm -C source=omitted -C deterministic` (Javy ≥ 9; the
 /// `deterministic` flag makes the artifact byte-reproducible), then paste the output of
 /// `shasum -a 256 harness.wasm` here. Until the pin matches, every `run_code` call is refused.
-const GUEST_WASM_SHA256: &str = "85c423ecf4ea7fe7aabedd2b55bc001c240aa2a6e3f6cd29dda9d4036c885803";
+const GUEST_WASM_SHA256: &str = "df9db88b14359f95beca846c6148c3cfdbc33340be0007522d067a3b8b2fb293";
 
 /// The Javy module's entry export (WASI command convention).
 const GUEST_ENTRY: &str = "_start";
@@ -473,7 +473,9 @@ impl HostState {
     /// the read-only retrieval.
     ///
     /// Returns the reply bytes, or `None` to refuse (budget exhausted / cancelled / retrieval or
-    /// validation error). A refusal records the relevant limit but NEVER traps the host.
+    /// validation error). A refusal records the relevant limit but NEVER traps the host. A search
+    /// that has ended answers with its reason, which the guest throws: the tool's description
+    /// tells a script to start that search again, so it has to know why the call failed.
     fn service_host_call(&mut self, request: HostRequest) -> Option<Vec<u8>> {
         // Host-call budget: refuse past MAX_HOST_CALLS and record the limit (the trip is host-side,
         // not trusted to the guest). A while(true) query loop trips this rather than spinning.
@@ -494,7 +496,13 @@ impl HostState {
         self.in_host_call.store(true, Ordering::Relaxed);
         let reply = self.run_host_request(request);
         self.in_host_call.store(false, Ordering::Relaxed);
-        reply.ok()
+        match reply {
+            Ok(reply) => Some(reply),
+            Err(error) if error.chain().any(|e| e.to_string() == crate::search::SEARCH_ENDED) => {
+                serde_json::to_vec(&json!({ "refused": crate::search::SEARCH_ENDED })).ok()
+            }
+            Err(_) => None,
+        }
     }
 
     /// Runs one parsed host request against the existing retrieval, returning the JSON reply bytes.
@@ -517,6 +525,7 @@ impl HostState {
             let canonical_url = crate::visit_taxonomy::normalize_visit_url(&item.url)
                 .map(|normalized| normalized.canonical_url);
             self.citations.push(AiCitation {
+                target: None,
                 history_id: item.history_id,
                 profile_id: item.profile_id.clone(),
                 url: item.url.clone(),
@@ -598,6 +607,7 @@ impl HostState {
             start_date: args.start_date,
             end_date: args.end_date,
             browser_kind: None,
+            holder: crate::search::Holder::Tool,
         };
         // Bm25 drops the embedding provider (lexical only → works with NO provider); the semantic
         // planes thread it (degrading to lexical with a note when none is configured).

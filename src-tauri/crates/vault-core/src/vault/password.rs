@@ -27,8 +27,8 @@ pub(crate) fn unwrap(bytes: &[u8], password: &str) -> anyhow::Result<DataKey> {
     })
 }
 pub(super) fn unlock(paths: &ProjectPaths, password: &str) -> anyhow::Result<DataKey> {
-    let bytes =
-        read_envelope_file(&paths.app_root.join("archive/keys.envelope")).map_err(|error| {
+    let bytes = read_envelope_file(&paths.artifact_path(vault_layout::ArtifactId::Envelope))
+        .map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 anyhow::Error::new(EnvelopeMissing)
             } else {
@@ -37,20 +37,58 @@ pub(super) fn unlock(paths: &ProjectPaths, password: &str) -> anyhow::Result<Dat
         })?;
     unwrap(&bytes, password)
 }
+/// Browsing preflight verifies the data key. Partial admission also requires a matching
+/// control and a well-formed envelope in encrypted mode. Password unlock authenticates its tag.
+pub(super) fn check_partial_root(
+    paths: &ProjectPaths,
+    encrypted: bool,
+    envelope: vault_layout::ArtifactId,
+) -> vault_store::Result<()> {
+    let check = || -> anyhow::Result<()> {
+        let config = crate::load_config(paths)?;
+        anyhow::ensure!(
+            (config.archive_mode == crate::ArchiveMode::Encrypted) == encrypted,
+            "archive control and database encryption disagree"
+        );
+        let path = paths.artifact_path(envelope);
+        if encrypted {
+            let metadata = std::fs::metadata(&path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    anyhow::Error::new(EnvelopeMissing)
+                } else {
+                    error.into()
+                }
+            })?;
+            anyhow::ensure!(metadata.is_file(), "archive key envelope is not a regular file");
+            Envelope::parse(&read_envelope_file(&path)?)?;
+        } else {
+            anyhow::ensure!(!path.try_exists()?, "plaintext archive has a key envelope");
+        }
+        Ok(())
+    };
+    check().map_err(|e| {
+        vault_store::Error::Operation(e.reallocate_into_boxed_dyn_error_without_backtrace())
+    })
+}
+
 pub(super) fn open(
     paths: ProjectPaths,
     config: AppConfig,
     password: &str,
     owner: Option<Arc<vault_store::OwnerLock>>,
 ) -> anyhow::Result<(Vault, DataKey)> {
+    // Before the owner lock and before an envelope can be created.
+    crate::admission::require_control(&paths.app_root)?;
+    crate::maintenance::rollback::require_resolved(&paths.app_root)?;
     let owner = match owner {
         Some(owner) => owner,
         None => Arc::new(vault_store::OwnerLock::acquire(&paths.app_root)?),
     };
     let recovered = crate::maintenance::recover_native_maintenance(&paths)?;
     let config = if recovered { crate::load_config(&paths)? } else { config };
-    open_using(paths, config, password, Some(owner), |paths, config, key, owner| {
-        Ok(Vault::open_owned(paths, config, Some(key), owner)?)
+    open_using(paths, config, password, Some(owner), |paths, config, key, owner, envelope| {
+        // Admission preceded the owner lock and any first-open pending envelope.
+        Ok(Vault::open_database(paths, config, Some(key), owner, Some(envelope))?)
     })
 }
 pub(super) fn open_using(
@@ -63,11 +101,12 @@ pub(super) fn open_using(
         AppConfig,
         &DataKey,
         Option<Arc<vault_store::OwnerLock>>,
+        vault_layout::ArtifactId,
     ) -> anyhow::Result<Vault>,
 ) -> anyhow::Result<(Vault, DataKey)> {
     let _guard = ENVELOPE_ACCESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let final_path = paths.app_root.join("archive/keys.envelope");
-    let pending = final_path.with_file_name("keys.envelope.pending");
+    let final_path = paths.artifact_path(vault_layout::ArtifactId::Envelope);
+    let pending = paths.artifact_path(vault_layout::ArtifactId::PendingEnvelope);
     let (key, promote) = match read_envelope_file(&final_path) {
         Ok(bytes) => (unwrap(&bytes, password)?, false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -75,12 +114,20 @@ pub(super) fn open_using(
                 Ok(bytes) => unwrap(&bytes, password)?,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let files = vault_store::Paths::under(&paths.app_root);
-                    if vault_store::Db::ALL.iter().any(|db| files.get(*db).exists()) {
+                    if vault_layout::artifacts()
+                        .filter(|s| s.lifecycle.prevents_new_envelope)
+                        .filter_map(|s| s.database)
+                        .any(|database| files.get(database.db).exists())
+                    {
                         return Err(EnvelopeMissing.into());
                     }
                     // A new envelope next to an archive of the old format would start an
                     // empty native archive beside it. That archive has to be converted first.
-                    if paths.legacy.archive.exists() {
+                    if vault_layout::artifacts().any(|s| {
+                        s.lifecycle.prevents_new_envelope
+                            && s.database.is_none()
+                            && paths.artifact_path(s.id).exists()
+                    }) {
                         anyhow::bail!(
                             "archive-conversion-required: preview and convert the SQLCipher archive before opening it"
                         );
@@ -98,9 +145,14 @@ pub(super) fn open_using(
         }
         Err(error) => return Err(error.into()),
     };
-    let vault = open(paths, config, &key, owner)?;
+    let envelope = if promote {
+        vault_layout::ArtifactId::PendingEnvelope
+    } else {
+        vault_layout::ArtifactId::Envelope
+    };
+    let vault = open(paths, config, &key, owner, envelope)?;
     if promote {
-        std::fs::rename(&pending, &final_path)?;
+        vault_fs::rename(&pending, &final_path)?;
         sync_parent(&final_path)?;
     }
     Ok((vault, key))

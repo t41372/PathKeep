@@ -131,7 +131,7 @@ fn most_visited_ranks_caller_counts_with_time_and_page_ties_on_every_page() {
         };
         let mut expected: Vec<_> = brute(tmp.path(), &docs, |p| {
             domain.is_none_or(|d| p.domain == d)
-                && profile.is_none_or(|id| p.profile_ids.contains(&id))
+                && profile.is_none_or(|id| p.profiles.iter().any(|q| q.profile_id == id))
                 && (!eligible || p.page_id % 5 != 1)
         })
         .into_iter()
@@ -194,7 +194,7 @@ fn pushed_and_collector_filters_and_same_visit_eligibility_match_brute_force() {
         };
         let expected = brute(tmp.path(), &docs, |p| {
             domain.is_none_or(|d| p.domain == d)
-                && profile.is_none_or(|id| p.profile_ids.contains(&id))
+                && profile.is_none_or(|id| p.profiles.iter().any(|q| q.profile_id == id))
                 && p.page_id % 50 == 0
         });
         let search = index.search(term("needle"), filters).unwrap();
@@ -221,6 +221,76 @@ fn pushed_and_collector_filters_and_same_visit_eligibility_match_brute_force() {
             .plan()
             .domain_pushed
     );
+}
+
+/// What a walk reads back as a page's visits must be what the owner stored for the profiles it
+/// asked about. Ways it goes wrong: visits of other profiles are added in; the page's newest
+/// visit stands in for a profile's older one; another profile's first visit, or the newest,
+/// stands in for the scope's first; a page with visits elsewhere reads as unknown instead of
+/// none; a page whose numbers did not fit reads as a guess instead of unknown.
+#[test]
+fn summaries_read_back_what_each_profile_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut docs = corpus();
+    // Newest visits 40 years apart do not fit; neither does a first visit 40 years before the
+    // newest, nor a profile ID past 2^24.
+    let decades = 40 * 365 * 86_400_000;
+    docs[0].profiles[0].newest_visit_ms -= decades;
+    docs[0].profiles[0].oldest_visit_ms -= decades;
+    let newest = docs[0].newest_visit_ms;
+    let visit = |profile_id, at| ProfileVisits {
+        profile_id,
+        visits: 1,
+        newest_visit_ms: at,
+        oldest_visit_ms: at,
+    };
+    docs[0].profiles.push(visit(7, newest));
+    docs[2].profiles.push(visit(1 << 24, 0));
+    docs[4].profiles[0].oldest_visit_ms -= decades;
+    let unfit = [docs[0].page_id, docs[2].page_id, docs[4].page_id];
+    let index = create(tmp.path(), docs.clone());
+    let scopes = [
+        ProfileScope::All,
+        ProfileScope::Only(Arc::from([1u64])),
+        ProfileScope::Only(Arc::from([9u64])),
+        ProfileScope::Only(Arc::from([1u64, 9])),
+        ProfileScope::Only(Arc::from([4u64])),
+    ];
+    let orders = [SortOrder::Relevance, SortOrder::Oldest];
+    for (scope, order) in scopes.iter().flat_map(|scope| orders.map(|order| (scope.clone(), order)))
+    {
+        let filters = Filters { summary: Some(scope.clone()), order, ..Filters::default() };
+        let mut walk = index.search(term("needle"), filters).unwrap().start_matches(false).unwrap();
+        let step = walk.verifier_step(Duration::MAX, usize::MAX).unwrap();
+        assert!(!step.provisional);
+        assert!(!step.hits.is_empty());
+        for candidate in step.hits {
+            let page = docs.iter().find(|p| p.page_id == candidate.hit.page_id).unwrap();
+            let expected = (!unfit.contains(&page.page_id)).then(|| {
+                let mine = page.profiles.iter().filter(|p| match &scope {
+                    ProfileScope::All => true,
+                    ProfileScope::Only(ids) => ids.contains(&p.profile_id),
+                });
+                let visits = mine.clone().map(|p| p.visits).sum();
+                let (newest, oldest) = if visits == 0 {
+                    (0, 0)
+                } else {
+                    (
+                        mine.clone().map(|p| p.newest_visit_ms).max().unwrap(),
+                        mine.map(|p| p.oldest_visit_ms).min().unwrap(),
+                    )
+                };
+                // Only oldest first reads the first visits.
+                let oldest = if order == SortOrder::Oldest { oldest } else { newest };
+                Summary { visits, newest_visit_ms: newest, oldest_visit_ms: oldest }
+            });
+            assert_eq!(candidate.summary, expected, "page {} in {scope:?} {order:?}", page.page_id);
+        }
+    }
+    let plain = index.search(term("needle"), Filters::default()).unwrap();
+    let step =
+        plain.start_matches(false).unwrap().verifier_step(Duration::MAX, usize::MAX).unwrap();
+    assert!(step.hits.iter().all(|candidate| candidate.summary.is_none()));
 }
 
 #[test]

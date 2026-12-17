@@ -7,13 +7,16 @@
  * Not responsible for: row rendering, data fetching details or the panel's
  * contents (see the sibling files).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { SearchCoverageNotice } from '@/components/app/search-coverage'
+import { PendingSearchNote, SearchNotice } from '@/components/app/search-submit'
 import { cn } from '@/lib/cn'
+import { useSearchDraft } from '@/lib/hooks/use-search-draft'
 import { useI18n } from '@/lib/i18n'
 import { SEARCH_CONNECTION_LOST } from '@/lib/ipc/search-stream'
+import { spacePath } from '@/lib/spaces'
 import { DetailPanel } from './detail-panel'
 import { HistoryToolbar } from './history-toolbar'
 import { useOpenPage } from './open-link'
@@ -38,6 +41,7 @@ import { StarredView } from './starred-view'
 import { ResultsLine } from './results-line'
 import { useSemanticInfo, useSemanticReasonText } from './semantic-info'
 import { SemanticNote } from './semantic-status'
+import { SimilarSpellingsNote } from './similar-spellings-note'
 import { StateMessage } from './state-message'
 import { tagQuery } from './tags'
 import {
@@ -50,29 +54,9 @@ import { useListKeys } from './use-list-keys'
 import { useStars } from './use-stars'
 import { VisitRows } from './visit-rows'
 
-const SEARCH_DEBOUNCE_MS = 250
-
 /** The backend could not compile the pattern (something the dialect check does not catch). */
 function isRegexError(error: Error) {
   return /invalid regex pattern|regex parse error/i.test(error.message)
-}
-
-/**
- * The query box. Typing is held locally and debounced into the URL; with
- * nothing pending the box just shows the URL's value, so links from Home or
- * the palette appear in it.
- */
-function useSearchDraft(q: string, commit: (q: string) => void) {
-  const [draft, setDraft] = useState<string | null>(null)
-  if (draft !== null && draft === q) setDraft(null)
-
-  useEffect(() => {
-    if (draft === null) return
-    const timer = setTimeout(() => commit(draft), SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [draft, commit])
-
-  return { value: draft ?? q, setDraft }
 }
 
 export default function HistoryPage() {
@@ -80,9 +64,6 @@ export default function HistoryPage() {
   const { params, update } = useHistoryParams()
   const catalog = useBrowserCatalog()
   const starCounts = useStarCounts()
-
-  const commitQuery = useCallback((q: string) => update({ q }), [update])
-  const { value: draft, setDraft } = useSearchDraft(params.q, commitQuery)
 
   const semantic = useSemanticInfo()
   const semanticAvailable = semantic.available
@@ -108,10 +89,23 @@ export default function HistoryPage() {
   )
   const hasFilters =
     params.date !== null || params.browser !== null || params.domain !== null
-  const resetKey = `${search.text}|${search.mode}|${search.sort}|${JSON.stringify(filters)}`
+  // Searching again starts the list from its top too.
+  const [runs, setRuns] = useState(0)
+  const resetKey = `${search.text}|${search.mode}|${search.sort}|${JSON.stringify(filters)}|${runs}`
 
   const list = useVisitList(search, filters, showList)
   const { items, hasNextPage, isFetchingNextPage, fetchNextPage } = list
+  const searchAgain = () => {
+    setRuns((n) => n + 1)
+    list.refetch()
+  }
+  // The box searches on Enter or its button, never while typing; the URL's
+  // `q` is the search that runs, so links from Home or the palette search.
+  // Enter on the words on screen searches them again.
+  const box = useSearchDraft(params.q, (q) => update({ q }), searchAgain)
+  const { show: showInBox } = box
+  // The line under the count names the index that answered these results.
+  const answeredBy = useSemanticInfo(list.search?.servedBy ?? null)
 
   const timeline = useMemo(
     () => (searching ? null : buildTimeline(items, hasNextPage)),
@@ -216,23 +210,28 @@ export default function HistoryPage() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   const setView = (view: HistoryView) => {
-    setDraft(null)
+    showInBox('')
     update({ view, q: '' })
   }
   const filterBySite = useCallback(
     (domain: string) => {
-      setDraft(null)
+      showInBox('')
       update({ view: 'timeline', domain, q: '' })
     },
-    [setDraft, update],
+    [showInBox, update],
   )
   const filterByTag = useCallback(
     (tag: string) => {
-      setDraft(null)
+      showInBox(tagQuery(tag))
       update({ q: tagQuery(tag), mode: 'full' })
     },
-    [setDraft, update],
+    [showInBox, update],
   )
+  /** A picked example, a built query, a tag: one search, at once. */
+  const searchFor = (q: string, mode?: SearchMode) => {
+    showInBox(q)
+    update(mode ? { q, mode } : { q })
+  }
   const clearFilters = () => update({ date: null, browser: null, domain: null })
 
   const starredCount = starCounts.data
@@ -264,7 +263,7 @@ export default function HistoryPage() {
           icon="search"
           title={t('history.state.searchErrorTitle')}
           body={t('history.state.searchConnectionLost')}
-          onRetry={list.refetch}
+          onRetry={searchAgain}
         />
       )
     }
@@ -277,13 +276,32 @@ export default function HistoryPage() {
               ? 'history.state.searchErrorTitle'
               : 'history.state.errorTitle',
           )}
-          onRetry={list.refetch}
+          onRetry={searching ? searchAgain : list.refetch}
         />
       )
     }
     if (items.length === 0) {
+      const status = list.search
+      // Still counting: an empty step is not "nothing found" yet.
+      if (searching && status && !status.pages.exact && !status.stopped)
+        return <StateMessage loading />
+      if (searching && status?.stopped) {
+        return (
+          <StateMessage
+            icon="search"
+            title={t('history.state.noExactTitle')}
+            body={t('history.state.similarStoppedBody', {
+              query: search.text,
+            })}
+          >
+            <Button variant="outline" size="sm" onClick={searchAgain}>
+              {t('search.again')}
+            </Button>
+          </StateMessage>
+        )
+      }
       // While the index is catching up, an empty result is not "nothing found".
-      if (searching && list.search && !list.search.coverageComplete) {
+      if (searching && status && !status.coverageComplete) {
         return (
           <StateMessage
             icon="search"
@@ -299,7 +317,12 @@ export default function HistoryPage() {
           <StateMessage
             icon="search"
             title={t('history.state.noResultsTitle')}
-            body={t('history.state.noResultsBody', { query: search.text })}
+            body={t(
+              status?.similarSpellings
+                ? 'history.state.noResultsSimilarBody'
+                : 'history.state.noResultsBody',
+              { query: search.text },
+            )}
           />
         )
       }
@@ -323,7 +346,9 @@ export default function HistoryPage() {
           body={t('history.state.noHistoryBody')}
         >
           <Button asChild size="sm">
-            <Link to="/backup">{t('history.state.goBackup')}</Link>
+            <Link to={spacePath('browsing', 'backup')}>
+              {t('history.state.goBackup')}
+            </Link>
           </Button>
         </StateMessage>
       )
@@ -346,6 +371,19 @@ export default function HistoryPage() {
         scrollToIndex={scrollIndex}
         resetKey={resetKey}
         dimmed={list.isPlaceholder || search.regexError !== null}
+        busy={list.isPlaceholder}
+        footer={
+          list.moreError &&
+          !list.isPlaceholder && (
+            // The rows above stay; only searching again can go further.
+            <SearchNotice
+              onAction={searchAgain}
+              className="justify-center px-2 pt-3 pb-6"
+            >
+              {t('search.moreFailed')}
+            </SearchNotice>
+          )
+        }
       />
     )
   }
@@ -353,8 +391,7 @@ export default function HistoryPage() {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <HistoryToolbar
-        draft={draft}
-        onDraft={setDraft}
+        box={box}
         view={searching ? ('' as HistoryView) : params.view}
         onView={setView}
         starredCount={starredCount}
@@ -367,23 +404,24 @@ export default function HistoryPage() {
         onClearDomain={() => update({ domain: null })}
         hasFilters={hasFilters}
         onClearFilters={clearFilters}
-        searching={draft.trim() !== ''}
+        searching={box.draft.trim() !== ''}
         mode={search.mode}
-        onMode={(mode: SearchMode) => update({ mode })}
+        // Choosing how to search is asking to search: the box's words go too.
+        onMode={(mode: SearchMode) => searchFor(box.draft.trim(), mode)}
         sort={search.sort}
-        onSort={(sort) => update({ sort })}
+        onSort={(sort) => {
+          const q = box.draft.trim()
+          showInBox(q)
+          update({ sort, q })
+        }}
         semanticAvailable={semanticAvailable}
         semanticOffReason={semanticReasonText}
         invalidRegex={search.regexError !== null}
-        onExample={(query) => {
-          setDraft(query)
+        onExample={(query) =>
           // Operators are full-text syntax; a /regex/ example works in any mode.
-          if (!query.startsWith('/')) update({ mode: 'full' })
-        }}
-        onBuild={(q, mode) => {
-          setDraft(null)
-          update({ q, mode })
-        }}
+          searchFor(query, query.startsWith('/') ? undefined : 'full')
+        }
+        onBuild={searchFor}
       />
       <div className="flex min-h-0 flex-1">
         <section className="flex min-w-0 flex-1 flex-col">
@@ -394,16 +432,32 @@ export default function HistoryPage() {
               </p>
             </div>
           )}
+          {searching && box.pending && (
+            <PendingSearchNote query={search.text} className="px-7 pb-1.5" />
+          )}
+          {searching && (
+            <SimilarSpellingsNote
+              search={search}
+              list={list}
+              onSearchAgain={searchAgain}
+              className="px-7 pb-2"
+            />
+          )}
           {searching &&
             (search.mode === 'semantic' || params.mode === 'semantic') && (
               <SemanticNote
-                info={semantic}
+                info={search.mode === 'semantic' ? answeredBy : semantic}
                 active={search.mode === 'semantic'}
                 notes={list.search?.notes ?? []}
               />
             )}
-          {searching && !search.regexError && (
-            <SearchCoverageNotice status={list.search} className="px-7 pb-2" />
+          {searching && !search.regexError && !list.isPlaceholder && (
+            <SearchCoverageNotice
+              status={list.search}
+              newer={list.newer}
+              onSearchAgain={searchAgain}
+              className="px-7 pb-2"
+            />
           )}
           {showList ? (
             listContent()

@@ -518,6 +518,78 @@ The memory peaks that looked high on this Mac are lower with 8 GB: the increment
 
 Reads on the small machine, first / second call in a fresh process: the overview 3.1 s / 199 ms, a site page 49 / 2 ms, sessions 1.2 / 0.8 ms; opening Insights for 30 days 2.4 s / 202 ms (first batch), for a year 29.5 s / 516 ms, for all time 72 / 60 ms (the snapshot). Three first reads are far slower than in §11's per-read table (2026-10-09, an EPYC VM with the `habits` shape; this run used the default shape, one site-day row per visit, so the two are not like for like): interrupted habits 66 s for 30 days and 68 s for a year (2.7 s there), and the all-time digest read on its own 67 s, then 1.0 s (2.9 s there). The year's first batch, 29.5 s, is close to §11's 39.1 s on the same default shape. Each later call is fast, so the first one is probably reading from disk what a larger machine keeps in its cache; not checked. Those three and the year's first batch are open in `WORK-SCALE-BENCH-RERUN`.
 
+### 17. Agent search walked a conversation family again for every reader member
+
+Records search lists the sources of the conversations it selected with a recursive CTE over the family (the conversation and its subagents), joined to reader members and versions. Turso 0.8.3 planned it from `SCAN ah_reader_member` and re-ran the recursive CTE inside that loop, so the work was members × tree size even when one conversation was selected. Two other statements had the same shape: the Projects rollup re-ran its grouping over every family for each root when a subagent was trashed on its own, and salvage looked a source up by ID through the `ah_observed_sources` view, which Turso reads in full for a point lookup.
+
+Fix: the source query starts at the tree (`CROSS JOIN` keeps the order, `INDEXED BY ah_search_conversation`); the rollup groups once before the join; salvage reads the source table by key. Plan assertions in `agent-history/tests/family_query_plans.rs`, `projects::rollups` and `archive::sources` fail on the old SQL.
+
+Measured 2026-12-05 (4 vCPU Linux VM, release, encrypted, one run each, alternating):
+
+|                                                              | Before         | After           |
+| ------------------------------------------------------------ | -------------- | --------------- |
+| Claude Code with subagents (659 MB), common word, first card | 12.2 s         | 99 ms           |
+| same, a word in one conversation, first card                 | 2.2 s          | 51 ms           |
+| Codex (4.1 GB), common word, first card / done               | 2.6 s / 51.5 s | 125 ms / 12.5 s |
+| Projects after one subagent was trashed                      | 80 ms          | 25 ms           |
+| Salvage, 128 sources by ID                                   | 444 ms         | 1.1 ms          |
+
+A word in more than 100,000 records still made the search read every authored record to count its matches. Two changes followed (2026-12-07):
+
+- **One word counts from the index.** The index holds each record's readable parts, cut into words exactly as search reads them, so a word's occurrences in the selected role fields are the matches reading would find. A one-word search sums them per source and keeps each source's first three records holding the word, the most a card shows; it reads only those. Phrases, several words and regexes still read and verify. `one_word_counts_from_the_index_equal_reading_every_record` compares every one-word search with the same word as a phrase.
+- **Words are matched without encoding them.** Reading compared each word of each part through the index's term encoding (a new string, a SHA-256 for long words). It now shares the index's word cutter and compares in place; for an ASCII query a case-insensitive byte search skips parts that cannot hold it. `words_found_without_encoding_equal_the_encoded_reference` checks it against the encoding.
+
+Measured 2026-12-08 (everyday archive, 2,687 conversations; 4 vCPU Linux, release; old and new builds alternating on one prepared archive, three rounds of a first and a repeat search; identical counts):
+
+| Search                               | Old           | New          |
+| ------------------------------------ | ------------- | ------------ |
+| `the`, 476,084 matches, encrypted    | 16.8 – 19.7 s | 1.2 – 2.9 s  |
+| `error`, encrypted                   | 16.8 – 17.8 s | 1.1 – 1.2 s  |
+| `the a`, two words, reads every part | 18.0 – 19.1 s | 9.4 – 10.7 s |
+| `the`, unencrypted                   | 16.5 – 19.5 s | 0.9 – 3.0 s  |
+
+Words and phrases then counted from the index too:
+
+- **Several words** (2026-12-13). The records whose selected roles hold every word are an intersection of the words' posting lists, and their matches are the words' term frequencies there. `several_words_count_from_the_index_like_reading_every_record` was written against the reading code and passes on both.
+- **Phrases** (2026-12-14). A phrase read every record holding its words, or every record when more than 100,000 held them: `"the a"` took 19.8–20.6 s, and 20.9–22.0 s once the several-word change looked for those records first. Its matches are now the starts where its words stand at consecutive positions of one role's field. The index leaves a gap between two parts of a field, so a phrase never runs from one part into the next, as reading finds it. `phrases_count_from_the_index_like_reading_every_record` was written against the reading code and passes on both; its cases sit after three records holding every phrase, since the first three are read for the snippets. Counting over both fields of a record, counting overlapping occurrences once, reading a repeated word once and counting a phrase like its words each make it fail.
+
+Measured 2026-12-14 (same archive and machine; old and new builds alternating, five rounds of a first and a repeat search, both modes; medians; identical counts):
+
+| Search                  | Old          | New           |
+| ----------------------- | ------------ | ------------- |
+| `the a`, two words      | 9.1 – 10.2 s | 1.09 – 1.22 s |
+| `error file`, two words | 6.7 – 7.5 s  | 1.05 – 1.22 s |
+
+Phrases, measured 2026-12-14 (same archive and machine; old and new builds alternating, three rounds of a first and a repeat search, both modes; medians; identical counts in every search):
+
+| Search                       | Old           | New                                  |
+| ---------------------------- | ------------- | ------------------------------------ |
+| `"the a"`, 568 conversations | 20.5 – 23.6 s | first 3.8 – 4.1 s, again 1.3 – 1.6 s |
+| `"error file"`, 576          | 19.5 – 21.0 s | 1.3 – 2.0 s                          |
+| `"the"`, 2,684               | 20.4 – 23.4 s | 1.6 – 1.9 s                          |
+| `the a`, two words, unquoted | 1.3 – 1.6 s   | 1.2 – 1.5 s                          |
+
+Both builds ran while the app read the Codex conversations again in the background (the prepared archive was saved by an older parser than either build), so most searches reported the index a little behind; both met it alike, and the counts match.
+
+The chat list's date filter walks each root's subtree once per root; that is linear in the archive, not this pattern, and stays.
+
+### 18. A reopened read model took the wrong index for per-prompt lookups
+
+Turso 0.8.4 can cost two indexes of a table the same when both match a lookup's equality columns, even if only one of them also serves its range and order. It then takes the index it loaded first, and a database opened again loads its indexes in another order than the session that created them. With `CREATE TABLE t(a,b,c,d,PRIMARY KEY(a,b,c))` and `CREATE INDEX i ON t(a,b,d)`, `SELECT d FROM t WHERE a=?1 AND b=?2 AND c<?3 ORDER BY c DESC LIMIT 1` seeks the primary key in the creating session and, after reopening, reads every `(a,b)` row through `i` and sorts them; the table may be empty.
+
+The app reopens its read model on every start. Publishing a chat's prompt list asks, for each prompt, how many duplicate rows `ah_chat_mirror_rank` hides before it (Codex writes each message as a model input and a screen copy). Through `ah_chat_display_seek` each lookup read the whole branch from the table and sorted it: about 10 ms on a branch of 28,000 rows, once per prompt. The speed fixture's Codex files had no screen copy until it was fixed, so no measurement showed it.
+
+Every read-model and evidence statement was planned in the creating session and after reopening. Nine read-model statements are worse in one of the two: the mirror lookup (four call sites), the prompt-list page, two walk-run reads by reverse rank, the walk-run read by ordinal, two added-row reads by rank, the insight span written at every publication (a scan of every chat's insight pages), and a conversation's session batches (every session in the creating session). They name their index with `INDEXED BY` in `read_model::pinned`, whose test checks each plan in a new and a reopened read model and fails on the old SQL. Results are unchanged. That sweep read the SQL written out in the code and skipped statements assembled at run time. `agent-history/tests/reopen_plans.rs` now captures the statements a backup, an appended backup and the conversation screens (list, reader, prompt list, branches, info, search, Insights, projects) actually run, in a new archive and after reopening it, and fails when one costs more or less in either (sorts, full scans, constrained index columns). It found eight more. Two cost more after reopening: the readback's chunk read sorted all of a revision's chunks per chunk, and the lookup of the call that launched a subagent read all of its parent's calls. Six cost more in the session that created the archive, which is the one a first backup runs in: the reader's run window (assembled from the view it reads) sorted the branch's lines, the reader's variant join read all variants of a source per row, the revision manifest read (and the comparison's read of the same shape) and the paging of a source folder's conversations took a weaker index. They name their index where they are written; equal-cost swaps between the primary key and an index on the same leading columns are left alone. On the browsing side, `vault-core/tests/reopen_plans.rs` captures at run time the statements the History timeline, search (every filter and sort, the next page, regex), Insights and the day page run, including those assembled from filters, and checks that each keeps its plan after reopening. A control statement that does flip shows the check sees a reopen; when it stops flipping, Turso has fixed the tie and the pins can go.
+
+Measured 2026-12-12 (4 vCPU Linux, release, unencrypted, everyday-v2 sources: 3.9 GB Codex, 1.4 GB Claude Code; before on the 16 GB machine without a limit, after limited to 8 GB):
+
+|                                      | Before           | After                 |
+| ------------------------------------ | ---------------- | --------------------- |
+| First backup, both sources           | 1,716 s, 0.80 GB | 245 s, 245 s; 0.86 GB |
+| First backup, Codex only             | 1,650 s          |                       |
+| First backup, Claude Code only       | 14 s             |                       |
+| Mirror lookup on a 28,172-row branch | 10.7 ms          | 22 µs                 |
+
 ## Other reads
 
 | call                                          | 1M visits     | 14.4M visits  |

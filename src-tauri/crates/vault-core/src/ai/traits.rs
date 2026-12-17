@@ -1,15 +1,15 @@
 //! PathKeep-owned AI boundary traits (rig-free contract layer).
 //!
 //! ## Responsibilities
-//! - declare the three boundary traits every AI engine implements: `EmbeddingProvider`,
-//!   `LlmProvider`, and `VectorIndex`
+//! - declare the boundary traits every AI engine implements: `EmbeddingProvider` and
+//!   `LlmProvider`
 //! - own the minimal request/response/descriptor types that cross those boundaries
 //! - keep PathKeep semantics independent of any third-party LLM/vector crate, so the
 //!   transport (rig today, anything tomorrow) can be swapped behind these signatures
 //!
 //! ## Not responsible for
-//! - any concrete provider/engine implementation (rig chat adapter lives in `llm.rs`;
-//!   the vector engine arrives in W-AI-5)
+//! - any concrete provider/engine implementation (rig chat adapter lives in `llm.rs`), or
+//!   storing and scoring vectors (`page_vectors`, `conversation_vectors`)
 //! - conversation storage of ephemeral reasoning or provider-native metadata
 //! - persistence, scheduling, or queue bookkeeping (those stay in the surrounding `ai`
 //!   submodules)
@@ -159,6 +159,14 @@ pub trait EmbeddingProvider: Send + Sync {
 
     /// Returns the current runtime descriptor for this model.
     fn descriptor(&self) -> EmbeddingDescriptor;
+
+    /// Whether this engine runs in PathKeep's own process. A build keeps what a service answered
+    /// beside the index until it publishes it, so a build that ends first does not send those
+    /// texts again; an engine in this process makes a vector again faster than a build could
+    /// read one back.
+    fn in_process(&self) -> bool {
+        false
+    }
 }
 
 /// One message in a chat completion request.
@@ -447,19 +455,4 @@ pub trait LlmProvider: Send + Sync {
 
     /// Returns the provider's advertised capabilities.
     fn capabilities(&self) -> LlmCapabilities;
-}
-
-/// Boundary trait for the vector index engine.
-///
-/// `u64` external ids are the stable join key back to canonical history rows, so allowlist
-/// filtering addresses vectors without depending on the engine's internal ordering.
-pub trait VectorIndex: Send + Sync {
-    /// Returns the top-`k` `(external_id, score)` matches for `query`.
-    ///
-    /// When `allowlist` is `Some`, only those external ids are eligible (visibility/filter).
-    fn search(&self, query: &[f32], k: usize, allowlist: Option<&[u64]>)
-    -> Result<Vec<(u64, f32)>>;
-
-    /// Loads the index from its backing store.
-    fn load(&mut self) -> Result<()>;
 }

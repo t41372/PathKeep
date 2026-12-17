@@ -286,6 +286,8 @@ fn import_batch_overview_from_summary(row: ImportBatchOverviewRow) -> ImportBatc
         imported_at: row.imported_at,
         reverted_at: row.reverted_at,
         status: row.status,
+        skipped_by_reason: serde_json::from_value(summary["skippedByReason"].clone())
+            .unwrap_or_default(),
         candidate_items: summary_count(&summary, "candidateItems"),
         imported_items: summary_count(&summary, "importedItems"),
         duplicate_items: summary_count(&summary, "duplicateItems"),

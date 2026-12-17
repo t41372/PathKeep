@@ -22,6 +22,7 @@ import type {
   ArchiveConversionAssessment,
   ArchiveUpgradeProgress,
 } from '@/lib/types'
+import { announceReplaced } from '@/features/settings/replaced-notice'
 import { parseRecoveryReport } from '../recovery-report'
 import { useSession } from '../session'
 
@@ -154,8 +155,11 @@ export function UpgradeScreen() {
     if (!snapshot) return
     setRunning(true)
     setError(null)
-    const unsubscribe = await subscribeToArchiveUpgradeProgress(setProgress)
+    // Inside the try: if listening for progress fails, the screen must come
+    // back from "running" and say so, not sit on a bar that never moves.
+    let unsubscribe: (() => void) | undefined
     try {
+      unsubscribe = await subscribeToArchiveUpgradeProgress(setProgress)
       session.enter(
         await archiveClient.initializeArchive(
           snapshot.config,
@@ -316,7 +320,15 @@ export function RecoveryScreen() {
     setRestoring(snapshotPath)
     setError(null)
     try {
-      await archiveClient.runFullArchiveRestore({ snapshotPath }, key || null)
+      const report = await archiveClient.runFullArchiveRestore(
+        { snapshotPath },
+        { key: key || null },
+      )
+      announceReplaced(
+        t,
+        t('settingsStorage.restore.done'),
+        report.previousCopyUnchecked,
+      )
       await session.refresh()
     } catch (restoreError) {
       setError(describeError(restoreError, 'run_full_archive_restore'))
@@ -362,6 +374,8 @@ export function RecoveryScreen() {
                 })}
                 <span className="block text-xs text-muted-foreground">
                   {format.bytes(snapshot.sizeBytes)}
+                  {snapshot.unchecked &&
+                    ` · ${t('settingsStorage.restore.unchecked')}`}
                 </span>
               </span>
               <Button

@@ -17,13 +17,7 @@ pub(crate) fn fields(
 ) -> Result<Vec<String>> {
     let name = table.to_owned();
     let target = vault.store().read(db, move |s| s.table_columns(&name))?;
-    Ok(source::columns(source, table)?
-        .into_iter()
-        .filter(|c| {
-            target.contains(c)
-                && !(matches!(table, "ai_embeddings" | "ai_embedding_totals") && c == "lineage")
-        })
-        .collect())
+    Ok(source::columns(source, table)?.into_iter().filter(|c| target.contains(c)).collect())
 }
 
 fn text<'a>(fields: &[String], values: &'a [Value], name: &str) -> Option<&'a str> {
@@ -101,10 +95,6 @@ pub(crate) fn write(
         if table == "urls" {
             names.push("page_id".into());
         }
-        let legacy_embeddings = table == "ai_embeddings" || table == "ai_embedding_totals";
-        if legacy_embeddings {
-            names.push("lineage".into());
-        }
         let sql = format!(
             "INSERT OR REPLACE INTO {}(rowid,{}) VALUES(?1,{})",
             quote(&table),
@@ -134,9 +124,6 @@ pub(crate) fn write(
             if table == "urls" {
                 let page = pages[text(&fields, &row.values, "url").unwrap()];
                 row.values.push(Value::Integer(page));
-            }
-            if legacy_embeddings {
-                row.values.push(Value::Text("legacy".into()));
             }
             let mut values = vec![Value::Integer(row.id)];
             values.extend(row.values);
@@ -254,26 +241,6 @@ fn normalize_page(vault: &Vault, table: &str, fields: &[String], rows: &mut [Row
             if let Some(url) = urls.get(&id) {
                 row.values[key] = Value::Text(canonical_url_key(url));
             }
-        }
-    } else if table == "ai_embeddings" {
-        let history = fields.iter().position(|f| f == "history_id").unwrap();
-        let hash = fields.iter().position(|f| f == "content_hash").unwrap();
-        let ids = rows
-            .iter()
-            .map(|row| match row.values[history] {
-                Value::Integer(id) => id,
-                _ => unreachable!(),
-            })
-            .collect::<Vec<_>>();
-        let summaries = vault_core::conversion::embedding_summaries(vault, ids)?;
-        for row in rows {
-            let Value::Integer(id) = row.values[history] else { unreachable!() };
-            let value = vault_core::ai::build_dedup_content_hash(
-                text(fields, &row.values, "url").unwrap(),
-                text(fields, &row.values, "title"),
-                summaries.get(&id).map(String::as_str),
-            );
-            row.values[hash] = Value::Text(value);
         }
     }
     Ok(())

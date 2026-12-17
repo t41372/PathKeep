@@ -12,7 +12,11 @@ crash-points = []
 [dependencies]
 sha2.workspace = true
 hex.workspace = true
+# Both already come with tantivy at these versions: its typo automaton and term-dictionary
+# automaton trait, used for the typo proof (`near`).
+levenshtein_automata = "0.2.1"
 tantivy = "0.27.0"
+tantivy-fst = "0.5.0"
 vault-crypto = { path = "../vault-crypto" }
 serde.workspace = true
 serde_json.workspace = true

@@ -21,8 +21,14 @@ use std::{
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+mod ask;
+pub mod conversations;
+mod import_policy;
+mod intelligence_originals;
 pub mod native;
 mod portable_artifacts;
+pub(crate) mod safety_copies;
+mod undo_copy;
 pub use portable_artifacts::resolve_imported_artifact;
 #[cfg(test)]
 mod native_tests;
@@ -31,7 +37,7 @@ const MANIFEST_ZIP_PATH: &str = "pathkeep-export-manifest.json";
 const MANIFEST_SHA_ZIP_PATH: &str = "pathkeep-export-manifest.sha256";
 const ZIP_COPY_BUFFER_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportManifestFile {
     pub path: String,
@@ -39,7 +45,7 @@ pub struct ExportManifestFile {
     pub size_bytes: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportManifest {
     /// Bumped whenever the manifest schema or zip layout changes.
@@ -132,10 +138,12 @@ pub struct ImportResult {
     pub migrations_applied: Vec<i64>,
     /// Final archive schema version after migrations.
     pub final_schema_version: i64,
-    /// True when the previous project tree was preserved as a sibling
-    /// `.bak-<timestamp>` directory next to each restored subtree so the
-    /// user can recover if they imported the wrong bundle.
-    pub preserved_previous_as_bak: bool,
+    /// Whether the archive the import replaced was kept as a safety copy ("before an import"), so
+    /// the import can be undone by restoring it. False when there was none to replace.
+    pub kept_previous_as_copy: bool,
+    /// Why that copy could not be checked (sealed), when it could not. It is kept and listed all
+    /// the same, and a restore from it checks it first.
+    pub previous_copy_unchecked: Option<String>,
 }
 
 fn ensure_parent_dir(path: &Path) -> Result<()> {
@@ -273,6 +281,25 @@ pub fn read_and_validate_manifest(bundle_path: &Path) -> Result<ExportManifest> 
     let manifest: ExportManifest =
         serde_json::from_slice(&manifest_bytes).context("parsing bundle manifest")?;
     Ok(manifest)
+}
+
+/// Older builds let a move file have any name directly under the data root. Identify those
+/// by their checked manifests so a wipe preview and a downgrade agree about ownership.
+pub(crate) fn root_move_files(root: &Path) -> Result<Vec<(PathBuf, u32)>> {
+    let mut files = Vec::new();
+    if !root.try_exists()? {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && let Ok(manifest) = read_and_validate_manifest(&entry.path())
+            && matches!(manifest.format_version, 1..=3)
+        {
+            files.push((entry.path(), manifest.format_version));
+        }
+    }
+    Ok(files)
 }
 
 fn read_zip_entry_bytes(archive: &mut ZipArchive<File>, entry_name: &str) -> Result<Vec<u8>> {

@@ -166,7 +166,7 @@ pub(crate) async fn cancel_ai_job(
 #[tauri::command]
 /// Builds or refreshes the semantic index, off the UI thread.
 pub(crate) async fn build_ai_index(
-    request: vault_core::AiIndexRequest,
+    request: vault_core::BuildAiIndexRequest,
     state: State<'_, SessionState>,
 ) -> Result<vault_core::AiIndexReport, CommandError> {
     let state = state.inner().clone();
@@ -222,6 +222,19 @@ pub(crate) async fn search_ai_history(
     let state = state.inner().clone();
     run_blocking_command("search_ai_history", move || {
         worker_bridge::search_ai_history_impl(request, &state)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+/// Ends the History screen's paged search when the screen stops showing semantic results.
+pub(crate) async fn end_ai_history_search(
+    state: State<'_, SessionState>,
+) -> Result<(), CommandError> {
+    let state = state.inner().clone();
+    run_blocking_command("end_ai_history_search", move || {
+        worker_bridge::end_ai_history_search_impl(&state)
     })
     .await
 }
@@ -416,6 +429,32 @@ pub(crate) async fn enqueue_content_fetch_working_set(
     let session = state.inner().clone();
     run_blocking_command("enqueue_content_fetch_working_set", move || {
         worker_bridge::enqueue_content_fetch_working_set_impl(limit, &session)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub(crate) async fn preview_free_semantic_index(
+    state: State<'_, SessionState>,
+    request: super::super::data_kinds::Request<vault_worker::data_kinds::Empty>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("preview_free_semantic_index", move || {
+        worker_bridge::preview_free_semantic_index_impl(&session, request.0)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub(crate) async fn free_semantic_index(
+    state: State<'_, SessionState>,
+    request: super::super::data_kinds::Request<vault_worker::data_kinds::ConfirmFreeIndex>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("free_semantic_index", move || {
+        worker_bridge::free_semantic_index_impl(&session, request.0)
     })
     .await
 }

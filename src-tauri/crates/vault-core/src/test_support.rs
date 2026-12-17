@@ -34,6 +34,37 @@ fn export_row_delay() -> Option<std::time::Duration> {
     })
 }
 
+// Failure modes of the schema update hold (`PATHKEEP_TEST_HOLD_SCHEMA_UPDATE`):
+// (a) a release build honors it;
+// (b) a staged open or an open that updates nothing leaves a misleading PID;
+// (c) a replacement process resumes the update after the hold file is gone, but the marker
+//     still names its predecessor, making an early quit look like a finished update;
+// (d) it never lets go: it waits only while the file is there.
+/// Holds a schema update just before its first change while the file
+/// `PATHKEEP_TEST_HOLD_SCHEMA_UPDATE` names exists, so an end-to-end test can quit during one;
+/// the fixture's update otherwise finishes in well under a second. First writes this process's
+/// id to that path plus `.held`, even when the hold file is absent, so the test knows which
+/// launch last started an update. Debug builds only, like `network_is_blocked`.
+pub(crate) fn hold_schema_update() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(hold) = std::env::var_os("PATHKEEP_TEST_HOLD_SCHEMA_UPDATE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let mut held = hold.clone().into_os_string();
+    held.push(".held");
+    if let Err(error) = std::fs::write(&held, std::process::id().to_string()) {
+        eprintln!("pathkeep: could not record the schema update process: {error}");
+    }
+    while hold.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Where a save dialog "saves" in an end-to-end test: Playwright cannot answer the system's
 /// dialog, so a debug build with `PATHKEEP_TEST_SAVE_DIR` set skips it and saves under that
 /// folder with the suggested name. Debug builds only, like `network_is_blocked`.
@@ -97,6 +128,24 @@ pub fn is_preview_test_server(url: &str) -> bool {
         && std::env::var_os("PATHKEEP_TEST_PREVIEW_SERVER_CA").is_some()
         && reqwest::Url::parse(url)
             .is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("127.0.0.1"))
+}
+
+// Failure modes of the store readers switch (`PATHKEEP_TEST_STORE_READERS`):
+// (a) a release build honors it;
+// (b) a value that is not a positive whole number changes the reader count instead of being
+//     ignored;
+// (c) it changes anything but how many readers each database gets.
+
+/// How many readers each database gets, named by `PATHKEEP_TEST_STORE_READERS`, for a test that
+/// measures memory. Each reader keeps its own page cache, and a read goes to whichever reader
+/// wakes first, so with two a measured run can read pages into a cache that the runs before it
+/// filled on the other reader: the store's memory, counted as the measured work's. One reader
+/// serves every read the same way. Debug builds only, like `network_is_blocked`.
+pub fn store_readers() -> Option<std::num::NonZeroUsize> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("PATHKEEP_TEST_STORE_READERS").ok()?.parse().ok()
 }
 
 #[cfg(test)]

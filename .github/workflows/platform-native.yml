@@ -2,13 +2,47 @@ name: Platform Native
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Run every platform, or one
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - macos
+          - linux
+          - windows
+          - bench
+      bench_mb:
+        description: >-
+          bench only - megabytes of generated conversations for the agent backup bench, run on
+          Windows and on Linux
+        required: false
+        default: '500'
+        type: string
+      release_lint_only:
+        description: Windows only - only the release build's lint (bun run lint:rust:release)
+        required: false
+        default: false
+        type: boolean
+      rust_tests:
+        description: >-
+          Windows only: instead of the platform checks, only these Rust tests (cargo test
+          arguments, such as "-p vault-worker --lib --test app_surface -- --nocapture crash_tests
+          native_home"), to look into one failure without the whole run
+        required: false
+        default: ''
+        type: string
 
+# One run per branch and platform choice, so a Windows-only run doesn't cancel a macOS-only one.
 concurrency:
-  group: platform-native-${{ github.ref }}
+  group: platform-native-${{ github.ref }}-${{ inputs.platform }}-${{ inputs.release_lint_only }}-${{ inputs.rust_tests }}
   cancel-in-progress: true
 
 jobs:
   platform-macos:
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -29,10 +63,24 @@ jobs:
         run: bunx playwright install chromium
       - name: Run macOS platform-native checks
         run: bun run check:platform
+      # What ships is a release build: code behind debug_assertions drops out of it, and this
+      # platform's own code is compiled here only.
+      - name: Lint the release build
+        run: bun run lint:rust:release
       - name: Run desktop bridge truth gate
         run: bun run test:e2e
+      # The only place the suite runs on macOS. Without its traces and screenshots a failure
+      # here cannot be told apart from a slow runner.
+      - name: Upload E2E artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-artifacts-macos
+          path: artifacts/e2e/
+          if-no-files-found: warn
 
   platform-linux:
+    if: inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -74,6 +122,7 @@ jobs:
         run: bun run check:platform
 
   platform-windows:
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -91,4 +140,86 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Run Windows platform-native checks
+        if: inputs.rust_tests == '' && !inputs.release_lint_only
         run: bun run check:platform
+      - name: Run the chosen Rust tests
+        if: inputs.rust_tests != ''
+        # PowerShell, as for the platform checks: Git Bash's Perl lacks modules OpenSSL's build needs.
+        shell: pwsh
+        env:
+          RUST_TESTS: ${{ inputs.rust_tests }}
+        run: |
+          $arguments = $env:RUST_TESTS -split '\s+' | Where-Object { $_ }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml @arguments
+      # The desktop crate's build needs the worker it bundles; the platform checks make it
+      # otherwise, as check:rust does before its lints.
+      - name: Prepare the bundled worker
+        if: inputs.release_lint_only
+        run: bun run prepare:worker-sidecar --profile debug
+      # What ships is a release build: code behind debug_assertions drops out of it, and this
+      # platform's own code is compiled here only.
+      - name: Lint the release build
+        if: inputs.rust_tests == ''
+        run: bun run lint:rust:release
+
+  # The agent backup bench on generated conversations, on Windows and on Linux machines of the
+  # same size, so a cost only Windows has shows as the gap between the two. No user data is
+  # involved: the bench writes its own conversations. GitHub's Windows machines run with Defender's
+  # real-time scanning off, and Set-MpPreference cannot switch it on there, so Defender's share is
+  # not measured here; the log records the scanning state.
+  bench-linux:
+    if: inputs.platform == 'bench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Build the bench
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml -p agent-history --example backup_speed
+      - name: Run the bench
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench"
+          BACKUP_SPEED_BASE="$RUNNER_TEMP/bench" src-tauri/target/release/examples/backup_speed | tee linux.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backup-bench-linux
+          path: linux.log
+
+  bench-windows:
+    if: inputs.platform == 'bench'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Build the bench
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml -p agent-history --example backup_speed
+      - name: Run the bench
+        env:
+          BACKUP_SPEED_MB: ${{ inputs.bench_mb }}
+        run: |
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled | Format-List | Tee-Object windows.log
+          $env:BACKUP_SPEED_BASE = New-Item -ItemType Directory "$env:RUNNER_TEMP\bench"
+          src-tauri\target\release\examples\backup_speed.exe | Tee-Object -Append windows.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: backup-bench-windows
+          path: windows.log

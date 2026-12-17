@@ -237,7 +237,7 @@ impl HistorySearchTool {
                 "domain": { "type": "string", "description": "Only this site." },
                 "limit": { "type": "integer", "description": "How many visits to return, 1 to 50." },
                 "sort": { "type": "string", "enum": ["relevance", "newest", "oldest"], "description": "Order; relevance by default." },
-                "cursor": { "type": "string", "description": "next_cursor from the previous page." },
+                "cursor": { "type": "string", "description": "next_cursor from the previous page. Only the 4 searches used last keep their next pages; for an older one, search again without a cursor and drop the rows and counts you took from it." },
                 "starred_only": { "type": "boolean", "description": "Only starred pages." },
                 "start_date": { "type": "string", "description": "First day, YYYY-MM-DD." },
                 "end_date": { "type": "string", "description": "Last day, YYYY-MM-DD." }
@@ -286,6 +286,7 @@ impl AgentTool for HistorySearchTool {
             start_date: parsed.start_date,
             end_date: parsed.end_date,
             browser_kind: None,
+            holder: crate::search::Holder::Tool,
         };
         let provider = self.plane.provider_for(context);
         let response = search_history_internal(
@@ -302,6 +303,7 @@ impl AgentTool for HistorySearchTool {
             .items
             .iter()
             .map(|item| AiCitation {
+                target: None,
                 history_id: item.history_id,
                 profile_id: item.profile_id.clone(),
                 url: item.url.clone(),
@@ -475,7 +477,7 @@ fn append_search_state(text: &mut String, response: &crate::models::AiSearchResp
 /// (even a negative result like `{ found: false }`) — the result is bounded host-side. An empty
 /// return is honestly reported as "no value", so there is no reason to return nothing. No promise the
 /// sandbox cannot keep.
-const RUN_CODE_DESCRIPTION: &str = "Run a JavaScript program over the user's history in a read-only sandbox, for questions that need counting, grouping or other computation across many visits. No network, files, clock (Date.now() is 0) or randomness. Globals, both synchronous: query_history({ query?, sort?: \"relevance\"|\"newest\"|\"oldest\", limit? (up to 1000), cursor?, startDate?, endDate? (YYYY-MM-DD), domain?, profileId?, starredOnly?, plane?: \"hybrid\"|\"vector\"|\"bm25\" }) returns { rows, total, hasMore, nextCursor, notes, searchState }, each row with id, url, title, domain, visitedAtLocal (YYYY-MM-DD HH:MM), localDate (group days by this), localWeekday (Mon … Sun), score, canonicalUrl; an empty query lists the most recent visits. fetch_visits(ids) returns those visits. The rows stay in the sandbox: page through every match (pass nextCursor as cursor with the same arguments while hasMore; at most 64 calls) and `return` only a small summary, which is all you see. Read `notes`, and searchState.coverageComplete: false means indexing is unfinished and an empty result proves nothing. Example: const byDomain = {}; let cursor = null; do { const page = query_history({ startDate: \"2026-06-15\", endDate: \"2026-06-21\", limit: 1000, cursor }); for (const r of page.rows) byDomain[r.domain] = (byDomain[r.domain] || 0) + 1; cursor = page.hasMore ? page.nextCursor : null; } while (cursor); return byDomain;";
+const RUN_CODE_DESCRIPTION: &str = "Run a JavaScript program over the user's history in a read-only sandbox, for questions that need counting, grouping or other computation across many visits. No network, files, clock (Date.now() is 0) or randomness. Globals, both synchronous: query_history({ query?, sort?: \"relevance\"|\"newest\"|\"oldest\", limit? (up to 1000), cursor?, startDate?, endDate? (YYYY-MM-DD), domain?, profileId?, starredOnly?, plane?: \"hybrid\"|\"vector\"|\"bm25\" }) returns { rows, total, hasMore, nextCursor, notes, searchState }, each row with id, url, title, domain, visitedAtLocal (YYYY-MM-DD HH:MM), localDate (group days by this), localWeekday (Mon … Sun), score, canonicalUrl; an empty query lists the most recent visits. fetch_visits(ids) returns those visits. The rows stay in the sandbox: page through every match (pass nextCursor as cursor with the same arguments while hasMore; at most 64 calls) and `return` only a small summary, which is all you see. Only the 4 searches used last keep their next pages: page one search to its end before starting many others. If a cursor's search has ended (query_history throws \"this search has ended\"), start that search again without a cursor and drop the rows you took from it and anything counted from them. Read `notes`, and searchState.coverageComplete: false means indexing is unfinished and an empty result proves nothing. Example: const byDomain = {}; let cursor = null; do { const page = query_history({ startDate: \"2026-06-15\", endDate: \"2026-06-21\", limit: 1000, cursor }); for (const r of page.rows) byDomain[r.domain] = (byDomain[r.domain] || 0) + 1; cursor = page.hasMore ? page.nextCursor : null; } while (cursor); return byDomain;";
 
 /// The `run_code` agent tool (W-AI-8 WU-2): wraps the WU-1 sandbox as a registered [`AgentTool`].
 ///

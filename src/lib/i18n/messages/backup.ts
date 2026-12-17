@@ -23,6 +23,8 @@ export const backup = defineMessages({
       grantFailed: 'Could not open System Settings',
       checkAgain: 'Check again',
       saveFailed: 'Could not update the sources',
+      lastProfile:
+        'That’s the last browser PathKeep backs up, and browsing history is the only kind of data that’s on, so it stays on. Choose another browser, or turn on Agent conversations, first.',
       toggle: 'Back up {name}',
       group: {
         profiles_one: '{count} profile',
@@ -40,11 +42,36 @@ export const backup = defineMessages({
         needsPermission: 'Needs permission',
         paused: 'Paused',
         notFound: 'Not found',
+        unchecked: 'Couldn’t check',
+      },
+      /** Under a profile's name, for a status that needs saying. */
+      detail: {
+        notFound:
+          'Not found on this computer. What was saved from it stays in the archive.',
+        fullDiskAccess:
+          'macOS keeps this history from PathKeep until it has Full Disk Access.',
+        denied: 'PathKeep isn’t allowed to read {folder}.',
+        deniedNoFolder: 'PathKeep isn’t allowed to read its folder.',
+        unchecked: 'PathKeep couldn’t check it this time.',
+      },
+      /** A browser folder the scan couldn't read that no profile row explains. */
+      issue: {
+        denied:
+          'PathKeep isn’t allowed to read {folder}, so profiles there may be missing from this list.',
+        unreadable:
+          'PathKeep couldn’t read {folder}, so profiles there may be missing from this list.',
       },
       notice: {
+        /** macOS refuses one or more browsers: Full Disk Access lifts it for all of them. */
         fullDiskAccess: {
-          title: 'Safari needs Full Disk Access',
-          body: 'macOS keeps Safari’s history private until you allow PathKeep in System Settings → Privacy & Security → Full Disk Access.',
+          title: 'Allow Full Disk Access to back up {browsers}',
+          titleUnnamed: 'Allow Full Disk Access to back up your browsers',
+          body: 'macOS keeps their history from PathKeep until you add it in System Settings → Privacy & Security → Full Disk Access. Until then it isn’t backed up.',
+        },
+        /** Elsewhere the system refuses a browser's folder, named in the lines below. */
+        denied: {
+          title: 'PathKeep can’t read {browsers}',
+          body: 'The system doesn’t let PathKeep open their folders, named below, so their history isn’t backed up. Change the folders’ permissions, then scan again.',
         },
         empty: {
           title: 'No browsers found',
@@ -194,7 +221,14 @@ export const backup = defineMessages({
         started: 'Started',
         duration: 'Duration',
         trigger: 'Started by',
-        triggers: { manual: 'You', schedule: 'The scheduler' },
+        triggers: {
+          manual: 'You',
+          schedule: 'The scheduler',
+          conversion: 'PathKeep, while updating older records',
+          external: 'An app connected over MCP',
+          compat: 'PathKeep, when the archive was set up',
+          unknown: 'Not recorded',
+        },
         newVisits: 'New visits',
         newPages: 'New pages',
         sources: 'Sources',
@@ -225,6 +259,8 @@ export const backup = defineMessages({
       grantFailed: '无法打开系统设置',
       checkAgain: '重新检查',
       saveFailed: '无法更新来源',
+      lastProfile:
+        '这是 PathKeep 备份的最后一个浏览器，而现在只开着浏览记录，所以它得留着。先选另一个浏览器，或者打开 Agent 对话。',
       toggle: '备份 {name}',
       group: {
         profiles_one: '{count} 个用户',
@@ -242,11 +278,31 @@ export const backup = defineMessages({
         needsPermission: '需要授权',
         paused: '已暂停',
         notFound: '未找到',
+        unchecked: '无法检查',
+      },
+      detail: {
+        notFound: '这台电脑上找不到它。已经保存的内容仍在存档里。',
+        fullDiskAccess:
+          '在 PathKeep 获得完全磁盘访问权限之前，macOS 不让它读取这份历史记录。',
+        denied: 'PathKeep 没有权限读取 {folder}。',
+        deniedNoFolder: 'PathKeep 没有权限读取它的文件夹。',
+        unchecked: 'PathKeep 这次没能检查它。',
+      },
+      issue: {
+        denied:
+          'PathKeep 没有权限读取 {folder}，其中的用户可能不在这个列表里。',
+        unreadable:
+          'PathKeep 无法读取 {folder}，其中的用户可能不在这个列表里。',
       },
       notice: {
         fullDiskAccess: {
-          title: 'Safari 需要完全磁盘访问权限',
-          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中允许 PathKeep 之前，macOS 不会让它读取 Safari 的历史记录。',
+          title: '允许完全磁盘访问权限，才能备份 {browsers}',
+          titleUnnamed: '允许完全磁盘访问权限，才能备份你的浏览器',
+          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中加入 PathKeep 之前，macOS 不让它读取这些历史记录，它们也不会被备份。',
+        },
+        denied: {
+          title: 'PathKeep 读不到 {browsers}',
+          body: '系统不让 PathKeep 打开它们的文件夹（见下方），所以这些历史记录不会被备份。改好文件夹的权限后，再扫描一次。',
         },
         empty: {
           title: '没有找到浏览器',
@@ -351,7 +407,7 @@ export const backup = defineMessages({
         takeout: 'Google Takeout',
         browserFile: '浏览器历史文件',
         summary: '新增 {imported} 条 · 已有 {duplicates} 条',
-        undone: '已撤销，不再显示在历史中。',
+        undone: '已撤销，不再显示在记录中。',
         undo: '撤销',
         restore: '恢复',
         undoConfirm: '撤销导入',
@@ -392,7 +448,14 @@ export const backup = defineMessages({
         started: '开始时间',
         duration: '用时',
         trigger: '触发方式',
-        triggers: { manual: '你手动触发', schedule: '调度器' },
+        triggers: {
+          manual: '你手动触发',
+          schedule: '调度器',
+          conversion: 'PathKeep 在更新旧的记录时',
+          external: '通过 MCP 连接的应用',
+          compat: 'PathKeep 在建立存档时',
+          unknown: '没有记下',
+        },
         newVisits: '新增浏览',
         newPages: '新增页面',
         sources: '来源',
@@ -423,6 +486,8 @@ export const backup = defineMessages({
       grantFailed: '無法開啟系統設定',
       checkAgain: '重新檢查',
       saveFailed: '無法更新來源',
+      lastProfile:
+        '這是 PathKeep 備份的最後一個瀏覽器，而現在只開著瀏覽紀錄，所以它得留著。先選另一個瀏覽器，或打開 Agent 對話。',
       toggle: '備份 {name}',
       group: {
         profiles_one: '{count} 個使用者',
@@ -440,11 +505,31 @@ export const backup = defineMessages({
         needsPermission: '需要授權',
         paused: '已暫停',
         notFound: '找不到',
+        unchecked: '無法檢查',
+      },
+      detail: {
+        notFound: '這台電腦上找不到它。已經儲存的內容仍在存檔裡。',
+        fullDiskAccess:
+          '在 PathKeep 取得「完整磁碟取用權限」之前，macOS 不讓它讀取這份歷史記錄。',
+        denied: 'PathKeep 沒有權限讀取 {folder}。',
+        deniedNoFolder: 'PathKeep 沒有權限讀取它的資料夾。',
+        unchecked: 'PathKeep 這次沒能檢查它。',
+      },
+      issue: {
+        denied:
+          'PathKeep 沒有權限讀取 {folder}，其中的使用者可能不在這個清單裡。',
+        unreadable:
+          'PathKeep 無法讀取 {folder}，其中的使用者可能不在這個清單裡。',
       },
       notice: {
         fullDiskAccess: {
-          title: 'Safari 需要完整磁碟取用權限',
-          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」允許 PathKeep 之前，macOS 不會讓它讀取 Safari 的歷史記錄。',
+          title: '允許「完整磁碟取用權限」，才能備份 {browsers}',
+          titleUnnamed: '允許「完整磁碟取用權限」，才能備份你的瀏覽器',
+          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」加入 PathKeep 之前，macOS 不讓它讀取這些歷史記錄，它們也不會被備份。',
+        },
+        denied: {
+          title: 'PathKeep 讀不到 {browsers}',
+          body: '系統不讓 PathKeep 打開它們的資料夾（見下方），所以這些歷史記錄不會被備份。改好資料夾的權限後，再掃描一次。',
         },
         empty: {
           title: '找不到瀏覽器',
@@ -549,7 +634,7 @@ export const backup = defineMessages({
         takeout: 'Google Takeout',
         browserFile: '瀏覽器歷史檔案',
         summary: '新增 {imported} 筆 · 已有 {duplicates} 筆',
-        undone: '已復原，不再顯示在歷史中。',
+        undone: '已復原，不再顯示在紀錄中。',
         undo: '復原',
         restore: '還原',
         undoConfirm: '復原匯入',
@@ -590,7 +675,14 @@ export const backup = defineMessages({
         started: '開始時間',
         duration: '耗時',
         trigger: '觸發方式',
-        triggers: { manual: '你手動觸發', schedule: '排程器' },
+        triggers: {
+          manual: '你手動觸發',
+          schedule: '排程器',
+          conversion: 'PathKeep 在更新舊的紀錄時',
+          external: '透過 MCP 連線的應用程式',
+          compat: 'PathKeep 在建立存檔時',
+          unknown: '沒有記下',
+        },
         newVisits: '新增瀏覽',
         newPages: '新增頁面',
         sources: '來源',

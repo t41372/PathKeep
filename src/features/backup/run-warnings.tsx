@@ -99,20 +99,28 @@ export function NoteList({ entries }: { entries: RunEntry[] }) {
 }
 
 /**
- * What an import recorded (records it skipped, files it could not read, each
- * undo and restore of it), where its preview and its review show it:
- * warnings, then notes. Nothing when it recorded nothing.
+ * What an import recorded (records it skipped, files it could not read,
+ * history Google left out, each undo and restore of it), where its preview,
+ * its result and its review show it: warnings, then notes. Nothing when it
+ * recorded nothing.
  */
 export function ImportEntries({
   recorded,
+  skippedByReason,
   skip,
 }: {
   recorded: { notes: string[]; noteDetails?: TakeoutNote[] }
+  /** Records left out per reason for the whole import, when it counted them. */
+  skippedByReason?: Partial<Record<string, number>>
   /** Codes the surrounding text already says. */
   skip?: readonly string[]
 }) {
   const { warnings, notes } = useRecordedEntries(
-    { warnings: recorded.notes, warningDetails: recorded.noteDetails },
+    {
+      warnings: recorded.notes,
+      warningDetails: recorded.noteDetails,
+      skippedByReason,
+    },
     skip,
   )
   if (warnings.length === 0 && notes.length === 0) return null

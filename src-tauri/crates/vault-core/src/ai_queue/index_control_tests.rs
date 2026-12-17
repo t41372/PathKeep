@@ -17,12 +17,20 @@ fn request(vault: &Vault, automatic: bool) -> Option<AiQueueJob> {
     request_index_job(vault, &AiIndexRequest::default(), automatic).unwrap()
 }
 fn ready(vault: &Vault, model: &str, finished: &str) {
-    let (model, finished) = (model.to_owned(), finished.to_owned());
+    ready_as(vault, model, finished, crate::ai::AI_INDEX_LEDGER_VERSION);
+}
+fn ready_as(vault: &Vault, model: &str, finished: &str, version: &str) {
+    let (model, finished, version) = (model.to_owned(), finished.to_owned(), version.to_owned());
     vault.write(Db::Intelligence, Priority::Interactive, move |s| {
         s.execute("INSERT INTO ai_index_ledger(provider_id,model,sidecar_table,index_version,state,build_finished_at)
-            VALUES('embed',?1,'test','test','ready',?2)", vault_store::params![model, finished])?;
+            VALUES('embed',?1,'test',?3,'ready',?2)", vault_store::params![model, finished, version])?;
         Ok(())
     }).unwrap();
+}
+
+/// The complete index of visits v0.5 left for the model: its file, and the row naming it.
+fn left_by_v05(vault: &Vault, model: &str) {
+    crate::ai::page_vectors::plant_v05_for_tests(vault, "embed", model, &[(1, vec![1.0])]).unwrap();
 }
 
 /// Failure modes: the archive closes under a job, and the failure that causes ends the job as
@@ -32,14 +40,14 @@ fn a_job_the_archive_closed_under_runs_again_at_the_next_open() {
     let vault = configured("model");
     let job = request(&vault, false).unwrap();
     claim_next_ai_job(&vault, 300).unwrap().unwrap();
-    vault.vector_generations.stop_reaper();
+    vault.begin_closing();
     let failure = AiJobFailure { error_message: "cancelled".into(), ..Default::default() };
     mark_ai_job_failed(&vault, job.id, None, &failure, false).unwrap();
     recover_owner_claims(vault.store(), false).unwrap();
     assert_eq!(load_ai_job(&vault, job.id).unwrap().state, "queued");
 }
 
-/// Failure modes: repeated requests create competing writers; pause loses its cursor; a full
+/// Failure modes: repeated requests create competing writers; pause loses where it was; a full
 /// request silently replaces active partial work; a build reuses a clear; another writer starts
 /// before the old writer stops.
 #[test]
@@ -50,28 +58,22 @@ fn ai_queue_build_requests_reuse_progress_and_wait_for_the_previous_writer() {
     let full = AiIndexRequest { full_rebuild: true, ..Default::default() };
     assert_eq!(request_index_job(&vault, &full, false).unwrap().unwrap().id, first.id);
     claim_next_ai_job(&vault, 300).unwrap().unwrap();
-    persist_index_cursor(
-        &vault,
-        first.id,
-        &IndexBackfillCursor {
-            lineage: None,
-            updated_so_far: 0,
-            next_history_id: 65,
-            embedded_so_far: 64,
-            embed_target: 200,
-            scan_target: 200,
-        },
-        None,
-    )
-    .unwrap();
+    let progress = crate::IndexBuildProgress {
+        phase: crate::IndexBuildPhase::Pages,
+        done: 64,
+        total: Some(200),
+        made: 64,
+    };
+    persist_index_progress(&vault, first.id, progress, true).unwrap();
     pause_ai_job(&vault, first.id).unwrap();
     mark_running_ai_job_cancelled(&vault, first.id, None).unwrap();
     assert_eq!(load_ai_job(&vault, first.id).unwrap().paused_by, Some(IndexBuildPause::User));
     assert_eq!(request(&vault, false).unwrap().id, first.id);
-    let AiJobPayload::Index { cursor, .. } = load_ai_job_payload(&vault, first.id).unwrap() else {
+    let AiJobPayload::Index { progress: kept, .. } = load_ai_job_payload(&vault, first.id).unwrap()
+    else {
         panic!("index")
     };
-    assert_eq!(cursor.next_history_id, 65);
+    assert_eq!(kept, progress, "a paused build still says where it was");
     claim_next_ai_job(&vault, 300).unwrap().unwrap();
     let mut config = vault.config().clone();
     config.ai.embedding_providers[0].default_model = "new".into();
@@ -166,20 +168,84 @@ fn ai_queue_search_uses_the_latest_complete_configured_pair_until_chosen_is_read
     assert!(state.serving.is_none());
 }
 
-/// Failure modes: a pause/cancel arriving between the worker's stop read and error write leaves
-/// a running orphan or is overwritten as service failure; unchanged cursor reports erase retry
-/// attempts; a queue resume erases a stop already seen by the worker.
+/// Failure modes: the row v0.5 left for a model's complete index of visits makes the model's
+/// index of pages look complete, or the one searches fall back to, before it is built; or keeps
+/// the update after a backup, and the archive's opening, from asking for the build that moves
+/// its vectors; or the opening asks for it when updates after backups are off, or twice.
 #[test]
-fn ai_queue_stop_wins_a_concurrent_failure_and_only_new_progress_renews_retries() {
+fn a_v05_index_counts_as_moving_not_complete_and_its_update_is_asked_for() {
+    let vault = configured("chosen");
+    left_by_v05(&vault, "chosen");
+    left_by_v05(&vault, "older");
+    let state = crate::semantic_index::load_state(&vault).unwrap();
+    assert!(!state.chosen_complete);
+    assert_eq!(state.serving, state.chosen, "no index of visits serves");
+
+    // Updates after backups are off: the opening asks for nothing.
+    assert_eq!(resume_index_work(&vault).unwrap(), 0);
+    let mut config = vault.config().clone();
+    config.ai.enabled = true;
+    config.ai.semantic_index_enabled = true;
+    config.ai.auto_index_after_backup = true;
+    let vault = vault.with_config(config);
+    assert_eq!(resume_index_work(&vault).unwrap(), 1, "the opening asks for the move");
+    assert_eq!(resume_index_work(&vault).unwrap(), 1, "and only once");
+    let queued = crate::ai_queue_status(&vault).unwrap();
+    assert_eq!(queued.index_queued, 1);
+    cancel_ai_job(&vault, queued.recent_jobs[0].id).unwrap();
+    assert!(request(&vault, true).is_some(), "an update after a backup asks for it too");
+}
+
+/// Failure modes: Settings says the chosen model has no index yet while its v0.5 index waits to
+/// be moved (§9 of `semantic-index-incremental-tradeoff.md`: it says the build moves it); or says
+/// one waits when the row names no files (handed to 0.5.0, which has not built since), when the
+/// row is another model's, or once an index of pages has replaced it.
+#[test]
+fn settings_learns_of_a_v05_index_only_while_the_chosen_one_has_files_to_move() {
+    let vault = configured("chosen");
+    let waiting = |vault: &Vault| crate::semantic_index::load_state(vault).unwrap().older_to_move;
+    let set = |vault: &Vault, sql: &'static str| {
+        vault
+            .write(Db::Intelligence, Priority::Interactive, move |s| Ok(s.execute(sql, ())?))
+            .unwrap();
+    };
+    assert!(!waiting(&vault), "no row");
+    left_by_v05(&vault, "older");
+    assert!(!waiting(&vault), "another model's v0.5 index");
+    left_by_v05(&vault, "chosen");
+    assert!(waiting(&vault), "the chosen model's v0.5 index");
+    set(&vault, "UPDATE ai_index_ledger SET sidecar_table='' WHERE model='chosen'");
+    assert!(!waiting(&vault), "a row handed to 0.5.0 names no files");
+    left_by_v05(&vault, "chosen");
+    set(&vault, "UPDATE ai_index_ledger SET state='building' WHERE model='chosen'");
+    assert!(!waiting(&vault), "0.5.0 building its index again");
+    set(
+        &vault,
+        "UPDATE ai_index_ledger SET state='ready',index_version='semantic-pages-v1' WHERE model='chosen'",
+    );
+    let state = crate::semantic_index::load_state(&vault).unwrap();
+    assert!(state.chosen_complete && !state.older_to_move, "an index of pages replaced it");
+}
+
+/// Failure modes: a pause/cancel arriving between the worker's stop read and error write leaves
+/// a running orphan or is overwritten as service failure; progress that saved nothing erases
+/// retry attempts; a queue resume erases a stop already seen by the worker.
+#[test]
+fn ai_queue_stop_wins_a_concurrent_failure_and_only_saved_progress_renews_retries() {
     let vault = configured("model");
     let job = request(&vault, false).unwrap();
     claim_next_ai_job(&vault, 300).unwrap().unwrap();
-    let cursor = IndexBackfillCursor { embed_target: 200, ..Default::default() };
-    persist_index_cursor(&vault, job.id, &cursor, None).unwrap();
-    assert_eq!(load_ai_job(&vault, job.id).unwrap().attempt, 1);
-    let progress = IndexBackfillCursor { next_history_id: 65, embedded_so_far: 64, ..cursor };
-    persist_index_cursor(&vault, job.id, &progress, None).unwrap();
-    persist_index_cursor(&vault, job.id, &progress, None).unwrap();
+    let reading = crate::IndexBuildProgress {
+        phase: crate::IndexBuildPhase::Pages,
+        done: 0,
+        total: Some(1700),
+        made: 0,
+    };
+    persist_index_progress(&vault, job.id, reading, false).unwrap();
+    assert_eq!(load_ai_job(&vault, job.id).unwrap().attempt, 1, "nothing saved is not progress");
+    let saved = crate::IndexBuildProgress { done: 1024, made: 1024, ..reading };
+    persist_index_progress(&vault, job.id, saved, true).unwrap();
+    assert_eq!(load_ai_job(&vault, job.id).unwrap().attempt, 0, "a saved piece earns retries back");
     pause_queued_jobs(&vault).unwrap();
     assert_eq!(resume_paused_jobs(&vault).unwrap(), 0);
     assert!(ai_job_stop_requested(&vault, job.id).unwrap());
@@ -200,15 +266,20 @@ fn ai_queue_stop_wins_a_concurrent_failure_and_only_new_progress_renews_retries(
     assert_eq!(result.state, "paused");
     assert_eq!(result.paused_by, Some(IndexBuildPause::Queue));
     assert_eq!(resume_paused_jobs(&vault).unwrap(), 1);
-    claim_next_ai_job(&vault, 300).unwrap().unwrap();
-    persist_index_cursor(&vault, job.id, &progress, None).unwrap();
-    assert_eq!(load_ai_job(&vault, job.id).unwrap().attempt, 1, "same cursor is not progress");
+    let resumed = claim_next_ai_job(&vault, 300).unwrap().unwrap();
+    let AiJobPayload::Index { progress, .. } = resumed.payload else {
+        panic!("expected index job")
+    };
+    assert_eq!(progress, saved, "where the build was survives the reclaim");
+    persist_index_progress(&vault, job.id, saved, false).unwrap();
+    assert_eq!(load_ai_job(&vault, job.id).unwrap().attempt, 1, "saving nothing is not progress");
 }
 
-/// Failure modes: a model-less legacy job (including cursor zero) is assigned to today's model and skips unembedded
-/// visits; an acknowledged queue resume is lost across a crash; an active queue pause wakes up.
+/// Failure modes: a job of no model that v0.5 left in the queue, with or without the cursor of
+/// its index of visits, is assigned to today's model; an acknowledged queue resume is lost across
+/// a crash; an active queue pause wakes up.
 #[test]
-fn ai_queue_recovery_preserves_pause_ownership_and_retires_unknown_model_cursors() {
+fn ai_queue_recovery_preserves_pause_ownership_and_retires_jobs_of_no_model() {
     for queue_paused in [false, true] {
         let vault = configured("model");
         let job = request(&vault, false).unwrap();
@@ -226,21 +297,22 @@ fn ai_queue_recovery_preserves_pause_ownership_and_retires_unknown_model_cursors
     {
         let vault = configured("model");
         let job = request(&vault, false).unwrap();
-        let legacy = AiJobPayload::Index {
-            request: AiIndexRequest {
+        // As v0.5 wrote it: no model, and where its index of visits was.
+        let legacy = serde_json::json!({
+            "kind": "index",
+            "request": AiIndexRequest {
                 provider_id,
                 full_rebuild: true,
                 scope: crate::ReembedScope::Full,
                 ..Default::default()
             },
-            model: None,
-            cursor: IndexBackfillCursor {
-                next_history_id,
-                embedded_so_far: if next_history_id == 0 { 0 } else { 64 },
-                ..Default::default()
+            "model": null,
+            "cursor": {
+                "nextHistoryId": next_history_id,
+                "embeddedSoFar": if next_history_id == 0 { 0 } else { 64 },
             },
-        };
-        let json = serde_json::to_string(&legacy).unwrap();
+        });
+        let json = legacy.to_string();
         vault
             .write(Db::Intelligence, Priority::Interactive, move |s| {
                 s.execute(

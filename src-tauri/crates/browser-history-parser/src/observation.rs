@@ -5,8 +5,8 @@
 use crate::{
     error::ParseError,
     types::{
-        CapabilityCoverage, CapabilitySnapshot, NativeEntity, ObservedColumn, ObservedTable,
-        SchemaObservation,
+        CapabilityCoverage, CapabilitySnapshot, HistoryBatchConsumer, NativeEntity, ObservedColumn,
+        ObservedTable, SchemaObservation, SourceEvidenceChunk, StreamHistoryError,
     },
 };
 use rusqlite::{Connection, Row, ToSql, types::ValueRef};
@@ -79,6 +79,39 @@ pub fn capture_native_row(
     parent_key_column: Option<&str>,
 ) -> rusqlite::Result<NativeEntity> {
     native_entity_from_row(row, column_names, entity_kind, primary_key_column, parent_key_column)
+}
+
+/// Bound optional-table evidence to the same chunk size as canonical rows.
+pub(crate) fn stream_native_table_source_evidence<C>(
+    connection: &Connection,
+    sql: &str,
+    entity_kind: &str,
+    chunk_size: usize,
+    consumer: &mut C,
+) -> Result<(), StreamHistoryError<C::Error>>
+where
+    C: HistoryBatchConsumer,
+{
+    let mut statement = connection.prepare(sql).map_err(ParseError::from)?;
+    let column_names =
+        statement.column_names().iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let mut rows = statement.query([]).map_err(ParseError::from)?;
+    let mut chunk = SourceEvidenceChunk::default();
+    while let Some(row) = rows.next().map_err(ParseError::from)? {
+        chunk.native_entities.push(
+            capture_native_row(row, &column_names, entity_kind, "id", None)
+                .map_err(ParseError::from)?,
+        );
+        if chunk.native_entities.len() >= chunk_size {
+            consumer
+                .source_evidence(std::mem::take(&mut chunk))
+                .map_err(StreamHistoryError::Consumer)?;
+        }
+    }
+    if !chunk.is_empty() {
+        consumer.source_evidence(chunk).map_err(StreamHistoryError::Consumer)?;
+    }
+    Ok(())
 }
 
 /// Builds a capability snapshot from a list of coarse coverage entries.
@@ -179,7 +212,7 @@ fn value_to_key(value: &Value) -> String {
     }
 }
 
-fn quoted_identifier(identifier: &str) -> String {
+pub(crate) fn quoted_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
 }
 

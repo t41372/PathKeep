@@ -4,7 +4,10 @@
 //! count grows with the archive's age until "Too many open files"; databases or
 //! index readers are reopened per request and never closed.
 //!
-//! One test per binary: the count covers the whole process.
+//! One test per binary: the count covers the whole process. Unix only: the count is read from
+//! the process's list of open files (`/proc/self/fd`, `/dev/fd`), which Windows does not have, nor
+//! the small per-process limit this guards.
+#![cfg(unix)]
 
 use browser_history_fixtures::{TakeoutBrowserHistoryFixture, TakeoutBrowserRecord};
 use vault_core::search::{SearchRequest, SearchSession};
@@ -13,6 +16,21 @@ use vault_core::{TakeoutRequest, Vault};
 fn open_files() -> usize {
     let dir = if cfg!(target_os = "linux") { "/proc/self/fd" } else { "/dev/fd" };
     std::fs::read_dir(dir).unwrap().count()
+}
+
+/// The count once it has stayed the same for two seconds, waiting up to twenty.
+fn quiet_open_files() -> usize {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut count, mut since) = (open_files(), Instant::now());
+    while since.elapsed() < Duration::from_secs(2) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = open_files();
+        if now != count {
+            (count, since) = (now, Instant::now());
+        }
+    }
+    count
 }
 
 fn import(vault: &Vault, round: i64) {
@@ -61,11 +79,14 @@ fn open_files_stay_bounded_as_imports_and_searches_accumulate() {
     let (first, most) = (counts[0], *counts.iter().max().unwrap());
     assert!(most <= first + 24, "open files grew from {first} to {most} as imports accumulated");
     // Several searches open at once each pin an index snapshot; closing them releases it.
-    let settled = open_files();
+    // A commit starts background index merges, and while one runs the merged segment's files
+    // are open beside the old ones. Count only once the merges have finished, before and after.
+    let settled = quiet_open_files();
     let sessions = ["budget", "page", "round", "of"].map(|query| search(&vault, query, false));
     let with_sessions = open_files();
     drop(sessions);
-    println!("settled {settled}, with four open searches {with_sessions}, after {}", open_files());
+    let after = quiet_open_files();
+    println!("settled {settled}, with four open searches {with_sessions}, after {after}");
     assert!(with_sessions <= settled + 24, "each open search opened its own files");
-    assert!(open_files() <= settled, "closed searches kept files open");
+    assert!(after <= settled, "closed searches kept files open");
 }

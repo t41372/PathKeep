@@ -1,5 +1,5 @@
-//! Failure modes: stale rows survive repair, visible rows are removed, cached embedding totals drift,
-//! or one repair monopolizes the writer. Native health and plan regressions cover these.
+//! Failure modes: stale rows survive repair, visible rows are removed, or one repair monopolizes
+//! the writer. Native health and plan regressions cover these.
 //! Responsibilities: retain the existing intelligence health algorithms for area 4.
 //! Not responsible for: native archive health checks.
 use super::*;
@@ -10,7 +10,6 @@ pub(crate) fn check_stale_derived_state(
     let mut stale_details = Vec::new();
 
     for (table, column, label) in [
-        ("ai_embeddings", "history_id", "stale AI embeddings"),
         ("search_trail_members", "visit_id", "stale search trail members"),
         ("visit_derived_facts", "visit_id", "stale visit-derived-fact rows"),
     ] {
@@ -67,36 +66,6 @@ fn rows_without_visible_visit_sql(table: &str, column: &str) -> String {
     )
 }
 
-/// Repairs metadata in bounded batches and keeps the status totals in the same transaction.
-pub(crate) fn clear_stale_ai_embeddings(vault: &crate::Vault) -> Result<usize> {
-    use vault_store::{Db, Priority, params_owned as params};
-    let mut after = 0;
-    let mut removed = 0;
-    let upper = vault.read(Db::Intelligence, |s| {
-        Ok(s.query_one("SELECT COALESCE(MAX(id),0) FROM ai_embeddings", (), |r| {
-            Ok(r.get::<i64>(0)?)
-        })?)
-    })?;
-    loop {
-        let (next,count)=vault.write(Db::Intelligence,Priority::Batch,move |s| {
-            let rows=s.query("SELECT id,provider_id,model,content_bytes,metadata_bytes,lineage,NOT EXISTS(SELECT 1 FROM archive.visits v WHERE v.id=e.history_id AND v.reverted_at IS NULL LIMIT 1 OFFSET 0) FROM ai_embeddings e WHERE id>?1 AND id<=?2 ORDER BY id LIMIT 512",params![after,upper],|r|Ok((r.get::<i64>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<i64>(3)?,r.get::<i64>(4)?,r.get::<String>(5)?,r.get::<i64>(6)?!=0)))?;
-            let next=rows.last().map(|r|r.0);let mut count=0;
-            let mut delete=s.prepare("DELETE FROM ai_embeddings WHERE id=?1")?;
-            let mut totals=s.prepare("UPDATE ai_embedding_totals SET last_indexed_at=CASE WHEN item_count=1 THEN NULL ELSE last_indexed_at END,item_count=item_count-1,content_bytes=content_bytes-?3,metadata_bytes=metadata_bytes-?4 WHERE provider_id=?1 AND model=?2 AND lineage=?5")?;
-            for (id,provider,model,content,metadata,lineage,stale) in rows {
-                if stale {delete.execute([id])?;totals.execute(params![provider,model,content,metadata,lineage])?;count+=1;}
-            }
-            Ok((next,count))
-        })?;
-        removed += count;
-        let Some(next) = next else {
-            break;
-        };
-        after = next;
-    }
-    Ok(removed)
-}
-
 /// Checks the owned intelligence database against canonical archive visibility.
 pub fn derived_health(vault: &crate::Vault) -> Result<HealthCheck> {
     vault.read(vault_store::Db::Intelligence, check_stale_derived_state)
@@ -108,7 +77,6 @@ pub(crate) fn repair_derived(vault: &crate::Vault) -> Result<usize> {
         Ok(count_rows_without_visible_visit(s, "search_trail_members", "visit_id")?
             + count_rows_without_visible_visit(s, "visit_derived_facts", "visit_id")?)
     })?;
-    let embeddings = clear_stale_ai_embeddings(vault)?;
     if stale > 0 {
         crate::intelligence::clear_derived_intelligence_state(vault)?;
         crate::intelligence_runtime::mark_all_deterministic_modules_stale(
@@ -117,7 +85,7 @@ pub(crate) fn repair_derived(vault: &crate::Vault) -> Result<usize> {
             "Archive visibility or rollback state changed after the last Core Intelligence rebuild.",
         )?;
     }
-    Ok(embeddings + stale)
+    Ok(stale)
 }
 
 #[cfg(test)]
@@ -138,9 +106,8 @@ mod tests {
             s.execute("INSERT INTO intelligence_generations(profile_id) VALUES('profile')",())?;
             for id in 1..=3_i64 {
                 s.execute("INSERT INTO visit_derived_facts_rows(visit_id,profile_id,canonical_url,registrable_domain,computed_at) VALUES(?1,'profile',?2,'example.com','')",params![id,format!("https://example.com/{id}")])?;
-                s.execute("INSERT INTO ai_embeddings(history_id,profile_id,url,domain,visited_at,content_hash,content_bytes,metadata_bytes,provider_id,model,indexed_at,lineage) VALUES(?1,'profile',?2,'example.com','','hash',2,3,'provider','model','','legacy')",params![id,format!("https://example.com/{id}")])?;
             }
-            s.execute("INSERT INTO ai_embedding_totals(provider_id,model,item_count,content_bytes,metadata_bytes,last_indexed_at,lineage) VALUES('provider','model',3,6,9,'','legacy')",())?;Ok(())
+            Ok(())
         }).unwrap();
         vault
     }
@@ -149,11 +116,9 @@ mod tests {
         let vault = fixture(None);
         vault
             .read(Db::Intelligence, |s| {
-                for (table, column) in [
-                    ("ai_embeddings", "history_id"),
-                    ("search_trail_members", "visit_id"),
-                    ("visit_derived_facts", "visit_id"),
-                ] {
+                for (table, column) in
+                    [("search_trail_members", "visit_id"), ("visit_derived_facts", "visit_id")]
+                {
                     let sql = format!(
                         "EXPLAIN QUERY PLAN {}",
                         rows_without_visible_visit_sql(table, column)

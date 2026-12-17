@@ -247,6 +247,46 @@ export function draftNeedsKey(
 }
 
 /** Ready to save. `keySaved`: editing a service whose key is already stored. */
+/**
+ * Whether a saved service's stored key still goes with an address: the same
+ * kind of service on the same server (scheme, host and port). The key was
+ * given for that server, and the form reads models from an address while it
+ * is being typed, so a typo or another company's address must not get it.
+ * The worker applies the same rule (`list_ai_provider_models`); this one only
+ * decides what the form asks for.
+ */
+export function keyGoesTo(
+  saved: AiProviderConfig,
+  requestFormat: AiRequestFormat,
+  baseUrl: string,
+  purpose?: AiProviderPurpose,
+) {
+  if (saved.requestFormat !== requestFormat) return false
+  const preset = presetFor(KIND_FOR_FORMAT[requestFormat], purpose)
+  const server = (url: string) => {
+    try {
+      const origin = new URL(url.trim() || preset.baseUrl || preset.baseUrlHint)
+        .origin
+      return origin === 'null' ? null : origin
+    } catch {
+      return null
+    }
+  }
+  const before = server(saved.baseUrl ?? '')
+  return before !== null && before === server(baseUrl)
+}
+
+/** The stored key of `saved` is kept for what `draft` now says. */
+export function savedKeyApplies(
+  saved: AiProviderConfig | null | undefined,
+  draft: ProviderDraft,
+  purpose?: AiProviderPurpose,
+) {
+  if (!saved?.apiKeySaved) return false
+  const format = presetFor(draft.kind, purpose).requestFormat
+  return keyGoesTo(saved, format, draft.baseUrl, purpose)
+}
+
 export function draftIsComplete(
   draft: ProviderDraft,
   {

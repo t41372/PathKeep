@@ -196,11 +196,8 @@ pub(super) fn embedding_descriptor_for(
         provider_id: provider.config.id.clone(),
         model_id: provider.config.default_model.clone(),
         effective_dim,
-        // TODO(W-AI-4): these two are transport-defaults valid ONLY for the current float32 +
-        // L2-normalized rig path. Per-provider adapters (Voyage/Cohere int8) MUST set
-        // dtype/normalized from the real transport before any fingerprint built from this
-        // descriptor is persisted — otherwise two distinct encodings could share a fingerprint
-        // (A-S2). `EmbeddingFingerprint::from_descriptor` has no production caller until then.
+        // Valid only for the float32, L2-normalized rig path: an adapter for a service that
+        // returns other encodings (int8 from Voyage or Cohere) sets these from what it receives.
         dtype: EmbeddingDtype::Float32,
         // Vectors leave this layer L2-normalized via `l2_normalize`.
         normalized: true,
@@ -224,7 +221,6 @@ pub(super) struct ProviderReadiness {
     /// localizes the exact missing prerequisite (provider missing / disabled / no key / no model)
     /// instead of matching the English `warning` sentence.
     pub warning_code: Option<AiIndexWarning>,
-    pub selected_model: Option<String>,
 }
 
 /// Executes a lightweight health probe against one configured AI provider.
@@ -470,31 +466,28 @@ pub(super) fn embedding_provider_readiness(config: &AppConfig) -> ProviderReadin
     // Build each unavailable readiness from its stable warning CODE, deriving the
     // legacy English `warning` from the same code so the wire carries a localizable code and the
     // FE never falls back to English-sentence matching.
-    fn unavailable(code: AiIndexWarning, selected_model: Option<String>) -> ProviderReadiness {
+    fn unavailable(code: AiIndexWarning) -> ProviderReadiness {
         ProviderReadiness {
             available: false,
             warning: Some(super::read_model::ai_index_warning_text(&code)),
             warning_code: Some(code),
-            selected_model,
         }
     }
 
     let Some(provider_id) = config.ai.embedding_provider_id.as_deref() else {
-        return unavailable(AiIndexWarning::NoEmbeddingProvider, None);
+        return unavailable(AiIndexWarning::NoEmbeddingProvider);
     };
     let Some(provider) =
         config.ai.embedding_providers.iter().find(|provider| provider.id == provider_id)
     else {
-        return unavailable(
-            AiIndexWarning::EmbeddingProviderMissing { provider_id: provider_id.to_string() },
-            None,
-        );
+        return unavailable(AiIndexWarning::EmbeddingProviderMissing {
+            provider_id: provider_id.to_string(),
+        });
     };
     if !provider.enabled {
-        return unavailable(
-            AiIndexWarning::EmbeddingProviderDisabled { provider_name: provider.name.clone() },
-            Some(provider.default_model.clone()),
-        );
+        return unavailable(AiIndexWarning::EmbeddingProviderDisabled {
+            provider_name: provider.name.clone(),
+        });
     }
     // OPTIONAL key: a missing API key does NOT make the embedding provider unavailable. A
     // local/LAN endpoint (LM Studio / Ollama) needs none, so pre-empting the index build on a
@@ -503,17 +496,11 @@ pub(super) fn embedding_provider_readiness(config: &AppConfig) -> ProviderReadin
     // `EmbeddingProviderNoApiKey` warning code is retained for the read-model/FE localization
     // contract but is no longer emitted as a readiness blocker.
     if provider.default_model.trim().is_empty() {
-        return unavailable(
-            AiIndexWarning::EmbeddingProviderNoModel { provider_name: provider.name.clone() },
-            None,
-        );
+        return unavailable(AiIndexWarning::EmbeddingProviderNoModel {
+            provider_name: provider.name.clone(),
+        });
     }
-    ProviderReadiness {
-        available: true,
-        warning: None,
-        warning_code: None,
-        selected_model: Some(provider.default_model.clone()),
-    }
+    ProviderReadiness { available: true, warning: None, warning_code: None }
 }
 
 /// Runs the explicit connection test as one plain completion through the chat boundary.

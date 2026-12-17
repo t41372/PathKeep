@@ -41,7 +41,7 @@ pub fn import_enrichments(vault: &Vault, rows: Vec<LegacyEnrichment>) -> Result<
     vault.store().write(Db::Intelligence, Priority::Batch, move |s| {
         for row in rows {
             let Some(key) = keys.get(&row.history_id) else { continue };
-            s.execute(
+            let written = s.execute(
                 "INSERT INTO page_content_enrichments(canonical_url,content_source,fetch_status,fetched_at,final_url,language,readable_title,readable_text_blob_path,readable_text_bytes,text_hash,snippet_json,extraction_json,pipeline_version,extractor_version,enrichment_summary,refetch_after,http_status)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
                  ON CONFLICT(canonical_url,content_source) DO UPDATE SET fetch_status=excluded.fetch_status,fetched_at=excluded.fetched_at,final_url=excluded.final_url,language=excluded.language,readable_title=excluded.readable_title,readable_text_blob_path=excluded.readable_text_blob_path,readable_text_bytes=excluded.readable_text_bytes,text_hash=excluded.text_hash,snippet_json=excluded.snippet_json,extraction_json=excluded.extraction_json,pipeline_version=excluded.pipeline_version,extractor_version=excluded.extractor_version,enrichment_summary=excluded.enrichment_summary,refetch_after=excluded.refetch_after,http_status=excluded.http_status
@@ -66,6 +66,9 @@ pub fn import_enrichments(vault: &Vault, rows: Vec<LegacyEnrichment>) -> Result<
                     row.http_status.map_or(Value::Null, Value::Integer),
                 ],
             )?;
+            if written > 0 {
+                crate::enrichment::record_enrichment_change(s, key)?;
+            }
         }
         Ok(())
     })?;
@@ -150,39 +153,6 @@ pub fn project(vault: &Vault, cancel: &CancelToken) -> Result<()> {
             crate::enrichment::search_text::publish(vault, pages, text)?;
         }
     }
-    Ok(())
-}
-
-/// The summary each visit's embedding hash is built from: its page's best
-/// enrichment, exactly as live indexing reads it.
-pub fn embedding_summaries(vault: &Vault, history_ids: Vec<i64>) -> Result<HashMap<i64, String>> {
-    let paths = vault.paths().clone();
-    Ok(vault.store().read(Db::Intelligence, move |s| {
-        let best =
-            crate::enrichment::load_best_enrichment_map_by_history_ids(&paths, s, &history_ids)
-                .map_err(|e| vault_store::Error::Operation(e.into_boxed_dyn_error()))?;
-        Ok(best
-            .into_iter()
-            .filter_map(|(id, stored)| {
-                crate::ai::enrichment_summary_for_embedding(Some(&stored))
-                    .map(|s| (id, s.to_owned()))
-            })
-            .collect())
-    })?)
-}
-
-/// Embedding totals are kept by the indexer as it writes; converted rows arrive
-/// without it, so the totals are recounted once all of them are in.
-pub fn refresh_embedding_totals(vault: &Vault) -> Result<()> {
-    vault.store().write(Db::Intelligence, Priority::Batch, |s| {
-        s.execute("DELETE FROM ai_embedding_totals", ())?;
-        s.execute(
-            "INSERT INTO ai_embedding_totals(provider_id,model,item_count,content_bytes,metadata_bytes,last_indexed_at,lineage)
-             SELECT provider_id,model,COUNT(*),SUM(content_bytes),SUM(metadata_bytes),MAX(indexed_at),lineage FROM ai_embeddings GROUP BY provider_id,model,lineage",
-            (),
-        )?;
-        Ok(())
-    })?;
     Ok(())
 }
 

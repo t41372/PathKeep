@@ -127,13 +127,16 @@ pub fn recover_archive_on_launch(
     config: &AppConfig,
 ) -> Result<LaunchRecovery> {
     crate::maintenance::recover_native_maintenance(paths)?;
-    let mode = detect_disk_encryption_mode(&paths.archive_db);
+    let mode = detect_disk_encryption_mode(
+        &paths.artifact_path(vault_layout::db_artifact(vault_layout::primary_database())),
+    );
     if let Some(mode) = disk_mode_to_archive_mode(mode) {
+        let gate = crate::ControlGate::acquire(paths);
         let mut current = load_config(paths).unwrap_or_else(|_| config.clone());
         if current.archive_mode != mode {
             let from_mode = current.archive_mode;
             current.archive_mode = mode.clone();
-            save_config(paths, &current)?;
+            save_config(&gate, &current)?;
             return Ok(LaunchRecovery::Healed { from_mode, to_mode: mode });
         }
     }
@@ -148,7 +151,7 @@ pub fn recover_archive_on_launch(
 pub(crate) fn check_config_disk_consistency(paths: &ProjectPaths) -> Result<()> {
     let expected = load_config(paths)?.archive_mode;
     let files = vault_store::Paths::under(&paths.app_root);
-    for db in vault_store::Db::ALL.into_iter().filter(|db| *db != vault_store::Db::Scratch) {
+    for db in vault_layout::at_rest_databases(crate::admission::root_layout(&paths.app_root)?) {
         let path = files.get(db);
         let Some(on_disk) = disk_mode_to_archive_mode(detect_disk_encryption_mode(path)) else {
             continue;
@@ -168,6 +171,7 @@ pub(crate) fn check_config_disk_consistency(paths: &ProjectPaths) -> Result<()> 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReconcileReport {
+    pub conversations_unreadable: bool,
     /// True when the recorded mode had to change to match the files.
     pub repaired: bool,
     /// The drifted on-disk mode that was found (`None` when nothing was repaired).

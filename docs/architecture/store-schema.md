@@ -88,6 +88,15 @@ same archive transaction, including import revert/restore and annotation updates
 These summaries do not prove combined date/profile eligibility: search still
 checks that both filters match the same canonical visible visit.
 
+Archive v24 records the latest outbox sequence for each page in
+`search_page_changes(page_id INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL)`.
+The enqueue transaction stamps deletions as well as upserts. Pruning keeps the
+stamp. Migration seeds existing pages at the durable outbox watermark. Archive v25
+indexes the stamps by `last_seq`, so the browsing semantic index finds the pages changed
+after a number without reading every page. Preparing the explicit v0.5 handoff removes
+the table, its index and both markers in one transaction. Returning from v0.5 runs v24
+and v25 again against the archive the older writer left.
+
 `search_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, page_id, change)` records
 `upsert` or `delete`. AUTOINCREMENT prevents acknowledged sequence numbers from
 being reused after pruning, including across reopen. There is deliberately no
@@ -376,6 +385,9 @@ summaries)` records committed day totals for idempotent replay.
 - `visit_assignments(generation, visit_id, profile_id, session_id, trail_id, ordinal)` has
   primary key `(generation, visit_id)`. Session reads seek `(generation, session_id, ordinal,
 visit_id)`; visit/generation and trail indexes support point hydration.
+- Intelligence v4 indexes deep dives by `(generation, profile_id, first_visit_ms, last_visit_ms)`.
+  Sessions within one profile and navigation generation are disjoint. Anniversary counts seek
+  the deep dives starting that day and check the end of the last one that started earlier.
 - `session_domains(generation, profile_id, session_id, domain, visit_count)` has primary key
   `(generation, session_id, domain)` and restores open-session counts without visit replay.
 - `session_paths(generation, profile_id, session_id, segment, date_key, prefix_len, sites_json)`
@@ -428,6 +440,14 @@ It stores status/time, final URL, language, title, blob path/size/hash, snippets
 pipeline/extractor versions, summary, retry time and HTTP status. Canonical/source and
 status/time lookups are indexed. Every visit of a canonical page shares this cache.
 
+Intelligence v5 numbers what changes in it: **`enrichment_changes`** has primary key
+`canonical_url` and `last_seq`, indexed, moved past every earlier number in the transaction
+that stores one of the page's enrichments; **`enrichment_feed`** holds one row, the feed's
+`origin`, drawn when the database is made and again when a restore puts a copy in its place.
+The browsing semantic index reads the pages whose enrichment changed after the number it last
+read, and reads every page again when the origin is not the one it read. The handoff to 0.5.0
+drops both.
+
 **`site_dictionary_overrides`** has primary key `id` and unique `(target_kind, target_value)`.
 **`search_engine_rules`** has primary key `rule_id` and a host/enabled lookup index. They hold
 user edits; built-in rules stay in code.
@@ -451,14 +471,18 @@ and index `(job_id, id)`. **`deterministic_module_runtime`** has primary key `mo
 version/dependencies, build/invalidation state and notes; `invalidation_revision` prevents
 older completions from clearing newer stale state.
 
-**`ai_embeddings`** stores compact per-visit metadata, never vectors or full text. It has
-primary key `id`, unique `(history_id, provider_id, model, content_hash)`, history/provider/model
-indexes and a provider/model/ID cleanup index. `metadata_bytes` and `content_bytes` support
-exact delta accounting. Writer: `ai/indexing/store_rows`.
-
-**`ai_embedding_totals`** is keyed by `(provider_id, model)` and stores `item_count`,
-`content_bytes`, `metadata_bytes`, `last_indexed_at`. Replacements, rollback, cleanup and repair
-update metadata and totals in the same transaction.
+**`ai_embeddings`** and **`ai_embedding_totals`** held the per-visit semantic index's rows up
+to v0.5: a row for each visit and model, with a copy of the visit's address, title, site and
+time, and each model's totals. Intelligence v6 drops both; the index of pages keeps what it
+needs in its own files ([semantic-index-control.md](semantic-index-control.md)), and moving a
+v0.5 index reads v0.5's files, not these rows. The handoff to 0.5.0 makes them again, empty,
+from v2's text. **`ai_embedding_upgrade`**, v2's resume state, stays: every open reads it to
+know v2's move is done, this version's and 0.5.0's alike. The drop frees the rows' pages inside
+`derived/intelligence.db` but the file keeps its size: this store never vacuums (Turso's
+automatic vacuum is experimental, and a file with it on opens read-only in versions without
+it), so later writes reuse those pages. Measured on the Mac with a release build: 1 million rows
+(a 416 MB file) add 0.14 s to the first open after the upgrade, 14.4 million rows (5.5 GB) add
+1.7 s and 47 MB of memory.
 
 **`ai_assistant_runs`** retains question/answer, citations and provider trace under primary key
 `id`. Its search producer remains area 3's responsibility. **`ai_index_ledger`**, keyed by
@@ -559,15 +583,26 @@ losing older audit statuses.
 Archive version 1 is what v0.4.0 wrote. Versions 2–23 (`store_schema/backup_identity.rs`)
 let it hold visits whose browser row ids were used before: one DDL statement each, so building
 one index never holds another's pages in the same transaction (building several at once went
-past 8 GiB on a 14.4M-visit archive). No data is rewritten at open. Source Evidence, Agent stay
+past 8 GiB on a 14.4M-visit archive). Version 15 is the one that changes data: it gives version 1
+visits `parent_visit_id` from the browser row id they name, 50,000 visits per transaction, with its
+cursor (`legacy_opener_backfill`) committed in the same transaction, so an update stopped part way
+carries on from the last batch that committed (`store_schema/tests/killed_upgrade.rs` kills it
+there). Source Evidence, Agent stay
 at version 1.
+
+A backfill also says, without changing anything, whether batches remain (`legacy_openers_pending`,
+`intelligence_lineage::pending`). An open asks it when the database's versions are all applied,
+so that vault-store can tell the owner before the open updates a database that already had a
+schema (`MigrationRegistry::on_update`), and only then: not for a database the open creates, not
+for one already up to date. vault-core counts the update from that moment until the open returns
+(`schema_update_running`), and the desktop app asks before quitting during it.
 
 ## Archive read indexes and source totals
 
 The consolidated v1 includes the batch-review, outbox-page, manifest-run and
 snapshot-run indexes, and the URL recency index `(last_visit_ms DESC, id DESC)`.
 No read path runs DDL. Doctor expects each durable database at the version its registered
-migrations reach (`MigrationRegistry::latest_version`); Intelligence is at 2. The catalog,
+migrations reach (`MigrationRegistry::latest_version`); Archive is at 24 and Intelligence is at 3. These latest migrations add per-attempt task acknowledgements and state indexes. The catalog,
 reopen and consolidated-version tests cover the schema in plaintext and with a key.
 
 `archive_totals` keys named `sourceVisits:<source_profile_id>` track visible visits.

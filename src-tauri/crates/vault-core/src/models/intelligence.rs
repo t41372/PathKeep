@@ -135,7 +135,7 @@ pub fn merge_enrichment_plugin_states(
     merged
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// Runtime state for one enrichment plugin.
 pub struct EnrichmentPluginState {
@@ -144,7 +144,7 @@ pub struct EnrichmentPluginState {
     pub version: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 /// Enrichment settings stored in app config.
 pub struct EnrichmentSettings {
@@ -158,7 +158,7 @@ impl Default for EnrichmentSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// Runtime state for one deterministic module.
 pub struct DeterministicModuleState {
@@ -206,7 +206,7 @@ pub fn merge_deterministic_module_states(
     merged
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 /// Deterministic-intelligence settings stored in app config.
 pub struct DeterministicSettings {
@@ -220,7 +220,7 @@ impl Default for DeterministicSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 /// Wire format used to talk to an AI provider.
 pub enum AiRequestFormat {
     #[serde(rename = "openai")]
@@ -236,7 +236,7 @@ pub enum AiRequestFormat {
     LmStudio,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 /// Role an AI provider plays inside PathKeep.
 pub enum AiProviderPurpose {
     #[serde(rename = "llm")]
@@ -246,7 +246,7 @@ pub enum AiProviderPurpose {
     Embedding,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 /// Stored configuration for one LLM or embedding provider.
 pub struct AiProviderConfig {
@@ -346,16 +346,29 @@ pub fn merge_embedding_providers(current: &[AiProviderConfig]) -> Vec<AiProvider
 /// honest default the moment AI is configured. Must be called AFTER [`merge_embedding_providers`] so
 /// the static built-in is present to fall back to.
 pub fn ensure_embedding_provider_default(ai: &mut AiSettings) {
-    let selection_is_valid = ai
-        .embedding_provider_id
-        .as_deref()
-        .is_some_and(|id| ai.embedding_providers.iter().any(|provider| provider.id == id));
-    if !selection_is_valid {
+    if ai.embedding_provider_id.as_deref() != Some(effective_embedding_provider_id(ai)) {
         ai.embedding_provider_id = Some(BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID.to_string());
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+/// Resolve an unnormalized save the same way the next config load will, including old
+/// controls without a selection and selections whose service has been removed.
+fn effective_embedding_provider_id(ai: &AiSettings) -> &str {
+    ai.embedding_provider_id
+        .as_deref()
+        .filter(|id| ai.embedding_providers.iter().any(|provider| provider.id == *id))
+        .unwrap_or(BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID)
+}
+
+impl AiSettings {
+    pub(crate) fn wants_builtin_model(&self) -> bool {
+        self.enabled
+            && self.semantic_index_enabled
+            && effective_embedding_provider_id(self) == BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// User-facing on/off preference for one enrichment plugin.
 pub struct EnrichmentPluginPreference {
@@ -368,7 +381,7 @@ pub const GITHUB_REPO_EXTRACTOR_ID: &str = "github-repo";
 /// Built-in content-fetch extractor id for the deterministic generic readable fallback (W-ENRICH-1).
 pub const GENERIC_READABLE_EXTRACTOR_ID: &str = "generic-readable";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// User-facing on/off preference for one content-fetch extractor (06 §2a per-extractor toggle).
 pub struct ContentFetchExtractorPreference {
@@ -376,7 +389,7 @@ pub struct ContentFetchExtractorPreference {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// Per-domain allow/block rule for content fetching (06 §2a per-domain toggle).
 ///
@@ -462,7 +475,7 @@ pub fn content_fetch_domain_blocked(config: &AppConfig, domain: &str) -> bool {
         .any(|rule| !rule.allowed && rule.domain.trim().to_ascii_lowercase() == domain)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 /// Full optional-AI settings stored in app config.
 pub struct AiSettings {
@@ -632,11 +645,55 @@ impl AiCapability {
 pub fn ensure_ai_capability_enabled(
     config: &AppConfig,
     capability: AiCapability,
-) -> anyhow::Result<()> {
-    if config.ai.enabled && capability.sub_flag_enabled(&config.ai) {
-        return Ok(());
+) -> Result<(), AiRefusal> {
+    if !config.ai.enabled {
+        return Err(AiRefusal::MasterDisabled(capability));
     }
-    anyhow::bail!("Enable AI and the {} in Settings.", capability.label())
+    if !capability.sub_flag_enabled(&config.ai) {
+        return Err(AiRefusal::CapabilityDisabled(capability));
+    }
+    Ok(())
+}
+
+/// Stable causes shared by command refusals and terminal search frames.
+#[derive(Debug, thiserror::Error)]
+pub enum AiRefusal {
+    #[error("Enable AI and the {} in Settings.", .0.label())]
+    MasterDisabled(AiCapability),
+    #[error("Enable AI and the {} in Settings.", .0.label())]
+    CapabilityDisabled(AiCapability),
+    #[error("agent-conversations-access-disabled")]
+    AgentAccessDisabled,
+    #[error("kind-off")]
+    KindOff,
+    #[error("embedding-provider-unavailable")]
+    ProviderMissing,
+    #[error("embedding-provider-changed")]
+    ProviderChanged,
+    #[error("embedding-service-unavailable")]
+    ServiceUnavailable,
+    #[error("embedding-model-unavailable")]
+    ModelUnavailable,
+}
+impl AiRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MasterDisabled(_) => "ai-disabled",
+            Self::CapabilityDisabled(cap) => match cap {
+                AiCapability::Assistant => "assistant-disabled",
+                AiCapability::SemanticIndex => "semantic-index-disabled",
+                AiCapability::Mcp => "mcp-disabled",
+                AiCapability::Skill => "skill-disabled",
+                AiCapability::ContentFetch => "content-fetch-disabled",
+            },
+            Self::AgentAccessDisabled => "agent-conversations-access-disabled",
+            Self::KindOff => "kind-off",
+            Self::ProviderMissing => "embedding-provider-unavailable",
+            Self::ProviderChanged => "embedding-provider-changed",
+            Self::ServiceUnavailable => "embedding-service-unavailable",
+            Self::ModelUnavailable => "embedding-model-unavailable",
+        }
+    }
 }
 
 impl Default for AiSettings {
@@ -702,11 +759,9 @@ pub enum AiIndexWarning {
     EmbeddingProviderNoModel { provider_name: String },
     /// A provider is configured but no index has been built yet.
     IndexNotBuilt,
-    /// The index reports metadata rows but the vector store is empty/absent (F3 0-byte honesty).
-    ///
-    /// The dishonest "indexed N with an empty sidecar" case: SQLite `ai_embeddings` rows exist (so a
-    /// build ran and counted rows) yet the `.pkvec` plane holds ZERO vectors, so semantic retrieval
-    /// cannot work. The honest surface is "rebuild the index", NOT a green "ready, N indexed".
+    /// A complete index holds pages but no vectors: the embedding service returned nothing for
+    /// their texts, so semantic retrieval cannot work. The honest surface is "rebuild the index",
+    /// not a green "ready, N indexed".
     IndexVectorsMissing,
     /// The built index is stale for the carried reason (shared with the search degradation notes).
     #[serde(rename_all = "camelCase")]
@@ -758,7 +813,7 @@ pub struct StaticEmbeddingStatus {
 pub struct AiServingIndex {
     pub provider_id: String,
     pub model: String,
-    /// Visits it holds.
+    /// Pages it holds.
     pub indexed_items: usize,
     pub last_indexed_at: Option<String>,
     /// It is the chosen model's index, so the status's state and staleness are about it too.
@@ -776,19 +831,18 @@ pub struct AiIndexStatus {
     pub mcp_enabled: bool,
     pub skill_enabled: bool,
     pub state: String,
-    /// The serving index has vectors and the service it was made with can be used.
+    /// The serving index has vectors, was read from this archive, and the service it was made
+    /// with can be used.
     pub ready: bool,
+    /// Pages the chosen model's index holds.
     pub indexed_items: usize,
     /// The index searches read: the latest complete one, or without one the chosen model's,
     /// partial or empty. `None` with no embedding model chosen and none complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serving: Option<AiServingIndex>,
-    /// The REAL number of vectors on the `.pkvec` plane for the selected provider (F3 0-byte honesty).
-    ///
-    /// DISTINCT from `indexed_items` (the SQLite `ai_embeddings` metadata-row count): a build that
-    /// wrote metadata rows but zero vectors reports `indexed_items > 0` while this stays `0`, which is
-    /// exactly the dishonest "indexed N with an empty sidecar" case the index health must surface
-    /// (see [`AiIndexWarning::IndexVectorsMissing`]). `ready` keys off THIS count, not `indexed_items`.
+    /// Vectors the chosen model's index holds. Pages with none means the embedding service
+    /// returned nothing for their texts ([`AiIndexWarning::IndexVectorsMissing`]); `ready` keys
+    /// off the serving index's vectors, not its pages.
     #[serde(default)]
     pub semantic_vector_count: u64,
     /// Built-in static embedding provider readiness + download state (F1 surfacing), `None` only when
@@ -807,9 +861,8 @@ pub struct AiIndexStatus {
     pub recent_jobs: Vec<AiQueueJob>,
     #[serde(default)]
     pub recent_jobs_next_cursor: Option<i64>,
+    /// Every model's index files.
     pub semantic_sidecar_bytes: u64,
-    pub semantic_metadata_bytes: u64,
-    pub estimated_embedding_tokens: u64,
     /// English warning prose, retained for backward compatibility and any non-localizing consumer.
     /// The USER-facing Settings surface reads [`Self::warning_code`] instead and never renders this
     /// raw for a code it can localize.
@@ -964,29 +1017,8 @@ pub struct AiQueueJob {
     /// A queue resume must preserve individual user and service pauses.
     #[serde(default)]
     pub paused_by: Option<crate::models::IndexBuildPause>,
-    /// Vectors durably embedded so far by a RUNNING/queued index build (the resumable cursor's
-    /// `embedded_so_far`). Populated ONLY for index-build/index-clear jobs (parsed from `payload_json`
-    /// in [`crate::ai_queue::load_ai_queue_status`]); `None` for assistant jobs and unparseable
-    /// payloads. Additive so a frozen payload still (de)serializes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_embedded: Option<u64>,
-    /// The scan watermark of an index build: the lowest `history_id` not yet processed (the cursor's
-    /// `next_history_id`). With [`Self::progress_scan_target`] this gives the Activity page a real
-    /// determinate bar. Index jobs only; `None` otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_scanned: Option<i64>,
-    /// The determinate scan denominator: the max candidate `history_id` captured at the build's true
-    /// start (the cursor's `scan_target`; 0 = not yet known). `progress_scanned / progress_scan_target`
-    /// is honest scan progress that reaches ~100%. Index jobs only; `None` otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_scan_target: Option<i64>,
-    /// The honest user-facing progress denominator: total candidate pages captured at the build's true
-    /// start (the cursor's `embed_target`; 0 = not yet known). `progress_embedded /
-    /// progress_embed_target` is "{n} of {N} pages embedded" — what the Activity bar fills by. Preferred
-    /// over the scan ratio because it tracks vectors actually written, not a sparse history-id position.
-    /// Index jobs only; `None` otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_embed_target: Option<u64>,
+    /// Where an index build is; index jobs only.
+    pub index_progress: Option<crate::IndexBuildProgress>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1066,6 +1098,15 @@ pub struct AiIndexRequest {
     pub scope: ReembedScope,
 }
 
+/// The transfer ID belongs to the IPC submission. It is never written into a replayable job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildAiIndexRequest {
+    #[serde(flatten)]
+    pub index: AiIndexRequest,
+    pub transfer_id: Option<String>,
+}
+
 /// How much a re-embed run would index, shown before it starts (PME): the pages it covers. It says
 /// nothing about time: the rate depends on the engine and the machine, and a guessed rate told users
 /// a minutes-long rebuild would take most of a day.
@@ -1086,10 +1127,12 @@ pub struct AiIndexReport {
     pub run_id: Option<i64>,
     pub provider_id: String,
     pub model: String,
-    pub indexed_items: usize,
-    pub updated_items: usize,
-    pub skipped_items: usize,
-    pub removed_items: usize,
+    /// Pages the index holds after the build.
+    pub pages: u64,
+    /// Vectors the embedding service made in the build.
+    pub made: u64,
+    /// Texts the service returned nothing for.
+    pub skipped: u64,
     pub last_indexed_at: String,
     pub notes: Vec<String>,
 }
@@ -1273,7 +1316,26 @@ pub enum AiChatStreamChunk {
     /// Terminal success marker; no more chunks follow for this run.
     Done,
     /// Terminal failure marker carrying a user-facing message; no more chunks follow.
-    Error { message: String },
+    Error {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
+}
+impl AiChatStreamChunk {
+    /// Preserve a refusal through the streamed transport before the journal formats its diagnostic.
+    pub fn from_error(error: &anyhow::Error) -> Self {
+        Self::Error {
+            message: error.to_string(),
+            code: error
+                .downcast_ref::<AiRefusal>()
+                .map(AiRefusal::code)
+                .or_else(|| {
+                    error.downcast_ref::<crate::admission::Refusal>().map(|r| r.reason.code())
+                })
+                .map(str::to_owned),
+        }
+    }
 }
 
 /// One stable, locale-independent USER-facing agent-harness control note CODE.
@@ -1343,15 +1405,72 @@ pub struct AiChatStreamEvent {
 /// string. Carries the consent-gated in-app embedding model download progress (§C.5).
 pub const MODEL_DOWNLOAD_PROGRESS_EVENT: &str = "pathkeep://model-download-progress";
 
+/// The identity returned by start or attach. Used by the caller to select its events and cancel it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDownloadTransfer {
+    pub seq: u64,
+    pub transfer_id: String,
+}
+
+impl ModelDownloadTransfer {
+    /// Independent requests must never share a cancellation or progress identity.
+    pub(crate) fn fresh(seq: u64) -> anyhow::Result<Self> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes)?;
+        Ok(Self { transfer_id: hex::encode(bytes), seq })
+    }
+}
+
+/// Latest counts for a file whose download started; a zero total means unknown.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDownloadFileBytes {
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+/// Distinguishes active setup work (including verification) from a wait on another task.
+pub enum ModelDownloadPhase {
+    #[default]
+    Downloading,
+    Waiting {
+        reason: ModelDownloadWait,
+    },
+}
+
+/// A window can seed its progress bar and per-file accounting before following new events.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDownloadState {
+    pub seq: u64,
+    pub transfer_id: String,
+    #[serde(flatten)]
+    pub phase: ModelDownloadPhase,
+    pub current_file: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub files: std::collections::BTreeMap<String, ModelDownloadFileBytes>,
+}
+
+/// One broadcast for a particular model transfer. Every phase, including completion, carries the ID.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDownloadProgressEvent {
+    pub seq: u64,
+    pub transfer_id: String,
+    #[serde(flatten)]
+    pub update: ModelDownloadUpdate,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-/// One in-app embedding model download progress event delivered over
-/// [`MODEL_DOWNLOAD_PROGRESS_EVENT`].
-///
-/// Mirrors the [`crate::ModelDownloadProgress`] trait callbacks so the worker can forward per-file
-/// download progress to the UI without leaking download types across the IPC boundary. `kind`-tagged
-/// so the front end can route each phase (started / finished / done / error) into the right UI state.
-pub enum ModelDownloadProgressEvent {
+pub enum ModelDownloadUpdate {
+    Waiting {
+        reason: ModelDownloadWait,
+    },
     /// One model file started downloading (`total_bytes` is the HTTP content-length, 0 if unknown).
     ///
     /// The per-variant `rename_all` is LOAD-BEARING: serde's container-level `rename_all` renames only
@@ -1359,18 +1478,39 @@ pub enum ModelDownloadProgressEvent {
     /// snake_case `total_bytes` and the camelCase FE contract reads `undefined` (same fix the sibling
     /// `AiChatStreamChunk` applies to its multi-word fields).
     #[serde(rename_all = "camelCase")]
-    FileStarted { file: String, total_bytes: u64 },
+    FileStarted {
+        file: String,
+        total_bytes: u64,
+    },
     /// Throttled byte progress for the in-flight file, so the UI renders a real moving bar instead of
     /// a near-empty per-file indicator (the 90 MB safetensors dwarfs the other files). Emitted ~every
     /// 1 MB plus a final 100% per file; `total_bytes` is 0 when the server gave no content-length.
     #[serde(rename_all = "camelCase")]
-    FileProgress { file: String, downloaded_bytes: u64, total_bytes: u64 },
+    FileProgress {
+        file: String,
+        downloaded_bytes: u64,
+        total_bytes: u64,
+    },
     /// One model file finished downloading + verifying.
-    FileFinished { file: String },
+    FileFinished {
+        file: String,
+    },
     /// The whole model is present + verified; no more events follow for this run.
     Done,
+    /// An accepted stop request ended this transfer. The client can dismiss its progress.
+    Cancelled,
     /// The download failed; carries a user-facing message. No more events follow.
-    Error { message: String },
+    Error {
+        message: String,
+    },
+}
+
+/// Waiting is live progress, even when no response bytes can arrive.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelDownloadWait {
+    ArchiveBusy,
+    PreviousTransfer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -1382,6 +1522,8 @@ pub enum ModelDownloadProgressEvent {
 /// journal (keyed by the run that answered this message), so the evidence — and its W-STAR star key —
 /// survives a reopen exactly as it survived a crash, with the same profile the live turn showed.
 pub struct AgentCitation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ConversationCitation>,
     pub history_id: i64,
     /// Empty only on rows converted from an archive that predates keeping it.
     #[serde(default)]
@@ -1555,6 +1697,9 @@ pub struct ConversationExportLabels {
     pub you: String,
     pub assistant: String,
     pub pages_used: String,
+    pub conversations_used: Option<String>,
+    /// Used when an Agent citation has no readable title.
+    pub cited_conversation_fallback: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1606,13 +1751,10 @@ pub struct AiSearchRequest {
     /// fall back to relevance (see [`AiSearchSort::parse`]).
     #[serde(default)]
     pub sort: Option<String>,
-    /// The `is:starred` facet (W-AI-6): restrict BOTH lexical AND semantic recall to starred pages.
-    ///
-    /// Mirrors the lexical Explorer `is:starred` facet but pushes the constraint into the semantic
-    /// plane too via the [`crate::ai::VectorIndex`] allowlist seam, so meaning-based search over
-    /// favorites is honest (today the lexical browse facet only constrains the keyword path). `None`
-    /// or `Some(false)` is the unfiltered default; `Some(true)` activates the allowlist. Optional with
-    /// `#[serde(default)]` so older shell payloads without the field still deserialize.
+    /// The `is:starred` facet: words and meaning alike match only starred pages, so a search of
+    /// favorites by meaning finds favorites. `None` or `Some(false)` searches every page.
+    /// Optional with `#[serde(default)]` so older shell payloads without the field still
+    /// deserialize.
     #[serde(default)]
     pub starred_only: Option<bool>,
     /// Optional inclusive start date filter in `"YYYY-MM-DD"` format (W-PKG-A).
@@ -1629,6 +1771,10 @@ pub struct AiSearchRequest {
     /// History's browser filter is per browser, not per profile, so it cannot use `profile_id`.
     #[serde(default)]
     pub browser_kind: Option<String>,
+    /// Who reads the next pages of a new search. Not part of the request a window, a model or
+    /// an MCP client sends: the History screen's command sets it, every other caller is a tool.
+    #[serde(skip)]
+    pub holder: crate::search::Holder,
 }
 
 impl Default for AiSearchRequest {
@@ -1645,6 +1791,7 @@ impl Default for AiSearchRequest {
             start_date: None,
             end_date: None,
             browser_kind: None,
+            holder: Default::default(),
         }
     }
 }
@@ -1812,6 +1959,12 @@ pub enum AiSearchNote {
     /// localized "semantic unavailable: {reason}" sentence instead of receiving pre-baked English.
     #[serde(rename_all = "camelCase")]
     ProviderResolutionFailed { reason: String },
+    /// No page has the exact words, so the word matches are the typo search's: pages spelled
+    /// close to the query.
+    SimilarSpellings,
+    /// The archive was restored or replaced after the index read it: its url row numbers name
+    /// other pages now, so meaning-based results wait until the index is checked against it.
+    ArchiveReplaced,
 }
 
 impl AiSearchNote {
@@ -1845,6 +1998,12 @@ impl AiSearchNote {
             AiSearchNote::Stale { reason } => reason.model_facing_text().to_string(),
             AiSearchNote::ProviderResolutionFailed { reason } => {
                 format!("Semantic retrieval is unavailable right now: {reason}. Showing lexical results only.")
+            }
+            AiSearchNote::ArchiveReplaced => {
+                "The archive was restored or replaced, so the semantic index is being checked again; until then results use lexical retrieval only.".to_string()
+            }
+            AiSearchNote::SimilarSpellings => {
+                "No page has these exact words, so the word matches are pages spelled close to the query.".to_string()
             }
         }
     }
@@ -1899,6 +2058,8 @@ pub struct AiAssistantRequest {
 /// "Option::is_none")]` so every pre-W-AI-7 payload (insights, the old assistant response) still
 /// serializes/deserializes byte-for-byte unchanged.
 pub struct AiCitation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ConversationCitation>,
     pub history_id: i64,
     pub profile_id: String,
     pub url: String,
@@ -2382,4 +2543,17 @@ mod tests {
             );
         }
     }
+}
+
+/// Reader anchor carried by Ask in addition to the durable citation key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ConversationCitation {
+    Conversation {
+        conversation_id: String,
+        source_id: String,
+        ordinal: u64,
+        #[serde(default)]
+        chunk: u32,
+    },
 }

@@ -83,20 +83,23 @@ password ──Argon2id──▶ KEK ──AES-256-GCM unwrap──▶ data key 
 `KdfParams::RECOMMENDED` is **m = 256 MiB, t = 3, p = 4** (RFC 9106's second recommendation,
 64 MiB / t=3 / p=4, with four times the memory; the parameters ADR-012 accepted). Measured with
 `cargo test --release -p vault-crypto --test envelope -- --ignored --nocapture kdf_timing`
-on the development machine (Apple Silicon, 18 cores, shared with other work, load averages
-4.41 / 9.96 / 11.71), median of 5 unlocks, including wiping the Argon2 memory afterwards:
+on the development machine (Apple Silicon M5 Max, shared with other work, load averages
+3.16–5.18), median of 5 unlocks, including wiping the Argon2 memory afterwards:
 
-| m       | t   | p   | unlock |
-| ------- | --- | --- | -----: |
-| 64 MiB  | 3   | 4   |  60 ms |
-| 256 MiB | 3   | 4   | 286 ms |
-| 256 MiB | 4   | 4   | 377 ms |
-| 512 MiB | 2   | 4   | 392 ms |
-| 512 MiB | 3   | 4   | 590 ms |
+| m       | t   | p   | lanes one after another (`argon2` 0.5.3) | lanes in parallel (0.6.0) |
+| ------- | --- | --- | ---------------------------------------: | ------------------------: |
+| 64 MiB  | 3   | 4   |                                    64 ms |                     20 ms |
+| 256 MiB | 3   | 4   |                                   289 ms |                     88 ms |
+| 256 MiB | 4   | 4   |                                   380 ms |                    115 ms |
+| 512 MiB | 2   | 4   |                                   400 ms |                    129 ms |
+| 512 MiB | 3   | 4   |                                   594 ms |                    178 ms |
 
-- `argon2` 0.5.3 has no parallel implementation: the four lanes run one after another on one
-  core, and `p` only changes the output. They are 4 so that a parallel implementation can use
-  the target machine's four cores later without changing the format.
+- The four lanes are computed in parallel (`argon2`'s `parallel` feature, on rayon's shared
+  thread pool). The output is the same as computing them one after another, so envelopes made
+  before keep opening; `opens_an_envelope_built_by_an_independent_implementation` checks a
+  four-lane envelope built by OpenSSL's Argon2. An attacker's cost per guess is unchanged: it
+  is the memory times the passes. Only the wait at unlock shrinks, about to a quarter on the
+  4-core target machine when nothing else is running.
 - Peak memory during unlock is about the memory parameter (part-b measured 263 MiB for
   256 MiB), about 3% of an 8 GB machine, and it is freed and wiped right after.
 - The 4-core, 8 GB target was not measured. Its single-core speed decides the unlock time.
@@ -326,7 +329,7 @@ New to the workspace:
 
 | crate        | version | maintainer                                                                    | used for                                                                    |
 | ------------ | ------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `argon2`     | 0.5.3   | RustCrypto ([password-hashes](https://github.com/RustCrypto/password-hashes)) | password → KEK                                                              |
+| `argon2`     | 0.6.0   | RustCrypto ([password-hashes](https://github.com/RustCrypto/password-hashes)) | password → KEK                                                              |
 | `aes-gcm`    | 0.10.3  | RustCrypto ([AEADs](https://github.com/RustCrypto/AEADs))                     | envelope, search index blocks                                               |
 | `aes`        | 0.8.4   | RustCrypto ([block-ciphers](https://github.com/RustCrypto/block-ciphers))     | spill-file encryption                                                       |
 | `ctr`        | 0.9.2   | RustCrypto ([block-modes](https://github.com/RustCrypto/block-modes))         | spill-file encryption                                                       |
@@ -345,6 +348,10 @@ baseline. `vault-store` depends on the same exact Turso version, which is what m
 (RustCrypto), `getrandom` (rust-random), `thiserror`; `libc`, `tempfile` and `tokio` for
 tests. Adding Turso raised three existing lockfile entries to versions it requires (`cc`
 1.2.61 → 1.6.0, `bytemuck` 1.25.0 → 1.25.2, `find-msvc-tools` 0.1.9 → 0.1.14).
+
+`argon2` 0.6.0 computes the lanes on `rayon`, which Tantivy and `tokenizers` already build in.
+It brought `blake2` 0.11.0 and two small constant-time crates, `ctutils` 0.4.9 and `cmov`
+0.5.4, all RustCrypto's; `password-hash` and `phc` are in the lockfile but not built.
 
 ## Tests
 

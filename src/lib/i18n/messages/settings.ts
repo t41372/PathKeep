@@ -5,14 +5,24 @@ export const settings = defineMessages({
   en: {
     title: 'Settings',
     saveFailed: 'Could not save this setting',
+    /** A save the disk did not confirm; `detail` is the backend's diagnostic. */
+    notDurable: {
+      title: 'Settings saved, but the disk didn’t confirm it',
+      body: 'They are in effect now. If this computer loses power soon, the previous settings may come back. {detail}',
+    },
     nav: {
       label: 'Settings sections',
       general: 'General',
       security: 'Security',
       ai: 'AI',
-      background: 'Background work',
+      background: 'Schedule and background work',
       storage: 'Storage',
       about: 'About',
+      kinds: 'Manage data types',
+      agent: 'Agent conversations',
+      browsing: 'Browsing history',
+      groupApp: 'PathKeep',
+      groupKinds: 'Data types',
     },
     secret: {
       again: 'Type it again',
@@ -68,21 +78,6 @@ export const settings = defineMessages({
           description: 'Shows backup status and quick search',
         },
       },
-      online: {
-        title: 'Online',
-        note: 'These two contact websites. Everything else stays on this computer.',
-      },
-      previews: {
-        title: 'Link previews',
-        description:
-          'Download the preview image each page offers. The site sees a request from your computer.',
-      },
-      summaries: {
-        title: 'Page summaries',
-        description:
-          'Fetch a short summary of pages you visited, so search can find them by what they say. Sites never get your cookies or accounts.',
-        loadFailed: 'Could not load this setting.',
-      },
     },
     security: {
       archiveGroup: 'Archive',
@@ -91,8 +86,8 @@ export const settings = defineMessages({
         'A passcode in front of the window. It does not encrypt anything and is separate from the archive password.',
       encrypt: {
         title: 'Encrypt archive',
-        on: 'AES-256. Only you have the password.',
-        off: 'Your history is stored unencrypted. Anyone who can read your files can read it.',
+        on: 'AES-256. Only you have the password. Backups are slower than without encryption.',
+        off: 'Your history is stored unencrypted. Any program running under your account can read it.',
       },
       keychain: {
         title: 'Save password in the keychain',
@@ -208,14 +203,23 @@ export const settings = defineMessages({
   'zh-CN': {
     title: '设置',
     saveFailed: '无法保存这项设置',
+    notDurable: {
+      title: '设置已保存，但磁盘没有确认写入',
+      body: '新设置已经生效。如果这台电脑很快断电，之前的设置可能会回来。{detail}',
+    },
     nav: {
       label: '设置分区',
       general: '通用',
       security: '安全',
       ai: 'AI',
-      background: '后台任务',
+      background: '排程与后台工作',
       storage: '存储',
       about: '关于',
+      kinds: '管理数据类型',
+      agent: 'Agent 对话',
+      browsing: '浏览记录',
+      groupApp: 'PathKeep',
+      groupKinds: '数据类型',
     },
     secret: {
       again: '再输入一次',
@@ -269,20 +273,6 @@ export const settings = defineMessages({
           description: '显示备份状态和快速搜索',
         },
       },
-      online: {
-        title: '联网',
-        note: '只有这两项会访问网站，其他一切都留在这台电脑上。',
-      },
-      previews: {
-        title: '链接预览',
-        description: '下载每个页面提供的预览图。网站会看到来自你电脑的请求。',
-      },
-      summaries: {
-        title: '页面摘要',
-        description:
-          '抓取你看过的页面的简短摘要，让搜索能按内容找到它们。网站不会拿到你的 Cookie 或账号。',
-        loadFailed: '无法加载这项设置。',
-      },
     },
     security: {
       archiveGroup: '存档',
@@ -290,8 +280,8 @@ export const settings = defineMessages({
       lockNote: '挡在窗口前的密码。它不加密任何东西，和存档密码是两回事。',
       encrypt: {
         title: '加密存档',
-        on: 'AES-256，只有你知道密码。',
-        off: '你的历史以未加密的形式保存，能读取你文件的人都能看到。',
+        on: 'AES-256，只有你知道密码。备份比不加密慢。',
+        off: '你的历史以未加密的形式保存，用你的账户运行的程序都能读取。',
       },
       keychain: {
         title: '把密码存到钥匙串',
@@ -399,14 +389,23 @@ export const settings = defineMessages({
   'zh-TW': {
     title: '設定',
     saveFailed: '無法儲存這項設定',
+    notDurable: {
+      title: '設定已儲存，但磁碟沒有確認寫入',
+      body: '新設定已經生效。如果這台電腦很快斷電，之前的設定可能會回來。{detail}',
+    },
     nav: {
       label: '設定分區',
       general: '一般',
       security: '安全',
       ai: 'AI',
-      background: '背景工作',
+      background: '排程與背景工作',
       storage: '儲存',
       about: '關於',
+      kinds: '管理資料類型',
+      agent: 'Agent 對話',
+      browsing: '瀏覽紀錄',
+      groupApp: 'PathKeep',
+      groupKinds: '資料類型',
     },
     secret: {
       again: '再輸入一次',
@@ -460,20 +459,6 @@ export const settings = defineMessages({
           description: '顯示備份狀態和快速搜尋',
         },
       },
-      online: {
-        title: '連網',
-        note: '只有這兩項會連線到網站，其他一切都留在這台電腦上。',
-      },
-      previews: {
-        title: '連結預覽',
-        description: '下載每個頁面提供的預覽圖。網站會看到來自你電腦的請求。',
-      },
-      summaries: {
-        title: '頁面摘要',
-        description:
-          '抓取你看過的頁面的簡短摘要，讓搜尋能依內容找到它們。網站不會拿到你的 Cookie 或帳號。',
-        loadFailed: '無法載入這項設定。',
-      },
     },
     security: {
       archiveGroup: '存檔',
@@ -481,8 +466,8 @@ export const settings = defineMessages({
       lockNote: '擋在視窗前的密碼。它不加密任何東西，和存檔密碼是兩回事。',
       encrypt: {
         title: '加密存檔',
-        on: 'AES-256，只有你知道密碼。',
-        off: '你的歷史以未加密的形式儲存，能讀取你檔案的人都能看到。',
+        on: 'AES-256，只有你知道密碼。備份比不加密慢。',
+        off: '你的歷史以未加密的形式儲存，用你的帳號執行的程式都能讀取。',
       },
       keychain: {
         title: '把密碼存到鑰匙圈',

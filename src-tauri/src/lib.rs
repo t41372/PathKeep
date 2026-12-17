@@ -17,6 +17,8 @@
 //! - App Lock session setup happens before the renderer starts issuing archive
 //!   reads.
 
+#[cfg(any(not(test), feature = "devtools-bridge"))]
+mod archive_access;
 mod command_error;
 mod commands;
 #[cfg_attr(test, allow(dead_code))]
@@ -88,35 +90,97 @@ fn run_app() -> Result<()> {
     let launches = owner::LaunchState::default();
     let owner_session = session_state.clone();
     let mut context = tauri::generate_context!();
-    if background {
-        for window in &mut context.config_mut().app.windows {
+    let hide_e2e_window = desktop_integration::hide_e2e_window();
+    for window in &mut context.config_mut().app.windows {
+        if hide_e2e_window {
+            window.visible = false;
+            window.focus = false;
+        }
+        if background {
+            window.create = false;
+        }
+        // Off macOS the app draws its own window buttons (`desktop_integration/window.rs`), so the
+        // window is created without the system's title bar. Turned off after creation instead,
+        // KWin on Wayland kept drawing its own title bar above the app's buttons.
+        if cfg!(not(target_os = "macos")) && window.label == desktop_integration::MAIN_WINDOW {
+            window.decorations = false;
+        }
+        #[cfg(debug_assertions)]
+        if window.label == desktop_integration::MAIN_WINDOW
+            && std::env::var("PATHKEEP_TEST_NO_MAIN_WINDOW").as_deref() == Ok("1")
+        {
             window.create = false;
         }
     }
     // Isolate single-instance routing by user/data root, including test archives.
     // The persisted product paths still come exclusively from vault_core.
     let paths = vault_core::project_paths()?;
+    // Decided before anything is created, locked, logged, recovered or unlocked in the data
+    // folder. An archive this build may not use is left exactly as it was found: started in the
+    // background the process exits with the reason, started by a person it says why and quits.
+    let refusal = vault_core::admission::inspect(&paths.app_root).err();
+    let handoff = vault_core::maintenance::rollback::pending(&paths.app_root);
+    let missing = if refusal.is_none() {
+        vault_core::maintenance::control_recovery::missing_released_store(&paths)?
+    } else {
+        None
+    };
+    let restricted = missing.is_some()
+        || refusal.is_some()
+        || !matches!(handoff, Ok(None))
+        || std::env::args().any(|a| a == "--archive-recovery")
+        || vault_worker::legacy_wipe_needs_confirmation(&paths);
+    if restricted && background {
+        if let Some(file) = &missing {
+            anyhow::bail!("archive-store-missing: {}", file.display());
+        }
+        if handoff?.is_some() {
+            anyhow::bail!(
+                "archive-handoff-choice-required: choose whether to rejoin saved conversations"
+            );
+        }
+        return Err(refusal.map(anyhow::Error::from).unwrap_or_else(|| {
+            anyhow::anyhow!("archive-wipe-confirmation-required: confirm the unfinished deletion")
+        }));
+    }
     context.config_mut().identifier = vault_owner_ipc::instance_identifier(&paths.app_root);
-    let builder = tauri::Builder::default()
-        .manage(launches.clone())
-        .plugin(tauri_plugin_single_instance::init(owner::handoff))
-        .plugin(tauri_plugin_dialog::init());
+    let builder = tauri::Builder::default().manage(launches.clone());
+    // A refused start is not "the running PathKeep" for this data folder. If it were, a newer
+    // build started while the dialog is still open would hand over to it and show nothing.
+    let builder = if !restricted {
+        builder.plugin(tauri_plugin_single_instance::init(owner::handoff))
+    } else {
+        builder
+    };
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     // ⌘Q asks before quitting while work runs; AppKit's own Quit cannot. `desktop_integration`
     // installs the menus at setup, in the app's language (`app_menu.rs`).
     #[cfg(target_os = "macos")]
     let builder = builder
+        .activate_ignoring_other_apps(!hide_e2e_window)
         .enable_macos_default_menu(false)
         .on_menu_event(desktop_integration::on_app_menu_event);
     // macOS writes its own login LaunchAgent; see `vault_platform::login_item`.
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(
         tauri_plugin_autostart::Builder::new()
-            .app_name(PRODUCT_DISPLAY_NAME)
+            .app_name(vault_build::CURRENT.identity().autostart_name)
             .arg(desktop_integration::LAUNCHED_AT_LOGIN_ARG)
             .build(),
     );
-    builder
+    let app = builder
         .setup(move |app| {
+            if vault_build::CURRENT.is_distribution() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            if restricted {
+                desktop_integration::enter_recovery(app.handle());
+                #[cfg(feature = "devtools-bridge")]
+                if let Some(bridge) = dev_ipc_bridge::maybe_launch(dev_bridge_state.clone())? {
+                    bridge.attach_app(app.handle().clone()).map_err(tauri::Error::Anyhow)?;
+                }
+                return Ok(());
+            }
             let paths = vault_core::project_paths().map_err(tauri::Error::Anyhow)?;
             let owner_lock = std::sync::Arc::new(vault_store::OwnerLock::acquire(&paths.app_root)
                 .map_err(anyhow::Error::from).map_err(tauri::Error::Anyhow)?);
@@ -126,6 +190,10 @@ fn run_app() -> Result<()> {
             app.handle().plugin(build_logging_plugin(&paths))?;
             // With the logger at Debug, Turso's per-page spans would otherwise each ask it.
             vault_store::route_engine_diagnostics_to_log();
+            let conversation_events=app.handle().clone();
+            vault_worker::data_kinds::backups::register_recovery_events(&owner_session,std::sync::Arc::new(move |name,payload|{
+                let _=tauri::Emitter::emit(&conversation_events,name,payload);
+            }));
             let index_events = app.handle().clone();
             let upgrade_events=app.handle().clone();
             vault_core::register_archive_upgrade_listener(move |event| {
@@ -150,20 +218,33 @@ fn run_app() -> Result<()> {
             if let Err(error) = vault_worker::finish_interrupted_data_wipe() {
                 log::error!(target: "pathkeep::data_wipe", "could not finish an interrupted data wipe: {error:#}");
             }
-            let mut config = vault_core::load_config(&paths).map_err(tauri::Error::Anyhow)?;
+            // The control is read again, now under the owner lock. An archive that became
+            // unusable since the first look is still not opened.
+            let mut config = match vault_core::load_config(&paths) {
+                Ok(config) => config,
+                Err(error) => match error.downcast::<vault_core::admission::Refusal>() {
+                    Ok(refusal) => {
+                        if background { return Err(Box::new(refusal)); }
+                        desktop_integration::enter_recovery(app.handle());
+                        return Ok(());
+                    }
+                    Err(error) => return Err(tauri::Error::Anyhow(error).into()),
+                },
+            };
             vault_core::hydrate_app_lock_config(&paths, &mut config)
                 .map_err(tauri::Error::Anyhow)?;
             vault_core::initialize_app_lock_session(&paths, &config)
                 .map_err(tauri::Error::Anyhow)?;
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             if config.initialized { opening_session.begin_startup(); }
             use tauri::Manager;
             // Bind before opening databases. Connected clients wait on the session,
             // so the client's connection deadline never limits a slow first open.
             let startup_windows = if background || launched_at_login {0} else {app.webview_windows().len()};
             let activity = std::sync::Arc::new(idle_exit::Activity::default());
-            let idle_session = owner_session.clone();
-            match owner::OwnerService::start(&paths.app_root,owner_lock,owner_session,launches,background,startup_windows,activity.clone()) {
+            match owner::OwnerService::start(
+                app.handle().clone(), &paths.app_root, owner_lock, launches,
+                background, startup_windows, activity.clone(),
+            ) {
                 Ok(service) => { app.manage(service); }
                 Err(error) => {
                     opening_session.abort_startup(format!("owner-endpoint-unavailable: {error:#}"));
@@ -179,7 +260,7 @@ fn run_app() -> Result<()> {
             desktop_integration::setup(app.handle(), &config, launched_at_login, background);
             // Started by a scheduled backup, the CLI or MCP: leave once that work is done.
             if background {
-                idle_exit::watch(app.handle().clone(), idle_session, activity);
+                idle_exit::watch(app.handle().clone(), owner_session, activity);
             }
             #[cfg(feature = "devtools-bridge")]
             let dev_bridge_handle = dev_ipc_bridge::maybe_launch(dev_bridge_state.clone())?;
@@ -191,7 +272,63 @@ fn run_app() -> Result<()> {
         })
         .manage(session_state)
         .on_window_event(desktop_integration::on_window_event)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            enable_agent_history,
+            start_backup,
+            list_archive_runs,
+            get_archive_run,
+            list_background_tasks,
+            get_task_summary,
+            control_background_task,
+            list_agent_sources,
+            search_agent_conversations,
+            find_in_agent_conversation,
+            export_agent_conversation,
+            cancel_agent_export,
+            save_onboarding_choices,
+            get_agent_viewer_preferences,
+            get_agent_semantic_index,
+            preview_free_semantic_index,
+            free_semantic_index,
+            preview_free_agent_semantic_index,
+            free_agent_semantic_index,
+            control_agent_semantic_index,
+            set_agent_viewer_preferences,
+            get_agent_insights,
+            get_agent_insights_preferences,
+            set_agent_insights_preferences,
+            list_agent_projects,
+            get_agent_project,
+            list_agent_project_suggestions,
+            edit_agent_project,
+            query_agent_palette,
+            list_agent_conversations,
+            get_agent_conversation_counts,
+            get_agent_conversation,
+            get_agent_conversation_info,
+            read_agent_conversation_window,
+            list_agent_conversation_branches,
+            read_agent_record,
+            read_agent_attachment,
+            edit_agent_conversation,
+            get_agent_overview,
+            retry_agent_store,
+            preview_archive_safety_copy,
+            create_archive_safety_copy,
+            preview_agent_history_repair,
+            repair_agent_history,
+            dismiss_agent_hint,
+            list_data_kinds,
+            set_data_kind_state,
+            get_agent_settings,
+            update_agent_sources,
+            detect_data_sources,
+            preview_agent_sources,
+            cancel_agent_read,
+            repair_archive_control, restart_after_archive_recovery,
+            preview_archive_rollback, prepare_archive_rollback, resolve_archive_handoff,
+            get_archive_access, get_storage_volume, take_wipe_notice, confirm_interrupted_wipe,
             app_build_info,
             app_snapshot,
             app_lock_status,
@@ -240,6 +377,7 @@ fn run_app() -> Result<()> {
             get_star_status,
             list_stars,
             get_star_counts,
+            list_conversation_imports, undo_conversation_import,
             export_app_data,
             get_maintenance_progress,
             cancel_maintenance,
@@ -295,10 +433,12 @@ fn run_app() -> Result<()> {
             reset_ai_index_build,
             estimate_reembed,
             search_ai_history,
+            end_ai_history_search,
             ai_chat_send,
             ai_chat_cancel,
             ai_chat_context,
             download_static_embedding_model,
+            get_model_download_state,
             cancel_ai_embedding_model_download,
             save_ai_conversation,
             list_ai_conversations,
@@ -372,6 +512,7 @@ fn run_app() -> Result<()> {
             preview_ai_integrations,
             record_frontend_error,
             open_path_in_file_manager,
+            reveal_file,
             open_external_url,
             open_visited_page,
             system_clock,
@@ -384,22 +525,43 @@ fn run_app() -> Result<()> {
             set_menu_bar_icon,
             get_quit_request,
             answer_quit_request
-        ])
-        .build(context)?
-        .run(|app, event| match event {
-            // Every `AppHandle::exit` (the menu bar icon's and ⌘Q's Quit) and the last window
-            // closing: running work gets its question first. An update's restart is not held.
-            tauri::RunEvent::ExitRequested { code, api, .. }
-                if code != Some(tauri::RESTART_EXIT_CODE)
-                    && desktop_integration::hold_quit(app) =>
-            {
-                api.prevent_exit();
+        ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if desktop_integration::start_was_refused() && !archive_access::recovery_command(invoke.message.command()) {
+                    invoke.resolver.reject(command_error::CommandError::recovery_only());
+                    true
+                } else { dispatch(invoke) }
             }
-            // Clicking the Dock icon brings back a window hidden to the menu bar.
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => desktop_integration::show_main_window(app),
-            _ => {}
-        });
+        })
+        .build(context)?;
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if hide_e2e_window {
+            // Tao applies the activation policy when its event loop starts, before Tauri setup.
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+    app.run(|app, event| match event {
+        // Every `AppHandle::exit` (the menu bar icon's and ⌘Q's Quit) and the last window
+        // closing: running work gets its question first. An update's restart is not held.
+        tauri::RunEvent::ExitRequested { code, api, .. }
+            if code != Some(tauri::RESTART_EXIT_CODE) && desktop_integration::hold_quit(app) =>
+        {
+            api.prevent_exit();
+        }
+        tauri::RunEvent::ExitRequested { code, api, .. }
+            if code != Some(tauri::RESTART_EXIT_CODE)
+                && desktop_integration::preserve_before_exit(app, code) =>
+        {
+            api.prevent_exit();
+        }
+        // Clicking the Dock icon brings back a window hidden to the menu bar.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => desktop_integration::show_main_window(app),
+        _ => {}
+    });
     Ok(())
 }
 

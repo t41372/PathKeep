@@ -17,6 +17,7 @@ import {
   parseCount,
   type FixtureVisit,
 } from './support/fixture'
+import { searchFor } from './support/search-box'
 
 const PAGE_URL = 'https://news.ycombinator.com/item?id=41502281'
 const PAGE_TITLE = 'Hacker News · Why I left tokio'
@@ -93,18 +94,18 @@ test('search lists each matching page once with its visits', async ({
     'the fixture must revisit the page',
   ).toBeGreaterThan(1)
 
-  await page.goto('/#/history')
+  await page.goto('/#/browsing/history')
   const search = page.getByRole('searchbox', { name: 'Search history' })
 
   // Every word of the title has to match; "tokio" alone matches many pages.
-  await search.fill('why I left tokio')
+  await searchFor(search, 'why I left tokio')
   await expectResults(page, testInfo, 'full text', 'Full text', everywhere)
   await expect(results(page)).toHaveCount(everywhere.pages)
   await expectOnlyRow(page, PAGE_TITLE, everywhere.visits)
 
   // Regex over the URL: the escaped `?` must not turn into a wildcard.
   await page.getByRole('radio', { name: 'Regex' }).click()
-  await search.fill('item\\?id=41502281$')
+  await searchFor(search, 'item\\?id=41502281$')
   await expectResults(page, testInfo, 'regex', 'Regex', everywhere)
   await expectOnlyRow(page, PAGE_TITLE, everywhere.visits)
 
@@ -132,8 +133,11 @@ test('a word on several pages lists every page once', async ({
   )
   expect(want.pages, 'the fixture has several tokio pages').toBeGreaterThan(2)
 
-  await page.goto('/#/history')
-  await page.getByRole('searchbox', { name: 'Search history' }).fill('tokio')
+  await page.goto('/#/browsing/history')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'tokio',
+  )
   await expectResults(page, testInfo, 'tokio', 'Full text', want)
   // As many rows as pages, and each page's title on exactly one of them.
   await expect(results(page)).toHaveCount(want.pages)
@@ -149,10 +153,11 @@ test('a starred page keeps its note after a reload', async ({
     (visit) => visit.url === PAGE_URL,
   ).length
 
-  await page.goto('/#/history')
-  await page
-    .getByRole('searchbox', { name: 'Search history' })
-    .fill('why I left tokio')
+  await page.goto('/#/browsing/history')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'why I left tokio',
+  )
   // Until the search lands the list is still the timeline, which can show
   // this page twice near the top (two visits yesterday, say).
   const row = results(page).filter({ hasText: PAGE_TITLE })

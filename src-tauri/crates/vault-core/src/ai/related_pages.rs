@@ -1,13 +1,15 @@
-//! Responsibilities: find related pages from the serving int8 plane without model calls.
+//! Responsibilities: find related pages from the serving index's vectors without model calls.
 //! Not responsible for: building indexes, changing history filters, or naming subjects.
-//! Failure modes: the source or a duplicate returns; hidden/deleted visits leak; a stale position
-//! points at another page; folding leaves fewer than six; single/identical/zero vectors fail;
-//! an unindexed URL borrows another vector; `_` shortens `download_manga.py` to `download`.
-//! Tests: projection and numeric/folding edges below; semantic-index.spec.ts covers the real panel,
-//! visibility, site balance, selection and optional availability. The opt-in release probe measures
-//! the production read path at one million indexed visits.
+//! Failure modes: the source or a duplicate returns; hidden/deleted visits leak; an index read
+//! from another archive names other pages; folding leaves fewer than six; single/identical/zero
+//! vectors fail; an unindexed URL borrows another vector; `_` shortens `download_manga.py` to
+//! `download`.
+//! Tests: numeric/folding edges below, the cut-off's in `page_vectors::score`;
+//! semantic-index.spec.ts covers the real panel, visibility, site balance, selection and optional
+//! availability.
 
-use super::{AiProviderRuntime, FlatVectorIndex, ReverseVisitMap, visit_position_map::PointLookup};
+use super::AiProviderRuntime;
+use super::page_vectors::{Opened, Serving};
 use crate::{HistoryEntry, Vault};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -104,94 +106,62 @@ pub(super) fn measured(
     let Some(provider) = provider else {
         return Ok(RelatedPages::unavailable("no embedding provider is configured"));
     };
-    let Some(pinned) = super::generations::serving_vault(
-        vault,
-        &provider.config.id,
-        &provider.config.default_model,
-    )?
-    else {
-        return Ok(RelatedPages::unavailable("the semantic index is empty"));
-    };
-    let vault = &pinned;
-    // Match topics' availability checks, including the engine descriptor, without inference.
-    let available = || -> Result<FlatVectorIndex> {
-        super::validate_provider(provider, crate::AiProviderPurpose::Embedding)?;
-        let index = FlatVectorIndex::open(
-            vault.paths(),
-            &provider.config.id,
-            &provider.config.default_model,
-        )?;
-        anyhow::ensure!(!index.is_empty(), "the semantic index is empty");
-        let engine = super::embedding_engine::select_embedding_provider(vault.paths(), provider)?;
-        anyhow::ensure!(
-            super::search::semantic_config_drift_reason(
-                vault.paths(),
-                provider,
-                &engine,
-                &index,
-                index.dim()
-            )?
-            .is_none(),
-            "the semantic index has drifted from this model"
-        );
-        Ok(index)
-    };
-    let index = match available() {
-        Ok(index) => index,
-        Err(error) => return Ok(RelatedPages::unavailable(error.to_string())),
-    };
+    if let Err(error) = super::validate_provider(provider, crate::AiProviderPurpose::Embedding) {
+        return Ok(RelatedPages::unavailable(error.to_string()));
+    }
     let static_model = super::runtime_uses_static(provider);
+    let cancel = CancelToken::new();
+    let serving =
+        match Serving::open(vault, &provider.config.id, &provider.config.default_model, &cancel)? {
+            Opened::Serving(serving) => *serving,
+            Opened::Empty => return Ok(RelatedPages::unavailable("the semantic index is empty")),
+            // Its url rows name other pages until the check of every page replaces it.
+            Opened::OtherArchive => return Ok(RelatedPages::Updating { static_model }),
+        };
+    // Match topics' availability checks, without inference.
+    if !serving.generation.matches(&provider.config) {
+        return Ok(RelatedPages::unavailable("the semantic index has drifted from this model"));
+    }
     let start = Instant::now();
-    let Some(mut positions) = PointLookup::open(
-        vault.paths(),
-        &provider.config.id,
-        &provider.config.default_model,
-        &index,
-    )?
-    else {
-        return Ok(RelatedPages::Updating { static_model });
-    };
-    let source = source(vault, url, visit, &mut positions)?;
+    let source = source(vault, url, visit, &serving)?;
     timings.point_lookup_ms = elapsed(start);
-    let Some((source, position)) = source else {
+    let Some((source, vector)) = source else {
         return Ok(RelatedPages::NotIndexed { static_model });
     };
-    let vector = index.vector_at(position);
-    if !vector.iter().any(|v| *v != 0.) {
+    let values = serving.vectors(&[vector])?.remove(0);
+    if !values.iter().any(|v| *v != 0.) {
         return Ok(RelatedPages::NotIndexed { static_model });
     }
     let source_key = fold_key(&source);
     let start = Instant::now();
-    let threshold = published_cutoff(&index);
+    let threshold = serving.related_cutoff()?;
     timings.cutoff_ms = elapsed(start);
     let start = Instant::now();
-    let scores = index.score_all(&vector, &CancelToken::new())?;
+    let scores = serving.scores(&values, &cancel)?;
     timings.scan_ms = elapsed(start);
     let start = Instant::now();
     let mut candidates = scores
         .into_iter()
         .enumerate()
-        .filter(|(_, score)| score.is_finite() && *score + SCORE_EPSILON >= threshold)
+        .filter(|(n, score)| {
+            *n as u32 != vector && score.is_finite() && *score + SCORE_EPSILON >= threshold
+        })
+        .map(|(n, score)| (n as u32, score))
         .collect::<Vec<_>>();
     timings.top_k_ms += elapsed(start);
-    let reverse = ReverseVisitMap::for_provider(
-        vault.paths(),
-        &provider.config.id,
-        &provider.config.default_model,
-    );
     let mut rows = Vec::new();
     let mut batch = 256;
     let mut read = 0;
     let items = loop {
         let start = Instant::now();
         let count = batch.min(candidates.len());
-        let compare = |a: &(usize, f32), b: &(usize, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        let compare = |a: &(u32, f32), b: &(u32, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
         if count < candidates.len() {
             candidates.select_nth_unstable_by(count, compare);
         }
         let mut top = candidates.drain(..count).collect::<Vec<_>>();
         top.sort_unstable_by(compare);
-        // Read the entire boundary tie so recency, not plane order, decides the last row.
+        // Read the entire boundary tie so recency, not vector order, decides the last row.
         if let Some((_, boundary)) = top.last().copied() {
             candidates.retain(|candidate| {
                 if candidate.1 == boundary {
@@ -203,30 +173,44 @@ pub(super) fn measured(
             });
         }
         read += top.len();
-        let scores =
-            top.into_iter().map(|(pos, score)| (index.key(pos), score)).collect::<HashMap<_, _>>();
+        let scores = top.into_iter().collect::<HashMap<_, _>>();
         timings.top_k_ms += elapsed(start);
         let start = Instant::now();
-        let by_visit = reverse
-            .first_history_id_for_content_keys(&scores.keys().copied().collect::<HashSet<_>>())?
-            .into_iter()
-            .map(|(key, id)| (id, scores[&key]))
-            .collect::<HashMap<_, _>>();
+        let mut by_url = HashMap::new();
+        for (vector, urls) in serving.urls_of(&scores.keys().copied().collect::<HashSet<_>>()) {
+            for url in urls {
+                by_url.insert(url, scores[&vector]);
+            }
+        }
         timings.reverse_lookups_ms += elapsed(start);
         let start = Instant::now();
-        let visits = crate::search::newest_visible_by_page(
+        let visits = crate::search::newest_visible_by_url_page(
             vault,
-            &by_visit.keys().copied().collect::<Vec<_>>(),
+            &by_url.keys().copied().collect::<Vec<_>>(),
         )?;
-        rows.extend(visits.into_iter().map(|(id, v)| RelatedPage {
-            history_id: v.id,
-            domain: site(&v.url),
-            url: v.url,
-            title: v.title,
-            profile_id: v.profile_id,
-            last_visit_time: v.visit_time,
-            score: by_visit[&id],
-        }));
+        // A page's url rows can each read a vector; the page keeps its best score.
+        let mut pages = HashMap::<i64, RelatedPage>::new();
+        for (url, v) in visits {
+            let score = by_url[&url];
+            match pages.get_mut(&v.id) {
+                Some(row) => row.score = row.score.max(score),
+                None => {
+                    pages.insert(
+                        v.id,
+                        RelatedPage {
+                            history_id: v.id,
+                            domain: site(&v.url),
+                            url: v.url,
+                            title: v.title,
+                            profile_id: v.profile_id,
+                            last_visit_time: v.visit_time,
+                            score,
+                        },
+                    );
+                }
+            }
+        }
+        rows.extend(pages.into_values());
         timings.hydrate_ms += elapsed(start);
         let start = Instant::now();
         let selected = select(rows.clone(), url, &source_key);
@@ -242,12 +226,7 @@ pub(super) fn measured(
         }
         batch *= 2;
     };
-    if !positions.is_current(
-        vault.paths(),
-        &provider.config.id,
-        &provider.config.default_model,
-        &index,
-    )? {
+    if !serving.is_current()? {
         return Ok(RelatedPages::Updating { static_model });
     }
     timings.total_ms = elapsed(total);
@@ -263,53 +242,51 @@ fn fold_key(visit: &HistoryEntry) -> (String, String) {
     (site(&visit.url), headline(visit.title.as_deref().unwrap_or("")))
 }
 
+/// The visit the panel was opened for when its url row has a vector, or else the newest
+/// visible visit of a url row of `url` that has one, with the vector.
 fn source(
     vault: &Vault,
     url: &str,
     visit: Option<i64>,
-    positions: &mut PointLookup,
-) -> Result<Option<(HistoryEntry, usize)>> {
+    serving: &Serving,
+) -> Result<Option<(HistoryEntry, u32)>> {
     if let Some(id) = visit {
         let selected = crate::search::visits(vault, &[id])?.into_iter().find(|row| row.url == url);
-        if let Some(selected) = selected
-            && let Some(position) = positions.get(id)?
-        {
-            return Ok(Some((selected, position)));
+        if let Some(selected) = selected {
+            let url_row = vault.store().read(Db::Archive, move |s| {
+                s.query_one("SELECT url_id FROM visits WHERE id=?1", params![id], |r| {
+                    Ok(r.get::<i64>(0)?)
+                })
+            })?;
+            if let Some(vector) = serving.url_vector(url_row) {
+                return Ok(Some((selected, vector)));
+            }
         }
     }
     let address = url.to_owned();
     let urls = vault.store().read(Db::Archive, move |s| {
         s.query("SELECT id FROM urls WHERE url=?1", params![address], |r| Ok(r.get::<i64>(0)?))
     })?;
-    let mut best = None;
+    let mut best: Option<(i64, i64, u32)> = None;
     for url_id in urls {
-        let mut before = (i64::MAX, i64::MAX);
-        loop {
-            // A seek per profile, not a sort or walk of all the URL's visits. Skip visits newer
-            // than the published position file before looking for the newest indexed one.
-            let max_id = positions.max_visit();
-            let visits=vault.store().read(Db::Archive,move|s|s.query("SELECT id,visit_time_ms FROM visits INDEXED BY idx_visits_visible_url_time WHERE url_id=?1 AND reverted_at IS NULL AND (visit_time_ms,id)<(?2,?3) AND id<=?4 ORDER BY visit_time_ms DESC,id DESC LIMIT 32",params![url_id,before.0,before.1,max_id],|r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?))))?;
-            if visits.is_empty() {
-                break;
-            }
-            let mut found = false;
-            for (id, time) in visits {
-                before = (time, id);
-                if let Some(position) = positions.get(id)? {
-                    if best.is_none_or(|(at, vid, _)| (time, id) > (at, vid)) {
-                        best = Some((time, id, position));
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if found {
-                break;
-            }
+        let Some(vector) = serving.url_vector(url_id) else { continue };
+        // One seek per url row, not a sort or walk of all the URL's visits.
+        let newest = vault.store().read(Db::Archive, move |s| {
+            s.query(
+                "SELECT id,visit_time_ms FROM visits INDEXED BY idx_visits_visible_url_time
+                 WHERE url_id=?1 AND reverted_at IS NULL ORDER BY visit_time_ms DESC,id DESC LIMIT 1",
+                params![url_id],
+                |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)),
+            )
+        })?;
+        if let Some(&(id, time)) = newest.first()
+            && best.is_none_or(|(at, vid, _)| (time, id) > (at, vid))
+        {
+            best = Some((time, id, vector));
         }
     }
-    let Some((_, id, position)) = best else { return Ok(None) };
-    Ok(crate::search::visits(vault, &[id])?.into_iter().next().map(|v| (v, position)))
+    let Some((_, id, vector)) = best else { return Ok(None) };
+    Ok(crate::search::visits(vault, &[id])?.into_iter().next().map(|v| (v, vector)))
 }
 
 fn headline(title: &str) -> String {
@@ -382,54 +359,9 @@ fn select(rows: Vec<RelatedPage>, url: &str, source: &(String, String)) -> Vec<R
     chosen.into_iter().map(|i| rows[i].clone()).collect()
 }
 
-/// The cut-off depends only on the plane, so it is sampled once per published projection (its id
-/// is new on every build); sampling touches 40,000 scattered records, more than the scan costs.
-fn published_cutoff(index: &FlatVectorIndex) -> f32 {
-    static CUTOFF: std::sync::Mutex<Option<(String, f32)>> = std::sync::Mutex::new(None);
-    let id = index.projection_id();
-    if let Some((published, value)) =
-        CUTOFF.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
-        && !id.is_empty()
-        && published == id
-    {
-        return *value;
-    }
-    // Sampling reads scattered mmap pages. Readers of another generation must not wait behind
-    // disk faults while holding the cache mutex; redundant samples are harmless.
-    let value = cutoff(index);
-    *CUTOFF.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some((id.to_owned(), value));
-    value
-}
-
-fn cutoff(index: &FlatVectorIndex) -> f32 {
-    if index.len() < 2 {
-        return 1.;
-    }
-    let mut seed = 0x706174686b656570_u64;
-    let mut next = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    let mut scores = (0..20_000)
-        .map(|_| {
-            let a = (next() % index.len() as u64) as usize;
-            let b = (a + 1 + (next() % (index.len() - 1) as u64) as usize) % index.len();
-            index.score_pair(a, b)
-        })
-        .collect::<Vec<_>>();
-    *scores.select_nth_unstable_by((20_000_usize * 98).div_ceil(100) - 1, f32::total_cmp).1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::{
-        EmbeddingDtype, EmbeddingFingerprint, EmbeddingPooling, ReverseVisitMap, VectorStore,
-        VisitContentMap, build_planes_from_store,
-    };
 
     #[test]
     fn folding_and_selection_keep_distinct_pages_even_at_numeric_edges() {
@@ -471,116 +403,5 @@ mod tests {
         assert_eq!(result.iter().filter(|r| r.domain == "own.example").count(), 3);
         assert_eq!(result[1].history_id, 9); // equal scores prefer the newest visible visit
         assert!(select(Vec::new(), "", &source).is_empty());
-
-        let dir = tempfile::tempdir().unwrap();
-        let paths = crate::config::project_paths_with_root(dir.path());
-        let fp = EmbeddingFingerprint::new(
-            "related-test",
-            "model",
-            4,
-            EmbeddingDtype::Float32,
-            true,
-            EmbeddingPooling::Mean,
-            None,
-        );
-        let store = VectorStore::create_stamped(&paths, &fp).unwrap();
-        store.append_vectors(&[(1, vec![0.1, 0.2, 0.3, 0.4])]).unwrap();
-        build_planes_from_store(&paths, "related-test", "model").unwrap();
-        let one = FlatVectorIndex::open(&paths, "related-test", "model").unwrap();
-        assert_eq!(cutoff(&one), 1.);
-        store
-            .append_vectors(&(2..=20).map(|id| (id, vec![0.1, 0.2, 0.3, 0.4])).collect::<Vec<_>>())
-            .unwrap();
-        build_planes_from_store(&paths, "related-test", "model").unwrap();
-        let identical = FlatVectorIndex::open(&paths, "related-test", "model").unwrap();
-        let threshold = cutoff(&identical);
-        let scores = identical.score_all(&identical.vector_at(0), &CancelToken::new()).unwrap();
-        assert!(scores.iter().all(|score| *score + SCORE_EPSILON >= threshold));
-    }
-
-    #[test]
-    fn point_lookup_refuses_missing_torn_or_replaced_projections() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = crate::config::project_paths_with_root(dir.path());
-        let fp = EmbeddingFingerprint::new(
-            "related-test",
-            "model",
-            2,
-            EmbeddingDtype::Float32,
-            true,
-            EmbeddingPooling::Mean,
-            None,
-        );
-        let store = VectorStore::create_stamped(&paths, &fp).unwrap();
-        store.append_vectors(&[(1, vec![1., 0.]), (2, vec![0., 1.])]).unwrap();
-        build_planes_from_store(&paths, "related-test", "model").unwrap();
-        let index = FlatVectorIndex::open(&paths, "related-test", "model").unwrap();
-        assert!(
-            super::super::visit_position_map::PointLookup::open(
-                &paths,
-                "related-test",
-                "model",
-                &index
-            )
-            .unwrap()
-            .is_none()
-        );
-        let map = VisitContentMap::for_provider(&paths, "related-test", "model");
-        map.ensure_created(&paths).unwrap();
-        map.append(&[(7, 1), (12, 2)]).unwrap();
-        let reverse = ReverseVisitMap::for_provider(&paths, "related-test", "model");
-        reverse.build_from_visit_map(&paths, &map, &fp.hash()).unwrap();
-        let mut lookup = super::super::visit_position_map::PointLookup::open(
-            &paths,
-            "related-test",
-            "model",
-            &index,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(lookup.get(7).unwrap().map(|p| index.key(p)), Some(1));
-        assert_eq!(lookup.get(8).unwrap(), None);
-        assert_eq!(lookup.get(999).unwrap(), None);
-        assert_eq!(lookup.get(-1).unwrap(), None);
-        let position_path = super::super::visit_position_map::path(&paths, "related-test", "model");
-        let old = std::fs::read(&position_path).unwrap();
-        map.append(&[(7, 2)]).unwrap();
-        reverse.build_from_visit_map(&paths, &map, &fp.hash()).unwrap();
-        std::fs::write(&position_path, &old).unwrap();
-        assert!(
-            super::super::visit_position_map::PointLookup::open(
-                &paths,
-                "related-test",
-                "model",
-                &index
-            )
-            .unwrap()
-            .is_none()
-        );
-        reverse.build_from_visit_map(&paths, &map, &fp.hash()).unwrap();
-        std::fs::OpenOptions::new().write(true).open(&position_path).unwrap().set_len(12).unwrap();
-        assert!(
-            super::super::visit_position_map::PointLookup::open(
-                &paths,
-                "related-test",
-                "model",
-                &index
-            )
-            .unwrap()
-            .is_none()
-        );
-        reverse.build_from_visit_map(&paths, &map, &fp.hash()).unwrap();
-        build_planes_from_store(&paths, "related-test", "model").unwrap();
-        let replacement = FlatVectorIndex::open(&paths, "related-test", "model").unwrap();
-        assert!(
-            super::super::visit_position_map::PointLookup::open(
-                &paths,
-                "related-test",
-                "model",
-                &replacement
-            )
-            .unwrap()
-            .is_none()
-        );
     }
 }

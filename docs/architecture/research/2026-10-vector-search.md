@@ -163,11 +163,46 @@ Same benchmark, same machine, medians in milliseconds:
 
 Every probe's first page and total match the public entry point. The scope pass is now nearly the whole cost, and it grows with the visits: about 5.5 s at 14.4M on this Mac, more on the target. Getting below that means not reading the visits at all for the common scopes; that is `WORK-SEMANTIC-VISIT-SIDECAR` in the backlog.
 
+## Reading visits by url row (2026-12-14)
+
+At 14.4M visits on 2.9M pages (256 dimensions, this Mac) the scope pass was still nearly the whole search: 6.1 s of 6.4 s with a plain archive, 7.1 s of 7.6 s with an encrypted one. A profile showed B-tree seeks and page decryption. The pass walked the visits' time index and sought each visit's url row, so it read the visits table and the urls table in two different orders.
+
+Ways of reading the same encrypted archive's visits, median of three runs:
+
+| Read                                                 | Rows out |    ms |
+| ---------------------------------------------------- | -------: | ----: |
+| Visits by time, each one's url row sought (the pass) |    14.4M | 7,000 |
+| Url rows, then each one's visits                     |    14.4M | 2,413 |
+| The visits' url index alone                          |    14.4M | 1,506 |
+| The same, counted per url row in SQL                 |     2.9M | 1,247 |
+| The same, with each url row's first visit            |     2.9M | 1,425 |
+| Url rows' pages, from the page index alone           |     2.9M |   288 |
+
+When the scope tests nothing but visibility and the pin (no filter, the common case), the pass now reads two indexes alone in one read transaction: url rows' pages from the page index, then each url row's visits counted from the visits' url index, newest (and, for oldest first, first) visit included. Each url row reaches the semantic scorer once, on every path. With a date, profile, browser or page condition the pass reads as before.
+
+Same archive, twenty searches, medians in milliseconds:
+
+| Stage        | Before | After |
+| ------------ | -----: | ----: |
+| Scope pass   |  7,129 | 1,477 |
+| **Total**    |  7,664 | 1,974 |
+| Public entry |  7,672 | 1,950 |
+
+The first search after the archive's files had left the cache took 28 s before (the first run of the old read above) and 9.5 s after. The old and new builds then ran twice each, alternating on the same archive: 7.67 and 7.69 s before, 1.98 s both times after. A search filtered to one profile still reads as before and took about 10 s (medians of 9.9 and 10.1 s, three searches each).
+
+Peak physical footprint rose from about 480–495 MB to about 600 MB, and little of that is held by the search. Sampled every 3 s, the bytes malloc had live stayed at 230–299 MB through the searches (about 271 MB at a similar point of the old build; the table of url rows' pages takes 11.6 MB at 2.9M url rows), while freed large blocks the allocator had not yet given back swung between 47 and 266 MB. The searches now run back to back four times as fast, so more of those blocks wait at once; macOS takes them back later. The six reads above, run on their own, left the process at 48 MiB.
+
 ## Reproduce
 
 ```sh
 # Stages (writes a Vault into a temp dir; ~5 min at 1M visits)
 PATHKEEP_SEMANTIC_STAGE_BENCH=1 PATHKEEP_SEMANTIC_VISITS=1000000 PATHKEEP_SEMANTIC_OUT=stage.jsonl \
+  cargo test --manifest-path src-tauri/Cargo.toml -p vault-core --lib --release semantic_stage_benchmark -- --ignored --nocapture
+
+# 14.4M visits on 2.9M pages, encrypted, kept in a folder for later runs (seeding ~12 min, 7.3 GB);
+# PATHKEEP_SEMANTIC_PLANS=1 adds the read comparison
+PATHKEEP_SEMANTIC_STAGE_BENCH=1 PATHKEEP_SEMANTIC_VISITS=14400000 PATHKEEP_SEMANTIC_PAGES=2900000 \
+  PATHKEEP_SEMANTIC_DIM=256 PATHKEEP_SEMANTIC_ENCRYPTED=1 PATHKEEP_SEMANTIC_ROOT=<folder> PATHKEEP_SEMANTIC_OUT=stage.jsonl \
   cargo test --manifest-path src-tauri/Cargo.toml -p vault-core --lib --release semantic_stage_benchmark -- --ignored --nocapture
 
 # Scans on synthetic vectors (temp files under PATHKEEP_SCAN_TMP; keeps 10 GB free)

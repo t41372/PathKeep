@@ -7,6 +7,7 @@
 //! operator to a word further away; a typo search drops a word it cannot misspell, or
 //! narrows its candidates past what it would accept.
 //! Tests: query_tests, fuzzy_tests, search::tests and projection_tests.
+use super::documents::Fields;
 use crate::archive::{
     search_lexical::{
         FuzzyDocument, FuzzyTarget, cjk_runs, contains_cjk, fuzzy_targets,
@@ -32,11 +33,10 @@ pub(super) struct Query {
 }
 /// What a typo search accepts, in the shape of the query itself. Every word stays in it,
 /// matching as the exact search would or, where it can be misspelled, within its edits, so
-/// a word that cannot be misspelled still has to be there. The candidates the index reads
-/// and the check each page passes share this shape. That the candidates hold every page the
-/// check accepts is still a separate promise for each kind of target, kept by
-/// `FuzzyTarget::can_lose_every_gram` and known not to hold on some accented pages
-/// (`WORK-SEARCH-ACCENT-GRAMS`).
+/// a word that cannot be misspelled still has to be there. The legacy AST supplies the
+/// scoring postings, including its known accent limitation on trigram-only targets
+/// (`WORK-SEARCH-ACCENT-GRAMS`). The folded verifier filter in `typo` uses this same
+/// Boolean structure to rule out candidates within that stream.
 #[derive(Debug, Clone)]
 pub(super) enum FuzzyQuery {
     Exact(Ast),
@@ -70,7 +70,7 @@ impl FuzzyQuery {
             .collect();
         Self::Any(vec![Self::word(&run, false), Self::All(each)])
     }
-    fn has_target(&self) -> bool {
+    pub(super) fn has_target(&self) -> bool {
         match self {
             Self::Exact(_) => false,
             Self::Near(_) => true,
@@ -94,16 +94,18 @@ impl FuzzyQuery {
             Self::Any(parts) => Ast::Or(parts.iter().map(Self::candidates).collect()),
         }
     }
+    /// The text fields `matches` reads, arm by arm as `accepts` reads them.
+    pub(super) fn fields_read(&self) -> Fields {
+        match self {
+            Self::Exact(ast) => fields_read(ast),
+            Self::Near(_) => Fields::TYPO,
+            Self::All(parts) | Self::Any(parts) => {
+                parts.iter().fold(Fields::NONE, |fields, part| fields.union(part.fields_read()))
+            }
+        }
+    }
     pub(super) fn matches(&self, document: &vault_search::PageDocument) -> bool {
-        self.accepts(
-            document,
-            &FuzzyDocument {
-                normalized_url: &document.text[TextField::NormalizedUrl as usize],
-                normalized_title: &document.text[TextField::NormalizedTitle as usize],
-                normalized_search_terms: &document.text[TextField::NormalizedSearchTerms as usize],
-                compact_text: &normalized_tokens(&document.compact_text),
-            },
-        )
+        self.accepts(document, &typo_text(document, &normalized_tokens(&document.compact_text)))
     }
     fn accepts(&self, document: &vault_search::PageDocument, text: &FuzzyDocument<'_>) -> bool {
         match self {
@@ -112,6 +114,72 @@ impl FuzzyQuery {
             Self::All(parts) => parts.iter().all(|part| part.accepts(document, text)),
             Self::Any(parts) => parts.iter().any(|part| part.accepts(document, text)),
         }
+    }
+
+    /// The exact parts, in the order [`FuzzyQuery::matches_with`] numbers them. For a page
+    /// unchanged since the index was pinned, the index answers each of them as the page's text
+    /// would, so a typo search reads that text only for the misspelled words. None when there
+    /// are more than one walk can answer; such a search checks each page whole.
+    pub(super) fn evidence(&self) -> Option<Vec<Ast>> {
+        fn collect(query: &FuzzyQuery, parts: &mut Vec<Ast>) {
+            match query {
+                FuzzyQuery::Exact(ast) => parts.push(ast.clone()),
+                FuzzyQuery::Near(_) => {}
+                FuzzyQuery::All(children) | FuzzyQuery::Any(children) => {
+                    children.iter().for_each(|child| collect(child, parts));
+                }
+            }
+        }
+        let mut parts = Vec::new();
+        collect(self, &mut parts);
+        (parts.len() <= vault_search::Candidate::EVIDENCE_LIMIT).then_some(parts)
+    }
+    fn exact_parts(&self) -> usize {
+        match self {
+            Self::Exact(_) => 1,
+            Self::Near(_) => 0,
+            Self::All(parts) | Self::Any(parts) => parts.iter().map(Self::exact_parts).sum(),
+        }
+    }
+    /// [`FuzzyQuery::matches`] where the pinned index answered the exact parts: bit `i` of
+    /// `evidence` is the `i`th part [`FuzzyQuery::evidence`] lists. Only the misspelled words
+    /// are looked for in the page, so the document needs only [`Fields::TYPO`].
+    pub(super) fn matches_with(
+        &self,
+        evidence: u64,
+        document: &vault_search::PageDocument,
+    ) -> bool {
+        self.accepts_with(
+            evidence,
+            0,
+            &typo_text(document, &normalized_tokens(&document.compact_text)),
+        )
+    }
+    /// `first`: the number of this part's first exact part in the whole query.
+    fn accepts_with(&self, evidence: u64, first: usize, text: &FuzzyDocument<'_>) -> bool {
+        let mut next = first;
+        let mut part = |part: &Self| {
+            let at = next;
+            next += part.exact_parts();
+            part.accepts_with(evidence, at, text)
+        };
+        match self {
+            Self::Exact(_) => evidence >> first & 1 == 1,
+            Self::Near(target) => target.is_near(text),
+            Self::All(parts) => parts.iter().all(&mut part),
+            Self::Any(parts) => parts.iter().any(&mut part),
+        }
+    }
+}
+
+/// The fields a misspelling is looked for in, with the compact text as `normalized_tokens`
+/// leaves it.
+fn typo_text<'a>(document: &'a vault_search::PageDocument, compact: &'a str) -> FuzzyDocument<'a> {
+    FuzzyDocument {
+        normalized_url: &document.text[TextField::NormalizedUrl as usize],
+        normalized_title: &document.text[TextField::NormalizedTitle as usize],
+        normalized_search_terms: &document.text[TextField::NormalizedSearchTerms as usize],
+        compact_text: compact,
     }
 }
 /// A query token as `OR` sees it: a word or quoted phrase it can join, an `OR`, or
@@ -372,6 +440,24 @@ fn phrase_tokens(tokens: Vec<String>, field: Option<TextField>) -> Ast {
     Ast::Or(phrases)
 }
 
+/// The text fields `matches_document` reads for `ast`, arm by arm. A field it reads that this
+/// leaves out is blank in the checked document, and a matching page would be dropped.
+pub(super) fn fields_read(ast: &Ast) -> Fields {
+    match ast {
+        Ast::Term { field, .. } | Ast::Prefix { field, .. } | Ast::Phrase { field, .. } => {
+            field.map_or(Fields::ALL, |field| Fields::NONE.with(field))
+        }
+        // The compact text, which every check reads.
+        Ast::Substring { .. } | Ast::Trigrams { .. } => Fields::NONE,
+        // `typo::pairs` and the words of `Near`.
+        Ast::Bigrams { .. } | Ast::Near { .. } => Fields::TYPO,
+        Ast::And(children) | Ast::Or(children) => {
+            children.iter().fold(Fields::NONE, |fields, child| fields.union(fields_read(child)))
+        }
+        Ast::Not(child) => fields_read(child),
+    }
+}
+
 /// Canonical validation of a stale posting uses the same normalized document contract.
 /// It never computes a replacement score or makes candidates disappear behind a cap.
 pub(super) fn matches_document(ast: &Ast, document: &vault_search::PageDocument) -> bool {
@@ -405,6 +491,10 @@ pub(super) fn matches_document(ast: &Ast, document: &vault_search::PageDocument)
         Ast::Substring { text } => {
             text.chars().count() >= 3 && document.compact_text.contains(text)
         }
+        Ast::Bigrams { pairs, minimum_match } => {
+            let present = super::typo::pairs(document);
+            pairs.iter().filter(|pair| present.contains(pair.as_bytes())).count() >= *minimum_match
+        }
         Ast::Trigrams { text, minimum_match } => {
             let chars = text.chars().collect::<Vec<_>>();
             let grams = chars
@@ -413,6 +503,27 @@ pub(super) fn matches_document(ast: &Ast, document: &vault_search::PageDocument)
                 .collect::<std::collections::HashSet<_>>();
             grams.into_iter().filter(|gram| document.compact_text.contains(gram)).count()
                 >= *minimum_match
+        }
+        Ast::Near { text, distance, prefix_min_chars } => {
+            use crate::archive::search_lexical::within_edits;
+            // As the index holds them: words up to 128 bytes are kept as written, longer ones
+            // only as a hash, and so are prefixes.
+            let target = text.chars().collect::<Vec<_>>();
+            let edits = usize::from(*distance);
+            [TextField::NormalizedUrl, TextField::NormalizedTitle, TextField::NormalizedSearchTerms]
+                .into_iter()
+                .any(|field| {
+                    document.text[field as usize].split_ascii_whitespace().any(|word| {
+                        let chars = word.chars().collect::<Vec<_>>();
+                        (word.len() <= 128 && within_edits(&target, &chars, edits))
+                            || prefix_min_chars.is_some_and(|min| {
+                                (min..=chars.len().min(128)).any(|length| {
+                                    chars[..length].iter().all(char::is_ascii)
+                                        && within_edits(&target, &chars[..length], edits)
+                                })
+                            })
+                    })
+                })
         }
         Ast::And(children) => children.iter().all(|child| matches_document(child, document)),
         Ast::Or(children) => children.iter().any(|child| matches_document(child, document)),

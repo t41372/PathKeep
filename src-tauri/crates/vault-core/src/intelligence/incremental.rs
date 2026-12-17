@@ -76,7 +76,7 @@ pub(super) fn stage_version(connection: &Session<'_>, stage: RebuildMode) -> Res
         // v13: a visit's opener is matched by archive id (`visits.parent_visit_id`), not by the
         // browser row id, which the browser gives to another visit after it numbers its rows
         // again; a redirect's hops are one visit.
-        RebuildMode::StructuralRebuild => Ok("structural-rebuild-v13".to_string()),
+        RebuildMode::StructuralRebuild => Ok("structural-rebuild-v14".to_string()),
         RebuildMode::FullRebuild => Ok("full-rebuild-v2".to_string()),
     }
 }
@@ -313,7 +313,7 @@ fn override_digest(
     for (kind, target, value) in &rows {
         digest.update(format!("{kind}\u{1f}{target}\u{1f}{value}\u{1e}"));
     }
-    Ok(format!("{label}:{}:{:x}", rows.len(), digest.finalize()))
+    Ok(format!("{label}:{}:{}", rows.len(), hex::encode(digest.finalize())))
 }
 
 pub(super) fn load_site_dictionary_signature(connection: &Session<'_>) -> Result<String> {

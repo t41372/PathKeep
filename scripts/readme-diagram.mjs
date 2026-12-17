@@ -21,6 +21,8 @@ const WORDS = {
     browsers: 'Your browsers',
     takeout: 'Google Takeout',
     takeoutNote: 'import',
+    agents: 'Coding agents',
+    agentsNote: 'optional',
     copy: 'read-only copy',
     archive: 'Your archive',
     where: 'On this computer',
@@ -31,7 +33,7 @@ const WORDS = {
       'Every backup and import on record',
     ],
     uses: [
-      ['History', 'Every visit, searched in full'],
+      ['History', 'Every visit and conversation'],
       ['Insights', 'Worked out on your computer'],
       ['Ask · semantic search', 'Optional, with a model you choose'],
     ],
@@ -40,6 +42,8 @@ const WORDS = {
     browsers: '你的浏览器',
     takeout: 'Google Takeout',
     takeoutNote: '导入',
+    agents: '编程 Agent',
+    agentsNote: '可选',
     copy: '只读副本',
     archive: '你的存档',
     where: '在这台电脑上',
@@ -50,7 +54,7 @@ const WORDS = {
       '每次备份、导入都有记录',
     ],
     uses: [
-      ['历史', '每一次访问，全文可搜'],
+      ['记录', '每一次访问、每一段对话'],
       ['洞察', '在这台电脑上算出来'],
       ['助理 · 语义搜索', '可选，用你选的模型'],
     ],
@@ -122,20 +126,24 @@ function diagram(words, colors) {
     parts.push(`<circle cx="42" cy="${y + 20}" r="6" fill="${dot}"/>`)
     parts.push(text(58, y + 25, name))
   })
-  const takeoutY = 52 + BROWSERS.length * 50
-  parts.push(box(20, takeoutY, 250, 40, { dash: '5 4' }))
-  parts.push(`<circle cx="42" cy="${takeoutY + 20}" r="6" fill="#ea4335"/>`)
-  parts.push(text(58, takeoutY + 25, words.takeout))
-  parts.push(
-    text(254, takeoutY + 25, words.takeoutNote, {
-      size: 12,
-      fill: c.muted,
-      anchor: 'end',
-    }),
-  )
+  // What the person adds: an export, and their agents' conversations.
+  const added = [
+    [words.takeout, words.takeoutNote, '#ea4335'],
+    [words.agents, words.agentsNote, '#4f8f8b'],
+  ]
+  added.forEach(([name, note, dot], index) => {
+    const y = 52 + (BROWSERS.length + index) * 50
+    parts.push(box(20, y, 250, 40, { dash: '5 4' }))
+    parts.push(`<circle cx="42" cy="${y + 20}" r="6" fill="${dot}"/>`)
+    parts.push(text(58, y + 25, name))
+    parts.push(
+      text(254, y + 25, note, { size: 12, fill: c.muted, anchor: 'end' }),
+    )
+  })
+  const bottom = 42 + (BROWSERS.length + added.length) * 50
 
-  // Archive.
-  const mid = 52 + (takeoutY + 40 - 52) / 2
+  // Archive. The middle and right columns sit on the left one's middle.
+  const mid = (52 + bottom) / 2
   parts.push(arrow(282, 380, mid))
   parts.push(
     text(331, mid + 24, words.copy, {
@@ -144,11 +152,12 @@ function diagram(words, colors) {
       anchor: 'middle',
     }),
   )
-  parts.push(box(392, 92, 296, 222, { fill: c.brandSoft, stroke: c.brand }))
-  parts.push(text(416, 132, words.archive, { size: 20, weight: 700 }))
-  parts.push(text(416, 156, words.where, { size: 13, fill: c.muted }))
+  const top = mid - 105
+  parts.push(box(392, top, 296, 222, { fill: c.brandSoft, stroke: c.brand }))
+  parts.push(text(416, top + 40, words.archive, { size: 20, weight: 700 }))
+  parts.push(text(416, top + 64, words.where, { size: 13, fill: c.muted }))
   words.facts.forEach((fact, index) => {
-    const y = 196 + index * 30
+    const y = top + 104 + index * 30
     parts.push(`<circle cx="422" cy="${y - 5}" r="3.5" fill="${c.brand}"/>`)
     parts.push(text(436, y, fact))
   })
@@ -156,13 +165,13 @@ function diagram(words, colors) {
   // What it's used for.
   parts.push(arrow(700, 760, mid))
   words.uses.forEach(([title, note], index) => {
-    const y = 72 + index * 92
+    const y = mid - 125 + index * 92
     parts.push(box(772, y, 256, 76, index === 2 ? { dash: '5 4' } : {}))
     parts.push(text(794, y + 32, title, { size: 16, weight: 600 }))
     parts.push(text(794, y + 56, note, { size: 13, fill: c.muted }))
   })
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 ${takeoutY + 60}" width="1040" height="${takeoutY + 60}" font-family="${FONT}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 ${bottom + 20}" width="1040" height="${bottom + 20}" font-family="${FONT}">
 ${parts.join('\n')}
 </svg>
 `

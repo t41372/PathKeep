@@ -21,9 +21,34 @@ mod tests;
 fn check(code: &str, name: &str, ok: bool, detail: impl ToString) -> HealthCheck {
     HealthCheck { code: code.into(), name: name.into(), ok, detail: detail.to_string() }
 }
-/// Checks all four durable Turso files and canonical metadata without opening another owner.
-pub fn doctor(vault: &Vault) -> Result<HealthReport> {
-    let profiles = crate::chrome::discover_profiles().unwrap_or_default();
+
+/// Keep discovery diagnostics and the number of profiles that were found in the same finding.
+fn browser_source_check(discovery: Result<crate::chrome::DiscoveredProfiles>) -> HealthCheck {
+    let (ok, detail) = match discovery {
+        Ok(found) => {
+            let mut details =
+                vec![format!("{} supported browser profiles detected", found.profiles.len())];
+            for issue in &found.issues {
+                let source = issue.profile_id.as_deref().unwrap_or(&issue.browser_key);
+                let reason = if issue.code == "source-permission-denied" {
+                    "Permission denied"
+                } else {
+                    "Read failed"
+                };
+                details.push(format!("{reason} for {source} at {}", issue.root_path.display()));
+            }
+            (!found.profiles.is_empty() && found.issues.is_empty(), details.join("\n"))
+        }
+        Err(error) => (false, format!("Could not discover browser profiles ({error:#}).")),
+    };
+    check("browser-sources", "Browser sources", ok, detail)
+}
+
+/// Checks the catalog-selected durable stores and canonical metadata through the existing owner.
+pub fn doctor(
+    vault: &Vault,
+    discovery: Result<crate::chrome::DiscoveredProfiles>,
+) -> Result<HealthReport> {
     let mut checks = vec![
         check(
             "config",
@@ -31,12 +56,7 @@ pub fn doctor(vault: &Vault) -> Result<HealthReport> {
             vault.paths().config_path.exists(),
             vault.paths().config_path.display(),
         ),
-        check(
-            "browser-sources",
-            "Browser sources",
-            !profiles.is_empty(),
-            format!("{} supported browser profiles detected", profiles.len()),
-        ),
+        browser_source_check(discovery),
         check(
             "archive-db",
             "Archive DB",
@@ -46,12 +66,9 @@ pub fn doctor(vault: &Vault) -> Result<HealthReport> {
         check("archive-unlock", "Archive Unlock", true, "The session owns an open archive"),
     ];
     let mut versions = Vec::new();
-    for (db, name, label) in [
-        (Db::Archive, "archive", "Archive integrity"),
-        (Db::SourceEvidence, "source-evidence", "Source evidence integrity"),
-        (Db::Intelligence, "intelligence", "Intelligence data integrity"),
-        (Db::Agent, "agent", "Conversation data integrity"),
-    ] {
+    let databases = vault_layout::health_databases(vault.layout()).collect::<Vec<_>>();
+    let expected_databases = databases.len();
+    for (db, name, label) in databases {
         match vault.read(db, |s| Ok((s.schema_version()?, s.integrity_check()?))) {
             Ok((version, messages)) => {
                 versions.push((name, version, crate::store_schema::schema_version(db)));
@@ -70,7 +87,8 @@ pub fn doctor(vault: &Vault) -> Result<HealthReport> {
     checks.push(check(
         "schema-version",
         "Schema version",
-        versions.len() == 4 && versions.iter().all(|(_, actual, expected)| actual == expected),
+        versions.len() == expected_databases
+            && versions.iter().all(|(_, actual, expected)| actual == expected),
         format!("{versions:?}"),
     ));
     checks.extend(vault.read(Db::Archive, |s| {
@@ -266,10 +284,8 @@ fn repair_search_metadata(vault: &Vault) -> Result<(usize, usize)> {
             break;
         }
         updates += ids.len();
-        vault.write(Db::Archive,Priority::Batch,move |s| {
-            for id in ids {
-                s.execute("INSERT INTO search_outbox(page_id,change) SELECT ?1,CASE WHEN EXISTS(SELECT 1 FROM search_documents WHERE page_id=?1) THEN 'upsert' ELSE 'delete' END",[id])?;
-            }
+        vault.write(Db::Archive, Priority::Batch, move |s| {
+            super::search_documents::reconcile_outbox(s, &ids)?;
             Ok(())
         })?;
     }

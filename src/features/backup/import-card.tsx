@@ -2,8 +2,9 @@
  * Import: bring in a Google Takeout export. Says how to make one (which
  * product to tick), then follows preview → confirm → import, so nothing is
  * written until the user has seen what was found and what will be left out
- * (records with no time, files it cannot read), and says when the export
- * holds the wrong product.
+ * (records with no time or no address, files it cannot read, history Google
+ * withheld), and says when the export holds the wrong product. The result
+ * says again what was left out.
  * Earlier imports (of any kind) are in the Recent imports card. The state
  * and the window-wide drop live in the page, which routes each drop to this
  * card or the browser-file card.
@@ -147,6 +148,16 @@ const isMyActivity = (inspection: TakeoutInspection) =>
 /** When nothing was found, the headline and its hint already say this. */
 const SAID_WHEN_EMPTY = ['no-importable-files'] as const
 
+/**
+ * Google put a "data is encrypted" marker in place of the history (Chrome
+ * sync with a passphrase). Its own sentence says so, so the hint to tick
+ * Chrome would be wrong.
+ */
+const isWithheld = (inspection: TakeoutInspection) =>
+  inspection.recognizedFiles.some(
+    (file) => file.reasonCode === 'takeout-data-withheld',
+  )
+
 function Found({
   inspection,
   path,
@@ -187,7 +198,9 @@ function Found({
         </span>
       )}
       {myActivity && <span>{t('backup.import.myActivity')}</span>}
-      {empty && !myActivity && <span>{t('backup.import.nothingHint')}</span>}
+      {empty && !myActivity && !isWithheld(inspection) && (
+        <span>{t('backup.import.nothingHint')}</span>
+      )}
       {!empty && (
         <span className="text-muted-foreground">
           {t('backup.import.dedupe')}
@@ -309,6 +322,7 @@ export function ImportCard({
           <Found inspection={state.inspection} path={state.path} />
           <ImportEntries
             recorded={state.inspection}
+            skippedByReason={state.inspection.skippedByReason}
             skip={
               state.inspection.candidateItems === 0
                 ? SAID_WHEN_EMPTY
@@ -377,6 +391,10 @@ export function ImportCard({
               <span>{t('backup.import.stoppedNext')}</span>
             )}
           </div>
+          <ImportEntries
+            recorded={state.result}
+            skippedByReason={state.result.skippedByReason}
+          />
           <div>
             <Button size="sm" variant="outline" onClick={reset}>
               {t('backup.import.another')}

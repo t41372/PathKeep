@@ -14,9 +14,12 @@ struct Fixture {
     batch_id: i64,
 }
 impl Fixture {
-    fn new(count: usize, key: Option<[u8; 32]>) -> Self {
+    fn empty(key: Option<[u8; 32]>) -> Self {
         let vault = Vault::open_temp_with_key(key).unwrap();
-        let mut f = Self { paths: vault.paths().clone(), vault, batch_id: 0 };
+        Self { paths: vault.paths().clone(), vault, batch_id: 0 }
+    }
+    fn new(count: usize, key: Option<[u8; 32]>) -> Self {
+        let mut f = Self::empty(key);
         f.batch_id = f.import("batch", 0, count, 0);
         f
     }
@@ -369,4 +372,113 @@ fn undo_and_restore_finish_for_a_batch_written_before_coded_notes() {
     assert_ne!(status(&f), "reverted");
     let notes = summary(&f);
     assert_eq!(notes["noteDetails"].as_array().map(Vec::len), Some(2), "the undo and the restore");
+}
+
+#[test]
+fn mixed_writes_stamp_every_outbox_event_including_doctor_tombstones() {
+    let f = Fixture::empty(None);
+    let pause = f.vault.search().pause();
+    let batch = f.import("batch", 2, 2, 0);
+    let vault = &f.vault;
+    // Pausing the consumer keeps the complete event history for these writes. Check after
+    // each writer so a later event for the same page cannot hide a missing stamp.
+    let assert_stamps = || {
+        vault
+            .store()
+            .read(Db::Archive, |s| {
+                let stale = s.query(
+                    "SELECT e.page_id,e.seq FROM search_outbox e
+                LEFT JOIN search_page_changes c ON c.page_id=e.page_id
+                WHERE c.last_seq IS NULL OR c.last_seq<e.seq",
+                    (),
+                    |r| Ok((r.get::<i64>(0)?, r.get::<i64>(1)?)),
+                )?;
+                assert!(stale.is_empty(), "uncovered outbox events: {stale:?}");
+                Ok(())
+            })
+            .unwrap();
+    };
+    assert_stamps();
+    let url = "https://batch.example/page/2";
+    crate::set_notes(
+        vault,
+        crate::SetNotesRequest { url: url.into(), notes: "note".into(), source_profile: None },
+    )
+    .unwrap();
+    assert_stamps();
+    crate::replace_tags(
+        vault,
+        crate::ReplaceTagsRequest {
+            url: url.into(),
+            tags: vec!["tag".into()],
+            source_profile: None,
+        },
+    )
+    .unwrap();
+    assert_stamps();
+    let page = vault
+        .store()
+        .read(Db::Archive, |s| {
+            s.query_one("SELECT id FROM pages WHERE url='https://batch.example/page/2'", (), |r| {
+                Ok(r.get::<i64>(0)?)
+            })
+        })
+        .unwrap();
+    crate::archive::set_enrichment_text(vault, page, "enrichment").unwrap();
+    assert_stamps();
+    revert_import_batch(vault, batch).unwrap();
+    assert_stamps();
+    restore_import_batch(vault, batch).unwrap();
+    assert_stamps();
+    vault
+        .store()
+        .write(Db::Archive, Priority::Batch, move |s| {
+            // Move the URL's visits to the other page; refresh both ends as ingest does.
+            let next = s.query_one(
+                "SELECT id FROM pages WHERE url='https://batch.example/page/3'",
+                (),
+                |r| Ok(r.get::<i64>(0)?),
+            )?;
+            s.execute("UPDATE urls SET page_id=?2 WHERE page_id=?1", [page, next])?;
+            for id in [page, next] {
+                crate::archive::search_documents::refresh(s, id)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_stamps();
+    vault
+        .store()
+        .write(Db::Archive, Priority::Batch, |s| {
+            // A corrupt pending upsert for a missing page forces Doctor's delete path.
+            s.execute("INSERT INTO search_outbox(page_id,change) VALUES(999,'upsert')", ())?;
+            Ok(())
+        })
+        .unwrap();
+    crate::repair_health_issues(vault).unwrap();
+    assert_stamps();
+    let history = vault
+        .store()
+        .read(Db::Archive, |s| {
+            s.query("SELECT page_id,MAX(seq) FROM search_outbox GROUP BY page_id", (), |r| {
+                Ok((r.get::<i64>(0)?, r.get::<i64>(1)?))
+            })
+        })
+        .unwrap();
+    drop(pause);
+    vault.search().cycle().unwrap();
+    vault
+        .store()
+        .read(Db::Archive, move |s| {
+            for (page, highest) in history {
+                let stamp = s.query_one(
+                    "SELECT last_seq FROM search_page_changes WHERE page_id=?1",
+                    [page],
+                    |r| Ok(r.get::<i64>(0)?),
+                )?;
+                assert!(stamp >= highest);
+            }
+            Ok(())
+        })
+        .unwrap();
 }

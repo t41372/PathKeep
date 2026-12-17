@@ -62,7 +62,7 @@ use self::writer::EncryptedWriter;
 use zeroize::Zeroizing;
 
 use crate::atomic_file;
-use crate::keys::{DataKey, KeyPurpose, SubKey};
+use crate::keys::{DataKey, SubKey};
 
 /// The default plaintext block cache size.
 pub const DEFAULT_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -76,7 +76,7 @@ pub struct EncryptedDirectory {
 
 struct Inner {
     root: PathBuf,
-    key: SubKey,
+    key: Arc<SubKey>,
     key_id: [u8; 16],
     cache: Arc<BlockCache>,
     integrity: Arc<IntegrityLog>,
@@ -91,14 +91,54 @@ impl EncryptedDirectory {
         data_key: &DataKey,
         cache_bytes: usize,
     ) -> io::Result<EncryptedDirectory> {
-        Self::open_key(root, data_key.derive(KeyPurpose::SearchIndex), cache_bytes)
+        Self::open_with_subkey(
+            root,
+            Arc::new(
+                data_key.derive(
+                    vault_layout::spec(vault_layout::ArtifactId::Search)
+                        .file_key
+                        .expect("search purpose"),
+                ),
+            ),
+            cache_bytes,
+        )
+    }
+
+    /// Opens an index whose key is derived for `purpose`. Two indexes under one data key need
+    /// different purposes: the folder they live in plays no part in their key.
+    pub fn open_for(
+        root: &Path,
+        data_key: &DataKey,
+        purpose: vault_layout::KeyPurpose,
+        cache_bytes: usize,
+    ) -> io::Result<EncryptedDirectory> {
+        Self::open_with_subkey(root, Arc::new(data_key.derive(purpose)), cache_bytes)
     }
 
     pub(crate) fn open_artifacts(root: &Path, key: &DataKey) -> io::Result<Self> {
-        Self::open_key(root, key.derive(KeyPurpose::BundleArtifacts), 0)
+        Self::open_with_subkey(
+            root,
+            Arc::new(
+                key.derive(
+                    vault_layout::spec(vault_layout::ArtifactId::PortableArtifacts)
+                        .file_key
+                        .expect("artifact purpose"),
+                ),
+            ),
+            0,
+        )
     }
 
-    fn open_key(root: &Path, key: SubKey, cache_bytes: usize) -> io::Result<Self> {
+    /// Opens a directory for a service entrusted with only its own derived key.
+    /// Writes `data` sealed as one whole file, like `atomic_write`, without syncing it: see
+    /// `atomic_file::replace_unsynced`.
+    pub fn write_unsynced(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        let cipher = FileCipher::new_file(&self.inner.key, &self.inner.key_id);
+        let sealed = format::seal_whole_file(&cipher, &FileName(path), data);
+        atomic_file::replace_unsynced(&self.path(path), &sealed)
+    }
+
+    pub fn open_with_subkey(root: &Path, key: Arc<SubKey>, cache_bytes: usize) -> io::Result<Self> {
         if !root.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -172,6 +212,9 @@ impl Directory for EncryptedDirectory {
         Ok(Arc::new(opened))
     }
 
+    // Does not wait for a program holding the file (`vault_fs`): tantivy keeps a file it could
+    // not delete and tries again at its next garbage collection, and a wait here would hold up
+    // the commit that collects while a reader still has the segment open.
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         fs::remove_file(self.path(path)).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {

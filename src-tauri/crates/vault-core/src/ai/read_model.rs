@@ -1,33 +1,26 @@
 //! Responsibilities: expose AI readiness, serving state, counters and queue controls.
 //! Not responsible for: provider execution, indexing loops or database ownership.
-//! Failure modes: status opens another archive, metadata counters disagree with rows,
-//! recent-job pages hide work, or a read mutates recovery state.
+//! Failure modes: status opens another archive, counts mix models, recent-job pages hide work,
+//! a read mutates recovery state, or an index read from another archive reads as ready.
 //!
 //! Operations receive Vault and use its Intelligence read pool.
 
-use super::native_ledger::{
-    ai_embedding_token_estimate, ai_embeddings_storage_bytes, lineage_embedding_count,
-    load_index_ledger, semantic_index_staleness_reason,
-};
+use super::native_ledger::load_index_ledger;
+use super::page_vectors::{self, Freshness, Generation};
 use super::provider::ProviderReadiness;
 use super::*;
 use crate::models::{AiServingIndex, BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID, StaticEmbeddingStatus};
-use vault_store::{Db, OptionalRow, Session, params_owned as params};
+use vault_store::{Db, Session};
 
 /// Reports semantic-index readiness, queue state, and storage/readiness notes.
 pub fn ai_index_status(vault: &crate::Vault) -> Result<AiIndexStatus> {
     let paths = vault.paths();
     let config = vault.config();
-    let watermark = super::native_ledger::current_source_watermark(vault)?;
     let vectors = semantic_vector_state(vault)?;
-    #[cfg(test)]
-    vault.vector_generations.test_hook("status_before_db");
     let static_embedding = static_embedding_status(paths, config);
-    let paths = paths.clone();
     let config = config.clone();
     vault.read(Db::Intelligence, move |s| {
-        let mut status =
-            ai_index_status_from(&paths, &config, s, watermark, vectors, static_embedding)?;
+        let mut status = ai_index_status_from(&config, s, vectors, static_embedding)?;
         if !config.initialized && config.ai.enabled {
             status.state = "blocked".into();
             status.ready = false;
@@ -38,101 +31,48 @@ pub fn ai_index_status(vault: &crate::Vault) -> Result<AiIndexStatus> {
     })
 }
 
-/// File reads stay outside database closures so vector I/O never holds a read session.
+/// File reads stay outside database closures so index I/O never holds a read session.
 struct SemanticVectorState {
     index: crate::SemanticIndexState,
-    selected_count: u64,
-    serving_count: u64,
-    text_format_outdated: bool,
-    sidecar_bytes: u64,
-    selected_lineage: Option<String>,
-    serving_lineage: Option<String>,
-    /// The visits the serving generation covers, as recorded when it was published.
-    serving_visits: Option<u64>,
+    /// The chosen model's published index and where it stands.
+    chosen: Option<(Generation, Freshness)>,
+    /// The serving model's.
+    serving: Option<(Generation, Freshness)>,
+    bytes: u64,
 }
 
 fn semantic_vector_state(vault: &crate::Vault) -> Result<SemanticVectorState> {
     let index = crate::semantic_index::load_state(vault)?;
-    let selected = index
-        .chosen
-        .as_ref()
-        .map(|p| super::generations::resolve(vault, &p.provider_id, &p.model))
-        .transpose()?
-        .flatten();
-    let serving = if index.serving == index.chosen {
-        selected.clone()
-    } else {
-        index
-            .serving
-            .as_ref()
-            .map(|p| super::generations::resolve(vault, &p.provider_id, &p.model))
-            .transpose()?
-            .flatten()
-    };
-    let count = |lease: &Option<Arc<super::generations::GenerationLease>>,
-                 pair: &Option<crate::EmbeddingIndexRef>| {
-        lease.as_ref().zip(pair.as_ref()).map_or(0, |(lease, pair)| {
-            FlatVectorIndex::open(lease.paths(), &pair.provider_id, &pair.model)
-                .map_or(0, |i| i.len() as u64)
+    let read = |pair: &Option<crate::EmbeddingIndexRef>| -> Result<_> {
+        Ok(match pair {
+            Some(pair) => page_vectors::published(vault, &pair.provider_id, &pair.model)?,
+            None => None,
         })
     };
-    let selected_count = count(&selected, &index.chosen);
-    let serving_count = count(&serving, &index.serving);
-    let text_format_outdated = selected
-        .as_ref()
-        .map(|lease| {
-            let metadata = lease.metadata()?;
-            Ok::<_, anyhow::Error>(metadata.pages.is_some_and(|h| {
-                h.embedded_text.as_deref()
-                    != Some(super::embedding_prompt::embedded_text_tag(&metadata.model).as_str())
-            }))
-        })
-        .transpose()
-        .unwrap_or(Some(true))
-        .unwrap_or(false);
-    // Provenance remains useful diagnostic data even when the pointer's files are gone.
-    // Pass only this identity to the reader, never the pin that protected file inspection.
-    let selected_lineage = if let Some(lease) = &selected {
-        Some(lease.lineage().to_owned())
-    } else if let Some(pair) = index.chosen.clone() {
-        vault.read(Db::Intelligence, move |s| {
-            if let Some(pointer) = super::generations::pointer(s, &pair.provider_id, &pair.model)? {
-                return Ok(pointer.split('/').nth(1).map(str::to_owned));
-            }
-            // A moved v0.4.0 index that is not served yet keeps its rows under `legacy`, so status
-            // says its vectors are missing and a pass is needed, not that nothing was indexed.
-            let note = super::generations::recovery_note(s, &pair.provider_id, &pair.model)?;
-            Ok(note
-                .filter(|note| {
-                    matches!(
-                        note.as_str(),
-                        super::generations::LEGACY_NEEDS_PASS
-                            | super::generations::LEGACY_WAS_READY
-                    )
-                })
-                .map(|_| "legacy".to_owned()))
-        })?
-    } else {
-        None
-    };
+    let chosen = read(&index.chosen)?;
+    let serving =
+        if index.serving == index.chosen { chosen.clone() } else { read(&index.serving)? };
     Ok(SemanticVectorState {
         index,
-        sidecar_bytes: ai_sidecar::sidecar_storage_bytes(vault.paths()),
-        selected_count,
-        serving_count,
-        text_format_outdated,
-        selected_lineage,
-        serving_lineage: serving.as_ref().map(|lease| lease.lineage().to_owned()),
-        serving_visits: serving.as_ref().and_then(|lease| lease.metadata().ok()?.visits),
+        chosen,
+        serving,
+        bytes: ai_sidecar::sidecar_storage_bytes(vault.paths()),
     })
 }
 
-/// Combines database counters with the vector and model file state read before this session.
+/// When an index was last published, for an index whose ledger row has no time. A first build
+/// publishes its manifest before it read a page: until a page is in it, nothing was indexed.
+fn published_at(generation: &Generation) -> Option<String> {
+    if !generation.complete && generation.pages == 0 && generation.vectors == 0 {
+        return None;
+    }
+    chrono::DateTime::from_timestamp_millis(generation.built_at).map(|at| at.to_rfc3339())
+}
+
+/// Combines database counters with the index and model file state read before this session.
 fn ai_index_status_from(
-    _paths: &ProjectPaths,
     config: &AppConfig,
     connection: &Session<'_>,
-    watermark: i64,
     vectors: SemanticVectorState,
     static_embedding: Option<StaticEmbeddingStatus>,
 ) -> Result<AiIndexStatus> {
@@ -148,78 +88,21 @@ fn ai_index_status_from(
         &[AiQueueJobType::IndexBuild, AiQueueJobType::IndexClear],
     )?;
 
-    let provider_id = config.ai.embedding_provider_id.clone();
     let provider_readiness = embedding_provider_readiness(config);
-    let ledger = if let Some(provider_id) = provider_id.as_deref() {
-        provider_readiness
-            .selected_model
-            .as_deref()
-            .map(|model| load_index_ledger(connection, provider_id, model))
-            .transpose()?
-            .unwrap_or_default()
-    } else {
-        AiIndexLedgerRow::default()
+    let ledger = match &queue_status.semantic_index.chosen {
+        Some(pair) => load_index_ledger(connection, &pair.provider_id, &pair.model)?,
+        None => AiIndexLedgerRow::default(),
     };
-    let indexed_items = if let Some((provider_id, model)) =
-        provider_id.as_deref().zip(provider_readiness.selected_model.as_deref())
-    {
-        if let Some(lineage) = &vectors.selected_lineage {
-            lineage_embedding_count(connection, provider_id, model, lineage)?
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-    let semantic_vector_count = vectors.selected_count;
-    // The index has no vectors although something shows it held some, while the provider can be
-    // used (an unusable one is reported as degraded on its own). Its lineage's rows show it, and so
-    // does the ledger's recovery note, kept while a generation a pointer named is lost or a v0.4.0
-    // index waits for its move. The ledger's time does not: a Clear and a pass with nothing to
-    // embed (an archive with no visits yet) record it too, and leave no vectors.
-    let held_vectors = indexed_items > 0
-        || provider_id
-            .as_deref()
-            .zip(provider_readiness.selected_model.as_deref())
-            .map(|(provider, model)| super::generations::recovery_note(connection, provider, model))
-            .transpose()?
-            .flatten()
-            .is_some();
-    let vectors_missing =
-        provider_readiness.available && semantic_vector_count == 0 && held_vectors;
-    let semantic_sidecar_bytes = vectors.sidecar_bytes;
-    let semantic_metadata_bytes = ai_embeddings_storage_bytes(connection)?;
-    let estimated_embedding_tokens = ai_embedding_token_estimate(connection)?;
-    let staleness_reason = provider_id
-        .as_deref()
-        .zip(provider_readiness.selected_model.as_deref())
-        .map(|(_provider_id, _model)| {
-            semantic_index_staleness_reason(
-                connection,
-                ledger.source_watermark,
-                watermark,
-                ledger.last_indexed_at.as_deref(),
-                vectors.text_format_outdated,
-                indexed_items,
-            )
-        })
-        .transpose()?
-        .flatten();
-    let last_indexed_at = if ledger.last_indexed_at.is_some() {
-        ledger.last_indexed_at.clone()
-    } else if let Some((provider, model)) =
-        provider_id.as_deref().zip(provider_readiness.selected_model.as_deref())
-    {
-        if let Some(lineage) = &vectors.selected_lineage {
-            connection.query_one("SELECT last_indexed_at FROM ai_embedding_totals WHERE provider_id=?1 AND model=?2 AND lineage=?3",params![provider,model,lineage],|r| Ok(r.get::<Option<String>>(0)?)).optional()?.flatten()
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    // F3: readiness keys off the REAL vector count, not the SQLite metadata-row count — "ready" must
-    // mean "there are vectors semantic search can actually match", never "we recorded N rows".
+    let chosen = vectors.chosen.as_ref().map(|(generation, _)| generation);
+    let indexed_items = chosen.map_or(0, |g| g.pages);
+    let semantic_vector_count = chosen.map_or(0, |g| g.vectors);
+    // A complete index of pages whose texts the service made no vectors for; an unusable
+    // service is reported as degraded on its own.
+    let vectors_missing = provider_readiness.available
+        && chosen.is_some_and(|g| g.complete && g.pages > 0 && g.vectors == 0);
+    let staleness_reason =
+        vectors.chosen.as_ref().and_then(|(g, freshness)| page_vectors::staleness(g, *freshness));
+    let last_indexed_at = ledger.last_indexed_at.clone().or_else(|| chosen.and_then(published_at));
     // Search reads the serving index: while a newly chosen model's index is built, the previous
     // complete one still answers, through the service it was made with, so semantic search stays
     // available while that service can be used (History reads `ready`).
@@ -227,33 +110,17 @@ fn ai_index_status_from(
         && queue_status.semantic_index.serving == queue_status.semantic_index.chosen;
     let serving = match &queue_status.semantic_index.serving {
         Some(pair) => {
-            // The count published with the generation: the lineage's own rises as an update saves
-            // rows, before it is published or after it stopped. A generation from before that was
-            // recorded falls back to the lineage's.
-            let lineage_count = || -> Result<i64> {
-                Ok(match &vectors.serving_lineage {
-                    Some(lineage) => lineage_embedding_count(
-                        connection,
-                        &pair.provider_id,
-                        &pair.model,
-                        lineage,
-                    )?,
-                    None => 0,
-                })
-            };
-            let items = match vectors.serving_visits {
-                Some(visits) => visits as i64,
-                None => lineage_count()?,
-            };
             let at = if chosen_serves {
                 last_indexed_at.clone()
             } else {
-                load_index_ledger(connection, &pair.provider_id, &pair.model)?.last_indexed_at
+                load_index_ledger(connection, &pair.provider_id, &pair.model)?
+                    .last_indexed_at
+                    .or_else(|| vectors.serving.as_ref().and_then(|(g, _)| published_at(g)))
             };
             Some(AiServingIndex {
                 provider_id: pair.provider_id.clone(),
                 model: pair.model.clone(),
-                indexed_items: items as usize,
+                indexed_items: vectors.serving.as_ref().map_or(0, |(g, _)| g.pages) as usize,
                 last_indexed_at: at,
                 chosen: chosen_serves,
             })
@@ -267,7 +134,12 @@ fn ai_index_status_from(
             config.ai.embedding_providers.iter().any(|p| p.id == pair.provider_id && p.enabled)
         })
     };
-    let ready = vectors.serving_count > 0 && serving_usable;
+    // An index read from another archive serves nothing until every page is checked again.
+    let ready = vectors
+        .serving
+        .as_ref()
+        .is_some_and(|(g, freshness)| g.vectors > 0 && *freshness != Freshness::OtherArchive)
+        && serving_usable;
     let (state, warning, warning_code) = ai_index_state_and_warning(
         config,
         &provider_readiness,
@@ -298,9 +170,7 @@ fn ai_index_status_from(
         failed_jobs: queue_status.failed,
         recent_jobs: queue_status.recent_jobs,
         recent_jobs_next_cursor: queue_status.recent_jobs_next_cursor,
-        semantic_sidecar_bytes,
-        semantic_metadata_bytes,
-        estimated_embedding_tokens,
+        semantic_sidecar_bytes: vectors.bytes,
         warning,
         warning_code,
     })
@@ -420,12 +290,14 @@ fn static_embedding_status(
     } else {
         provider.default_model.as_str()
     };
-    let model_dir = model_dir_for_repo(paths, repo);
-    let model_downloaded = model_files_verified(&model_dir, DEFAULT_STATIC_MODEL_FILES);
+    let model_dir = open_model_directory(paths, repo).ok();
+    let files = builtin_model_files().ok()?;
+    let verified = model_dir.as_ref().filter(|dir| model_files_verified(dir.path(), files));
+    let model_downloaded = verified.is_some();
     // On-disk size only AFTER the files are present + verified; 0 before download (the FE shows a
     // static pre-download estimate). Summed from the real files so the Settings card states the honest
     // footprint instead of a guess.
-    let model_size_bytes = if model_downloaded { static_model_size_bytes(&model_dir) } else { 0 };
+    let model_size_bytes = verified.map_or(0, |dir| static_model_size_bytes(dir.path(), files));
     Some(StaticEmbeddingStatus {
         provider_id: provider.id.clone(),
         model_repo: repo.to_string(),
@@ -444,8 +316,8 @@ fn static_embedding_status(
 /// A missing/unreadable file contributes 0 (defensive — the caller only calls this once the model is
 /// present + verified, so every file should exist; a transient stat failure must not panic the status
 /// read). One `stat` per file (3 files), so this is cheap.
-fn static_model_size_bytes(model_dir: &std::path::Path) -> u64 {
-    DEFAULT_STATIC_MODEL_FILES
+fn static_model_size_bytes(model_dir: &std::path::Path, files: &[ModelFile]) -> u64 {
+    files
         .iter()
         .map(|file| {
             std::fs::metadata(model_dir.join(file.name)).map(|meta| meta.len()).unwrap_or(0)
@@ -479,12 +351,17 @@ pub fn recoverable_ai_jobs(vault: &crate::Vault) -> Result<u32> {
     ai_queue::count_recoverable_ai_jobs(vault, AI_QUEUE_RECOVERY_STALE_SECONDS)
 }
 
-/// Synchronizes persisted queue pause/resume controls with updated Settings.
+/// Makes the saved jobs follow the updated Settings: semantic search turned off ends its builds,
+/// and the queue's pause holds or releases the waiting jobs.
 pub fn reconcile_ai_queue_controls(
     vault: &crate::Vault,
     previous_config: &AppConfig,
     next_config: &AppConfig,
 ) -> Result<()> {
+    let indexes = |config: &AppConfig| config.ai.enabled && config.ai.semantic_index_enabled;
+    if indexes(previous_config) && !indexes(next_config) {
+        ai_queue::cancel_index_builds(vault)?;
+    }
     if previous_config.ai.job_queue_paused != next_config.ai.job_queue_paused {
         if next_config.ai.job_queue_paused {
             ai_queue::pause_queued_jobs(vault)?;
@@ -559,11 +436,31 @@ pub fn preview_ai_integrations(
     paths: &ProjectPaths,
     config: &AppConfig,
 ) -> Result<AiIntegrationPreview> {
-    let executable = std::env::current_exe()
-        .ok()
+    preview_integrations_for_executable(
+        paths,
+        config,
+        std::env::current_exe().ok().as_deref(),
+        &vault_build::AppImageEnv::current(),
+    )
+}
+
+fn preview_integrations_for_executable(
+    paths: &ProjectPaths,
+    config: &AppConfig,
+    executable: Option<&std::path::Path>,
+    environment: &vault_build::AppImageEnv,
+) -> Result<AiIntegrationPreview> {
+    let package = executable.and_then(|path| environment.package_for(path));
+    let executable = package
+        .or(executable)
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "<path-to-pathkeep>".to_string());
-    let mcp_command = format!("{executable} --worker mcp-server");
+    let mcp_command = if package.is_some() {
+        // The copyable shell command needs one word even when the AppImage name contains spaces.
+        format!("'{}' --worker mcp-server", executable.replace('\'', "'\\''"))
+    } else {
+        format!("{executable} --worker mcp-server")
+    };
     let codex_skill = "# PathKeep Search\n\nUse this skill when the user wants evidence from PathKeep.\n\n1. Make sure the local MCP server is configured in your Codex MCP settings.\n2. Use the `search_history` tool to find visits relevant to the question.\n3. Quote the visit date, URL, and profile when answering.\n\nIf the archive is encrypted, remind the user that the database key must be available in the system keyring before MCP queries can work.\n".to_string();
     let mcp_config = json!({
         "mcpServers": {
@@ -622,10 +519,9 @@ pub fn preview_ai_integrations(
         ],
         generated_files: vec![
             crate::models::GeneratedFile {
-                relative_path: "integrations/pathkeep-mcp.json".to_string(),
+                relative_path: vault_layout::spec(vault_layout::ArtifactId::McpIntegration).path.relative().to_string(),
                 absolute_path: Some(
-                    paths.app_root
-                        .join("integrations/pathkeep-mcp.json")
+                    paths.artifact_path(vault_layout::ArtifactId::McpIntegration)
                         .display()
                         .to_string(),
                 ),
@@ -633,10 +529,9 @@ pub fn preview_ai_integrations(
                 contents: serde_json::to_string_pretty(&mcp_config)?,
             },
             crate::models::GeneratedFile {
-                relative_path: "integrations/codex-pathkeep-skill/SKILL.md".to_string(),
+                relative_path: vault_layout::spec(vault_layout::ArtifactId::SkillIntegration).path.relative().to_string(),
                 absolute_path: Some(
-                    paths.app_root
-                        .join("integrations/codex-pathkeep-skill/SKILL.md")
+                    paths.artifact_path(vault_layout::ArtifactId::SkillIntegration)
                         .display()
                         .to_string(),
                 ),
@@ -650,4 +545,42 @@ pub fn preview_ai_integrations(
             vec!["MCP and skill integration are both disabled in Settings right now.".to_string()]
         },
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod appimage_tests {
+    use super::*;
+
+    #[test]
+    fn appimage_mcp_client_can_launch_after_the_mount_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::project_paths_with_root(dir.path());
+        let desktop = dir.path().join(".mount_PathKeep/usr/bin/pathkeep-desktop");
+        let image = dir.path().join("PathKeep Desktop.AppImage");
+        std::fs::write(&image, []).unwrap();
+        for (appdir, expected) in [(None, &desktop), (desktop.parent(), &image)] {
+            let environment = vault_build::AppImageEnv {
+                appdir: appdir.map(Into::into),
+                appimage: Some(image.clone()),
+            };
+            let preview = preview_integrations_for_executable(
+                &paths,
+                &AppConfig::default(),
+                Some(&desktop),
+                &environment,
+            )
+            .unwrap();
+            let config: serde_json::Value =
+                serde_json::from_str(&preview.generated_files[0].contents).unwrap();
+            let server = &config["mcpServers"]["pathkeep"];
+            assert_eq!(server["command"], expected.to_str().unwrap());
+            assert_eq!(server["args"], json!(["--worker", "mcp-server"]));
+            let word = if appdir.is_some() {
+                format!("'{}'", expected.display())
+            } else {
+                expected.display().to_string()
+            };
+            assert_eq!(preview.mcp_command, format!("{word} --worker mcp-server"));
+        }
+    }
 }

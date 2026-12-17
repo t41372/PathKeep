@@ -109,16 +109,35 @@ impl DictionaryBuilder {
                 right.key.len().cmp(&left.key.len()).then_with(|| left.order.cmp(&right.order))
             });
         }
-        Dictionary { entries_by_first: self.entries_by_first }
+        let ascii_starts = self
+            .entries_by_first
+            .keys()
+            .filter(|first| first.is_ascii())
+            .fold(0u128, |starts, first| starts | (1u128 << u32::from(*first)));
+        let ascii_key = self
+            .entries_by_first
+            .values()
+            .flatten()
+            .any(|entry| entry.key.iter().all(char::is_ascii));
+        Dictionary { entries_by_first: self.entries_by_first, ascii_starts, ascii_key }
     }
 }
 
 struct Dictionary {
     entries_by_first: HashMap<char, Vec<Entry>>,
+    /// The ASCII characters some key starts with, one bit each: any other ASCII character
+    /// stays as it is without a lookup.
+    ascii_starts: u128,
+    /// Whether some key is ASCII only. None is in these tables (`SQL隱碼攻擊` starts with
+    /// ASCII but goes on in Chinese), so an ASCII text, which most URLs are, converts to itself.
+    ascii_key: bool,
 }
 
 impl Dictionary {
     fn convert(&self, input: &str) -> String {
+        if !self.ascii_key && input.is_ascii() {
+            return input.to_owned();
+        }
         let input_chars = input.chars().collect::<Vec<_>>();
         let mut converted = String::with_capacity(input.len());
         let mut index = 0usize;
@@ -137,8 +156,12 @@ impl Dictionary {
     }
 
     fn longest_match_at(&self, input: &[char], index: usize) -> Option<&Entry> {
+        let first = input[index];
+        if first.is_ascii() && self.ascii_starts & (1u128 << u32::from(first)) == 0 {
+            return None;
+        }
         self.entries_by_first
-            .get(&input[index])?
+            .get(&first)?
             .iter()
             .find(|entry| input.get(index..index + entry.key.len()) == Some(entry.key.as_ref()))
     }

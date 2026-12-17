@@ -9,7 +9,7 @@ import {
   useQuery,
   type QueryClient,
 } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { annotationsClient } from '@/lib/backend-client/annotations'
 import type {
   IndexerState,
@@ -27,6 +27,8 @@ import { queryKeys } from '@/lib/query'
 import { useDashboard, useSnapshot } from '@/lib/queries/app'
 import type {
   AiSearchNote,
+  AiSearchResponse,
+  AiServingIndex,
   HistoryEntry,
   HistoryQueryResponse,
 } from '@/lib/types'
@@ -46,12 +48,22 @@ const key = (...parts: unknown[]) => [
 
 /**
  * Search reads the user's notes and tags (full text, `note:`, `tag:`), so a
- * saved note or tag makes cached results stale; without this a `tag:` search
- * run before tagging would keep showing nothing for five minutes.
+ * saved note or tag can change what a search finds. A search on screen keeps
+ * its rows; it looks at the index again and offers to search again.
  */
 export function invalidateSearches(client: QueryClient) {
   void client.invalidateQueries({ queryKey: searchRevisionKey })
 }
+
+/**
+ * Each semantic search the screen asks for: a visit to the page, another
+ * text or filter, showing semantic results again, or "Search again". Its
+ * answer is kept as it came, outside `archiveData`, so a backup or import
+ * never asks it again by itself. Going back to an earlier text asks again
+ * too: the backend ends the search History was paging when a new one
+ * arrives, so the earlier answer's cursor is gone.
+ */
+let semanticRuns = 0
 
 const PAGE_SIZE = 100
 const SEMANTIC_PAGE_SIZE = 50
@@ -69,6 +81,15 @@ function fromEntry(entry: HistoryEntry): VisitItem {
   }
 }
 
+/**
+ * A note about how a semantic search ran, said under its status line.
+ * Similar spellings are about the words and get their own line.
+ */
+export type SemanticSearchNote = Exclude<
+  AiSearchNote,
+  { code: 'similarSpellings' }
+>
+
 /** What a search knows so far. */
 export interface SearchStatus {
   /** Matching pages; a lower bound until `exact`. */
@@ -81,7 +102,16 @@ export interface SearchStatus {
   coverageComplete: boolean
   indexer: IndexerState | null
   /** What a semantic search fell back to or ran on instead; empty for the others. */
-  notes: AiSearchNote[]
+  notes: SemanticSearchNote[]
+  /** Semantic search: the index that answered, which the line under the count names. */
+  servedBy: AiServingIndex | null
+  /**
+   * No page has the exact words, so these are pages spelled close to them
+   * (a semantic search: its word matches are).
+   */
+  similarSpellings: boolean
+  /** The person stopped the search; what it found so far is shown. */
+  stopped: boolean
 }
 
 /** The pages of a visit list, flattened. */
@@ -95,7 +125,14 @@ export interface VisitList {
   hasNextPage: boolean
   isFetchingNextPage: boolean
   fetchNextPage: () => void
+  /** A later page couldn't load; the rows above stay. Searches only. */
+  moreError: Error | null
+  /** The index holds changes these search results don't. */
+  newer: boolean
+  /** Ask again: the timeline's read, or the search from its start. */
   refetch: () => void
+  /** End the streamed search where it is; null where there is none to end. */
+  stop: (() => void) | null
 }
 
 /**
@@ -165,20 +202,29 @@ export function useVisitList(
   if (!search.regexError && lastValid !== typed) setLastValid(typed)
   const stream = useSearchStream(search.regexError ? lastValid : typed)
 
-  // Results belong to the index that answered: a newly published one (an
-  // update, or the chosen model's index replacing the previous model's) asks
-  // again, so the rows and the line naming their index never disagree.
-  const serving = useSnapshot().aiStatus.serving
+  // Results belong to the index that answered. A newly published one (an
+  // update, or the chosen model's index replacing the previous model's)
+  // doesn't ask again by itself: the line under the count keeps naming the
+  // index that answered, and the screen offers to search again.
+  const serving = useSnapshot().aiStatus.serving ?? null
+  // The backend keeps the search waiting for its next page until the screen
+  // stops showing its results: another mode, the search cleared, the screen
+  // turned off or left. Showing them again asks again.
+  const showingSemantic = enabled && semantic
+  const asked = showingSemantic ? JSON.stringify([search.text, filters]) : null
+  const [run, setRun] = useState(() => ({ asked, n: ++semanticRuns }))
+  if (run.asked !== asked) setRun({ asked, n: ++semanticRuns })
+  // A semantic search shows the last one's rows (dimmed) until it answers only
+  // while semantic results stay on screen. Once the screen leaves them (the
+  // search cleared, or full text), the next one starts from its skeleton, as a
+  // full-text search does: its stream drops the old rows on the way out.
+  const [session, setSession] = useState({ id: 0, semantic })
+  if (session.semantic !== semantic)
+    setSession({ id: session.id + (semantic ? 1 : 0), semantic })
   const smart = useInfiniteQuery({
-    enabled: enabled && semantic,
-    queryKey: key(
-      'semantic',
-      search.text,
-      filters,
-      serving?.providerId,
-      serving?.model,
-      serving?.lastIndexedAt,
-    ),
+    enabled: showingSemantic,
+    queryKey: ['history-semantic', search.text, filters, run.n, session.id],
+    staleTime: Infinity,
     initialPageParam: null as string | null,
     // Filters apply to every visit before ranking, so pages and the count are the filtered ones.
     queryFn: ({ pageParam }) =>
@@ -193,8 +239,22 @@ export function useVisitList(
         cursor: pageParam,
       }),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[4] === session.id ? previous : undefined,
   })
+  useEffect(() => {
+    if (!showingSemantic) return
+    return () => void intelligenceClient.endHistorySearch().catch(() => {})
+  }, [showingSemantic])
+
+  const first = smart.data?.pages[0]
+  const [answer, setAnswer] = useState<{
+    page: AiSearchResponse
+    serving: AiServingIndex | null
+  } | null>(null)
+  if (first && !smart.isPlaceholderData && answer?.page !== first)
+    setAnswer({ page: first, serving })
+  const servedBy = answer && answer.page === first ? answer.serving : null
 
   const shown = stream.current ?? stream.placeholder
   const items = useMemo(() => {
@@ -234,6 +294,9 @@ export function useVisitList(
             coverageComplete: last.coverageComplete,
             indexer: current?.indexer ?? last.indexer,
             notes: [],
+            servedBy: null,
+            similarSpellings: last.similarSpellings ?? false,
+            stopped: current?.stopped ?? false,
           }
         : null,
       isPending: enabled && shown === null,
@@ -242,12 +305,18 @@ export function useVisitList(
       hasNextPage: stream.hasNextPage,
       isFetchingNextPage: current?.loadingNext ?? false,
       fetchNextPage: stream.fetchNextPage,
-      refetch: stream.refetch,
+      moreError: current?.moreError ? new Error(current.moreError) : null,
+      newer: stream.newer,
+      refetch: stream.searchAgain,
+      stop: stream.stop,
     }
   }
 
   const active = semantic ? smart : timeline
-  const first = smart.data?.pages[0]
+  // Similar spellings get their own line; the others go under the semantic status.
+  const notes = first?.noteCodes ?? []
+  // A later page failed: the pages above stay, with the error at the end.
+  const moreError = semantic && smart.isFetchNextPageError ? smart.error : null
   return {
     items,
     search:
@@ -258,17 +327,41 @@ export function useVisitList(
             sorting: false,
             coverageComplete: first.searchState?.coverageComplete ?? true,
             indexer: first.searchState?.indexer ?? null,
-            notes: first.noteCodes ?? [],
+            notes: notes.filter(
+              (note): note is SemanticSearchNote =>
+                note.code !== 'similarSpellings',
+            ),
+            servedBy,
+            similarSpellings: notes.some(
+              (note) => note.code === 'similarSpellings',
+            ),
+            stopped: false,
           }
         : null,
     isPending: enabled && (semantic || search.text === '') && active.isPending,
     isPlaceholder: active.isPlaceholderData,
-    error: active.error,
-    hasNextPage: active.hasNextPage,
+    error: moreError ? null : active.error,
+    hasNextPage: active.hasNextPage && moreError === null,
     isFetchingNextPage: active.isFetchingNextPage,
     fetchNextPage: () => void active.fetchNextPage(),
-    refetch: () => void active.refetch(),
+    moreError,
+    newer:
+      semantic &&
+      answer !== null &&
+      answer.page === first &&
+      servingKey(answer.serving) !== servingKey(serving),
+    refetch: semantic
+      ? () => setRun({ asked, n: ++semanticRuns })
+      : () => void active.refetch(),
+    stop: null,
   }
+}
+
+/** Which index answers semantic searches: another model, or an update of the same. */
+function servingKey(serving: AiServingIndex | null) {
+  return serving
+    ? `${serving.providerId}|${serving.model}|${serving.lastIndexedAt ?? ''}`
+    : ''
 }
 
 export interface BrowserOption {

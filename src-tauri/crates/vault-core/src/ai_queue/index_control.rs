@@ -37,6 +37,18 @@ pub(crate) fn payload_pair(
     Some(EmbeddingIndexRef { provider_id: id.clone(), model })
 }
 
+pub(super) fn requested_pair(
+    config: &AppConfig,
+    request: &AiIndexRequest,
+) -> Result<EmbeddingIndexRef> {
+    let pair = semantic_index::chosen(config)
+        .context("select an embedding provider in Settings before building the semantic index")?;
+    if request.provider_id.as_deref().is_some_and(|id| id != pair.provider_id) {
+        anyhow::bail!("Index builds must use the embedding provider chosen in Settings.");
+    }
+    Ok(pair)
+}
+
 pub(crate) fn request_index_job(
     s: &Session<'_>,
     config: &AppConfig,
@@ -46,14 +58,10 @@ pub(crate) fn request_index_job(
     if automatic && semantic_index::chosen(config).is_none() {
         return Ok(None);
     }
-    let pair = semantic_index::chosen(config)
-        .context("select an embedding provider in Settings before building the semantic index")?;
-    if request.provider_id.as_deref().is_some_and(|id| id != pair.provider_id) {
-        anyhow::bail!("Index builds must use the embedding provider chosen in Settings.");
-    }
+    let pair = requested_pair(config, request)?;
     let active = all_active_index_jobs(s)?;
     if automatic {
-        if !semantic_index::complete(s, &pair)?
+        if !(semantic_index::complete(s, &pair)? || semantic_index::left_by_v05(s, &pair)?)
             || active
                 .iter()
                 .any(|(_, payload)| payload_pair(payload, config).as_ref() == Some(&pair))
@@ -84,7 +92,7 @@ pub(crate) fn request_index_job(
     store::enqueue_index_job(s, &request, Some(&pair.model), config.ai.job_queue_paused).map(Some)
 }
 
-/// No legacy job may assume today's model, even at cursor zero. Keep its index files.
+/// No legacy job may assume today's model, even one that read nothing yet. Keep its index files.
 pub(crate) fn retire_ambiguous_progress(s: &Session<'_>) -> vault_store::Result<()> {
     let rows = s.query("SELECT id,payload_json FROM ai_jobs WHERE state IN ('queued','running','paused','stale') AND job_type IN ('index-build','index-clear')", (), |r| Ok((r.get::<i64>(0)?, r.get::<String>(1)?)))?;
     for (id, json) in rows {

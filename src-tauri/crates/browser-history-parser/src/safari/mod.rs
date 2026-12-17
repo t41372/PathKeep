@@ -6,7 +6,10 @@
 
 use crate::{
     ParseError, ParsedHistory,
-    observation::{capability_snapshot, capture_native_row, capture_native_rows, inspect_schema},
+    observation::{
+        capability_snapshot, capture_native_row, capture_native_rows, inspect_schema,
+        stream_native_table_source_evidence,
+    },
     types::{
         CapabilityCoverage, ContextEvidence, DatabaseInspection, EngagementEvidence,
         HistoryBatchConsumer, NavigationEvidence, ParsedUrl, ParsedVisit, ParserWarning,
@@ -118,41 +121,6 @@ fn merge_typed_evidence(target: &mut TypedEvidenceBatch, next: TypedEvidenceBatc
     target.navigation.extend(next.navigation);
     target.engagement.extend(next.engagement);
     target.context.extend(next.context);
-}
-
-fn stream_native_table_source_evidence<C>(
-    connection: &Connection,
-    sql: &str,
-    entity_kind: &str,
-    chunk_size: usize,
-    consumer: &mut C,
-) -> Result<(), StreamHistoryError<C::Error>>
-where
-    C: HistoryBatchConsumer,
-{
-    let mut statement = stream_sql(connection.prepare(sql))?;
-    let column_names =
-        statement.column_names().iter().map(|name| name.to_string()).collect::<Vec<_>>();
-    let mut rows = stream_sql(statement.query([]))?;
-    let mut chunk = SourceEvidenceChunk::default();
-    while let Some(row) = stream_sql(rows.next())? {
-        chunk.native_entities.push(stream_sql(capture_native_row(
-            row,
-            &column_names,
-            entity_kind,
-            "id",
-            None,
-        ))?);
-        if chunk.native_entities.len() >= chunk_size {
-            consumer
-                .source_evidence(std::mem::take(&mut chunk))
-                .map_err(StreamHistoryError::Consumer)?;
-        }
-    }
-    if !chunk.is_empty() {
-        consumer.source_evidence(chunk).map_err(StreamHistoryError::Consumer)?;
-    }
-    Ok(())
 }
 
 /// Inspects a Safari `History.db` file and reports required-table coverage.
@@ -430,6 +398,7 @@ fn parsed_visit_from_row(row: &Row<'_>) -> rusqlite::Result<ParsedVisit> {
         title: row.get(3)?,
         visit_time_ms: safari_time_to_unix_ms(visit_time),
         visit_time_iso: safari_time_to_iso(visit_time),
+        opener_visit: None,
         from_visit: None,
         transition: None,
         visit_duration_ms: None,

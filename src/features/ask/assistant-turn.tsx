@@ -1,13 +1,25 @@
 /** One assistant answer: reasoning and tool trace, text, sources and actions. */
-import { Check, Copy, History, RotateCcw, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  History,
+  MessagesSquare,
+  RotateCcw,
+  TriangleAlert,
+} from 'lucide-react'
 import { memo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
+import {
+  refusalPlaceName,
+  refusalPlacePath,
+  refusalWords,
+} from '../ai-setup/ai-refusals'
 import type { ChatTurn } from './chat-model'
 import { Markdown } from './markdown'
-import { historyLink, uniqueCitations } from './citations'
+import { citationPath, recordOf, uniqueCitations } from './citations'
 import { Sources } from './sources'
 import { ThinkingBlock } from './thinking-block'
 
@@ -24,12 +36,18 @@ export const AssistantTurn = memo(function AssistantTurn({
   const [copied, setCopied] = useState(false)
   const streaming = turn.status === 'streaming'
   const citations = uniqueCitations(turn.citations)
+  // The first thing cited opens where it lives: History for a page, the
+  // Agent reader for a conversation's record (whose list is also "History").
+  const firstIsRecord = citations.length > 0 && recordOf(citations[0]) !== null
   const waiting =
     streaming &&
     turn.content === '' &&
     turn.tools.length === 0 &&
     !turn.reasoning
   const failed = turn.status === 'error'
+  // The backend said why (AI or the assistant off): say where to turn it on.
+  const refused =
+    failed && turn.refusal ? refusalWords(t, turn.refusal, 'assistant') : null
   const incomplete = turn.status === 'cancelled'
 
   const copy = async () => {
@@ -68,10 +86,32 @@ export const AssistantTurn = memo(function AssistantTurn({
         >
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="font-medium">{t('ask.turn.failedTitle')}</span>
-            <span className="break-words text-muted-foreground">
-              {turn.error || t('ask.turn.interrupted')}
-            </span>
+            {refused ? (
+              <>
+                <span className="font-medium">{refused.title}</span>
+                <span className="break-words text-muted-foreground">
+                  {refused.body}
+                </span>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {refused.places.map((place) => (
+                    <Button key={place} size="xs" variant="outline" asChild>
+                      <Link to={refusalPlacePath[place]}>
+                        {t('ask.turn.openSettings', {
+                          section: t(refusalPlaceName[place]),
+                        })}
+                      </Link>
+                    </Button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="font-medium">{t('ask.turn.failedTitle')}</span>
+                <span className="break-words text-muted-foreground">
+                  {turn.error || t('ask.turn.interrupted')}
+                </span>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -93,9 +133,13 @@ export const AssistantTurn = memo(function AssistantTurn({
         >
           {citations.length > 0 && (
             <Button variant="outline" size="sm" asChild>
-              <Link to={historyLink(citations[0])}>
-                <History />
-                {t('ask.turn.openInHistory')}
+              <Link to={citationPath(citations[0])}>
+                {firstIsRecord ? <MessagesSquare /> : <History />}
+                {t(
+                  firstIsRecord
+                    ? 'ask.turn.openRecord'
+                    : 'ask.turn.openInHistory',
+                )}
               </Link>
             </Button>
           )}

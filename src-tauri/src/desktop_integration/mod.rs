@@ -36,6 +36,8 @@ mod app_menu;
 mod copy;
 mod login_item;
 mod quit;
+#[cfg(target_os = "linux")]
+mod resize_edges;
 mod status;
 mod tray;
 mod window;
@@ -43,7 +45,7 @@ mod window;
 use std::{sync::Mutex, time::Duration};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Listener, Manager, Runtime};
 use vault_core::AppConfig;
 
 use crate::{command_error::CommandError, session::SessionState};
@@ -58,8 +60,12 @@ pub(crate) use login_item::LAUNCHED_AT_LOGIN_ARG;
 // For the app's commands (not built under test) and the dev bridge.
 #[cfg(feature = "devtools-bridge")]
 pub(crate) use status::BACKUP_PROGRESS_EVENT;
+#[cfg(not(test))]
+pub(crate) use status::scheduled_backup_finished;
 #[cfg(any(not(test), feature = "devtools-bridge"))]
 pub(crate) use status::{BackupSource, run_backup};
+#[cfg(all(debug_assertions, feature = "devtools-bridge"))]
+pub(crate) use tray::start_menu_bar_backup;
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use window::on_window_event;
 // The menu bar's menu clicks (macOS); `setup` installs the menus.
@@ -69,18 +75,20 @@ pub(crate) use app_menu::on_menu_event as on_app_menu_event;
 #[cfg(feature = "devtools-bridge")]
 pub(crate) use quit::QUIT_REQUEST_EVENT;
 #[cfg_attr(test, allow(unused_imports))]
-pub(crate) use quit::{QuitAnswer, QuitRequest, answer_quit_request, hold_quit, quit_request};
-// Only the macOS Dock "reopen" handler in lib.rs needs it from outside.
+pub(crate) use quit::{
+    QuitAnswer, QuitRequest, answer_quit_request, hold_quit, preserve_before_exit, quit_request,
+};
+// Used by the desktop entrypoint and the single-instance owner.
 #[cfg(not(test))]
-pub(crate) use window::show_main_window;
-// The dev bridge's debug quit closes this window as its close button would.
-#[cfg(all(feature = "devtools-bridge", debug_assertions))]
+pub(crate) use window::{hide_e2e_window, show_main_window};
+// Startup (every build: off macOS the main window is created without the system's title bar)
+// and the dev bridge use the configured main window label.
+#[cfg(any(not(test), feature = "devtools-bridge"))]
 pub(crate) use window::MAIN_WINDOW;
 
 /// How often the "12 min ago" text is redrawn (no I/O).
 const RELABEL_INTERVAL: Duration = Duration::from_secs(60);
-/// Every this many relabels, re-read the scheduled-backup ledger, which the
-/// worker sidecar updates from another process.
+/// Periodically reconcile the menu with the persisted schedule ledger.
 const LEDGER_EVERY_N_RELABELS: u32 = 5;
 
 /// State of the two Settings toggles, as the OS has it.
@@ -141,6 +149,28 @@ fn icon_shown<R: Runtime>(app: &AppHandle<R>) -> bool {
     with_state(app, |state| state.menu.is_some())
 }
 
+/// Set once a start was refused. Nothing may open a window afterwards.
+static START_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn start_was_refused() -> bool {
+    START_REFUSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub(crate) fn restrict_to_recovery() {
+    START_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The recovery window owns no archive, log, scheduler, or owner service.
+#[cfg(not(test))]
+pub(crate) fn enter_recovery<R: Runtime>(app: &AppHandle<R>) {
+    restrict_to_recovery();
+    window::apply_startup_window(app, window::StartupWindow::Show);
+}
+
+pub(crate) fn archive_wiped<R: Runtime>(app: &AppHandle<R>) {
+    update_status(app, |status| status.set_archive(ArchiveReadiness::NotSetUp));
+}
+
 fn menu_language(config: &AppConfig) -> MenuLanguage {
     MenuLanguage::resolve(&config.preferred_language, &vault_platform::preferred_ui_languages())
 }
@@ -153,7 +183,17 @@ pub(crate) fn setup<R: Runtime>(
     background: bool,
 ) {
     let language = menu_language(config);
-    with_state(app, |state| state.language = language);
+    with_state(app, |state| {
+        state.language = language;
+        state.status.apply_policy(&config.capture_policy);
+    });
+    for event in [vault_worker::data_kinds::POLICY_EVENT, "pathkeep://kind-backup-finished"] {
+        let handle = app.clone();
+        app.listen(event, move |_| {
+            let handle = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || refresh_status_from_disk(&handle, None));
+        });
+    }
     #[cfg(target_os = "macos")]
     app_menu::install(app, language);
     let shown = (background || config.menu_bar_icon)
@@ -171,14 +211,14 @@ pub(crate) fn setup<R: Runtime>(
 
     let app = app.clone();
     std::thread::spawn(move || {
-        refresh_status_from_disk(&app);
+        refresh_status_from_disk(&app, None);
         for tick in 1u32.. {
             std::thread::sleep(RELABEL_INTERVAL);
             if !icon_shown(&app) {
                 continue;
             }
             if tick % LEDGER_EVERY_N_RELABELS == 0 {
-                refresh_status_from_disk(&app);
+                refresh_status_from_disk(&app, None);
             } else {
                 with_state(&app, |state| state.render());
             }
@@ -188,14 +228,16 @@ pub(crate) fn setup<R: Runtime>(
 
 /// Reads backup status from disk into the menu. Blocking; not on the main thread.
 ///
-/// The archive is only opened while its state is not yet known to be ready
-/// (first launch before onboarding, or locked); after that the ledger and
-/// in-app backups keep the status current.
-fn refresh_status_from_disk<R: Runtime>(app: &AppHandle<R>) {
+/// A live owner supplies the completion times of manual backups as well as scheduled
+/// ones. The attempt ledger also remains available while the archive is locked.
+fn refresh_status_from_disk<R: Runtime>(
+    app: &AppHandle<R>,
+    request_error: Option<(chrono::DateTime<chrono::Utc>, &str)>,
+) {
     let include_archive =
         with_state(app, |state| state.status.archive() != ArchiveReadiness::Ready);
     let vault = app.try_state::<SessionState>().and_then(|session| session.current_vault());
-    let disk = read_backup_status_from_disk(vault.as_ref(), include_archive);
+    let disk = read_backup_status_from_disk(vault.as_ref(), include_archive, request_error);
     update_status(app, |status| status.apply(disk));
 }
 
@@ -212,6 +254,7 @@ pub(crate) fn config_saved<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
     }
     let language = menu_language(config);
     let changed = with_state(app, |state| {
+        state.status.apply_policy(&config.capture_policy);
         let changed = state.language != language;
         state.language = language;
         state.render();
@@ -303,10 +346,11 @@ pub(crate) fn set_menu_bar_icon<R: Runtime>(
 
 fn save_menu_bar_icon(enabled: bool) -> anyhow::Result<()> {
     let paths = vault_core::project_paths()?;
+    let control = vault_core::ControlGate::acquire(&paths);
     let mut config = vault_core::load_config(&paths)?;
     if config.menu_bar_icon != enabled {
         config.menu_bar_icon = enabled;
-        vault_core::save_config(&paths, &config)?;
+        vault_core::save_config(&control, &config)?;
     }
     Ok(())
 }

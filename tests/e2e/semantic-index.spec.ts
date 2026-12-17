@@ -12,10 +12,13 @@
  *   (the after-backup update does not carry an unfinished build on, which is
  *   what happened on 2026-10-15): the service gets no request. Continue goes
  *   on with it; cancelled half way, Continue starts a new build that reads
- *   only what the index lacks. It ends with every visit indexed and no page
- *   sent twice. Settings shows the progress while it runs.
+ *   only what the index lacks. It ends with as many pages indexed as a build
+ *   of another model that nothing stopped, and no page sent twice. Settings
+ *   shows the progress while it runs.
  * - History's semantic search finds a page by its words, and its date filter
- *   applies to the matches themselves. After a later backup the index catches
+ *   applies to the matches themselves. Back from the timeline, the next
+ *   semantic search shows its skeleton, not the last one's rows, while the
+ *   service answers. After a later backup the index catches
  *   up by itself: a page visited again as it was is not sent again, a
  *   retitled one is, and is found by its new title. Storage counts the
  *   index's files.
@@ -26,13 +29,17 @@
  * - The model is sent each page's own text, title first, without the visit's
  *   time, profile or field labels; a model that wants an instruction on
  *   searches (Qwen3-Embedding) gets it once, on searches only.
- * - An index made from the older page text (its file as PathKeep wrote it
- *   before) keeps working and keeps taking new visits after a backup, and
- *   Settings and History say so; Rebuild index reads every page again and
+ * - An index made from the older page text (its manifest as PathKeep wrote
+ *   it before, met when the app starts) keeps working and keeps taking new
+ *   pages after a backup, and Settings and History say so; Rebuild index
+ *   reads every page again and
  *   the note goes away. Paused half way, the old index still answers
  *   searches, pages the rebuild has not read yet included, and Settings says
  *   so; continued, the new index replaces it and only its files remain. Rebuild
- *   search index does the same for an index made the current way.
+ *   search index does the same for an index made the current way. Cancelled
+ *   half way, a rebuild leaves the index it would have replaced as it was and
+ *   nothing of itself on disk, and the next update adds only what was backed
+ *   up meanwhile.
  *
  * The app is killed for real (`support/app.ts`; the E2E launcher starts it
  * again). The service runs on this computer (`support/fake-embeddings.ts`);
@@ -41,14 +48,7 @@
  * told to hold again for the pause.
  */
 import { createHash } from 'node:crypto'
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import {
@@ -95,6 +95,7 @@ import {
   undoRelatedFile,
 } from './support/related-pages'
 import { searchGroupsScenario } from './support/search-groups'
+import { searchFor, searchIndexCaughtUp } from './support/search-box'
 import { IN_TITLE } from './support/ranking-pages'
 import { insightsSearchGroupsScenario } from './support/insights-search-groups'
 import type { RelatedPages } from '../../src/lib/backend-client/related-pages'
@@ -142,64 +143,58 @@ const indexStem = (providerId: string, model: string) =>
     .digest('hex')
     .slice(0, 12)}`
 
-/** The folder of an index in `derived/vectors`, one folder per lineage in it. */
+/** The folder of an index in `derived/semantic-index`: its manifests and pieces. */
 const indexDir = (providerId: string, model: string) =>
   path.join(
     fixture().dirs.projectRoot,
     'derived',
-    'vectors',
+    'semantic-index',
     indexStem(providerId, model),
   )
 
-const subfolders = (dir: string) => {
+/** Names of the files and folders in `dir`; none when it does not exist. */
+const entriesOf = (dir: string) => {
   try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
+    return readdirSync(dir)
   } catch {
     return []
   }
 }
 
 /**
- * The lineages of an index (`semantic-index-control.md`): one while it is
- * idle, two while a full rebuild builds beside it.
+ * What the tests read of an index's manifest (`ai/page_vectors.rs`).
+ * `current` is the index search reads; `building`, a rebuild that will take
+ * its place. A rebuild's `fill` makes every vector again (`reuse` false); a
+ * check of every page after a restore copies them.
  */
-const lineagesOf = (providerId: string, model: string) =>
-  subfolders(indexDir(providerId, model))
-
-/** A lineage's generations, `g<run>` folders, oldest first. */
-const generationsOf = (providerId: string, model: string, lineage: string) =>
-  subfolders(path.join(indexDir(providerId, model), lineage))
-    .filter((name) => /^g\d+$/.test(name))
-    .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
-
-/**
- * The index search reads: the newest generation of any lineage (a rebuild's
- * lineage has none until it is done), its `serving.json`, and its lineage's
- * page vector file.
- */
-function servingOf(providerId: string, model: string) {
-  const [newest] = lineagesOf(providerId, model)
-    .flatMap((lineage) =>
-      generationsOf(providerId, model, lineage).map((generation) => ({
-        lineage,
-        generation,
-      })),
-    )
-    .sort(
-      (a, b) => Number(b.generation.slice(1)) - Number(a.generation.slice(1)),
-    )
-  if (!newest) return null
-  const dir = path.join(indexDir(providerId, model), newest.lineage)
-  return {
-    ...newest,
-    store: path.join(dir, `${indexStem(providerId, model)}.pkvec`),
-    serving: path.join(dir, newest.generation, 'serving.json'),
-  }
+interface Manifest {
+  publication: string
+  lineage: string
+  textFormat: string
+  pages: number
+  urls: number
+  complete: boolean
+  fill?: { reuse: boolean } | null
+  pieces: { name: string }[]
 }
 
-/** Files of the index `model` made with service `providerId`, in every lineage and generation. */
+/**
+ * The manifest `name` of an index, or null when there is none. Read through
+ * the app (a debug-build command): the archive is encrypted, so the manifest
+ * is sealed on disk.
+ */
+const manifestOf = (
+  providerId: string,
+  model: string,
+  name: 'current' | 'building',
+) =>
+  backend<Manifest | null>('debug_semantic_index_manifest', {
+    providerId,
+    model,
+    name,
+  })
+
+/** Files of the index `model` made with service `providerId`: its manifests and its pieces' files. */
 const indexFilesOf = (providerId: string, model: string) => {
   const list = (dir: string): string[] => {
     try {
@@ -218,85 +213,50 @@ const indexFilesOf = (providerId: string, model: string) => {
 }
 
 /**
- * Makes the serving index look like one made from the older page text, as an
- * index PathKeep wrote before the text changed: its vector file's header and
- * the generation's copy of it name no text format.
+ * Makes the index search reads look like one made from the older page text,
+ * as PathKeep wrote it before the text changed: its manifest names the text
+ * format before the current one. The app rewrites only that field (a
+ * debug-build command). Returns the format it named.
  */
-function markOlderText(serving: { store: string; serving: string }) {
-  const { embeddedText, ...older } = readStoreHeader(serving.store)
-  writeStoreHeader(serving.store, older)
-  const metadata = JSON.parse(readFileSync(serving.serving, 'utf8')) as {
-    pages?: Record<string, unknown>
-  }
-  if (metadata.pages) delete metadata.pages.embeddedText
-  writeFileSync(serving.serving, JSON.stringify(metadata))
-  return embeddedText
-}
+const markOlderText = (providerId: string, model: string) =>
+  backend<string>('debug_semantic_index_mark_older_text', {
+    providerId,
+    model,
+  })
 
 /**
- * The header of an index's vector file (`ai/vector_store.rs`): 8 bytes of
- * magic, the header's length as a little-endian u32, the header as JSON; the
- * vectors follow.
+ * What is in an index's folder besides the manifest search reads and the
+ * pieces it names: a rebuild's, pieces no manifest names, and the answers a
+ * build keeps until it publishes them.
  */
-function readStoreHeader(file: string) {
-  const bytes = readFileSync(file)
-  const length = bytes.readUInt32LE(8)
-  return JSON.parse(bytes.subarray(12, 12 + length).toString('utf8')) as {
-    embeddedText?: string
-  } & Record<string, unknown>
-}
-
-/**
- * The text format the index search reads was made from, or null when its
- * header names none (or there is no file to read).
- */
-function rebuiltTextFormat(file: string) {
-  try {
-    return readStoreHeader(file).embeddedText ?? null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Once a build has ended, the index keeps one lineage with one generation:
- * its sources beside the generation search reads, nothing else.
- */
-async function expectOneGeneration(providerId: string, model: string) {
-  await expect
-    .poll(() => lineagesOf(providerId, model), { timeout: 30_000 })
-    .toHaveLength(1)
-  const [lineage] = lineagesOf(providerId, model)
-  await expect
-    .poll(() => generationsOf(providerId, model, lineage), { timeout: 30_000 })
-    .toHaveLength(1)
-  const files = indexFilesOf(providerId, model)
-  const stem = indexStem(providerId, model)
-  const [generation] = generationsOf(providerId, model, lineage)
-  for (const name of [`${stem}.pkvec`, `${stem}.pkmap`])
-    expect(files).toContain(path.join(lineage, name))
-  for (const extension of ['.pkbin', '.pki8', '.pkrev', '.pkfwd'])
-    expect(files).toContain(
-      path.join(lineage, generation, `${stem}${extension}`),
-    )
-}
-
-/** Puts `header` in place of the file's own, keeping its vectors. */
-function writeStoreHeader(file: string, header: Record<string, unknown>) {
-  const bytes = readFileSync(file)
-  const json = Buffer.from(JSON.stringify(header), 'utf8')
-  const length = Buffer.alloc(4)
-  length.writeUInt32LE(json.length)
-  const vectors = bytes.subarray(12 + bytes.readUInt32LE(8))
-  writeFileSync(
-    `${file}.e2e`,
-    Buffer.concat([bytes.subarray(0, 8), length, json, vectors]),
+async function unpublishedOf(providerId: string, model: string) {
+  const current = await manifestOf(providerId, model, 'current')
+  const named = new Set([
+    'current',
+    ...(current?.pieces ?? []).map((piece) => piece.name),
+  ])
+  return entriesOf(indexDir(providerId, model)).filter(
+    (name) => !named.has(name),
   )
-  renameSync(`${file}.e2e`, file)
 }
 
-/** The progress line's counts: "N of M visits", then pace once measured. */
-const COUNTS = /^([\d,]+) of ([\d,]+) visits/
+/**
+ * Once a build has ended, only the index search reads is left: its manifest
+ * and the pieces it names, each of them on disk.
+ */
+async function expectOnlyThePublishedIndex(providerId: string, model: string) {
+  await expect
+    .poll(() => unpublishedOf(providerId, model), { timeout: 30_000 })
+    .toEqual([])
+  const current = await manifestOf(providerId, model, 'current')
+  expect(current?.complete, 'the published index is complete').toBe(true)
+  expect(entriesOf(indexDir(providerId, model))).toEqual(
+    expect.arrayContaining(current!.pieces.map((piece) => piece.name)),
+  )
+}
+
+/** The progress line's counts: "N of M pages", then pace once measured. */
+const COUNTS = /^([\d,]+) of ([\d,]+) pages/
 
 /** What the first test searches for; every other text sent is a page's. */
 const SEARCHES = new Set(['afternoon run strava', 'quokka harbour regatta'])
@@ -391,7 +351,7 @@ test('a search index build killed half way finishes after a restart, without sta
       'Saving switches semantic search to this model:',
     )
     await expect(adding).toContainText(
-      /e2e-embed needs its own index: [\d,]+ visits, read in the background once semantic search is on\./,
+      /e2e-embed needs its own index: [\d,]+ pages, read in the background once semantic search is on\./,
     )
     await expect(adding).toContainText(
       'From then on every semantic search goes to E2E embeddings. When it isn’t running or can’t be reached, semantic search doesn’t work and no other model stands in; keyword search still works.',
@@ -452,7 +412,7 @@ test('a search index build killed half way finishes after a restart, without sta
     // Paused half way, it stays paused through a restart and a backup.
     await page.getByRole('button', { name: 'Pause' }).click()
     await expect(
-      page.getByText(/^Paused at [\d,]+ of [\d,]+ visits\.$/),
+      page.getByText(/^Paused at [\d,]+ of [\d,]+ pages\.$/),
     ).toBeVisible({ timeout: 30_000 })
     await record('queue after pausing')
     await killAndRestartApp()
@@ -461,9 +421,9 @@ test('a search index build killed half way finishes after a restart, without sta
     await page.reload()
     await unlockIfLocked(page)
     await expect(
-      page.getByText(/^Paused at [\d,]+ of [\d,]+ visits\.$/),
+      page.getByText(/^Paused at [\d,]+ of [\d,]+ pages\.$/),
     ).toBeVisible({ timeout: 60_000 })
-    await page.goto('/#/backup')
+    await page.goto('/#/browsing/backup')
     await page.getByRole('button', { name: 'Back up now' }).first().click()
     await expect(
       page
@@ -493,16 +453,31 @@ test('a search index build killed half way finishes after a restart, without sta
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(
       page.getByText(
-        /^The index made with e2e-embed is not finished: [\d,]+ visits? so far\.$/,
+        /^The index made with e2e-embed is not finished: [\d,]+ pages? so far\.$/,
       ),
     ).toBeVisible({ timeout: 30_000 })
     await record('queue after cancelling')
     service.release()
     await page.getByRole('button', { name: 'Continue' }).click()
+    // The progress total counts pages whose visits are all hidden too, so it
+    // is not the number indexed. That number is checked below against the
+    // next model's index, which one build makes from nothing without a stop.
+    await expect
+      .poll(async () => (await queueStatus()).semanticIndex.chosenComplete, {
+        timeout: 240_000,
+      })
+      .toBe(true)
+    const pair = (await queueStatus()).semanticIndex.chosen!
+    const interrupted = await manifestOf(pair.providerId, pair.model, 'current')
+    expect(interrupted, 'the index is published').toMatchObject({
+      complete: true,
+    })
+    expect(interrupted!.pages).toBeGreaterThan(0)
     await expect(
-      page.getByText(`${total.toLocaleString('en-US')} visits indexed`, {
-        exact: false,
-      }),
+      page.getByText(
+        `${interrupted!.pages.toLocaleString('en-US')} pages indexed`,
+        { exact: false },
+      ),
     ).toBeVisible({ timeout: 240_000 })
     const sentTwice = Object.entries(
       pagesOf(service.inputs).reduce<Record<string, number>>((seen, page) => {
@@ -517,16 +492,50 @@ test('a search index build killed half way finishes after a restart, without sta
       ),
     ).toBe(true)
 
-    // The search modes show once there is something to search for.
-    await page.goto('/#/history')
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill('afternoon run strava')
+    // The search modes show once there is a search.
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      'afternoon run strava',
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     const rows = page
       .getByRole('listbox', { name: 'History results' })
       .getByRole('option')
     await expect(rows.first()).toContainText(RUN_TITLE, { timeout: 60_000 })
+
+    // Results the screen has left don't come back: after the timeline, the
+    // next semantic search shows its skeleton while the service works, not
+    // the last search's rows dimmed (WORK-HISTORY-SEMANTIC-STALE-ROWS).
+    const box = page.getByRole('searchbox', { name: 'Search history' })
+    await page.getByRole('button', { name: 'Clear search' }).click()
+    // The box empties at once and the list once the router's update lands.
+    // A search sent before then never left the results on screen, so it may
+    // show them dimmed, as any search made from them does.
+    await expect(
+      page.getByRole('tab', { name: 'Timeline', selected: true }),
+    ).toBeVisible()
+    service.holdAfter(0)
+    await searchFor(box, 'harbor ferry timetable')
+    await expect(page.getByRole('radio', { name: 'Semantic' })).toBeChecked()
+    // The service holds this search's own question (not some other request),
+    // so the screen it asked from stays until the release below.
+    await expect
+      .poll(() =>
+        service
+          .heldInputs()
+          .some((input) => input.endsWith('harbor ferry timetable')),
+      )
+      .toBe(true)
+    await expect(rows.filter({ hasText: RUN_TITLE })).toHaveCount(0)
+    await expect(
+      page.getByRole('status', { name: 'Loading history' }),
+    ).toBeVisible()
+    service.release()
+    await expect(rows.first()).toBeVisible({ timeout: 60_000 })
+    await searchFor(box, 'afternoon run strava')
+    await expect(rows.first()).toContainText(RUN_TITLE, { timeout: 60_000 })
+
     const day = 86_400_000
     for (const [label, at] of [
       ['Today', Date.now()],
@@ -553,7 +562,7 @@ test('a search index build killed half way finishes after a restart, without sta
     const atBackup = service.inputs.length
     retitleChromePage(chromeFile, retitled.url, RETITLED_TITLE)
     appendChromeVisits(chromeFile, indexRevisitVisits(same, retitled))
-    await page.goto('/#/backup')
+    await page.goto('/#/browsing/backup')
     await page.getByRole('button', { name: 'Back up now' }).first().click()
     const titleOf = (page: string) => page.split('\n')[0]
     await expect
@@ -572,10 +581,11 @@ test('a search index build killed half way finishes after a restart, without sta
         { timeout: 120_000 },
       )
       .toBe(0)
-    // Storage counts the index where it is, and anything left in the old
-    // sidecar folder.
+    // Storage counts the index where it is, and anything left where older
+    // versions kept theirs.
     const root = fixture().dirs.projectRoot
     const indexBytes =
+      folderBytes(path.join(root, 'derived', 'semantic-index')) +
       folderBytes(path.join(root, 'derived', 'vectors')) +
       folderBytes(path.join(root, 'sidecars', 'semantic-index'))
     expect(indexBytes, 'the index is on disk').toBeGreaterThan(0)
@@ -594,17 +604,20 @@ test('a search index build killed half way finishes after a restart, without sta
     expect(sent[0].split('\n')[1].split(' · ')[0], 'its site').toBe(
       new URL(retitled.url).hostname.replace(/^www\./, ''),
     )
-    await page.goto('/#/history')
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill('quokka harbour regatta')
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      'quokka harbour regatta',
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     await expect(rows.first()).toContainText(RETITLED_TITLE, {
       timeout: 60_000,
     })
 
-    // Another model: nothing is built, and search keeps the old index.
-    const atSwitch = service.requests()
+    // Another model: nothing is built, and search keeps the old index. The
+    // new model is sent nothing until Build index. The old one still answers
+    // reads, and one may land after the switch (similar searches for the
+    // search just made, search groups after the backup's Insights).
     await page.goto('/#/settings/ai')
     // The semantic search row's service, not the assistant's below it.
     await page.getByRole('button', { name: 'Edit' }).first().click()
@@ -613,7 +626,7 @@ test('a search index build killed half way finishes after a restart, without sta
     // Before saving: what the switch keeps, what it deletes and when.
     const switching = edit.getByRole('note')
     await expect(switching).toContainText(
-      /e2e-embed-next needs its own index: [\d,]+ visits, read in the background once you choose Build index\. Nothing starts before that\./,
+      /e2e-embed-next needs its own index: [\d,]+ pages, read in the background once you choose Build index\. Nothing starts before that\./,
     )
     await expect(switching).toContainText(
       'Until it is complete, semantic search keeps using e2e-embed.',
@@ -635,22 +648,24 @@ test('a search index build killed half way finishes after a restart, without sta
       ),
     ).toBeVisible()
     await page.waitForTimeout(3_000)
-    expect(service.requests(), 'changing the model builds nothing').toBe(
-      atSwitch,
-    )
+    expect(
+      service.requestsFor('e2e-embed-next'),
+      'changing the model sends the new one nothing',
+    ).toBe(0)
     expect((await queueStatus()).semanticIndex).toMatchObject({
       chosenComplete: false,
       serving: { model: 'e2e-embed' },
       build: null,
     })
-    await page.goto('/#/history')
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill('afternoon run strava')
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      'afternoon run strava',
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     await expect(rows.first()).toContainText(RUN_TITLE, { timeout: 60_000 })
     // The line under the results is about the index that answered: the old
-    // model's, with its visits and time, not the unbuilt one's zero.
+    // model's, with its pages and time, not the unbuilt one's zero.
     const { aiStatus } = await backend<{
       aiStatus: {
         indexedItems: number
@@ -664,9 +679,21 @@ test('a search index build killed half way finishes after a restart, without sta
     })
     expect(aiStatus.serving.indexedItems).toBeGreaterThan(0)
     const answered = page.getByText(
-      `Semantic search with E2E embeddings · e2e-embed · ${aiStatus.serving.indexedItems.toLocaleString('en-US')} visits indexed · updated`,
+      `Semantic search with E2E embeddings · e2e-embed · ${aiStatus.serving.indexedItems.toLocaleString('en-US')} pages indexed · updated`,
     )
     await expect(answered).toBeVisible()
+    // Answered by the old model's index, not by its words alone: asking the
+    // unbuilt model finds an empty index and falls back to words, which find
+    // this page too, so only the search's notes tell the two apart.
+    const unbuilt = await backend<{
+      noteCodes: { code: string; model?: string }[]
+    }>('search_ai_history', {
+      request: { query: 'afternoon run strava', limit: 20 },
+    })
+    expect(unbuilt.noteCodes).toContainEqual({
+      code: 'previousModel',
+      model: 'e2e-embed',
+    })
     await testInfo.attach('History while the chosen model is unbuilt', {
       body: await answered.locator('..').screenshot(),
       contentType: 'image/png',
@@ -708,6 +735,21 @@ test('a search index build killed half way finishes after a restart, without sta
     expect((await queueStatus()).semanticIndex.serving).toMatchObject({
       model: 'e2e-embed-next',
     })
+    // Built from nothing in one go, it holds the pages the stopped, killed
+    // and cancelled build ended with: the backup since then only visited two
+    // of them again.
+    expect(
+      await manifestOf(providerId, 'e2e-embed-next', 'current'),
+      'pages of a build nothing stopped',
+    ).toMatchObject({
+      complete: true,
+      pages: interrupted!.pages,
+      urls: interrupted!.urls,
+    })
+    expect(
+      service.requestsFor('e2e-embed-next'),
+      'the build asks the new model',
+    ).toBeGreaterThan(0)
 
     // Back to the in-app model from the picker: nothing changes until the
     // user has read what the switch does and accepted it.
@@ -721,7 +763,7 @@ test('a search index build killed half way finishes after a restart, without sta
     }
     let confirm = await choose()
     await expect(confirm).toContainText(
-      /potion-multilingual-128M needs its own index: [\d,]+ visits, read in the background once you choose Build index\./,
+      /potion-multilingual-128M needs its own index: [\d,]+ pages, read in the background once you choose Build index\./,
     )
     await expect(confirm).toContainText(
       'Until it is complete, semantic search keeps using e2e-embed-next.',
@@ -814,9 +856,12 @@ test('the model gets each page’s own text and searches in its own form; an ind
   // These words find the same page by full text too: wait for the line that
   // says the results on screen came from semantic search.
   const searchByMeaning = async (words: string) => {
-    await page.goto('/#/history')
+    await page.goto('/#/browsing/history')
     await unlockIfLocked(page)
-    await page.getByRole('searchbox', { name: 'Search history' }).fill(words)
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      words,
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     await expect(page.getByText(/Semantic search with /)).toBeVisible({
       timeout: 60_000,
@@ -861,11 +906,12 @@ test('the model gets each page’s own text and searches in its own form; an ind
 
     // The build ends while History is open: semantic search becomes
     // available there without a reload.
-    await page.goto('/#/history')
-    // The search modes show once there is something to search for.
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill('afternoon run strava')
+    await page.goto('/#/browsing/history')
+    // The search modes show once there is a search.
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      'afternoon run strava',
+    )
     const semanticMode = page.getByRole('radio', { name: 'Semantic' })
     await expect(semanticMode).toBeDisabled()
     service.release()
@@ -903,13 +949,17 @@ test('the model gets each page’s own text and searches in its own form; an ind
     for (const text of searches)
       expect(text).toMatch(/^Instruct: [^\n]+\nQuery:afternoon run strava$/)
 
-    // The index as PathKeep wrote it before the page text changed.
+    // The index as PathKeep wrote it before the page text changed, met when
+    // the app starts, as after an upgrade: a running app keeps the manifest
+    // of the index it has open.
     const { providerId } = (await queueStatus()).semanticIndex.chosen!
-    const store = () => servingOf(providerId, MODEL)?.store ?? ''
-    const embeddedText = markOlderText(servingOf(providerId, MODEL)!)
-    expect(embeddedText, 'the index names the text it was made from').toEqual(
-      expect.any(String),
-    )
+    const textFormat = async () =>
+      (await manifestOf(providerId, MODEL, 'current'))?.textFormat
+    await expect.poll(busy, { timeout: 120_000 }).toBe(0)
+    const embeddedText = await markOlderText(providerId, MODEL)
+    const olderFormat = await textFormat()
+    expect(olderFormat, 'the index names an older text').not.toBe(embeddedText)
+    await killAndRestartApp()
 
     // It still works, and both places say what it was made from.
     await page.goto('/#/settings/ai')
@@ -927,7 +977,7 @@ test('the model gets each page’s own text and searches in its own form; an ind
     // A backup's new page is still added to it.
     const atBackup = service.inputs.length
     appendChromeVisits(fixture().files['chrome:Default'], [newPageVisit()])
-    await page.goto('/#/backup')
+    await page.goto('/#/browsing/backup')
     await page.getByRole('button', { name: 'Back up now' }).first().click()
     await expect
       .poll(
@@ -943,18 +993,18 @@ test('the model gets each page’s own text and searches in its own form; an ind
       )
       .toBe(true)
     await expect.poll(busy, { timeout: 120_000 }).toBe(0)
-    expect(
-      readStoreHeader(store()).embeddedText,
-      'adding pages does not make it current',
-    ).toBeUndefined()
+    expect(await textFormat(), 'adding pages does not make it current').toBe(
+      olderFormat,
+    )
     await searchByMeaning('sourdough starter feeding')
     await expect(rows.first()).toContainText(NEW_PAGE.title, {
       timeout: 60_000,
     })
 
     // Rebuilt, every page is read again the current way and the note goes.
-    // It reads the visits oldest first, so the backup's new page comes last:
-    // paused after the first batch, the rebuild has not read it.
+    // It reads pages in the order the archive first saved them, so the
+    // backup's new page comes last: paused after the first batch, the
+    // rebuild has not read it.
     await page.goto('/#/settings/ai')
     await expect(olderText).toBeVisible({ timeout: 30_000 })
     const atRebuild = service.inputs.length
@@ -969,7 +1019,7 @@ test('the model gets each page’s own text and searches in its own form; an ind
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Pause' }).click()
     await expect(
-      page.getByText(/^Paused at [\d,]+ of [\d,]+ visits\.$/),
+      page.getByText(/^Paused at [\d,]+ of [\d,]+ pages\.$/),
     ).toBeVisible({ timeout: 30_000 })
     service.release()
 
@@ -980,13 +1030,17 @@ test('the model gets each page’s own text and searches in its own form; an ind
         /^Until this finishes, search uses the index you have now: [\d,]+ pages?\.$/,
       ),
     ).toBeVisible()
-    expect(rebuiltTextFormat(store()), 'the old index is still in place').toBe(
-      null,
+    expect(await textFormat(), 'the old index is still in place').toBe(
+      olderFormat,
     )
-    expect(
-      lineagesOf(providerId, MODEL),
-      'the rebuild writes a lineage of its own',
-    ).toHaveLength(2)
+    const rebuilding = await manifestOf(providerId, MODEL, 'building')
+    expect(rebuilding, 'the rebuild writes beside it').toMatchObject({
+      complete: false,
+      fill: { reuse: false },
+    })
+    expect(rebuilding!.lineage, 'a lineage of its own').not.toBe(
+      (await manifestOf(providerId, MODEL, 'current'))!.lineage,
+    )
     expect((await queueStatus()).semanticIndex).toMatchObject({
       chosenComplete: true,
       build: { state: 'paused', pausedBy: 'user' },
@@ -1005,9 +1059,7 @@ test('the model gets each page’s own text and searches in its own form; an ind
     await page.goto('/#/settings/ai')
     await unlockIfLocked(page)
     await page.getByRole('button', { name: 'Continue' }).click()
-    await expect
-      .poll(() => rebuiltTextFormat(store()), { timeout: 240_000 })
-      .toBe(embeddedText)
+    await expect.poll(textFormat, { timeout: 240_000 }).toBe(embeddedText)
     await expect
       .poll(
         async () =>
@@ -1019,8 +1071,8 @@ test('the model gets each page’s own text and searches in its own form; an ind
     const rebuilt = service.inputs.slice(atRebuild)
     expect(pages.filter((text) => !rebuilt.includes(text))).toEqual([])
     expect(rebuilt.filter((text) => OLD_LABELS.test(text))).toEqual([])
-    // One lineage with one generation left once the job has ended.
-    await expectOneGeneration(providerId, MODEL)
+    // Only the new index is left once the job has ended.
+    await expectOnlyThePublishedIndex(providerId, MODEL)
     await searchByMeaning('sourdough starter feeding')
     await expect(rows.first()).toContainText(NEW_PAGE.title, {
       timeout: 60_000,
@@ -1031,7 +1083,7 @@ test('the model gets each page’s own text and searches in its own form; an ind
     await page.goto('/#/settings/ai')
     await page.reload()
     await unlockIfLocked(page)
-    await expect(page.getByText(/ visits? indexed/)).toBeVisible({
+    await expect(page.getByText(/ pages? indexed/)).toBeVisible({
       timeout: 30_000,
     })
     await expect(olderText).toHaveCount(0)
@@ -1050,7 +1102,7 @@ test('the model gets each page’s own text and searches in its own form; an ind
   }
 })
 
-test('a browser-filtered semantic search pages through to its least similar page', async ({
+test('a browser-filtered semantic search pages through to its least similar page, and the unfiltered one pages again', async ({
   page,
 }, testInfo) => {
   test.setTimeout(600_000)
@@ -1127,8 +1179,11 @@ test('a browser-filtered semantic search pages through to its least similar page
       service.inputs.some((text) => text.startsWith(`${outsideTitle}\n`)),
     ).toBe(true)
 
-    await page.goto('/#/history')
-    await page.getByRole('searchbox', { name: 'Search history' }).fill(words)
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      words,
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     await expect(page.getByText(/Semantic search with /)).toBeVisible({
       timeout: 60_000,
@@ -1179,6 +1234,29 @@ test('a browser-filtered semantic search pages through to its least similar page
       'History followed at least one semantic cursor',
     ).toBeGreaterThan(50)
     expect([...seen].some((text) => text.includes(outsideTitle))).toBe(false)
+
+    // Back to every browser: the first search's words and filters again. The
+    // backend ended that search when the filtered one arrived, so History has
+    // to ask again rather than show the first answer with its spent cursor.
+    await page.getByRole('button', { name: 'Browser filter: Firefox' }).click()
+    await page
+      .getByRole('menuitemradio', { name: 'All browsers', exact: true })
+      .click()
+    await expect(rows.first()).toContainText(outsideTitle, { timeout: 60_000 })
+    const again = new Set<string>()
+    for (let step = 0; step < 100 && again.size <= 50; step++) {
+      for (const text of await rows.allInnerTexts()) again.add(text)
+      await list.evaluate((element) => {
+        element.parentElement!.scrollTop += 300
+      })
+      await page.waitForTimeout(100)
+    }
+    await testInfo.attach('the first search again, past its first page', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    })
+    await expect(page.getByText('Couldn’t load more results.')).toHaveCount(0)
+    expect(again.size, 'the first search pages again').toBeGreaterThan(50)
     finished = true
   } finally {
     const restore = async () => {
@@ -1642,10 +1720,12 @@ test('History finds related pages across sites, folds titles and keeps the list 
     const read = (url: string) =>
       backend<RelatedPages>('get_related_pages', { url })
 
-    await page.goto('/#/history')
+    await page.goto('/#/browsing/history')
     await unlockIfLocked(page)
+    // The late file's page is searched for below: the index has it first.
+    await searchIndexCaughtUp()
     const search = page.getByRole('searchbox', { name: 'Search history' })
-    await search.fill(RELATED_SOURCE.title)
+    await searchFor(search, RELATED_SOURCE.title)
     const list = page.getByRole('listbox', { name: 'History results' })
     await page
       .getByRole('main')
@@ -1720,7 +1800,7 @@ test('History finds related pages across sites, folds titles and keeps the list 
       RELATED_SOURCE.title,
     )
 
-    await search.fill(RELATED_LATE.title)
+    await searchFor(search, RELATED_LATE.title)
     await page
       .getByRole('main')
       .getByText(RELATED_LATE.title, { exact: true })
@@ -1745,11 +1825,12 @@ test('History finds related pages across sites, folds titles and keeps the list 
     })
     await remove.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(remove).toBeHidden()
-    await page.goto('/#/history')
+    await page.goto('/#/browsing/history')
     await unlockIfLocked(page)
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill(RELATED_SOURCE.title)
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      RELATED_SOURCE.title,
+    )
     await page
       .getByRole('main')
       .getByText(RELATED_SOURCE.title, { exact: true })
@@ -1819,9 +1900,12 @@ test('a rebuild leaves the complete index answering searches until it replaces i
     .getByRole('listbox', { name: 'History results' })
     .getByRole('option')
   const findsByMeaning = async (words: string, title: string) => {
-    await page.goto('/#/history')
+    await page.goto('/#/browsing/history')
     await unlockIfLocked(page)
-    await page.getByRole('searchbox', { name: 'Search history' }).fill(words)
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      words,
+    )
     await page.getByRole('radio', { name: 'Semantic' }).click()
     await expect(page.getByText(/Semantic search with /)).toBeVisible({
       timeout: 60_000,
@@ -1858,8 +1942,9 @@ test('a rebuild leaves the complete index answering searches until it replaces i
       )
       .toBe(true)
     const { providerId } = (await queueStatus()).semanticIndex.chosen!
-    const complete = servingOf(providerId, MODEL)!
-    // Search ranking's pages were visited last, so a rebuild reads them last.
+    const complete = (await manifestOf(providerId, MODEL, 'current'))!
+    // Search ranking's pages were backed up after the fixture's, so a rebuild
+    // reads them late.
     await findsByMeaning('lighthouse keeper journal', IN_TITLE.title)
 
     // Rebuilt, paused after its first batch.
@@ -1876,7 +1961,7 @@ test('a rebuild leaves the complete index answering searches until it replaces i
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Pause' }).click()
     await expect(
-      page.getByText(/^Paused at [\d,]+ of [\d,]+ visits\.$/),
+      page.getByText(/^Paused at [\d,]+ of [\d,]+ pages\.$/),
     ).toBeVisible({ timeout: 30_000 })
     service.release()
 
@@ -1887,13 +1972,18 @@ test('a rebuild leaves the complete index answering searches until it replaces i
         /^Until this finishes, search uses the index you have now: [\d,]+ pages?\.$/,
       ),
     ).toBeVisible()
-    expect(servingOf(providerId, MODEL), 'the same index serves').toEqual(
-      complete,
-    )
     expect(
-      lineagesOf(providerId, MODEL),
-      'the rebuild writes a lineage of its own',
-    ).toHaveLength(2)
+      await manifestOf(providerId, MODEL, 'current'),
+      'the same index serves',
+    ).toEqual(complete)
+    const rebuilding = await manifestOf(providerId, MODEL, 'building')
+    expect(rebuilding, 'the rebuild writes beside it').toMatchObject({
+      complete: false,
+      fill: { reuse: false },
+    })
+    expect(rebuilding!.lineage, 'a lineage of its own').not.toBe(
+      complete.lineage,
+    )
     expect((await queueStatus()).semanticIndex).toMatchObject({
       chosenComplete: true,
       build: { state: 'paused', pausedBy: 'user' },
@@ -1908,12 +1998,12 @@ test('a rebuild leaves the complete index answering searches until it replaces i
     await expect
       .poll(
         async () =>
-          servingOf(providerId, MODEL)?.lineage !== complete.lineage &&
-          (await busy()) === 0,
+          (await manifestOf(providerId, MODEL, 'current'))?.lineage !==
+            complete.lineage && (await busy()) === 0,
         { timeout: 240_000 },
       )
       .toBe(true)
-    await expectOneGeneration(providerId, MODEL)
+    await expectOnlyThePublishedIndex(providerId, MODEL)
     await findsByMeaning('lighthouse keeper journal', IN_TITLE.title)
     finished = true
   } finally {
@@ -1931,7 +2021,7 @@ test('a rebuild leaves the complete index answering searches until it replaces i
 
 /**
  * A rebuild cancelled half way leaves the index it would have replaced as it
- * was: it still answers by meaning and still counts every visit it holds. A
+ * was: it still answers by meaning and still counts every page it holds. A
  * page backed up while the rebuild was paused is added by the next update,
  * and nothing that index already had is sent again. Nothing of the rebuild
  * stays on disk.
@@ -1966,11 +2056,11 @@ test('a cancelled rebuild leaves the index it would have replaced, and the next 
     }>('search_ai_history', { request: { query: words, limit: 20 } })
     return items.find((item) => item.url === url)?.matchReason ?? 'not found'
   }
-  const indexedVisits = async () =>
+  const indexedPages = async () =>
     (await backend<{ aiStatus: { indexedItems: number } }>('app_snapshot'))
       .aiStatus.indexedItems
   const backUp = async () => {
-    await page.goto('/#/backup')
+    await page.goto('/#/browsing/backup')
     await unlockIfLocked(page)
     await page.getByRole('button', { name: 'Back up now' }).first().click()
   }
@@ -1987,7 +2077,8 @@ test('a cancelled rebuild leaves the index it would have replaced, and the next 
       )
       .toBe(true)
     const { providerId } = (await queueStatus()).semanticIndex.chosen!
-    const indexed = await indexedVisits()
+    const indexed = await indexedPages()
+    const complete = (await manifestOf(providerId, MODEL, 'current'))!
     expect(
       await matchReason('lighthouse keeper journal', IN_TITLE.url),
     ).toMatch(/semantic/)
@@ -2006,13 +2097,13 @@ test('a cancelled rebuild leaves the index it would have replaced, and the next 
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Pause' }).click()
     await expect(
-      page.getByText(/^Paused at [\d,]+ of [\d,]+ visits\.$/),
+      page.getByText(/^Paused at [\d,]+ of [\d,]+ pages\.$/),
     ).toBeVisible({ timeout: 30_000 })
     service.release()
     expect(
-      lineagesOf(providerId, MODEL),
+      await manifestOf(providerId, MODEL, 'building'),
       'the rebuild builds beside it',
-    ).toHaveLength(2)
+    ).toMatchObject({ complete: false, fill: { reuse: false } })
 
     // A page backed up meanwhile is in the archive, found by its words only:
     // the paused rebuild holds the update back.
@@ -2040,22 +2131,11 @@ test('a cancelled rebuild leaves the index it would have replaced, and the next 
     expect(
       await matchReason('lighthouse keeper journal', IN_TITLE.url),
     ).toMatch(/semantic/)
-    expect(await indexedVisits()).toBe(indexed)
-    // Its files are gone at once; the folder keeps only the note that names
-    // its rows until the next pass deletes them.
-    const serving = servingOf(providerId, MODEL)!.lineage
-    await expect
-      .poll(
-        () =>
-          indexFilesOf(providerId, MODEL).filter(
-            (file) =>
-              !file.startsWith(`${serving}${path.sep}`) &&
-              !file.startsWith(`trash${path.sep}`) &&
-              path.basename(file) !== 'identity.json',
-          ),
-        { timeout: 60_000 },
-      )
-      .toEqual([])
+    expect(await indexedPages()).toBe(indexed)
+    // Its files are gone at once: only the index it would have replaced is
+    // left, as it was.
+    await expectOnlyThePublishedIndex(providerId, MODEL)
+    expect(await manifestOf(providerId, MODEL, 'current')).toEqual(complete)
 
     // The next update adds the new page, and sends nothing else that index had.
     const sentBefore = service.inputs.length
@@ -2069,13 +2149,13 @@ test('a cancelled rebuild leaves the index it would have replaced, and the next 
     const sent = service.inputs.slice(sentBefore)
     expect(sent.filter((text) => text.startsWith(NEW.title))).toHaveLength(1)
     expect(sent.some((text) => text.startsWith(IN_TITLE.title))).toBe(false)
-    expect(await indexedVisits()).toBe(indexed + 1)
-    await expect
-      .poll(
-        () => lineagesOf(providerId, MODEL).filter((name) => name !== 'trash'),
-        { timeout: 60_000 },
-      )
-      .toEqual([serving])
+    expect(await indexedPages()).toBe(indexed + 1)
+    // The update kept the index's lineage: nothing of the rebuild came back.
+    await expectOnlyThePublishedIndex(providerId, MODEL)
+    expect(await manifestOf(providerId, MODEL, 'current')).toMatchObject({
+      lineage: complete.lineage,
+      pages: complete.pages + 1,
+    })
     finished = true
   } finally {
     const restore = async () => {

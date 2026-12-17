@@ -7,13 +7,21 @@ use super::ProgressLogEvent;
 use serde::{Deserialize, Serialize};
 
 /// Storage mode for the canonical archive database.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, schemars::JsonSchema)]
 pub enum ArchiveMode {
     #[serde(rename = "Plaintext", alias = "plaintext")]
     #[default]
     Plaintext,
     #[serde(rename = "Encrypted", alias = "encrypted")]
     Encrypted,
+}
+
+/// The most recent browsing backup that actually ran and finished.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishedBrowsingBackup {
+    pub finished_at: String,
+    pub outcome: String,
 }
 
 /// High-level archive readiness/unlock status.
@@ -25,6 +33,8 @@ pub struct ArchiveStatus {
     pub unlocked: bool,
     pub database_path: String,
     pub last_successful_backup_at: Option<String>,
+    #[serde(default)]
+    pub last_finished_backup: Option<FinishedBrowsingBackup>,
     pub warning: Option<String>,
 }
 
@@ -57,6 +67,36 @@ pub struct BrowserProfile {
     pub favicons_bytes: u64,
     pub supporting_bytes: u64,
     pub retention_boundary: BrowserRetentionBoundary,
+}
+
+/// A root that could not be enumerated, or a known profile whose history could not be read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserDiscoveryIssue {
+    pub browser_key: String,
+    pub root_path: std::path::PathBuf,
+    pub profile_id: Option<String>,
+    pub code: String,
+    #[serde(skip)]
+    pub(crate) root_tag: String,
+}
+
+/// What discovery could establish about a saved selection on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserAvailability {
+    Readable,
+    Missing,
+    Denied,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedBrowserSource {
+    pub profile_id: String,
+    pub availability: BrowserAvailability,
+    pub last_known_display_name: Option<String>,
 }
 
 /// Visits one source profile has contributed to the archive.
@@ -190,6 +230,9 @@ impl ProfileOutcome {
 pub struct BackupProfileSummary {
     #[serde(default)]
     pub outcome: ProfileOutcome,
+    /// The worker must rebuild this profile's already published site flows.
+    #[serde(skip)]
+    pub corrected_arrival: bool,
     pub profile_id: String,
     pub new_visits: usize,
     /// New visits that another source already had (a Takeout import of the same visit): kept,
@@ -516,6 +559,17 @@ pub struct ArchiveUpgradeAssessment {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageSummary {
+    #[serde(default)]
+    pub model_bytes: u64,
+    #[serde(default)]
+    pub other_audit_bytes: u64,
+    #[serde(default)]
+    pub schedule_bytes: u64,
+    #[serde(default)]
+    pub integration_bytes: u64,
+    #[serde(default)]
+    pub retained_copy_bytes: u64,
+
     pub archive_database_bytes: u64,
     pub source_evidence_database_bytes: u64,
     pub search_database_bytes: u64,
@@ -531,6 +585,12 @@ pub struct StorageSummary {
     /// Ask's conversations.
     #[serde(default)]
     pub agent_database_bytes: u64,
+    /// Agent conversations: what was captured and the conversations as they were read.
+    #[serde(default)]
+    pub agent_history_bytes: u64,
+    /// The Agent conversations' search index.
+    #[serde(default)]
+    pub agent_history_search_bytes: u64,
 }
 
 /// Dashboard snapshot used by the archive home surface.
@@ -591,6 +651,21 @@ pub struct FullArchiveRestoreReport {
     pub source_evidence_rebuilt: bool,
     /// Non-fatal notes for the recovery screen (the FE localizes around them).
     pub warnings: Vec<String>,
+    /// Why the archive this restore replaced, kept as a safety copy, could not be checked (sealed),
+    /// when it could not. It is listed all the same ([`RecoverySnapshot::unchecked`]), and a restore
+    /// from it checks it first; the user is told now rather than when the copy is needed.
+    pub previous_copy_unchecked: Option<String>,
+}
+
+/// Keyless eligibility from the files listed in a copy. Selecting a candidate still verifies it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConversationRepairSource {
+    #[default]
+    CheckRequired,
+    MissingEvidence,
+    MissingReadModel,
+    Unsealed,
 }
 
 /// One verified full-archive safety snapshot the Phase-D recovery GUI can offer as a restore source.
@@ -602,23 +677,38 @@ pub struct FullArchiveRestoreReport {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoverySnapshot {
+    #[serde(default)]
+    pub data_kinds: Vec<String>,
     /// Stable identity for the FE list — the snapshot's display path.
     pub id: String,
     /// The snapshot file's path (the value a restore request echoes back).
     pub path: String,
     /// RFC 3339 creation time from the file mtime (`None` when the mtime is unreadable).
     pub created_at: Option<String>,
-    /// On-disk size in bytes.
+    /// On-disk size in bytes: every file of a native copy, the database file of an old-format one.
     pub size_bytes: u64,
     /// KEYLESS header-only openability signal (never a b-tree walk). For an encrypted snapshot
-    /// this is structural-only (size); the authoritative keyed `quick_check` runs at restore.
+    /// this is structural-only (size); the authoritative keyed `quick_check` runs at restore. The
+    /// archive a restore or an import replaced counts when it has no seal (an error while sealing
+    /// it): the restore seals it first. False when its control cannot be read, so it cannot be
+    /// sealed.
     pub verified_openable: bool,
+    /// An archive a restore or an import replaced, kept without its seal (an error while sealing
+    /// it): nothing has checked it yet. A restore from it checks it first and refuses it when that
+    /// fails, so the screens say so instead of offering it as checked.
+    pub unchecked: bool,
+    #[serde(default)]
+    pub conversations_unreadable: bool,
+    #[serde(default)]
+    pub conversation_repair_source: ConversationRepairSource,
     /// KEYLESS at-rest signal: the snapshot file is SQLCipher-encrypted on disk (header is a random
     /// salt, not the SQLite plaintext magic). When true the recovery UI must ask for the archive key
     /// before it can verify + restore — `verified_openable` is only a size heuristic for these.
     pub encrypted: bool,
-    /// Which whole-archive rewrite produced it: `"rekey"`, `"reconcile"`, `"import"`, `"periodic"`,
-    /// or `"unknown"` for an unexpected bucket.
+    /// Which whole-archive rewrite produced it. A native copy of the archive a restore or an
+    /// import replaced says `"restore"` or `"import"`, any other native copy `"maintenance"`; an
+    /// old-format one `"rekey"`, `"reconcile"`, `"import"`, `"periodic"`, or `"unknown"` for an
+    /// unexpected bucket.
     pub source_op: String,
     /// Short English fallback descriptor; the FE localizes it.
     pub label: String,
@@ -652,11 +742,37 @@ pub struct RetentionBucket {
     pub paths: Vec<String>,
 }
 
+/// One safety copy "Free up space" lists on its own, so the user picks which copies go. The newest
+/// is no different: right after a restore or an import it is the archive that was replaced, as
+/// big as the archive, and the user may want that space back.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionCopy {
+    /// The path the restore list shows it under; a prune request names it by this.
+    pub path: String,
+    /// The operation it was made before ([`RecoverySnapshot::source_op`]).
+    pub source_op: String,
+    /// When it was made, RFC 3339.
+    pub created_at: Option<String>,
+    /// Every file of the copy: what deleting it frees.
+    pub bytes: u64,
+    /// Whether a restore offers it ([`RecoverySnapshot::verified_openable`]).
+    pub restorable: bool,
+    /// Whether nothing has checked it yet ([`RecoverySnapshot::unchecked`]).
+    pub unchecked: bool,
+    #[serde(default)]
+    pub conversations_unreadable: bool,
+}
+
 /// Preview payload for retention pruning.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RetentionPreview {
+    /// The `snapshots` bucket is what the snapshots folder holds besides the listed copies.
     pub buckets: Vec<RetentionBucket>,
+    /// The safety copies, as the restore list orders them.
+    #[serde(default)]
+    pub copies: Vec<RetentionCopy>,
     /// Diagnostic English prose kept only as the last-resort fallback when a
     /// warning has no matching catalog entry on the shell side.
     pub warnings: Vec<String>,
@@ -681,6 +797,9 @@ pub const RETENTION_WARNING_EXPORT_PRUNE_LOCAL_ONLY: &str = "export-prune-local-
 #[serde(rename_all = "camelCase")]
 pub struct RetentionPruneRequest {
     pub bucket_ids: Vec<String>,
+    /// Safety copies to delete, by their listed paths.
+    #[serde(default)]
+    pub copies: Vec<String>,
 }
 
 /// Result payload for a retention-prune execution.
@@ -720,6 +839,13 @@ pub struct HistoryQuery {
     /// later chunk with the visits found there; add its `visit_count`s together.
     #[serde(default)]
     pub group_by_url: Option<bool>,
+    /// Search text only. `Some(true)` keeps the search open after this page so `next_cursor` can
+    /// read the next one; the caller pages on or releases it with `cancel_search`. Otherwise the
+    /// search ends with this page and `next_cursor` is null (`has_next` still says whether more
+    /// pages match): a caller that reads one page must not leave a session holding an index
+    /// reader and a reader connection.
+    #[serde(default)]
+    pub continuation: Option<bool>,
 }
 
 impl Default for HistoryQuery {
@@ -739,6 +865,7 @@ impl Default for HistoryQuery {
             regex_mode: Some(false),
             include_total: None,
             group_by_url: None,
+            continuation: None,
         }
     }
 }
@@ -834,7 +961,9 @@ pub struct OgImageCoverageStats {
 
 /// Cleanup mode chosen by the user. Default is `Off` — cache grows unbounded
 /// and only manual "Clear cache" clears it.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum OgImageCleanupMode {
     #[default]
@@ -911,6 +1040,9 @@ pub struct HistoryQueryResponse {
     pub has_previous: bool,
     pub has_next: bool,
     pub next_cursor: Option<String>,
+    /// A search whose exact words matched no page: these are pages spelled close to the query.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub similar_spellings: bool,
 }
 
 fn default_total_exact() -> bool {
@@ -931,6 +1063,7 @@ impl Default for HistoryQueryResponse {
             has_previous: false,
             has_next: false,
             next_cursor: None,
+            similar_spellings: false,
         }
     }
 }

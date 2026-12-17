@@ -216,3 +216,34 @@ fn native_payloads_keep_sorted_nested_json_across_serializer_features() {
         }
     }
 }
+
+#[test]
+fn exact_takeout_identity_counts_twins_across_flushes_in_both_formats() {
+    #[derive(Default)]
+    struct Visits(Vec<ParsedVisit>);
+    impl HistoryBatchConsumer for Visits {
+        type Error = String;
+        fn urls(&mut self, _: Vec<ParsedUrl>) -> Result<(), String> {
+            Ok(())
+        }
+        fn visits(&mut self, mut batch: Vec<ParsedVisit>) -> Result<(), String> {
+            assert_eq!(batch.len(), 1);
+            self.0.append(&mut batch);
+            Ok(())
+        }
+    }
+    for (kind, row) in [
+        (KIND_BROWSER_JSON, r#"{"url":"https://a.test","time_usec":1000000}"#),
+        (
+            KIND_MY_ACTIVITY_JSON,
+            r#"{"products":["Chrome"],"titleUrl":"https://a.test","time":"1970-01-01T00:00:01Z"}"#,
+        ),
+    ] {
+        let mut sink = Visits::default();
+        stream_payload("History.json", kind, format!("[{row},{row}]").as_bytes(), 1, &mut sink)
+            .unwrap();
+        let keys: Vec<_> = sink.0.iter().map(|v| v.source_visit_time.as_deref()).collect();
+        assert_eq!(keys, [Some("takeout-us:1000000"), Some("takeout-us:1000000:1")]);
+        assert_ne!(sink.0[0].source_visit_id, sink.0[1].source_visit_id);
+    }
+}

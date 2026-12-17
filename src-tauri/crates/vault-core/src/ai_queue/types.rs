@@ -1,6 +1,6 @@
-//! Responsibilities: frozen provider/model payloads and durable visit-progress contracts.
+//! Responsibilities: frozen provider/model payloads and the index build progress jobs keep.
 //! Not responsible for: SQL or provider execution.
-//! Failure modes: retry loses cursor, provider selection drifts, or lease loss is hidden.
+//! Failure modes: provider selection drifts, or lease loss is hidden.
 use super::*;
 
 /// Every queue job remains reachable beyond the status preview.
@@ -28,50 +28,6 @@ pub struct QueueJobCounts {
     pub failed: u32,
 }
 
-/// Resumable progress for a chunked embedding backfill (02 §C.6 R1).
-///
-/// Persisted INSIDE the index job payload so a worker restart resumes from where it stopped
-/// instead of re-embedding from scratch. `next_history_id` is the lowest canonical `history_id`
-/// the backfill has NOT yet processed; the embed loop scans candidates with
-/// `history_id >= next_history_id` in ascending order and advances the watermark after each chunk
-/// is durably persisted. `embedded_so_far` is a monotone progress counter surfaced to status.
-///
-/// Default (`{ next_history_id: 0, embedded_so_far: 0 }`) means "start from the beginning", so a
-/// legacy payload without this field (serde default) resumes correctly as a fresh backfill.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IndexBackfillCursor {
-    /// Source identity that makes this scan position meaningful; older cursors restart safely.
-    #[serde(default)]
-    pub lineage: Option<String>,
-    /// Lowest canonical `history_id` not yet embedded; the next chunk starts here.
-    pub next_history_id: i64,
-    /// Count of visits durably indexed across all chunks of this backfill.
-    pub embedded_so_far: u64,
-    /// Updated rows are a subset of embedded_so_far; both counts survive retry and pause.
-    #[serde(default)]
-    pub updated_so_far: u64,
-    /// The max canonical `history_id` captured at the TRUE start of the build — the honest determinate
-    /// scan denominator, so `next_history_id / scan_target` reaches ~100% as the scan completes.
-    ///
-    /// `#[serde(default)]` (default 0 = unknown) keeps EXISTING persisted payloads back-compatible: a
-    /// cursor written before this field deserializes with `scan_target = 0`. Set ONCE at the build's
-    /// true start; a resume PRESERVES it (see [`persist_index_cursor`]) rather than recomputing against
-    /// a corpus that may have grown, so the bar measures the build's own original scan range.
-    #[serde(default)]
-    pub scan_target: i64,
-    /// The number of candidate pages this build set out to embed, captured ONCE at the build's true
-    /// start (non-reverted visits NOT yet embedded for this provider — so a full rebuild, whose wipe
-    /// already cleared them, counts every candidate, while an incremental pass counts only the new
-    /// pages). `embedded_so_far / embed_target` is the HONEST progress the user reads as "{embedded} of
-    /// {N} pages" — it tracks vectors actually written, not a sparse history-id position. Same
-    /// back-compat + preserve-on-resume contract as [`Self::scan_target`]: `#[serde(default)]`
-    /// (0 = unknown) keeps legacy payloads valid, and a resume keeps the stored value rather than
-    /// recounting a corpus that grew (or got partially embedded) under the build.
-    #[serde(default)]
-    pub embed_target: u64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 /// Typed payload stored inside one persistent AI queue row.
@@ -81,10 +37,10 @@ pub enum AiJobPayload {
         /// Freeze model identity without changing the archive schema.
         #[serde(default)]
         model: Option<String>,
-        /// Resumable backfill watermark; `default` for jobs enqueued before resumability or for
-        /// a fresh build. Updated in place as chunks are persisted so a restart resumes.
+        /// Where the build is, for the screens. A build started again goes on from what its index
+        /// files hold, not from this. Jobs written before it start at `Planning`.
         #[serde(default)]
-        cursor: IndexBackfillCursor,
+        progress: crate::IndexBuildProgress,
     },
     Assistant {
         payload: AssistantJobPayload,
@@ -112,11 +68,11 @@ pub struct AiJobFailure {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorPersistOutcome {
-    /// The running index job's cursor was updated (the `WHERE … state='running'` UPDATE matched).
+pub enum ProgressPersistOutcome {
+    /// The running index job's progress was updated (the `WHERE … state='running'` UPDATE matched).
     Persisted,
     /// The job's lease was reclaimed (it exists as an index job but is no longer `running` under
-    /// this worker), so the UPDATE matched 0 rows. The embed loop treats this as a lease loss.
+    /// this worker), so the UPDATE matched 0 rows. The build treats this as a lease loss.
     LeaseLost,
     /// The job vanished or is not an index payload — nothing to persist, and not a lease loss.
     NotIndexJob,

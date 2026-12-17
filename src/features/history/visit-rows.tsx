@@ -1,5 +1,5 @@
 /** The timeline and search-result list: `VirtualRows` plus the row renderers. */
-import { useCallback } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import type { VisitItem } from './history-types'
 import {
   DayHeader,
@@ -24,6 +24,10 @@ interface Props {
   scrollToIndex: number | null
   resetKey: string
   dimmed: boolean
+  /** The rows belong to the previous search; the new one hasn't answered yet. */
+  busy?: boolean
+  /** After the last row: why the list stops there. */
+  footer?: ReactNode
 }
 
 const rowKey = (row: TimelineRow) => row.key
@@ -41,6 +45,8 @@ export function VisitRows({
   scrollToIndex,
   resetKey,
   dimmed,
+  busy,
+  footer,
 }: Props) {
   const rowHeight = useCallback(
     (row: TimelineRow) =>
@@ -88,6 +94,8 @@ export function VisitRows({
       onEndReached={onEndReached}
       scrollToIndex={scrollToIndex}
       resetKey={resetKey}
+      footer={footer}
+      busy={busy}
       className={
         dimmed ? 'opacity-60 transition-opacity' : 'transition-opacity'
       }

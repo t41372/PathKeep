@@ -1,6 +1,8 @@
 //! Responsibilities: adapt the existing paged history and export contracts to search.
 //! Not responsible for: timeline reads, opening databases or a separate search engine.
-//! Failure modes: a facade truncates global matches, loses continuation or hides build state.
+//! Failure modes: a facade truncates global matches, loses continuation or hides build state;
+//! a caller that reads one page leaves its session waiting for a cursor that never comes (each
+//! paged search has a holder that bounds how many wait: `stream::Holder`).
 //! Tests: ported archive, annotation, worker and export search suites.
 use super::{SearchEvent, SearchRequest, SearchStep};
 use crate::{HistoryQuery, HistoryQueryResponse, Vault};
@@ -29,6 +31,8 @@ pub(crate) fn history_for_root(
         ..Default::default()
     };
     let page_size = request.page_size;
+    let holder =
+        if query.continuation.unwrap_or(false) { super::Holder::Tool } else { super::Holder::Call };
     let mut step = page_from(
         store.clone(),
         indexer.clone(),
@@ -36,6 +40,7 @@ pub(crate) fn history_for_root(
         request.clone(),
         query.cursor.as_deref(),
         None,
+        holder,
     )?;
     let target_page = query.page.unwrap_or(1).max(1) as usize;
     let mut current_page = 1;
@@ -49,15 +54,27 @@ pub(crate) fn history_for_root(
                 request.clone(),
                 Some(&cursor),
                 None,
+                holder,
             )?;
             current_page += 1;
         }
     }
     let total = step.count.value as usize;
     let coverage = step.coverage();
-    let next_cursor = step.cursor;
+    let more = step.cursor.is_some();
+    // Without continuation nobody asks for the next page: end the session now instead of
+    // leaving its thread waiting for a cursor that never comes.
+    let next_cursor = match step.cursor {
+        Some(cursor) if query.continuation.unwrap_or(false) => Some(cursor),
+        Some(cursor) => {
+            let _ = sessions.cancel(split_cursor(&cursor)?.0);
+            None
+        }
+        None => None,
+    };
     let counted = query.include_total.unwrap_or(true);
     let returned = step.items.len();
+    let similar_spellings = step.similar_spellings;
     Ok(HistoryQueryResponse {
         search_state: Some(coverage),
         total: if counted { total } else { returned },
@@ -68,15 +85,22 @@ pub(crate) fn history_for_root(
         page_size,
         page_count: total.div_ceil(page_size).max(1),
         has_previous: query.cursor.is_some() || current_page > 1,
-        has_next: next_cursor.is_some(),
+        has_next: more,
         next_cursor,
+        similar_spellings,
     })
 }
 
 /// Complete a page through the same session registry used by streaming transports.
-/// The returned opaque cursor contains its session identity; callers must release it
-/// with `cancel_search` when they stop paging.
-pub fn page(vault: &Vault, request: SearchRequest, cursor: Option<&str>) -> Result<SearchStep> {
+/// The returned opaque cursor contains its session identity. A search with more pages waits
+/// for the next request as long as its `holder` keeps it (a cursor's search keeps the holder
+/// it started with); one that no longer waits answers its cursor with [`super::SEARCH_ENDED`].
+pub fn page(
+    vault: &Vault,
+    request: SearchRequest,
+    cursor: Option<&str>,
+    holder: super::Holder,
+) -> Result<SearchStep> {
     page_from(
         vault.store().clone(),
         vault.search().clone(),
@@ -84,12 +108,14 @@ pub fn page(vault: &Vault, request: SearchRequest, cursor: Option<&str>) -> Resu
         request,
         cursor,
         None,
+        holder,
     )
 }
 pub(crate) fn page_prepared(
     vault: &Vault,
     request: SearchRequest,
     session: super::SearchSession,
+    holder: super::Holder,
 ) -> Result<SearchStep> {
     page_from(
         vault.store().clone(),
@@ -98,8 +124,10 @@ pub(crate) fn page_prepared(
         request,
         None,
         Some(session),
+        holder,
     )
 }
+#[allow(clippy::too_many_arguments)]
 fn page_from(
     store: std::sync::Arc<vault_store::Store>,
     indexer: std::sync::Arc<super::Indexer>,
@@ -107,20 +135,22 @@ fn page_from(
     request: SearchRequest,
     cursor: Option<&str>,
     prepared: Option<super::SearchSession>,
+    holder: super::Holder,
 ) -> Result<SearchStep> {
     let (tx, rx) = mpsc::channel();
     let sink = Box::new(move |event| tx.send(event).is_ok());
-    let session_id = if let Some(cursor) = &cursor {
-        let (id, token) = cursor.split_once(':').context("invalid search cursor")?;
-        sessions.next_with_sink(id, token.into(), sink, &request)?;
-        id.to_owned()
+    let (session_id, holder) = if let Some(cursor) = &cursor {
+        let (id, token) = split_cursor(cursor)?;
+        let holder = sessions.resume(id, token.into(), sink, &request)?;
+        (id.to_owned(), holder)
     } else {
-        match prepared {
+        let started = match prepared {
             Some(session) => {
-                sessions.start_prepared(store, indexer, request, session, sink)?.session_id
+                sessions.start_prepared(store, indexer, request, session, holder, sink)?
             }
-            None => sessions.start_owned(store, indexer, request, sink)?.session_id,
-        }
+            None => sessions.start_owned(store, indexer, request, holder, sink)?,
+        };
+        (started.session_id, holder)
     };
     let step: SearchStep = loop {
         match rx.recv()? {
@@ -137,8 +167,15 @@ fn page_from(
     step.cursor = step.cursor.map(|cursor| format!("{session_id}:{cursor}"));
     if step.cursor.is_none() {
         let _ = sessions.cancel(&session_id);
+    } else {
+        sessions.park(&session_id, holder)?;
     }
     Ok(step)
+}
+
+/// An adapter cursor is `{session_id}:{session cursor}`.
+fn split_cursor(cursor: &str) -> Result<(&str, &str)> {
+    cursor.split_once(':').context("invalid search cursor")
 }
 
 /// Search export retains one reader and one output page, including arbitrarily deep cursors.

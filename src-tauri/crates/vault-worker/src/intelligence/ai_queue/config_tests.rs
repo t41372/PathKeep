@@ -1,6 +1,8 @@
-//! Responsibilities: preserve complete fallback isolation after services change while unlocked.
-//! Not responsible for: provider quality. Failure case specified before the fix: the worker uses
-//! fresh settings for provider selection but stale Vault settings for partial publication.
+//! Responsibilities: a failed build of a newly chosen model leaves the complete index of the
+//! model chosen before serving, untouched, after services change while unlocked.
+//! Not responsible for: provider quality. Failure cases: the worker resolves the provider from
+//! fresh settings but keeps or removes indexes by the Vault's stale ones, so the complete
+//! fallback is removed as unconfigured; or the failed build is recorded as ready.
 //! Provider resolution must also use an isolated keyring: a headless native secret service can
 //! stall before the replacement reaches HTTP, hiding the intended failure behind a timeout.
 use super::*;
@@ -31,23 +33,22 @@ fn fresh_execution_settings_protect_a_complete_fallback_from_a_failed_new_model(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = stop.clone();
     let service = std::thread::spawn(move || {
-        // Complete model A gets two successful chunks. B gets one durable chunk, then a fatal
-        // service response. Every request reaches this real local HTTP endpoint.
-        for call in 0..4 {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(
-                            std::time::Instant::now() < deadline,
-                            "expected embedding request {call}"
-                        );
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("accept fixture request: {error}"),
+        // Every text of model `before` gets a vector; model `after` gets a fatal response.
+        // Every request reaches this real local HTTP endpoint. Returns how many each model got.
+        let (mut before, mut after) = (0, 0);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(std::time::Instant::now() < deadline, "the fixture service waited too long");
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
                 }
+                Err(error) => panic!("accept fixture request: {error}"),
             };
             // macOS hands the listener's non-blocking mode to the accepted socket, and a read
             // that beats the request there fails instead of waiting for the timeout below.
@@ -70,14 +71,27 @@ fn fresh_execution_settings_protect_a_complete_fallback_from_a_failed_new_model(
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(request["model"], if call < 2 { "before" } else { "after" });
-            let (status, body) = if call == 3 {
-                ("400 Bad Request", r#"{"error":{"message":"fixture rejected input"}}"#.to_owned())
-            } else {
-                ("200 OK", serde_json::json!({"object":"list","model":request["model"],"data":[{"object":"embedding","index":0,"embedding":[1.0,0.0,0.0]}],"usage":{"prompt_tokens":1,"total_tokens":1}}).to_string())
+            let inputs = request["input"].as_array().map_or(1, Vec::len);
+            let (status, body) = match request["model"].as_str() {
+                Some("before") => {
+                    before += 1;
+                    let data = (0..inputs)
+                        .map(|index| serde_json::json!({"object":"embedding","index":index,"embedding":[1.0,0.0,0.0]}))
+                        .collect::<Vec<_>>();
+                    ("200 OK", serde_json::json!({"object":"list","model":"before","data":data,"usage":{"prompt_tokens":1,"total_tokens":1}}).to_string())
+                }
+                Some("after") => {
+                    after += 1;
+                    (
+                        "400 Bad Request",
+                        r#"{"error":{"message":"fixture rejected input"}}"#.to_owned(),
+                    )
+                }
+                other => panic!("unexpected model {other:?}"),
             };
             write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
+        (before, after)
     });
     let provider = AiProviderConfig {
         id: "added-after-open".into(),
@@ -94,70 +108,57 @@ fn fresh_execution_settings_protect_a_complete_fallback_from_a_failed_new_model(
     config.ai.embedding_provider_id = Some(provider.id.clone());
     config.ai.embedding_providers = vec![provider.clone()];
     let current = vault.with_config(config.clone());
-    let request = AiIndexRequest {
-        provider_id: Some(provider.id.clone()),
-        limit: Some(1),
-        ..Default::default()
-    };
+    let request = AiIndexRequest { provider_id: Some(provider.id.clone()), ..Default::default() };
     tokio_runtime()
         .unwrap()
         .block_on(vault_core::build_ai_index(
             &current,
-            &AiProviderRuntime { config: provider, api_key: None },
+            &AiProviderRuntime { config: provider.clone(), api_key: None },
             &request,
         ))
         .unwrap();
-    let before = vault
-        .store()
-        .read(Db::Intelligence, |s| {
-            s.query_one("SELECT sidecar_table FROM ai_index_ledger WHERE model='before'", (), |r| {
-                Ok(r.get::<String>(0)?)
-            })
-        })
-        .unwrap();
+    let before = vault_core::ai::page_vectors::current(&current, &provider.id, "before")
+        .unwrap()
+        .expect("the first model's index is published");
+    assert!(before.complete && before.pages == 2, "{before:?}");
+
+    // Services change while unlocked: the Vault still has the settings it opened with.
     config.ai.embedding_providers[0].default_model = "after".into();
     let current = vault.with_config(config.clone());
     let job = ai_queue::enqueue_index_job(&current, &request, false).unwrap();
     let claimed = ai_queue::claim_ai_job_by_id(&current, job.id, 300).unwrap().unwrap();
     let error = execute_claimed_index_job(&vault, vault.paths(), &config, None, claimed, &request)
-        .expect_err("the replacement must fail on the fixture's final response");
+        .expect_err("the replacement must fail on the fixture's response");
     assert!(
         format!("{error:#}").contains("fixture rejected input"),
         "expected the fixture's HTTP failure, received {error:#}"
     );
-    service.join().unwrap();
-    // Service failures can pause a resumable job. Explicit cancellation releases that ownership;
-    // complete-fallback isolation must then discard B's abandoned source and provenance.
-    let stopped = ai_queue::load_ai_job(&current, job.id).unwrap();
-    if matches!(stopped.state.as_str(), "paused" | "queued" | "stale") {
-        ai_queue::cancel_ai_job(&current, job.id).unwrap();
-    }
-    vault_core::collect_index_generations(&current, true).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (asked_before, asked_after) = service.join().unwrap();
+    assert!(asked_before >= 1 && asked_after >= 1, "{asked_before} / {asked_after}");
+
+    assert_eq!(
+        vault_core::ai::page_vectors::current(&current, &provider.id, "before").unwrap(),
+        Some(before),
+        "the complete index of the model chosen before is kept as it was"
+    );
+    let after = vault_core::ai::page_vectors::current(&current, &provider.id, "after").unwrap();
+    assert!(after.as_ref().is_none_or(|g| !g.complete), "{after:?}");
     vault
         .store()
         .read(Db::Intelligence, move |s| {
             assert_eq!(
-                s.query_one(
-                    "SELECT sidecar_table,state FROM ai_index_ledger WHERE model='before'",
-                    (),
-                    |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?))
-                )?,
-                (before, "ready".into())
+                s.query_one("SELECT state FROM ai_index_ledger WHERE model='before'", (), |r| {
+                    Ok(r.get::<String>(0)?)
+                })?,
+                "ready"
             );
-            assert_eq!(
-                s.query_one(
-                    "SELECT sidecar_table FROM ai_index_ledger WHERE model='after'",
-                    (),
-                    |r| Ok(r.get::<String>(0)?)
-                )?,
-                ""
-            );
-            assert_eq!(
-                s.query_one("SELECT COUNT(*) FROM ai_embeddings WHERE model='after'", (), |r| Ok(
-                    r.get::<i64>(0)?
-                ))?,
-                0,
-                "failed replacement rows must be reclaimed beside a complete fallback"
+            assert_ne!(
+                s.query_one("SELECT state FROM ai_index_ledger WHERE model='after'", (), |r| {
+                    Ok(r.get::<String>(0)?)
+                })?,
+                "ready",
+                "a failed first build is not ready"
             );
             Ok(())
         })

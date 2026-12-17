@@ -152,10 +152,10 @@ test('an LM Studio service is set up from its own address and model list', async
     // Nothing is built yet, so no index is deleted or kept in the meantime.
     const switching = edit.getByRole('note')
     await expect(switching).toContainText(
-      `e2e-embed-large needs its own index: ${pageCount.toLocaleString('en-US')} visits, read in the background once semantic search is on.`,
+      `e2e-embed-large needs its own index: ${pageCount.toLocaleString('en-US')} pages, read in the background once semantic search is on.`,
     )
     await expect(switching).toContainText(
-      'Until it is complete, searching by meaning only finds visits already indexed.',
+      'Until it is complete, searching by meaning only finds pages already indexed.',
     )
     await expect(switching).not.toContainText('keeps using')
     await expect(switching).not.toContainText('is deleted')

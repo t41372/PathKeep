@@ -36,9 +36,23 @@ pub enum Ast {
         text: String,
         minimum_match: usize,
     },
+    /// A non-scoring candidate predicate over distinct verifier-input pairs.
+    Bigrams {
+        pairs: Vec<String>,
+        minimum_match: usize,
+    },
     /// Exact adjacent Unicode grams, for the caller-normalized compact text.
     Substring {
         text: String,
+    },
+    /// A page with a word in the normalized URL, title or search terms within `distance`
+    /// edits of `text` (at most [`Ast::NEAR_MAX_DISTANCE`]), or, with `prefix_min_chars`, a
+    /// word starting with an ASCII prefix that long or longer within the edits. Scores
+    /// nothing; a proof for a typo check that would otherwise read the page.
+    Near {
+        text: String,
+        distance: u8,
+        prefix_min_chars: Option<usize>,
     },
 }
 /// A phrase position can require an exact token or a prefix, without string syntax.
@@ -66,8 +80,21 @@ impl PhraseTerm {
     }
 }
 impl Ast {
+    /// The most edits [`Ast::Near`] supports.
+    pub const NEAR_MAX_DISTANCE: u8 = crate::near::MAX_DISTANCE;
+
     pub(crate) fn compile(&self, fields: &Fields) -> Result<Box<dyn Query>> {
         match self {
+            Self::Near { text, distance, prefix_min_chars } => crate::near::query(
+                &[
+                    fields.text[TextField::NormalizedUrl as usize],
+                    fields.text[TextField::NormalizedTitle as usize],
+                    fields.text[TextField::NormalizedSearchTerms as usize],
+                ],
+                text,
+                *distance,
+                *prefix_min_chars,
+            ),
             Self::Term { token, field } => across(fields, *field, |f| {
                 Ok(term(f, &crate::analyzer::indexed_token(token, false)))
             }),
@@ -105,6 +132,30 @@ impl Ast {
                     [term] => Box::new(TermQuery::new(term.clone(), IndexRecordOption::WithFreqs)),
                     _ => Box::new(PhraseQuery::new(terms)),
                 })
+            }
+            Self::Bigrams { pairs, minimum_match } => {
+                if *minimum_match == 0 {
+                    return Err(Error::Input("bigram minimum_match must be positive".into()));
+                }
+                if *minimum_match > pairs.len() {
+                    return Ok(Box::new(EmptyQuery));
+                }
+                let terms = pairs
+                    .iter()
+                    .map(|pair| {
+                        Box::new(TermQuery::new(
+                            Term::from_field_text(fields.typo_bigrams, pair),
+                            IndexRecordOption::Basic,
+                        )) as Box<dyn Query>
+                    })
+                    .collect();
+                Ok(Box::new(ConstScoreQuery::new(
+                    Box::new(BooleanQuery::union_with_minimum_required_clauses(
+                        terms,
+                        *minimum_match,
+                    )),
+                    0.0,
+                )))
             }
             Self::Trigrams { text, minimum_match } => {
                 if *minimum_match == 0 {

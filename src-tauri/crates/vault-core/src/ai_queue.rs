@@ -89,11 +89,13 @@ pub fn load_ai_queue_status(
     limit: usize,
 ) -> Result<AiQueueStatus> {
     let config = vault.config().clone();
-    vault.read(Db::Intelligence, move |s| {
+    let mut status = vault.read(Db::Intelligence, move |s| {
         let mut status = store::load_ai_queue_status(s, paused, concurrency, limit)?;
         status.semantic_index = crate::semantic_index::load_state_from(s, &config)?;
         Ok(status)
-    })
+    })?;
+    status.semantic_index = crate::semantic_index::with_files(vault, status.semantic_index);
+    Ok(status)
 }
 
 /// Uses the current owner for `load_queue_job_counts`.
@@ -134,17 +136,16 @@ pub fn heartbeat_ai_job(vault: &Vault, job_id: i64) -> Result<()> {
         .write(Db::Intelligence, Priority::Interactive, move |s| store::heartbeat_ai_job(s, job_id))
 }
 
-/// Uses the current owner for `persist_index_cursor`.
-pub fn persist_index_cursor(
+/// Keeps where a running index build is with its job. `saved` says the build's files hold what
+/// it read so far, which earns back the job's retries.
+pub fn persist_index_progress(
     vault: &Vault,
     job_id: i64,
-    cursor: &IndexBackfillCursor,
-    summary: Option<&str>,
-) -> Result<CursorPersistOutcome> {
-    let cursor = cursor.clone();
-    let summary = summary.map(str::to_owned);
+    progress: crate::IndexBuildProgress,
+    saved: bool,
+) -> Result<ProgressPersistOutcome> {
     vault.write(Db::Intelligence, Priority::Interactive, move |s| {
-        store::persist_index_cursor(s, job_id, &cursor, summary.as_deref())
+        store::persist_index_progress(s, job_id, progress, saved)
     })
 }
 
@@ -171,7 +172,7 @@ pub fn mark_ai_job_failed(
 ) -> Result<AiQueueJob> {
     // An archive closing under a job says nothing about the job: left running, the next open
     // queues it again, as it does after a quit.
-    if vault.vector_generations.is_closed() {
+    if vault.is_closing() {
         return load_ai_job(vault, job_id);
     }
     let failure = failure.clone();
@@ -185,16 +186,22 @@ pub fn ai_job_stop_requested(vault: &Vault, job_id: i64) -> Result<bool> {
     vault.read(Db::Intelligence, move |s| store::ai_job_stop_requested(s, job_id))
 }
 
-/// Uses the current owner for `mark_running_ai_job_cancelled`.
+/// Uses the current owner for `mark_running_ai_job_cancelled`. A rebuild that stops cancelled,
+/// not paused, leaves no files.
 pub fn mark_running_ai_job_cancelled(
     vault: &Vault,
     job_id: i64,
     summary: Option<&str>,
 ) -> Result<AiQueueJob> {
     let summary = summary.map(str::to_owned);
-    vault.write(Db::Intelligence, Priority::Interactive, move |s| {
-        store::mark_running_ai_job_cancelled(s, job_id, summary.as_deref())
-    })
+    let (job, payload) = vault.write(Db::Intelligence, Priority::Interactive, move |s| {
+        let job = store::mark_running_ai_job_cancelled(s, job_id, summary.as_deref())?;
+        Ok((job, store::load_ai_job_payload(s, job_id).ok()))
+    })?;
+    if job.state == "cancelled" {
+        discard_cancelled_rebuild(vault, payload.as_ref());
+    }
+    Ok(job)
 }
 
 /// Uses the current owner for `replay_ai_job`.
@@ -204,14 +211,66 @@ pub fn replay_ai_job(vault: &Vault, job_id: i64, paused: bool) -> Result<AiQueue
     })
 }
 
-/// Uses the current owner for `clear_index_jobs`.
+/// Ends every index job, as a reset does before it starts a rebuild from nothing. A rebuild
+/// that was not running leaves no files at once; a running one stops at its next check and
+/// leaves none then.
 pub fn clear_index_jobs(vault: &Vault) -> Result<usize> {
-    vault.write(Db::Intelligence, Priority::Interactive, store::clear_index_jobs)
+    let (cleared, ended) = vault.write(Db::Intelligence, Priority::Interactive, |s| {
+        let ended: Vec<AiJobPayload> = index_control::all_active_index_jobs(s)?
+            .into_iter()
+            .filter(|(job, _)| job.state != "running")
+            .map(|(_, payload)| payload)
+            .collect();
+        Ok((store::clear_index_jobs(s)?, ended))
+    })?;
+    for payload in &ended {
+        discard_cancelled_rebuild(vault, Some(payload));
+    }
+    Ok(cleared)
 }
 
-/// Uses the current owner for `cancel_ai_job`.
+/// Uses the current owner for `cancel_ai_job`. A rebuild that was not running leaves no files
+/// at once; a running one stops at its next check and leaves none then.
 pub fn cancel_ai_job(vault: &Vault, job_id: i64) -> Result<AiQueueJob> {
-    vault.write(Db::Intelligence, Priority::Interactive, move |s| store::cancel_ai_job(s, job_id))
+    let (job, payload) = vault.write(Db::Intelligence, Priority::Interactive, move |s| {
+        let job = store::cancel_ai_job(s, job_id)?;
+        Ok((job, store::load_ai_job_payload(s, job_id).ok()))
+    })?;
+    if job.state == "cancelled" {
+        discard_cancelled_rebuild(vault, payload.as_ref());
+    }
+    Ok(job)
+}
+
+/// Ends every unfinished build, as turning semantic search off does: no page is read or sent to
+/// the embedding service after that. What an update saved stays, and the build asked for when it
+/// is turned on again goes on after it. Clearing an index goes on, because it only deletes.
+pub fn cancel_index_builds(vault: &Vault) -> Result<()> {
+    let ended = vault.write(Db::Intelligence, Priority::Interactive, |s| {
+        let mut ended = Vec::new();
+        for (job, payload) in index_control::active_jobs(s)? {
+            if store::cancel_ai_job(s, job.id)?.state == "cancelled" {
+                ended.push(payload);
+            }
+        }
+        Ok(ended)
+    })?;
+    for payload in &ended {
+        discard_cancelled_rebuild(vault, Some(payload));
+    }
+    Ok(())
+}
+
+/// A cancelled rebuild leaves no files: the index it would have replaced stays, and no job goes
+/// on with it. One that cannot be removed now is dropped by the next update.
+fn discard_cancelled_rebuild(vault: &Vault, payload: Option<&AiJobPayload>) {
+    if let Some(AiJobPayload::Index { request, model: Some(model), .. }) = payload
+        && request.full_rebuild
+        && let Some(provider) = request.provider_id.as_deref()
+        && let Err(error) = crate::ai::page_vectors::discard_rebuild(vault, provider, model)
+    {
+        eprintln!("Removing a cancelled rebuild of the semantic index: {error:#}");
+    }
 }
 
 /// Uses the current owner for `pause_queued_jobs`.
@@ -235,18 +294,75 @@ pub fn load_ai_job_payload(vault: &Vault, job_id: i64) -> Result<AiJobPayload> {
 }
 
 /// Deduplicates a user build or conditionally enqueues the after-backup update in one transaction.
+/// An update after a backup that brought the index nothing to read is not asked for. A change
+/// committed after that check comes with its own backup's request, or the request a finished
+/// build makes when the feeds moved on while it ran. Nor is the build that would replace an
+/// index v0.5 left that can't be moved: it waits for the person (`semantic_index::unmovable`).
 pub fn request_index_job(
     vault: &Vault,
     request: &AiIndexRequest,
     automatic: bool,
 ) -> Result<Option<AiQueueJob>> {
     let (request, config) = (request.clone(), vault.config().clone());
+    if automatic
+        && let Some(pair) = crate::semantic_index::chosen(&config)
+        && (!crate::ai::page_vectors::has_work(vault, &pair.provider_id, &pair.model)?
+            || crate::semantic_index::unmovable(vault, &pair)?)
+    {
+        return Ok(None);
+    }
     vault.write(Db::Intelligence, Priority::Interactive, move |s| {
         index_control::request_index_job(s, &config, &request, automatic)
     })
 }
 
-/// Stops an index build at its last durable chunk; replay continues that cursor.
+/// What an opened archive owes its semantic index. When updates after backups are on, it gets
+/// the update a backup would ask for, if its index has something to read: an archive a restore
+/// or an import put in place (its index was read from another one, and searches say it is being
+/// checked), or a model whose index of visits from v0.5 or earlier was complete and can be
+/// copied from (the update moves it over). Returns the jobs a drain can take, so a build the
+/// last session left queued or interrupted goes on without Settings open.
+pub fn resume_index_work(vault: &Vault) -> Result<u32> {
+    let config = vault.config();
+    if config.ai.enabled && config.ai.semantic_index_enabled && config.ai.auto_index_after_backup {
+        request_index_job(vault, &AiIndexRequest::default(), true)?;
+    }
+    crate::recoverable_ai_jobs(vault)
+}
+
+/// The window and bridge submit the same setup completion to one live owner. Keep only job
+/// IDs in the process that issued them; replayable job payloads carry no transfer identity.
+pub fn request_setup_build(
+    vault: &Vault,
+    request: &AiIndexRequest,
+    transfer_id: &str,
+) -> Result<(i64, bool)> {
+    anyhow::ensure!(
+        request.provider_id.as_deref() == Some(crate::BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID)
+            && request.scope == crate::ReembedScope::Incremental
+            && !request.clear_only
+            && !request.full_rebuild
+            && request.limit.is_none(),
+        "model setup requires an incremental build for the built-in provider"
+    );
+    index_control::requested_pair(vault.config(), request)?;
+    let repository = crate::model_dir_for_repo(vault.paths(), crate::DEFAULT_STATIC_MODEL_REPO);
+    crate::ai::model_download::builds::enqueue_once(&repository, transfer_id, || {
+        // The writer can have waited behind other work. Read the live selection at
+        // enqueue, with the request still pinned to the built-in provider.
+        let paths = vault.paths().clone();
+        let request = request.clone();
+        vault.write(Db::Intelligence, Priority::Interactive, move |s| {
+            let config = crate::load_config(&paths)?;
+            crate::ensure_ai_capability_enabled(&config, crate::AiCapability::SemanticIndex)?;
+            Ok(index_control::request_index_job(s, &config, &request, false)?
+                .context("setup build must return a job")?
+                .id)
+        })
+    })
+}
+
+/// Stops an index build at its last saved piece; replay goes on from there.
 pub fn pause_ai_job(vault: &Vault, job_id: i64) -> Result<AiQueueJob> {
     vault.write(Db::Intelligence, Priority::Interactive, move |s| {
         index_control::pause_ai_job(s, job_id)

@@ -147,6 +147,9 @@ jobs:
           if selected not in platform_sets:
               raise SystemExit(f"Unsupported platforms input: {selected}")
 
+          # Every build names its target, the host's too: the worker sidecar is always built for
+          # an explicit target (scripts/prepare-worker-sidecar.mjs), and Cargo shares compiled
+          # crates between the two builds only when the app's lands in the same target folder.
           targets = [
               {
                   "label": "macOS Apple Silicon",
@@ -167,14 +170,14 @@ jobs:
                   "platform": "windows",
                   "os": "windows-latest",
                   "rust_targets": "",
-                  "args": "",
+                  "args": "--target x86_64-pc-windows-msvc",
               },
               {
                   "label": "Linux",
                   "platform": "linux",
                   "os": "ubuntu-22.04",
                   "rust_targets": "",
-                  "args": "",
+                  "args": "--target x86_64-unknown-linux-gnu",
               },
           ]
           include = [target for target in targets if target["platform"] in platform_sets[selected]]
@@ -202,6 +205,11 @@ jobs:
           test "$package_version" = "$cargo_version"
           test "$package_version" = "$tauri_version"
           test "$package_version" = "$RESOLVED_VERSION"
+
+      - name: Verify the archive format this release writes is recorded
+        env:
+          RESOLVED_VERSION: ${{ steps.resolve.outputs.resolved_version }}
+        run: node scripts/verify-archive-formats.mjs --releasing "$RESOLVED_VERSION"
 
       - name: Verify updater signing secret
         if: steps.resolve.outputs.operation == 'prepare' && steps.published.outputs.already_published != 'true' && steps.matrix.outputs.unsigned_preview != 'true'
@@ -299,6 +307,35 @@ jobs:
           )
           PY
 
+      - name: Verify package inspection tools
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              command -v 7z
+              ;;
+            Linux)
+              command -v tar
+              command -v unzip
+              command -v dpkg-deb
+              command -v rpm2cpio
+              command -v cpio
+              ;;
+            macOS)
+              command -v tar
+              command -v hdiutil
+              command -v plutil
+              ;;
+          esac
+
+      - name: Enable Intel artifact probes on Apple Silicon
+        if: runner.os == 'macOS' && matrix.rust_targets == 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
       # This read is not an atomic lock. The workflow tag lock serializes normal
       # operations; repository immutable releases protect late writes after publish.
       - name: Recheck draft before build and upload
@@ -325,12 +362,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          tauriScript: bun run release:build
           tagName: ${{ needs.prepare-release.outputs.resolved_tag }}
           releaseDraft: true
           assetNamePattern: '[name]_[version]_[platform]_[arch][setup][ext]'
           args: >-
             ${{ matrix.args }}
             ${{ needs.prepare-release.outputs.unsigned_preview == 'true' && '--no-sign --config src-tauri/ci.unsigned.conf.json' || '' }}
+            --config src-tauri/tauri.distribution.conf.json
 
   release-manifest:
     name: Publish checksum manifest

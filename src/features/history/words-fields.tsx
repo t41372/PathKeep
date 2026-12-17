@@ -5,7 +5,7 @@
  */
 import { useId } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { Input, lookupText } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useI18n } from '@/lib/i18n'
 import type { WordsForm } from './words-query'
@@ -53,8 +53,7 @@ function Field({
             : t(`historySearch.builder.words.examples.${name}`)
         }
         aria-describedby={hint ? `${id}-hint` : undefined}
-        autoComplete="off"
-        spellCheck={false}
+        {...lookupText}
         className="h-8 text-[13px]"
       />
       {hint && (

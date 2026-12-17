@@ -9,6 +9,7 @@ mod error;
 mod filter;
 mod index;
 mod model;
+mod near;
 mod progress;
 mod query;
 mod schema;
@@ -16,11 +17,11 @@ mod statistics;
 
 pub use collector::{Hit, RankCollector};
 pub use error::{Error, Result};
-pub use filter::{FilterPlan, Filters, SortOrder};
+pub use filter::{FilterPlan, Filters, ProfileScope, SortOrder};
 pub use index::{RebuildProgress, SearchIndex};
-pub use model::{Batch, Config, PageDocument, ReloadPolicy, TextField};
+pub use model::{Batch, Config, PageDocument, ProfileVisits, ReloadPolicy, TextField};
 pub use progress::{
-    CountHandle, CountStep, Cursor, MatchHandle, MatchStep, PageHandle, PageStep, Progress,
-    SearchSession,
+    Candidate, CountHandle, CountStep, Cursor, MatchHandle, MatchStep, PageHandle, PageStep,
+    Progress, SearchSession, Summary,
 };
 pub use query::{Ast, PhraseTerm};

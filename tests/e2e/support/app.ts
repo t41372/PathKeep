@@ -4,7 +4,7 @@
  * (`scripts/pathkeep-dev-desktop-bridge.mjs`, `PATHKEEP_E2E_RESTART_FILE`)
  * starts it again on the same ports and data.
  */
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
 import { resolveDesktopBridgeEnv } from '../../../scripts/pathkeep-dev-desktop-bridge.mjs'
 
@@ -14,10 +14,15 @@ const PASSCODE = '4826'
 /**
  * Unlocks App Lock if the app shows it, once the app has finished starting:
  * right after a launch it shows neither the lock screen nor its frame yet.
+ *
+ * The frame is found as the `<main>` element, not the `main` landmark: an
+ * address that opens a sheet on arrival (`?review=1`) hides everything
+ * outside the sheet from the accessibility tree, so the landmark is never
+ * there to find when the screen's code has already been read ahead.
  */
 export async function unlockIfLocked(page: Page) {
   const lock = page.getByRole('heading', { name: 'PathKeep is locked' })
-  await expect(lock.or(page.getByRole('main')).first()).toBeVisible({
+  await expect(lock.or(page.locator('main')).first()).toBeVisible({
     timeout: 60_000,
   })
   if (await lock.isVisible()) {
@@ -42,15 +47,25 @@ export async function runningPid(): Promise<number | null> {
 
 /**
  * Tells the launcher to start the app again the next time it exits, however
- * it exits. Without this an exit ends the whole run.
+ * it exits. Without this an exit ends the whole run. `env` adds variables to
+ * that start only; the start after it has the run's own environment again.
  */
-export function restartAppWhenItExits() {
+export function restartAppWhenItExits(env: Record<string, string> = {}) {
   const restartFile = process.env.PATHKEEP_E2E_RESTART_FILE
   if (!restartFile)
     throw new Error(
       'PATHKEEP_E2E_RESTART_FILE is not set; run via the E2E config.',
     )
-  writeFileSync(restartFile, '')
+  writeFileSync(restartFile, JSON.stringify({ env }))
+}
+
+/**
+ * Takes back `restartAppWhenItExits` once the app has stayed up, so a later
+ * unexpected exit ends the run as it should.
+ */
+export function cancelAppRestart() {
+  const restartFile = process.env.PATHKEEP_E2E_RESTART_FILE
+  if (restartFile) rmSync(restartFile, { force: true })
 }
 
 /** Waits until an app other than process `pid` answers the bridge. */
@@ -69,12 +84,12 @@ export async function waitForAppRestart(pid: number) {
 /**
  * Kills the app (SIGKILL: nothing gets to finish or save) and waits for the
  * new one to answer. A page loaded before still shows the old app until it
- * is reloaded.
+ * is reloaded. `env` adds variables to the new app only.
  */
-export async function killAndRestartApp() {
+export async function killAndRestartApp(env: Record<string, string> = {}) {
   const pid = await runningPid()
   if (pid === null) throw new Error('The app is not answering.')
-  restartAppWhenItExits()
+  restartAppWhenItExits(env)
   process.kill(pid, 'SIGKILL')
   await waitForAppRestart(pid)
 }

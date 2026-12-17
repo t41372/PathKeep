@@ -511,6 +511,23 @@ pub(crate) fn get_discovery_trend_with_connection(
     })
 }
 
+// Structural replay closes the current session before starting the next one in a profile.
+// Of deep dives starting before midnight, only the latest can still be open at midnight.
+const ANNIVERSARY_DEEP_DIVES: &str = "
+    SELECT COUNT(*) FROM intelligence_generations g
+    CROSS JOIN sessions_rows r INDEXED BY idx_anniversary_deep_dives
+      ON r.generation=g.navigation AND r.profile_id=g.profile_id
+    WHERE (?1 IS NULL OR g.profile_id=?1) AND r.is_deep_dive=1
+      AND r.last_visit_ms>=?2 AND r.first_visit_ms<?3
+      AND r.first_visit_ms>=COALESCE((
+          SELECT p.first_visit_ms FROM sessions_rows p INDEXED BY idx_anniversary_deep_dives
+          WHERE p.generation=g.navigation AND p.profile_id=g.profile_id AND p.is_deep_dive=1
+            AND p.first_visit_ms<?2 ORDER BY p.first_visit_ms DESC LIMIT 1
+      ), ?2)";
+
+#[cfg(test)]
+mod anniversary_tests;
+
 /// Surfaces historical anniversaries for the current local month/day without
 /// exposing the underlying visit ids.
 pub fn get_on_this_day(
@@ -537,7 +554,10 @@ pub(crate) fn get_on_this_day_with_connection(
     for (date, total_visits) in days {
         let range = crate::models::DateRange { start: date.clone(), end: date.clone() };
         let (start, end) = date_range_bounds(s, &range)?;
-        let deep_dive_sessions=s.query_one("SELECT COUNT(*) FROM intelligence_generations g CROSS JOIN sessions_rows r INDEXED BY idx_sessions_overlap ON r.profile_id=g.profile_id WHERE r.generation=g.navigation AND (?1 IS NULL OR g.profile_id=?1) AND r.is_deep_dive=1 AND r.last_visit_ms>=?2 AND r.first_visit_ms<?3",params![profile,start,end],|r|Ok(r.get::<i64>(0)?))?;
+        let deep_dive_sessions =
+            s.query_one(ANNIVERSARY_DEEP_DIVES, params![profile, start, end], |r| {
+                Ok(r.get::<i64>(0)?)
+            })?;
         // One day: read it directly rather than through the range cache (`site_days`).
         let sites = super::site_days::SiteDays::read(
             s,

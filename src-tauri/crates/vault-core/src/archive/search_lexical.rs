@@ -22,6 +22,9 @@
 //! ## Performance notes
 //! - ICU4X NFKC uses compiled data already linked into the binary by the
 //!   existing URL/IDNA stack.
+//! - A typo search with nothing in the index to narrow it checks every page, so the check runs
+//!   in one pass over each field with bit-parallel edit distance (Myers, as Hyyrö gives it)
+//!   instead of a distance table per text window.
 //! - OpenCC dictionary assets are parsed once per process and reused across
 //!   projection rows, avoiding per-row converter initialization.
 
@@ -29,7 +32,7 @@ use super::search_opencc::simplified_script_variants;
 use icu_normalizer::ComposingNormalizerBorrowed;
 use std::collections::BTreeSet;
 
-const FUZZY_MIN_CHARS: usize = 4;
+pub(crate) const FUZZY_MIN_CHARS: usize = 4;
 const QUERY_ALIASES: &[(&str, &[&str])] =
     &[("gh", &["github"]), ("yt", &["youtube"]), ("pr", &["pull request"])];
 
@@ -48,6 +51,10 @@ pub(crate) struct FuzzyTarget {
     pub text: String,
     /// How far a page's text may differ.
     pub edits: usize,
+    chars: Vec<char>,
+    /// For each ASCII character, the target positions that hold it. Present for targets of up
+    /// to 64 characters, which fit one machine word; longer ones use the distance table.
+    positions: Option<Box<[u64; 128]>>,
 }
 
 impl FuzzyTarget {
@@ -60,13 +67,79 @@ impl FuzzyTarget {
         length <= max_allowed_distance(length) * 3 + 2
     }
 
+    fn new(text: String, edits: usize) -> Self {
+        let chars = text.chars().collect::<Vec<_>>();
+        let positions = (chars.len() <= 64 && chars.iter().all(char::is_ascii)).then(|| {
+            let mut positions = Box::new([0u64; 128]);
+            for (index, character) in chars.iter().enumerate() {
+                positions[*character as usize] |= 1 << index;
+            }
+            positions
+        });
+        Self { text, edits, chars, positions }
+    }
+
     /// Whether any field of the document holds this text, within the allowed edits.
     pub(crate) fn is_near(&self, document: &FuzzyDocument<'_>) -> bool {
-        let target = self.text.chars().collect::<Vec<_>>();
-        [document.normalized_title, document.normalized_url, document.normalized_search_terms]
-            .into_iter()
-            .any(|field| near_token(&target, self.edits, field))
-            || near_compact(&self.text, &target, self.edits, document.compact_text)
+        let fields =
+            [document.normalized_title, document.normalized_url, document.normalized_search_terms];
+        let Some(positions) = self.positions.as_deref() else {
+            return fields.into_iter().any(|field| near_token(&self.chars, self.edits, field))
+                || near_compact(&self.text, &self.chars, self.edits, document.compact_text);
+        };
+        let words = |field: &str| {
+            field
+                .split(|character: char| !character.is_alphanumeric())
+                .any(|word| self.word_within(positions, word))
+        };
+        // A text within `edits` of the target is at least `len - edits` long, so a run that has
+        // one is a match unless that could be shorter than the four letters a window needs.
+        let short = self.chars.len().saturating_sub(self.edits) < FUZZY_MIN_CHARS;
+        fields.into_iter().any(words)
+            || document.compact_text.split_whitespace().any(|run| {
+                run.contains(&self.text)
+                    || (self.inside_within(positions, run)
+                        && (!short || near_compact(&self.text, &self.chars, self.edits, run)))
+            })
+    }
+
+    /// Whether the whole word is within the edits of the target.
+    fn word_within(&self, positions: &[u64; 128], word: &str) -> bool {
+        !word.is_empty() && self.distances(positions, word, true).last() <= Some(self.edits)
+    }
+
+    /// Whether some stretch of `run` is within the edits of the target.
+    fn inside_within(&self, positions: &[u64; 128], run: &str) -> bool {
+        self.distances(positions, run, false).any(|distance| distance <= self.edits)
+    }
+
+    /// The edit distance from the target to `text` read up to each of its characters: to the
+    /// whole prefix when `whole`, otherwise to the closest stretch that ends there.
+    fn distances<'a>(
+        &self,
+        positions: &'a [u64; 128],
+        text: &'a str,
+        whole: bool,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let last = 1u64 << (self.chars.len() - 1);
+        let (mut up, mut down, mut distance) = (!0u64, 0u64, self.chars.len());
+        text.chars().map(move |character| {
+            let equal = positions.get(character as usize).copied().unwrap_or(0);
+            let vertical = equal | down;
+            let horizontal = ((equal & up).wrapping_add(up) ^ up) | equal;
+            let mut grew = down | !(horizontal | up);
+            let mut shrank = up & horizontal;
+            if grew & last != 0 {
+                distance += 1;
+            } else if shrank & last != 0 {
+                distance -= 1;
+            }
+            grew = (grew << 1) | u64::from(whole);
+            shrank <<= 1;
+            up = shrank | !(vertical | grew);
+            down = grew & vertical;
+            distance
+        })
     }
 }
 
@@ -245,7 +318,7 @@ pub(crate) fn fuzzy_targets(raw: &str) -> Vec<FuzzyTarget> {
             .min()
             .unwrap_or(0);
         let edits = max_allowed_distance(text.chars().count()).min(shortest.saturating_sub(1));
-        let target = FuzzyTarget { text, edits };
+        let target = FuzzyTarget::new(text, edits);
         if !targets.contains(&target) {
             targets.push(target);
         }
@@ -294,6 +367,11 @@ fn max_allowed_distance(target_len: usize) -> usize {
         10..=16 => 3,
         _ => 4,
     }
+}
+
+/// Whether two texts are at most `max_distance` insertions, deletions or substitutions apart.
+pub(crate) fn within_edits(left: &[char], right: &[char], max_distance: usize) -> bool {
+    bounded_edit_distance(left, right, max_distance).is_some()
 }
 
 fn bounded_edit_distance(left: &[char], right: &[char], max_distance: usize) -> Option<usize> {
@@ -459,6 +537,86 @@ mod tests {
             compact_text: &text
         }));
     }
+    /// The one-pass check gives the window-by-window answer. Ways it could differ: a stretch
+    /// shorter than four letters accepted for a four-letter target; a word matched as part of
+    /// itself; a character outside ASCII, or a separator, taken as a letter; a run shorter than
+    /// the target; no edits allowed; a target longer than one machine word.
+    #[test]
+    fn one_pass_check_equals_the_window_reference() {
+        let reference = |target: &FuzzyTarget, document: &FuzzyDocument<'_>| {
+            [document.normalized_title, document.normalized_url, document.normalized_search_terms]
+                .into_iter()
+                .any(|field| near_token(&target.chars, target.edits, field))
+                || near_compact(&target.text, &target.chars, target.edits, document.compact_text)
+        };
+        let check = |target: &FuzzyTarget, text: &str| {
+            let as_word = FuzzyDocument {
+                normalized_url: "",
+                normalized_title: text,
+                normalized_search_terms: "",
+                compact_text: "",
+            };
+            let as_run = FuzzyDocument { compact_text: text, normalized_title: "", ..as_word };
+            for document in [as_word, as_run] {
+                assert_eq!(
+                    target.is_near(&document),
+                    reference(target, &document),
+                    "{target:?} in {text:?}"
+                );
+            }
+        };
+        let spell = |mut value: usize, length: usize, alphabet: &[char]| {
+            (0..length)
+                .map(|_| {
+                    let character = alphabet[value % alphabet.len()];
+                    value /= alphabet.len();
+                    character
+                })
+                .collect::<String>()
+        };
+        let texts = (0..=5)
+            .flat_map(|length| (0..5usize.pow(length)).map(move |value| (value, length as usize)))
+            .map(|(value, length)| spell(value, length, &['a', 'b', 'é', ' ', '-']))
+            .collect::<Vec<_>>();
+        for length in 4..=6 {
+            for value in 0..1 << length {
+                for edits in 0..length.min(4) {
+                    let target = FuzzyTarget::new(spell(value, length, &['a', 'b']), edits);
+                    assert!(target.positions.is_some());
+                    for text in &texts {
+                        check(&target, text);
+                    }
+                }
+            }
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize % bound
+        };
+        for length in [10, 16, 64, 65] {
+            for _ in 0..2_000 {
+                let edits = next(5);
+                let target = FuzzyTarget::new(spell(next(usize::MAX), length, &['a', 'b']), edits);
+                assert_eq!(target.positions.is_some(), length <= 64);
+                let mut text = target.text.clone();
+                for _ in 0..next(6) {
+                    let at = text.char_indices().nth(next(text.chars().count())).map(|(i, _)| i);
+                    match (next(3), at) {
+                        (0, Some(at)) => {
+                            text.remove(at);
+                        }
+                        (1, Some(at)) => text.insert(at, ['a', 'b', 'é', ' '][next(4)]),
+                        _ => text.push(['a', 'b', '-'][next(3)]),
+                    }
+                }
+                check(&target, &text);
+            }
+        }
+    }
+
     #[test]
     fn distance_bands_equal_an_exhaustive_reference() {
         let words = (0..81usize)

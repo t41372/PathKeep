@@ -16,13 +16,15 @@
 //! - These DTOs stay small and cloneable. Large file contents only appear in
 //!   preview artifacts that the user explicitly reviews.
 
+use super::DataKind;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Durable result of one native-scheduler worker invocation.
 ///
 /// This record intentionally lives outside the encrypted archive so failures
 /// that happen before the archive can open remain observable.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledBackupAttempt {
     pub id: String,
@@ -33,10 +35,24 @@ pub struct ScheduledBackupAttempt {
     pub reason_code: Option<String>,
     pub detail: Option<String>,
     pub run_id: Option<i64>,
+    #[serde(default)]
+    pub kind_results: Vec<ScheduledKindResult>,
+}
+
+/// Work owned by one kind during this scheduler invocation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledKindResult {
+    pub kind: DataKind,
+    pub outcome: ScheduledBackupAttemptOutcome,
+    pub saved_or_confirmed: bool,
+    pub missed: bool,
+    pub reason_code: Option<String>,
+    pub run_ref: Option<String>,
 }
 
 /// Stable outcome taxonomy for scheduled-backup attempts.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduledBackupAttemptOutcome {
     Running,
@@ -49,7 +65,7 @@ pub enum ScheduledBackupAttemptOutcome {
 }
 
 /// Furthest lifecycle boundary reached by a scheduled-backup attempt.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduledBackupAttemptPhase {
     WorkerEntry,
@@ -63,6 +79,7 @@ pub enum ScheduledBackupAttemptPhase {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledBackupHealthIssue {
+    pub kind: Option<DataKind>,
     pub code: String,
     pub severity: String,
     pub detected_at: String,
@@ -71,7 +88,7 @@ pub struct ScheduledBackupHealthIssue {
 }
 
 /// One generated file that a schedule plan asks the user or platform to create.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedFile {
     pub relative_path: String,
@@ -81,7 +98,7 @@ pub struct GeneratedFile {
 }
 
 /// Preview of the native schedule plan for one platform.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SchedulePlan {
     pub platform: String,
@@ -100,7 +117,7 @@ pub struct SchedulePlan {
 }
 
 /// One typed manual step shown by state-driven schedule setup and repair UI.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleManualStep {
     pub id: String,
@@ -119,6 +136,7 @@ pub struct ScheduleManualStep {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleIssue {
+    pub kind: Option<DataKind>,
     pub code: String,
     pub severity: String,
     pub title_key: String,
@@ -175,6 +193,9 @@ pub struct ScheduleStatus {
     pub last_successful_backup_at: Option<String>,
     /// Current-grid estimate; login restarts the grid and sleep may shift it.
     pub next_scheduled_backup_at: Option<String>,
+    /// First native wake at which this device can capture Agent conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_next_scheduled_backup_at: Option<String>,
     /// Actual native wake interval, available with the estimate for an open archive.
     pub wake_interval_seconds: Option<u64>,
     pub warnings: Vec<String>,
@@ -187,6 +208,8 @@ pub struct ScheduleStatus {
     #[serde(default)]
     pub recent_attempts: Vec<ScheduledBackupAttempt>,
     pub last_scheduled_success_at: Option<String>,
+    #[serde(default)]
+    pub last_scheduled_success_by_kind: BTreeMap<DataKind, String>,
 }
 
 /// Result payload for schedule apply/remove actions.

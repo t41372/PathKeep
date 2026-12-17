@@ -155,10 +155,10 @@ mod tests {
         assert!(!normalize(&mut [0., 0.]));
         assert_eq!(percentile(1, 98, |_, _| unreachable!()), 1.);
         assert!(cluster(&[vec![1.], vec![1.]], &|| anyhow::bail!("cancelled")).is_err());
-        assert!(super::super::search_vectors::is_short("a1"));
-        assert!(super::super::search_vectors::is_short("貓"));
-        assert!(!super::super::search_vectors::is_short("貓咪"));
-        assert!(!super::super::search_vectors::is_short("usb"));
+        assert!(super::super::similar_searches::is_short("a1"));
+        assert!(super::super::similar_searches::is_short("貓"));
+        assert!(!super::super::similar_searches::is_short("貓咪"));
+        assert!(!super::super::similar_searches::is_short("usb"));
     }
 
     #[test]

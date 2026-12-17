@@ -38,6 +38,7 @@ import {
   unixUs,
   type NativeVisit,
 } from './support/backup-integrity'
+import { searchFor, searchIndexCaughtUp } from './support/search-box'
 
 test.describe.configure({ mode: 'serial' })
 interface Run {
@@ -142,7 +143,7 @@ async function snapshot() {
 }
 async function backup(page: Page) {
   const previous = (await snapshot()).recentRuns[0]?.id ?? 0
-  await page.goto('/#/backup')
+  await page.goto('/#/browsing/backup')
   await page
     .getByRole('button', { name: 'Back up now', exact: true })
     .first()
@@ -180,7 +181,7 @@ let checkpoint: string | undefined
 test('opening a healthy v1 archive preserves its 50-step path and historic success', async ({
   page,
 }, info) => {
-  await page.goto('/#/backup')
+  await page.goto('/#/browsing/backup')
   await expect(
     page.getByRole('heading', { name: 'Backup', exact: true }),
   ).toBeVisible()
@@ -357,10 +358,12 @@ test('rebuilding IDs while Chrome stays open saves new browsing once with exact 
       await backend('get_navigation_path', { visitId: legacyTarget }),
       before().navigation,
     )
-    await page.goto('/#/history')
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill('Rescue precise')
+    await searchIndexCaughtUp()
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      'Rescue precise',
+    )
     await expect(
       page.getByText(/^1 page · 2 visits · Full text$/),
     ).toBeVisible()
@@ -402,10 +405,12 @@ test('higher reused IDs cannot duplicate an event or move old URL and term assoc
     ['rescue first term', `${prefix}start`],
     ['rescue second term', `${prefix}newer`],
   ]) {
-    await page.goto('/#/history')
-    await page
-      .getByRole('searchbox', { name: 'Search history' })
-      .fill(`"${term}"`)
+    await searchIndexCaughtUp()
+    await page.goto('/#/browsing/history')
+    await searchFor(
+      page.getByRole('searchbox', { name: 'Search history' }),
+      `"${term}"`,
+    )
     await expect(
       page
         .getByRole('listbox', { name: 'History results' })
@@ -461,7 +466,7 @@ test('a visit whose page row is gone is counted in a note and the backup still s
       (await entries()).filter((entry) => entry.url.startsWith(prefix)).length,
       7,
     )
-    await page.goto(`/#/backup?run=${detail.run.id}`)
+    await page.goto(`/#/browsing/backup?run=${detail.run.id}`)
     await expect(
       page.getByText(
         /^1 entry in .+’s history has no page in the browser’s file, so it has no address to save\.$/,
@@ -592,10 +597,12 @@ test('replaying the captured source with sync copies uses the same event identit
       .update(readFileSync(path.join(checkpoint!, 'History')))
       .digest('hex'),
   ).toBe(sourceHash)
-  await page.goto('/#/history')
-  await page
-    .getByRole('searchbox', { name: 'Search history' })
-    .fill('Rescue precise')
+  await searchIndexCaughtUp()
+  await page.goto('/#/browsing/history')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'Rescue precise',
+  )
   await expect(page.getByText(/^1 page · 2 visits · Full text$/)).toBeVisible()
 })
 
@@ -603,7 +610,7 @@ test('Safari retains two events whose exact timestamps differ within one microse
   page,
 }, info) => {
   const file = preciseSafariFile()
-  await page.goto('/#/backup')
+  await page.goto('/#/browsing/backup')
   const field = page.getByRole('textbox', {
     name: 'Path to a history file or profile folder',
   })
@@ -630,9 +637,11 @@ test('Safari retains two events whose exact timestamps differ within one microse
   await expect(page.getByTestId('browser-import-preview')).toContainText(
     '0 new visits',
   )
-  await page.goto('/#/history')
-  await page
-    .getByRole('searchbox', { name: 'Search history' })
-    .fill('Safari precise visits')
+  await searchIndexCaughtUp()
+  await page.goto('/#/browsing/history')
+  await searchFor(
+    page.getByRole('searchbox', { name: 'Search history' }),
+    'Safari precise visits',
+  )
   await expect(page.getByText(/^1 page · 2 visits · Full text$/)).toBeVisible()
 })

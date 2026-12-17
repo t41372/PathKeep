@@ -13,6 +13,8 @@ pub fn run_snapshot_restore(
     request: &SnapshotRestoreRequest,
 ) -> Result<BackupReport> {
     let _backup = vault.begin_backup()?;
+    anyhow::ensure!(vault.store().is_open(), "archive-uninitialized: archive has been closed");
+    vault.recheck_root()?;
     anyhow::ensure!(vault.config().initialized, "archive has not been initialized");
     let path = PathBuf::from(&request.snapshot_path);
     anyhow::ensure!(path.is_dir(), "automatic restore requires a saved browser source checkpoint");
@@ -74,6 +76,7 @@ pub fn run_snapshot_restore(
                 new_visits: stats["newVisits"].as_u64().unwrap_or(0) as usize,
                 new_downloads: stats["newDownloads"].as_u64().unwrap_or(0) as usize,
                 same_visits: 0,
+                corrected_arrival: false,
                 replaced_profiles: Vec::new(),
                 checkpoint_created: false,
                 notes: vec![],
@@ -137,6 +140,7 @@ pub fn preview_snapshot_restore(
     vault: &Vault,
     request: &SnapshotRestoreRequest,
 ) -> Result<SnapshotRestorePreview> {
+    vault.recheck_root()?;
     let record = record(vault, &request.snapshot_path)?;
     if Path::new(&record.file_path).is_file() {
         return Ok(SnapshotRestorePreview {

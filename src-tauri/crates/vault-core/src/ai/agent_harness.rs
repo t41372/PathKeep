@@ -151,6 +151,9 @@ pub struct AgentSystemContext {
     pub archive_latest: Option<String>,
     /// Total visible (non-reverted) visit count, so the model knows the data volume.
     pub archive_visit_count: usize,
+    /// Browsing history is turned off: the run has no tool that reads it and is told so, and the
+    /// span above stays empty.
+    pub browsing_off: bool,
 }
 
 /// The one system message every agent run starts with: the facts the model cannot know (today,
@@ -162,14 +165,18 @@ pub struct AgentSystemContext {
 /// the user to choose after they left the choice to it, made-up titles, epoch arithmetic.
 /// `persona` is the user's own instructions from Settings, kept after the rules.
 pub fn build_agent_system_context(context: &AgentSystemContext, persona: &str) -> String {
+    let subject = if context.browsing_off { "saved data" } else { "browser history" };
     let mut block = format!(
-        "You answer questions about the user's own browser history. Today is {date} ({weekday}), {time} {tz}.",
+        "You answer questions about the user's own {subject}. Today is {date} ({weekday}), {time} {tz}.",
         date = context.current_date,
         weekday = context.weekday,
         time = context.current_time,
         tz = context.timezone,
     );
     match (&context.archive_earliest, &context.archive_latest) {
+        _ if context.browsing_off => block.push_str(
+            " Their browser history is turned off, so you cannot read it; if a question needs it, say so.",
+        ),
         (Some(earliest), Some(latest)) => block.push_str(&format!(
             " The history spans {earliest} to {latest} (about {count} visits).",
             count = context.archive_visit_count,
@@ -185,10 +192,16 @@ pub fn build_agent_system_context(context: &AgentSystemContext, persona: &str) -
         " from a tool result in this conversation; if nothing matched, say so.",
         "\n- Turn relative dates (last Friday, this month) into start_date/end_date from today's",
         " date. Times in tool results are already local; never convert epoch milliseconds.",
-        "\n- intelligence_report gives the numbers of a period, not what the pages were about; read",
-        " the visits for that. A page of search results is a sample when has_more is true.",
-        "\n- Once you have enough, stop calling tools and answer, naming the pages you used.",
     ));
+    if !context.browsing_off {
+        block.push_str(concat!(
+            "\n- intelligence_report gives the numbers of a period, not what the pages were about; read",
+            " the visits for that. A page of search results is a sample when has_more is true.",
+        ));
+    }
+    block.push_str(
+        "\n- Once you have enough, stop calling tools and answer, naming the pages you used.",
+    );
     let persona = persona.trim();
     if !persona.is_empty() {
         block.push_str("\n\n");
@@ -206,18 +219,22 @@ pub fn build_agent_system_context(context: &AgentSystemContext, persona: &str) -
 /// plus visible count) reuses the Dashboard "Span" read model (`load_dashboard_snapshot`), which is
 /// cached and bounded so it never scans the corpus even at 14.4M visits. A read failure degrades to
 /// an empty-archive context (the run still gets the date/time, never blocked on the span).
-pub fn resolve_agent_system_context(vault: &crate::Vault) -> AgentSystemContext {
+pub fn resolve_agent_system_context(
+    vault: &crate::Vault,
+    policy: &crate::CapturePolicy,
+) -> AgentSystemContext {
     let now = chrono::Local::now();
+    let browsing_off = policy.browsing == crate::KindState::Off;
     // Archive span via the cached Dashboard read model; degrade to empty on any read error so the
     // run is never blocked from getting at least the date/time context.
     let (archive_earliest, archive_latest, archive_visit_count) =
-        match crate::load_dashboard_snapshot(vault) {
-            Ok(snapshot) => (
+        match (!browsing_off).then(|| crate::load_dashboard_snapshot(vault)) {
+            Some(Ok(snapshot)) => (
                 snapshot.earliest_visit_at.as_deref().map(iso_date_only),
                 snapshot.latest_visit_at.as_deref().map(iso_date_only),
                 snapshot.total_visits,
             ),
-            Err(_) => (None, None, 0),
+            Some(Err(_)) | None => (None, None, 0),
         };
     AgentSystemContext {
         current_date: now.format("%Y-%m-%d").to_string(),
@@ -227,6 +244,7 @@ pub fn resolve_agent_system_context(vault: &crate::Vault) -> AgentSystemContext 
         archive_earliest,
         archive_latest,
         archive_visit_count,
+        browsing_off,
     }
 }
 
@@ -280,6 +298,7 @@ where
     let control = run_control.as_ref();
     let mut prompt_tokens = 0u64;
     let mut completion_tokens = 0u64;
+    let mut conversation_keys = std::collections::HashMap::new();
     let mut citations: Vec<AiCitation> = Vec::new();
     // Said once per run: some search behind this answer saw only part of the archive.
     let mut told_incomplete_index = false;
@@ -359,7 +378,8 @@ where
                     completion_tokens,
                 };
             }
-            Err(TurnError::Recoverable { message, usage }) => {
+            Err(TurnError::Recoverable { error, usage }) => {
+                let message = error.to_string();
                 if let Some(usage) = usage {
                     prompt_tokens += usage.prompt_tokens;
                     completion_tokens += usage.completion_tokens;
@@ -369,7 +389,7 @@ where
                     });
                 }
                 if previous_turn_failed || (max_iterations != 0 && turn >= max_iterations) {
-                    sink(AiChatStreamChunk::Error { message: message.clone() });
+                    sink(AiChatStreamChunk::from_error(&error));
                     return AgentRunOutcome::Failed {
                         iterations: turn,
                         prompt_tokens,
@@ -385,8 +405,9 @@ where
                 )));
                 continue;
             }
-            Err(TurnError::Stream(message)) => {
-                sink(AiChatStreamChunk::Error { message: message.clone() });
+            Err(TurnError::Stream(error)) => {
+                let message = error.to_string();
+                sink(AiChatStreamChunk::from_error(&error));
                 return AgentRunOutcome::Failed {
                     iterations: turn,
                     prompt_tokens,
@@ -447,7 +468,7 @@ where
         if let Err(error) =
             journal.journal_step(turn, STEP_KIND_ASSISTANT_TURN, None, None, &turn_payload)
         {
-            sink(AiChatStreamChunk::Error { message: error.to_string() });
+            sink(AiChatStreamChunk::from_error(&error));
             return AgentRunOutcome::Failed {
                 iterations: turn,
                 prompt_tokens,
@@ -549,7 +570,7 @@ where
                 Some(&call.call_id),
                 &result_payload,
             ) {
-                sink(AiChatStreamChunk::Error { message: error.to_string() });
+                sink(AiChatStreamChunk::from_error(&error));
                 return AgentRunOutcome::Failed {
                     iterations: turn,
                     prompt_tokens,
@@ -574,6 +595,15 @@ where
                 call.name.clone(),
                 result_text,
             ));
+            // The journal key is local to this run. Use the exact physical citation
+            // URL for deduplication across tool calls, including its matched chunk.
+            for citation in &mut new_citations {
+                if citation.target.is_some() {
+                    let next = -(conversation_keys.len() as i64 + 1);
+                    citation.history_id =
+                        *conversation_keys.entry(citation.url.clone()).or_insert(next);
+                }
+            }
             citations.append(&mut new_citations);
         }
 
@@ -723,8 +753,9 @@ where
                 completion_tokens: *completion_tokens,
             };
         }
-        Err(TurnError::Stream(message) | TurnError::Recoverable { message, .. }) => {
-            sink(AiChatStreamChunk::Error { message: message.clone() });
+        Err(TurnError::Stream(error) | TurnError::Recoverable { error, .. }) => {
+            let message = error.to_string();
+            sink(AiChatStreamChunk::from_error(&error));
             return AgentRunOutcome::Failed {
                 iterations: turn,
                 prompt_tokens: *prompt_tokens,
@@ -752,7 +783,7 @@ where
         journal.journal_step(synthesis_turn, STEP_KIND_ASSISTANT_TURN, None, None, &payload)
     {
         // Unsaved, the answer would be missing from the conversation when it is reopened.
-        sink(AiChatStreamChunk::Error { message: error.to_string() });
+        sink(AiChatStreamChunk::from_error(&error));
         return AgentRunOutcome::Failed {
             iterations: synthesis_turn,
             prompt_tokens: *prompt_tokens,
@@ -825,7 +856,7 @@ fn finish_cancel_or_error<S: AgentRunSink>(
         AgentRunOutcome::Cancelled { iterations, prompt_tokens, completion_tokens }
     } else {
         let message = error.to_string();
-        sink(AiChatStreamChunk::Error { message: message.clone() });
+        sink(AiChatStreamChunk::from_error(&error));
         AgentRunOutcome::Failed { iterations, prompt_tokens, completion_tokens, message }
     }
 }
@@ -881,8 +912,9 @@ where
                 completion_tokens: *completion_tokens,
             };
         }
-        Err(TurnError::Stream(message) | TurnError::Recoverable { message, .. }) => {
-            sink(AiChatStreamChunk::Error { message: message.clone() });
+        Err(TurnError::Stream(error) | TurnError::Recoverable { error, .. }) => {
+            let message = error.to_string();
+            sink(AiChatStreamChunk::from_error(&error));
             return AgentRunOutcome::Failed {
                 iterations: 1,
                 prompt_tokens: *prompt_tokens,
@@ -901,7 +933,7 @@ where
     }
     let payload = json!({ "text": accumulated.text, "degraded": true }).to_string();
     if let Err(error) = journal.journal_step(1, STEP_KIND_DEGRADED_ANSWER, None, None, &payload) {
-        sink(AiChatStreamChunk::Error { message: error.to_string() });
+        sink(AiChatStreamChunk::from_error(&error));
         return AgentRunOutcome::Failed {
             iterations: 1,
             prompt_tokens: *prompt_tokens,

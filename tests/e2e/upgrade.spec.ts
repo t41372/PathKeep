@@ -19,8 +19,9 @@
  * that its chats stayed behind; it opens with the archive password and
  * replaces the archive with the same visits, stars and note.
  *
- * Runs after wipe.spec and semantic-empty-archive.spec, when the data folder
- * is empty and nothing is open, so the running app finds the old folder on
+ * Runs after wipe.spec and the specs after it that set up an archive and
+ * delete it again (`empty`, `onboarding-agent`, `view-only`), when the data
+ * folder is empty and nothing is open, so the running app finds the old folder on
  * its next launch check, as an updated app would.
  */
 import { execFileSync } from 'node:child_process'
@@ -29,6 +30,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { backend, fixture } from './support/fixture'
+import { searchFor, searchIndexCaughtUp } from './support/search-box'
 
 const FIXTURE = path.resolve('tests/fixtures/v0.3-archive')
 
@@ -135,9 +137,12 @@ test('a data folder made by PathKeep 0.3.0 is updated with all its data', async 
   // the time straight into it, so match the element, not the row's text.
   const visits = (url: string) =>
     page.getByText(new RegExp(`^${expected.pages[url]} visits?$`))
-  await page.goto('/#/history')
+  // The upgrade builds the search index again, and a search reads the index
+  // as it is when it starts.
+  await searchIndexCaughtUp()
+  await page.goto('/#/browsing/history')
   const search = page.getByRole('searchbox', { name: 'Search history' })
-  await search.fill('quokka')
+  await searchFor(search, 'quokka')
   const quokka = results(page).filter({ hasText: 'Quokka field notes' })
   await expect(quokka).toHaveCount(2)
   for (const url of [
@@ -145,12 +150,12 @@ test('a data folder made by PathKeep 0.3.0 is updated with all its data', async 
     'https://example.org/~quokka',
   ])
     await expect(quokka.filter({ has: visits(url) })).toHaveCount(1)
-  await search.fill('潮汐')
+  await searchFor(search, '潮汐')
   await expect(results(page)).toHaveCount(1)
   await expect(
     results(page).filter({ has: visits('https://zh.example.net/文章/潮汐') }),
   ).toHaveCount(1)
-  await search.fill('Tide tables')
+  await searchFor(search, 'Tide tables')
   await expect(
     results(page)
       .filter({ hasText: 'Tide tables' })
@@ -189,7 +194,7 @@ test('a data folder made by PathKeep 0.3.0 is updated with all its data', async 
 
   // Tags and the hand-imported batch.
   const tagged = expected.annotations.find((note) => note.tags.length)!
-  await search.fill(`tag:${tagged.tags[0]}`)
+  await searchFor(search, `tag:${tagged.tags[0]}`)
   await expect(results(page)).toHaveCount(1)
   await expect(results(page)).toContainText('Tide tables')
   const snapshot = await backend<{
@@ -220,6 +225,7 @@ test('a data folder made by PathKeep 0.3.0 is updated with all its data', async 
     expected.stars.find((star) => star.entityKind === 'domain')!.entityKey,
   )
   const noted = expected.annotations.find((note) => note.notes)!
+  // Emptied, the box returns to the list at once.
   await search.fill('')
   await page.getByRole('tab', { name: /^Starred/ }).click()
   const main = page.getByRole('main')
@@ -264,6 +270,12 @@ test('a file exported by PathKeep 0.3.0 opens and replaces the archive', async (
   )
   await expect(importing).toContainText(
     'Files from PathKeep 0.3 don’t include Ask chats; they stay on the other computer.',
+  )
+  await expect(importing).toContainText(
+    /Agent conversations\s*None in this file/,
+  )
+  await expect(importing).toContainText(
+    'Files from PathKeep 0.5 and earlier have no Agent conversations.',
   )
   const replace = importing.getByRole('button', { name: 'Replace my archive' })
   await importing.getByLabel('Password of this file').fill('not the password')

@@ -11,8 +11,15 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { BrowserIcon } from '@/lib/browser-icons'
 import { cn } from '@/lib/cn'
+import { spacePath } from '@/lib/spaces'
 import { useFormat, useI18n } from '@/lib/i18n'
-import { dayPath, pagePath, searchPath } from '@/features/insights/links'
+import {
+  dayPath,
+  historyPath,
+  insightsPath,
+  pagePath,
+  searchPath,
+} from '@/features/insights/links'
 import { presetScope } from '@/features/insights/range'
 import { TopicIcon } from '@/features/insights/topic-icon'
 import { BuildingNote } from './building'
@@ -85,7 +92,7 @@ export function TrendCard() {
             className="h-full aspect-auto"
             curveType="monotone"
           >
-            {/* The prototype's fill is stronger than evilcharts' built-in fade. */}
+            {/* A stronger fill than evilcharts' built-in fade. */}
             <defs>
               <linearGradient id="home-trend-fill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--brand)" stopOpacity={0.35} />
@@ -98,7 +105,9 @@ export function TrendCard() {
               tickLine={false}
               axisLine={false}
               interval={6}
-              padding={{ left: 14, right: 14 }}
+              // Half of the widest date ("11月17日"), which is centred on
+              // its point, has to fit beside the first one.
+              padding={{ left: 24, right: 24 }}
               tickFormatter={(value: string) =>
                 format.day(value, { month: 'short', day: 'numeric' })
               }
@@ -162,7 +171,7 @@ export function OnThisDayCard() {
           {entries.map((entry) => (
             <li key={entry.year}>
               <Link
-                to={`/history?date=${entry.date}`}
+                to={historyPath({ date: entry.date })}
                 className="flex items-start gap-3 rounded-lg p-2 transition-colors hover:bg-muted"
               >
                 <span className="min-w-[38px] pt-0.5 font-mono text-xs font-medium text-brand">
@@ -170,9 +179,11 @@ export function OnThisDayCard() {
                 </span>
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="leading-snug font-medium">
-                    {entry.summary ||
-                      entry.topDomains.slice(0, 2).join('、') ||
-                      entry.date}
+                    {entry.topDomains.length > 0
+                      ? t('home.onThisDay.mostly', {
+                          site: entry.topDomains[0],
+                        })
+                      : entry.date}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {t('home.onThisDay.meta', {
@@ -350,7 +361,7 @@ export function ThreadsCard() {
       title={t('home.threads.title')}
       action={
         <Link
-          to="/insights"
+          to={insightsPath()}
           className="text-[13px] text-muted-foreground hover:text-foreground"
         >
           {t('home.threads.all')} →
@@ -424,7 +435,7 @@ export function SourcesCard() {
       title={t('home.sources.title')}
       action={
         <Link
-          to="/backup"
+          to={spacePath('browsing', 'backup')}
           className="text-[13px] text-muted-foreground hover:text-foreground"
         >
           {t('home.sources.manage')} →

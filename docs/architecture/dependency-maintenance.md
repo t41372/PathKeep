@@ -61,12 +61,6 @@ References: [Dependabot Bun support](https://docs.github.com/en/code-security/re
   the compiler current without disabling typed linting or using an unsupported
   API. Follow [Microsoft's side-by-side guidance](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0)
   until typescript-eslint supports the new API.
-- **minimatch override.** Current ESLint and typescript-eslint still request
-  minimatch 10. `overrides.minimatch` selects current 11 because
-  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)
-  affects versions below 11.0.1. The consumers use the supported `Minimatch`
-  and matching interfaces; validate the project's real lint, typecheck and
-  full gate. Remove the override when upstream ranges accept the fixed major.
 - **Tauri peers.** Updating `@tauri-apps/plugin-dialog` or
   `@tauri-apps/plugin-log` also updates the corresponding Rust crate to the
   same major/minor. Preserve the desktop identifier, IPC payloads and backend

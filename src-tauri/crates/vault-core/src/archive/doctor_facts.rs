@@ -31,7 +31,7 @@ pub(super) fn incorrect_totals(s: &Session<'_>) -> Result<Vec<(String, i64)>> {
 }
 pub(super) const BROKEN_VISIBILITY: &str = "reverted_at IS NOT NULL AND (reverted_by_run_id IS NULL OR NOT EXISTS(SELECT 1 FROM runs WHERE runs.id=visits.reverted_by_run_id))";
 pub(super) const BROKEN_OUTBOX: &str = "NOT EXISTS(SELECT 1 FROM search_outbox newer WHERE newer.page_id=search_outbox.page_id AND newer.seq>search_outbox.seq) AND (change NOT IN ('upsert','delete') OR (change='upsert' AND NOT EXISTS(SELECT 1 FROM search_documents WHERE page_id=search_outbox.page_id)) OR (change='delete' AND EXISTS(SELECT 1 FROM search_documents WHERE page_id=search_outbox.page_id)))";
-pub(super) const DAMAGED_PAGES: &str="NOT EXISTS(SELECT 1 FROM search_documents WHERE page_id=pages.id)
+pub(crate) const DAMAGED_PAGES: &str="NOT EXISTS(SELECT 1 FROM search_documents WHERE page_id=pages.id)
  OR EXISTS(SELECT 1 FROM search_document_profiles p WHERE p.page_id=pages.id AND
  (p.visible_visit_count!=(SELECT COUNT(*) FROM urls u CROSS JOIN visits v ON v.url_id=u.id WHERE u.page_id=pages.id AND v.source_profile_id=p.source_profile_id AND v.reverted_at IS NULL)
  OR p.newest_visit_ms!=(SELECT MAX(v.visit_time_ms) FROM urls u CROSS JOIN visits v ON v.url_id=u.id WHERE u.page_id=pages.id AND v.source_profile_id=p.source_profile_id AND v.reverted_at IS NULL)))

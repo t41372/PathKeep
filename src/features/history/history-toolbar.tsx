@@ -1,10 +1,12 @@
 /**
- * The History header: search box (with Advanced search and the search tips),
- * view switch, filter row, sort menu and search-mode toggle. Controlled by
- * the page; holds no data of its own.
+ * The History header: search box (with its search button, Advanced search
+ * and the search tips), view switch, filter row, sort menu and search-mode
+ * toggle. Controlled by the page; holds no data of its own. The box searches
+ * on Enter or its button, never while typing (`use-search-draft.ts`).
  */
 import { ChevronDown, Globe, Search, X } from 'lucide-react'
 import { dragRegion } from '@/components/app/drag-region'
+import { SearchSubmitButton } from '@/components/app/search-submit'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -23,6 +25,7 @@ import {
 } from '@/components/ui/tooltip'
 import { BrowserIcon } from '@/lib/browser-icons'
 import { cn } from '@/lib/cn'
+import type { SearchDraft } from '@/lib/hooks/use-search-draft'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { DateFilterButton } from './date-filter'
 import type { HistoryView, SearchMode, SearchSort } from './history-params'
@@ -37,8 +40,7 @@ const shortcut =
     : 'Ctrl K'
 
 interface Props {
-  draft: string
-  onDraft: (value: string) => void
+  box: SearchDraft
   view: HistoryView
   onView: (view: HistoryView) => void
   starredCount: number | null
@@ -61,7 +63,7 @@ interface Props {
   /** Why semantic search is unavailable, for the disabled toggle's tooltip. */
   semanticOffReason: string | null
   invalidRegex: boolean
-  /** A cheat-sheet example was picked: put it in the search box. */
+  /** A cheat-sheet example was picked: search for it. */
   onExample: (query: string) => void
   /** Advanced search made a query: search for it in that mode. */
   onBuild: (query: string, mode: SearchMode) => void
@@ -178,7 +180,7 @@ function ModeToggle({
 export function HistoryToolbar(props: Props) {
   const { t } = useI18n()
   const format = useFormat()
-  const { draft, onDraft, view, onView, starredCount } = props
+  const { box, view, onView, starredCount } = props
 
   return (
     <div
@@ -190,26 +192,32 @@ export function HistoryToolbar(props: Props) {
           <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
           <Input
             type="search"
-            value={draft}
-            onChange={(event) => onDraft(event.target.value)}
+            value={box.draft}
+            onChange={(event) => box.type(event.target.value)}
+            onKeyDown={box.onKeyDown}
             placeholder={t('history.search.placeholder')}
             aria-label={t('history.search.label')}
             aria-invalid={props.invalidRegex || undefined}
-            className="h-10 rounded-[10px] bg-card pr-[168px] pl-[38px] shadow-card [&::-webkit-search-cancel-button]:hidden"
+            className="h-10 rounded-[10px] bg-card pr-[196px] pl-[38px] shadow-card [&::-webkit-search-cancel-button]:hidden"
           />
           <div className="absolute right-2.5 flex items-center gap-1.5">
-            {draft && (
+            {box.draft && (
               <button
                 type="button"
                 aria-label={t('history.search.clear')}
-                onClick={() => onDraft('')}
+                onClick={box.clear}
                 className="flex size-[22px] items-center justify-center rounded-full bg-muted text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <X className="size-3" />
               </button>
             )}
+            <SearchSubmitButton
+              pending={box.pending}
+              disabled={box.draft.trim() === ''}
+              onClick={box.send}
+            />
             <SearchBuilder
-              query={draft}
+              query={box.draft}
               mode={props.mode}
               onApply={props.onBuild}
             />

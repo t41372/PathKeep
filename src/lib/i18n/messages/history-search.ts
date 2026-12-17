@@ -126,11 +126,11 @@ export const historySearch = defineMessages({
         'PathKeep uses Rust’s regex syntax, which refused this pattern: {message}',
     },
     semantic: {
-      builtIn: 'the built-in static model',
-      builtInModel: 'the built-in static model ({model})',
+      builtIn: 'the in-app static model',
+      builtInModel: 'the in-app static model ({model})',
       using: 'Semantic search with {provider}',
-      indexed_one: '{count} visit indexed',
-      indexed_other: '{count} visits indexed',
+      indexed_one: '{count} page indexed',
+      indexed_other: '{count} pages indexed',
       updated: 'updated {when}',
       stale: {
         watermark: 'pages added since then aren’t in it yet',
@@ -154,6 +154,8 @@ export const historySearch = defineMessages({
           'The index was built with other model settings, so these results match words only until it’s rebuilt.',
         providerResolutionFailed:
           'The embedding service couldn’t be reached, so these results match words only.',
+        archiveReplaced:
+          'The archive was restored or replaced, so the semantic index is being checked again. Until then these results match words only.',
       },
       openSettings: 'Settings → AI',
       whereToFix: 'See Settings → AI.',
@@ -286,11 +288,11 @@ export const historySearch = defineMessages({
       backendBody: 'PathKeep 使用 Rust 的正则语法，它拒绝了这个模式：{message}',
     },
     semantic: {
-      builtIn: '内置静态模型',
-      builtInModel: '内置静态模型（{model}）',
+      builtIn: '应用内置静态模型',
+      builtInModel: '应用内置静态模型（{model}）',
       using: '语义搜索使用{provider}',
-      indexed_one: '已索引 {count} 条访问记录',
-      indexed_other: '已索引 {count} 条访问记录',
+      indexed_one: '已索引 {count} 个页面',
+      indexed_other: '已索引 {count} 个页面',
       updated: '{when}更新',
       stale: {
         watermark: '之后新增的页面还没有加进去',
@@ -309,6 +311,8 @@ export const historySearch = defineMessages({
         configDriftFingerprint:
           '索引是用不同的模型设置建的，重建之前这些结果只匹配字词。',
         providerResolutionFailed: '连不上嵌入服务，所以这些结果只匹配字词。',
+        archiveReplaced:
+          '存档刚还原或换过，语义索引正在重新核对，核对完之前这些结果只匹配字词。',
       },
       openSettings: '设置 → AI',
       whereToFix: '请看“设置 → AI”。',
@@ -441,11 +445,11 @@ export const historySearch = defineMessages({
         'PathKeep 使用 Rust 的正規表示式語法，它拒絕了這個模式：{message}',
     },
     semantic: {
-      builtIn: '內建靜態模型',
-      builtInModel: '內建靜態模型（{model}）',
+      builtIn: 'App 內建靜態模型',
+      builtInModel: 'App 內建靜態模型（{model}）',
       using: '語意搜尋使用{provider}',
-      indexed_one: '已索引 {count} 次造訪',
-      indexed_other: '已索引 {count} 次造訪',
+      indexed_one: '已索引 {count} 個頁面',
+      indexed_other: '已索引 {count} 個頁面',
       updated: '{when}更新',
       stale: {
         watermark: '之後新增的頁面還沒有加進去',
@@ -464,6 +468,8 @@ export const historySearch = defineMessages({
         configDriftFingerprint:
           '索引是用不同的模型設定建的，重建之前這些結果只比對字詞。',
         providerResolutionFailed: '連不上嵌入服務，所以這些結果只比對字詞。',
+        archiveReplaced:
+          '存檔剛還原或換過，語意索引正在重新核對，核對完之前這些結果只比對字詞。',
       },
       openSettings: '設定 → AI',
       whereToFix: '請看「設定 → AI」。',

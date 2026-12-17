@@ -6,19 +6,38 @@ use super::{KEY, PAGES, VISITS, measure};
 use crate::{AppConfig, ArchiveMode, Vault};
 use vault_store::{Db, Priority, params};
 pub(super) const BASE: i64 = 1_700_000_000_000;
+/// Seed an empty fixture with its control. Child processes and resumed measurements
+/// use the control already on disk.
 pub(super) fn open(root: &std::path::Path) -> Vault {
-    Vault::open(
-        crate::project_paths_with_root(root),
-        AppConfig {
+    let paths = crate::project_paths_with_root(root);
+    if matches!(
+        crate::admission::inspect(root).unwrap(),
+        crate::admission::RootState::Uninitialized
+    ) {
+        let config = AppConfig {
             initialized: true,
             git_enabled: false,
             archive_mode: ArchiveMode::Encrypted,
             ..Default::default()
-        },
-        Some(KEY),
-    )
-    .unwrap()
+        };
+        crate::save_config(&crate::ControlGate::acquire(&paths), &config).unwrap();
+    }
+    let config = crate::load_config(&paths).unwrap();
+    Vault::open(paths, config, Some(KEY)).unwrap()
 }
+/// A page's compact text the way `analyze_document` writes it: each field's letters and
+/// digits in a row, fields apart, enrichment last. Search conditions on URLs and typo checks
+/// read it, so a fixture that keeps punctuation in it measures something the app never sees.
+pub(super) fn compact(id: &str) -> String {
+    format!(
+        "'httpssite'||({id}%20000)||'examplearticles'||{id}||' archiveguidetopic'||({id}%16)
+        ||CASE WHEN {id}%317=0 THEN 'webassembly' ELSE '' END||CASE WHEN {id}=1200001 THEN 'raresentinel' ELSE '' END
+        ||CASE WHEN {id}%13=0 THEN ' readagaincompareprojectdesign' ELSE '' END
+        ||CASE WHEN {id}%11=0 THEN ' referencereading' ELSE '' END
+        ||CASE WHEN {id}%7=0 THEN ' referencedocumentationexamplescommunitytutorials' ELSE '' END"
+    )
+}
+
 pub(super) fn seed(vault: &Vault) {
     vault.store().write(Db::Archive,Priority::Batch,|s| {
         for id in 1..=3 {
@@ -36,9 +55,9 @@ pub(super) fn seed(vault: &Vault) {
             for number in 1..=5 {
                 s.execute("INSERT INTO visits(id,url_id,source_profile_id,created_by_run_id,visit_time_ms,visit_time_iso) SELECT (id-1)*5-MIN(id-1,100000)+?3,id,source_profile_id,0,?4+((id-1)*5-MIN(id-1,100000)+?3)*1000,'' FROM urls WHERE id>=?1 AND id<=?2 AND (?3<5 OR id>100000)",params![first,last,number,BASE])?;
             }
-            s.execute("INSERT INTO search_documents(page_id,url,title,search_terms,normalized_url,normalized_title,normalized_search_terms,cjk_grams,compact_text,domain,newest_visit_ms,updated_at,enrichment_text,notes_text,tags_text) SELECT id,url,title,'',url,title,'','',replace(url||title,' ',''),'site'||(id%20000)||'.example',last_visit_ms,'now',CASE WHEN id%7=0 THEN 'reference documentation examples community tutorials' ELSE '' END,CASE WHEN id%13=0 THEN 'read again compare project design' ELSE '' END,CASE WHEN id%11=0 THEN 'reference reading' ELSE '' END FROM urls WHERE id>=?1 AND id<=?2",params![first,last])?;
+            s.execute(&format!("INSERT INTO search_documents(page_id,url,title,search_terms,normalized_url,normalized_title,normalized_search_terms,cjk_grams,compact_text,domain,newest_visit_ms,updated_at,enrichment_text,notes_text,tags_text) SELECT id,url,title,'',url,title,'','',{},'site'||(id%20000)||'.example',last_visit_ms,'now',CASE WHEN id%7=0 THEN 'reference documentation examples community tutorials' ELSE '' END,CASE WHEN id%13=0 THEN 'read again compare project design' ELSE '' END,CASE WHEN id%11=0 THEN 'reference reading' ELSE '' END FROM urls WHERE id>=?1 AND id<=?2",compact("id")),params![first,last])?;
             s.execute("INSERT INTO search_document_profiles(page_id,source_profile_id,visible_visit_count,newest_visit_ms) SELECT id,source_profile_id,CASE WHEN id<=100000 THEN 4 ELSE 5 END,last_visit_ms FROM urls WHERE id>=?1 AND id<=?2",params![first,last])?;
-            s.execute("INSERT INTO search_outbox(page_id,change) SELECT id,'upsert' FROM pages WHERE id>=?1 AND id<=?2 ORDER BY id",params![first,last])?;
+            crate::archive::search_documents::enqueue(s, &(first..=last).collect::<Vec<_>>())?;
             Ok(())
         }).unwrap();
         if last % 100000 == 0 || last == PAGES {

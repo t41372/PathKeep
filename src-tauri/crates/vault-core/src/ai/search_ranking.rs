@@ -4,10 +4,9 @@
 //! scope lends its page a score; the query is embedded before an empty index is noticed;
 //! per-visit or per-page SQL makes a large archive slow. Tests: AI complete-pool suites in
 //! `ai/tests.rs`, `semantic_stage_bench` for cost.
-use super::search::{
-    history_entry_to_search_entry, resolve_date_filter_ms, semantic_config_drift_reason,
-};
-use super::{AiProviderRuntime, EmbeddingRole, FlatVectorIndex, embed_query};
+use super::page_vectors::{Opened, Serving};
+use super::search::{history_entry_to_search_entry, resolve_date_filter_ms, serving_drift};
+use super::{AiProviderRuntime, EmbeddingRole, embed_query};
 use crate::{
     AiSearchNote, AiSearchRequest, AiSearchResponse, AppConfig, ProjectPaths, Vault,
     search::{Scores, SearchRequest, SearchSession, SearchStep},
@@ -23,9 +22,10 @@ impl Ranks {
         Self { lexical: vec![0; length], semantic_scores: vec![f32::NAN; length] }
     }
 }
+/// Every vector's score against the query, and the index that gives each url row its vector.
 struct SemanticScores {
     scores: Vec<f32>,
-    positions: Vec<u32>,
+    serving: Serving,
 }
 
 pub(super) fn query(request: &AiSearchRequest) -> SearchRequest {
@@ -72,57 +72,26 @@ fn lexical_ranks(session: &mut SearchSession) -> Result<Ranks> {
 /// Opens the serving index before the query is embedded, so an empty index never waits on a service.
 fn semantic_index(
     vault: &Vault,
-    paths: &ProjectPaths,
     provider: &AiProviderRuntime,
+    cancel: &vault_store::CancelToken,
     notes: &mut Vec<AiSearchNote>,
-) -> Result<Option<FlatVectorIndex>> {
+) -> Result<Option<Serving>> {
     super::validate_provider(provider, crate::AiProviderPurpose::Embedding)?;
-    if let Some(reason) =
-        super::search_store::staleness(vault, &provider.config.id, &provider.config.default_model)?
-    {
+    let (id, model) = (&provider.config.id, &provider.config.default_model);
+    if let Some(reason) = super::page_vectors::search_staleness(vault, id, model)? {
         notes.push(AiSearchNote::Stale { reason });
     }
-    let index = FlatVectorIndex::open(paths, &provider.config.id, &provider.config.default_model)?;
-    if index.is_empty() {
-        notes.push(AiSearchNote::EmptySemanticIndex);
-        return Ok(None);
-    }
-    Ok(Some(index))
-}
-
-fn semantic_scores(
-    paths: &ProjectPaths,
-    provider: &AiProviderRuntime,
-    index: &FlatVectorIndex,
-    vector: &[f32],
-    cancel: &vault_store::CancelToken,
-    allowlist: Option<&[u64]>,
-    notes: &mut Vec<AiSearchNote>,
-) -> Result<Option<SemanticScores>> {
-    let engine = super::embedding_engine::select_embedding_provider(paths, provider)?;
-    if let Some(reason) =
-        semantic_config_drift_reason(paths, provider, &engine, index, vector.len())?
-    {
-        notes.push(reason);
-        return Ok(None);
-    }
-    let mut scores = index.score_all(vector, cancel)?;
-    if let Some(allowlist) = allowlist {
-        let allowed = allowlist.iter().copied().collect::<std::collections::HashSet<_>>();
-        for (position, score) in scores.iter_mut().enumerate() {
-            if !allowed.contains(&index.key(position)) {
-                *score = f32::NAN;
-            }
+    match Serving::open(vault, id, model, cancel)? {
+        Opened::Serving(serving) => Ok(Some(*serving)),
+        Opened::Empty => {
+            notes.push(AiSearchNote::EmptySemanticIndex);
+            Ok(None)
+        }
+        Opened::OtherArchive => {
+            notes.push(AiSearchNote::ArchiveReplaced);
+            Ok(None)
         }
     }
-    let positions = super::visit_position_map::load(
-        paths,
-        &provider.config.id,
-        &provider.config.default_model,
-        index,
-        cancel,
-    )?;
-    Ok(Some(SemanticScores { scores, positions }))
 }
 
 /// Embeds the query and scores it when the serving index can answer it. A service that can't
@@ -130,26 +99,16 @@ fn semantic_scores(
 /// saying why: core search never depends on the optional embedding service (AGENTS.md 4).
 async fn query_semantic(
     vault: &Vault,
-    _paths: &ProjectPaths,
+    paths: &ProjectPaths,
     provider: &AiProviderRuntime,
     query: &str,
     cancel: &vault_store::CancelToken,
-    allowlist: Option<&[u64]>,
     notes: &mut Vec<AiSearchNote>,
 ) -> Result<Option<SemanticScores>> {
     let result: Result<Option<SemanticScores>> = async {
-        let Some(pinned) = super::generations::serving_vault(
-            vault,
-            &provider.config.id,
-            &provider.config.default_model,
-        )?
-        else {
-            notes.push(AiSearchNote::EmptySemanticIndex);
+        let Some(serving) = semantic_index(vault, provider, cancel, notes)? else {
             return Ok(None);
         };
-        let vault = &pinned;
-        let paths = vault.paths();
-        let Some(index) = semantic_index(vault, paths, provider, notes)? else { return Ok(None) };
         let vector = match embed_query(paths, provider, query.trim(), EmbeddingRole::Query).await {
             Ok(vector) => vector,
             Err(error) => {
@@ -157,7 +116,12 @@ async fn query_semantic(
                 return Ok(None);
             }
         };
-        semantic_scores(paths, provider, &index, &vector, cancel, allowlist, notes)
+        if let Some(reason) = serving_drift(&serving, provider, vector.len()) {
+            notes.push(reason);
+            return Ok(None);
+        }
+        let scores = serving.scores(&vector, cancel)?;
+        Ok(Some(SemanticScores { scores, serving }))
     }
     .await;
     match result {
@@ -171,29 +135,27 @@ async fn query_semantic(
     }
 }
 
-/// One pass over the search's own scope gives each page the best score of its in-scope visits.
+/// One pass over the search's own scope gives each page the best score of its url rows with a
+/// visit in scope: a page's url rows can read different texts (another profile's title).
 fn scope_pass(
     session: &mut SearchSession,
     ranks: Ranks,
     semantic: SemanticScores,
 ) -> Result<Ranks> {
-    let (ranks, _) =
-        session.resolve_scope((ranks, semantic), |(ranks, semantic), visit, page| {
-            let page = page as usize;
-            if ranks.lexical.len() <= page {
-                ranks.lexical.resize(page + 1, 0);
-                ranks.semantic_scores.resize(page + 1, f32::NAN);
+    let (ranks, _) = session.resolve_scope((ranks, semantic), |(ranks, semantic), url| {
+        let page = url.page as usize;
+        if ranks.lexical.len() <= page {
+            ranks.lexical.resize(page + 1, 0);
+            ranks.semantic_scores.resize(page + 1, f32::NAN);
+        }
+        if let Some(vector) = semantic.serving.url_vector(url.url) {
+            let score = semantic.scores[vector as usize];
+            if !score.is_nan() {
+                let old = &mut ranks.semantic_scores[page];
+                *old = if old.is_nan() { score } else { old.max(score) };
             }
-            if let Some(position) = semantic.positions.get(visit as usize)
-                && *position != super::visit_position_map::ABSENT
-            {
-                let score = semantic.scores[*position as usize];
-                if !score.is_nan() {
-                    let old = &mut ranks.semantic_scores[page];
-                    *old = if old.is_nan() { score } else { old.max(score) };
-                }
-            }
-        })?;
+        }
+    })?;
     Ok(ranks)
 }
 
@@ -255,10 +217,11 @@ fn install_first_page(
     mut session: SearchSession,
     scores: Scores,
     notes: Vec<AiSearchNote>,
+    holder: crate::search::Holder,
 ) -> Result<SearchStep> {
     session.install_scores(scores)?;
     session.set_search_notes(notes)?;
-    crate::search::page_prepared(vault, query, session)
+    crate::search::page_prepared(vault, query, session, holder)
 }
 
 pub(super) async fn page(
@@ -270,7 +233,7 @@ pub(super) async fn page(
 ) -> Result<AiSearchResponse> {
     let query = ranked_query(config, provider, request)?;
     let step = if let Some(cursor) = request.cursor.as_deref() {
-        crate::search::page(vault, query, Some(cursor))?
+        crate::search::page(vault, query, Some(cursor), request.holder)?
     } else {
         let mut session = SearchSession::start(vault, query.clone())?;
         let mut ranks = lexical_ranks(&mut session)?;
@@ -278,8 +241,7 @@ pub(super) async fn page(
         let mut notes = Vec::new();
         let semantic = match provider {
             Some(provider) => {
-                query_semantic(vault, paths, provider, &request.query, &cancel, None, &mut notes)
-                    .await?
+                query_semantic(vault, paths, provider, &request.query, &cancel, &mut notes).await?
             }
             None => {
                 notes.push(AiSearchNote::LexicalFallbackNoProvider);
@@ -305,9 +267,12 @@ pub(super) async fn page(
         }
         cancel.check()?;
         let scores = rank_and_fuse(vault, config, &session, ranks)?;
-        install_first_page(vault, query, session, scores, notes)?
+        install_first_page(vault, query, session, scores, notes, request.holder)?
     };
-    let note_codes = step.search_notes.clone();
+    let mut note_codes = step.search_notes.clone();
+    if step.similar_spellings {
+        note_codes.push(AiSearchNote::SimilarSpellings);
+    }
     Ok(AiSearchResponse {
         search_state: Some(step.coverage()),
         total: step.count.value as usize,
@@ -337,15 +302,13 @@ pub(super) async fn semantic_page(
     paths: &ProjectPaths,
     provider: &AiProviderRuntime,
     request: &AiSearchRequest,
-    allowlist: Option<&[u64]>,
 ) -> Result<super::search::SemanticMatchReport> {
     let mut session = SearchSession::start(vault, query(request))?;
     let mut ranks = Ranks::new(session.with_newest(|times| times.len())?);
     let cancel = session.cancel_token()?;
     let mut notes = Vec::new();
     if let Some(semantic) =
-        query_semantic(vault, paths, provider, &request.query, &cancel, allowlist, &mut notes)
-            .await?
+        query_semantic(vault, paths, provider, &request.query, &cancel, &mut notes).await?
     {
         ranks = scope_pass(&mut session, ranks, semantic)?;
         if ranks.semantic_scores.iter().all(|score| score.is_nan()) {
