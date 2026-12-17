@@ -49,7 +49,8 @@ Windows 上，這一版把自動備份設成用電池時也會啟動、拔掉電
 
 - 不能永久刪除單獨一段 Agent 對話，不能一次封存或刪除多段，也不能只刪除某一種資料存下的內容。垃圾桶只是隱藏：對話仍在存檔裡，也照樣備份。要把它們移出存檔，只能「刪除所有資料」。
 - 撤回匯錯的檔案時，它加進來的 Ask 對話不會一起拿掉，請到助理裡刪除。
-- 目前只支援 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 與 Devin。PathKeep 在每個工具平常的資料夾找對話。用 CLAUDE_CONFIG_DIR、CODEX_HOME、PI_CODING_AGENT_DIR 或 DSH_HOME 指定的資料夾，只有 PathKeep 本身是在設了這個變數的環境下啟動時才會用到；從 Dock、開始功能表或 app 啟動器打開時不會。
+- 目前只支援 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 與 Devin。PathKeep 在每個工具平常的資料夾找對話。用 CLAUDE_CONFIG_DIR、CODEX_HOME、PI_CODING_AGENT_DIR 或 DSH_HOME 指定的資料夾，只有 PathKeep 本身是在設了這個變數的環境下啟動時才會用到；從 Dock、開始功能表或 app 啟動器打開時不會。這種資料夾可以自己加：Agent 空間的**備份 › 加入其他資料夾…**。
+- Codex 產生的圖片和貼進 Claude Code 的 PDF 都會存下來，但在閱讀器和匯出的 HTML 裡看不到。匯出成 Markdown 時，工具自己加入的文字（例如通知）會列在「你」下面。
 - 在 macOS 與 Linux 上，資料資料夾的路徑超過約 88 個字元時，PathKeep 一啟動就會結束。預設位置不受影響。
 - 備份開著的瀏覽器時，取得可讀副本可能需要等待，也可能出現讀取副本的備註或警告。
 - 開啟加密時，仍有一些檔案沒有加密，包括存下的網頁內文、備份留下的瀏覽器歷史檔複本，以及還沒搬過來、也還沒重建的 0.5.0 語意索引。
