@@ -10,6 +10,9 @@
  *   bun run dev:demo -- --first-run --fresh
  *                               # leave the archive uninitialized, so the
  *                               # app opens on onboarding (E2E uses this)
+ *   bun run dev:demo -- --presentable --fresh
+ *                               # Agent conversations fit for pictures: real
+ *                               # words, none of the tests' odd files
  *
  * Steps: write synthetic Chrome/Firefox profiles and Agent tool folders,
  * start the Tauri backend with the dev IPC bridge (under xvfb on headless
@@ -43,6 +46,7 @@ const demoRoot = process.env.PATHKEEP_DEMO_ROOT
   : path.join(repoRoot, 'var', 'demo')
 const fresh = process.argv.includes('--fresh')
 const firstRun = process.argv.includes('--first-run')
+const presentable = process.argv.includes('--presentable')
 const backendFlag = process.argv.indexOf('--backend')
 const prebuiltBackend =
   backendFlag >= 0 ? path.resolve(process.argv[backendFlag + 1] ?? '') : null
@@ -79,7 +83,7 @@ if (!existsSync(path.join(browsersRoot, 'chrome-user-data'))) {
 }
 
 if (!existsSync(path.join(agentsHome, '.claude'))) {
-  const agents = writeSyntheticAgents(agentsHome, {})
+  const agents = writeSyntheticAgents(agentsHome, { presentable })
   console.log(
     `Wrote ${agents.conversations.length} synthetic Agent conversations to ${agents.home}`,
   )

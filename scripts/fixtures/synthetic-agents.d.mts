@@ -901,6 +901,25 @@ export interface SyntheticAgents {
 }
 
 /**
+ * What presentable data holds: the facts of default data, less the scenes
+ * it leaves out and the older DeepSeek generation.
+ */
+export type PresentableAgents = Omit<SyntheticAgents, 'scenes'> & {
+  scenes: Omit<
+    AgentScenes,
+    | 'deepseekCurrent'
+    | 'deepseekPlain'
+    | 'unknownEvents'
+    | 'malformed'
+    | 'emptyFile'
+    | 'newerVersion'
+    | 'claudeDesktopWakes'
+  > & {
+    deepseekCurrent: Omit<AgentScenes['deepseekCurrent'], 'olderGeneration'>
+  }
+}
+
+/**
  * Writes the four tools' folders (`.claude`, `.codex`, `.pi/agent`, `.dsh`),
  * the Claude desktop app's folder (`Claude`) and the project folders under
  * `home`: the layout the app resolves when `CHB_AGENT_TOOLS_HOME` is `home`.
@@ -909,8 +928,26 @@ export interface SyntheticAgents {
  */
 export function writeSyntheticAgents(
   home: string,
-  options?: { now?: number; seed?: number },
+  options?: { now?: number; seed?: number; presentable?: false },
 ): SyntheticAgents
+/**
+ * Presentable data, for pictures people look at (the landing page's demo):
+ * real words where default data has made-up ones, and each conversation
+ * template once (so fewer conversations). It leaves out the scenes that
+ * exist to try what the app notes on the Backup page or asks the person
+ * to look at: the older DeepSeek formats (`deepseekPlain`, the v3 file of
+ * `deepseekCurrent`, `newerVersion`), `unknownEvents`, `malformed`,
+ * `emptyFile`, and `claudeDesktopWakes`, whose follow-up has a prompt
+ * source the app doesn't know. Each word is still in one conversation
+ * only, and so are all of its search terms together (a search for it
+ * finds that one conversation); writing throws otherwise. Scene facts that place
+ * a word at a spot in a conversation (`large.firstWord`, the search-scope
+ * kinds) hold for default data only, and the mutators give made-up words.
+ */
+export function writeSyntheticAgents(
+  home: string,
+  options: { now?: number; seed?: number; presentable: true },
+): PresentableAgents
 
 /** The conversation with this key; throws if there is none. */
 export function agentConversation(

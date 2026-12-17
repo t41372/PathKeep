@@ -49,7 +49,8 @@ PathKeep 0.5.0 和 0.4.0 也无法导入这个版本通过“设置 › 存储 �
 
 - 不能永久删除单独一段 Agent 对话，不能一次归档或删除多段，也不能只删除某一种数据保存的内容。垃圾桶只是隐藏：对话仍在存档里，也照常备份。要把它们移出存档，只能“删除所有数据”。
 - 撤回导错的文件时，它加进来的 Ask 对话不会一并移除，请到助理里删除。
-- 目前只支持 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 与 Devin。PathKeep 在每个工具通常的文件夹里查找对话。用 CLAUDE_CONFIG_DIR、CODEX_HOME、PI_CODING_AGENT_DIR 或 DSH_HOME 指定的文件夹，只有 PathKeep 本身是在设置了这个变量的环境中启动时才会用到；从 Dock、开始菜单或应用启动器打开时不会。
+- 目前只支持 Claude Code、Codex、Pi、DeepSeek Harness、Antigravity 与 Devin。PathKeep 在每个工具通常的文件夹里查找对话。用 CLAUDE_CONFIG_DIR、CODEX_HOME、PI_CODING_AGENT_DIR 或 DSH_HOME 指定的文件夹，只有 PathKeep 本身是在设置了这个变量的环境中启动时才会用到；从 Dock、开始菜单或应用启动器打开时不会。这种文件夹可以自己加：Agent 空间的**备份 › 加入其他文件夹…**。
+- Codex 生成的图片和贴进 Claude Code 的 PDF 都会存下来，但在阅读器和导出的 HTML 里看不到。导出为 Markdown 时，工具自己加入的文字（例如通知）会列在“你”下面。
 - 在 macOS 和 Linux 上，数据文件夹的路径超过约 88 个字符时，PathKeep 一启动就会退出。默认位置不受影响。
 - 备份正在打开的浏览器时，获取可读副本可能需要等待，也可能出现读取副本的备注或警告。
 - 开启加密时，仍有一些文件没有加密，包括已保存的网页正文、备份留下的浏览器历史文件副本，以及还没搬过来、也还没重建的 0.5.0 语义索引。
@@ -59,7 +60,7 @@ PathKeep 0.5.0 和 0.4.0 也无法导入这个版本通过“设置 › 存储 �
 
 提供 Apple Silicon／Intel Mac、Windows x64 与 Linux x64 软件包。Windows 安装程序维持未签名的 preview，Linux 软件包也维持 preview。Safari 在 macOS 需要“完全磁盘访问权限”。Firefox 仍限历史记录；Atlas 与 Comet 仍限已验证的 macOS 历史配置文件。
 
-这些 preview 软件包未签名，须手动安装，不提供 app 内自动更新。macOS 可能阻止下载的 app，更新后也可能需要重新授予完全磁盘访问权限。Windows 可能显示“未知发布者”或 SmartScreen 提示。
+这些 preview 软件包未签名，须手动安装，不提供 app 内自动更新。macOS 可能阻止下载的 app，更新后也可能需要重新授予完全磁盘访问权限。存档密码存在钥匙串时，macOS 还会问你要不要让新版本使用它，请选“始终允许”；在那之前，自动备份打不开加密的存档。Windows 可能显示“未知发布者”或 SmartScreen 提示。
 
 下载后请按照 `SHA256SUMS.txt` 与 `RELEASE-MANIFEST.json` 核对文件。这些 preview 软件包不附更新签名或 `latest.json`。
 

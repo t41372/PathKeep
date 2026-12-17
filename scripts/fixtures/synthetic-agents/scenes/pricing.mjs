@@ -9,7 +9,7 @@
  */
 
 import { dayAt, jsonl, uuid4, uuid7 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, finish, mark, put, word } from '../context.mjs'
 import {
   clipped,
   conversationTotals,
@@ -41,7 +41,7 @@ const PROJECT = 'bike-routes'
 function claudePriced(ctx) {
   const start = dayAt(ctx.today, 47, 13, 10)
   const c = begin(ctx, 'claude-priced', 'claude-code', PROJECT, start)
-  const w = word(c)
+  const w = word(c, 'ring road')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -49,7 +49,7 @@ function claudePriced(ctx) {
   }
   const ask = {
     at: 0,
-    prompt: `Plan a 60 km loop from the station that keeps off the ring road (${w}).`,
+    prompt: `Plan a 60 km loop from the station that keeps off the ring road${mark(c, w)}.`,
   }
   const fast = {
     at: 9,
@@ -171,7 +171,7 @@ function codexPriced(ctx) {
     PROJECT,
     dayAt(ctx.today, 45, 10, 0),
   )
-  const w = word(c)
+  const w = word(c, 'cue sheet')
   const thread = uuid7(c.random, c.start)
   const base = { thread, cwd: c.cwd, model, desktop: true }
   c.state.totals = {}
@@ -184,7 +184,7 @@ function codexPriced(ctx) {
     events: [
       {
         at: 0,
-        prompt: `Export the loop as a printable cue sheet (${w}).`,
+        prompt: `Export the loop as a printable cue sheet${mark(c, w)}.`,
       },
       {
         at: 18,

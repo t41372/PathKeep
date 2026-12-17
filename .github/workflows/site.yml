@@ -1,0 +1,97 @@
+name: Site
+
+# The landing page in site/ has its own dependencies and lockfile and is not
+# part of the app's gate (`bun run check`), so it is checked here, whenever
+# the site or this workflow changes. Its demo is a frozen build with its
+# recording (site/README.md, "The demo"); the app's own changes don't touch it.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: site-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # The checks drive the Google Chrome the runner already has
+      # (`channel: 'chrome'`). The Chinese pages need a Chinese font to lay
+      # out as a visitor sees them.
+      - name: Install Chinese fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      # `tsc -p demo` types the demo against the app's client with the root's
+      # TypeScript, and the checks use the root's Playwright.
+      - name: Install the app's dependencies
+        run: bun install --frozen-lockfile
+      - name: Install the site's dependencies
+        working-directory: site
+        run: bun install --frozen-lockfile
+      - name: Types (astro check, the demo's types)
+        working-directory: site
+        run: bun run check
+      - name: Build
+        working-directory: site
+        run: bun run build
+      - name: The page in Chrome
+        working-directory: site
+        run: |
+          bun run preview > "$RUNNER_TEMP/preview.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:4391/ && break
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:4391/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
+          bun hero-lab/page-check.ts
+      - name: The demo against its recording
+        working-directory: site
+        run: bun run check:demo
+
+  # Safari's engine. Playwright's WebKit on Linux is the GTK port, which
+  # handles the wheel over the demo's frame differently from Safari: the
+  # page check failed there on 2026-11-28 and passed with macOS's WebKit.
+  site-webkit:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: Install the app's dependencies
+        run: bun install --frozen-lockfile
+      - name: Install the site's dependencies
+        working-directory: site
+        run: bun install --frozen-lockfile
+      - name: Install WebKit
+        run: bunx playwright install webkit
+      - name: Build
+        working-directory: site
+        run: bun run build
+      - name: The page in WebKit
+        working-directory: site
+        run: |
+          bun run preview > "$RUNNER_TEMP/preview.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:4391/ && break
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:4391/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
+          bun hero-lab/page-check.ts --webkit

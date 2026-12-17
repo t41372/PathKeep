@@ -49,7 +49,8 @@ On Windows, this version sets automatic backup to start on battery power and to 
 
 - A single Agent conversation can't be deleted permanently, several can't be archived or deleted at once, and one data type's saved data can't be deleted on its own. The trash only hides conversations: they stay in the archive and are still backed up. Delete all data is the only way to remove them.
 - Undoing a wrong import doesn't remove the Ask chats it added. Delete them in Ask.
-- Only Claude Code, Codex, Pi, DeepSeek Harness, Antigravity and Devin are supported. PathKeep looks for their conversations in each tool's usual folder. A folder set with CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR or DSH_HOME is used only when PathKeep itself was started with that variable set, which opening it from the Dock, the Start menu or an app launcher doesn't do.
+- Only Claude Code, Codex, Pi, DeepSeek Harness, Antigravity and Devin are supported. PathKeep looks for their conversations in each tool's usual folder. A folder set with CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR or DSH_HOME is used only when PathKeep itself was started with that variable set, which opening it from the Dock, the Start menu or an app launcher doesn't do. Add such a folder yourself in the Agent space: **Backup › Add another folder…**.
+- Images that Codex generated and PDFs pasted into Claude Code are saved, but the reader and the HTML export don't show them. The Markdown export puts text a tool added, such as a notification, under “You”.
 - On macOS and Linux, PathKeep quits right after starting if the data folder's path is longer than about 88 characters. The default location isn't affected.
 - Backing up a browser that is open may wait for a readable copy, and may add a note or warning about reading that copy.
 - With encryption on, some files are still stored unencrypted, among them saved page text, the copies of browser history files that backups keep, and a semantic search index from 0.5.0 until it's moved or a new one replaces it.
@@ -59,7 +60,7 @@ On Windows, this version sets automatic backup to start on battery power and to 
 
 The package set covers Apple Silicon and Intel Macs, Windows x64, and Linux x64. Windows installers remain unsigned preview builds; Linux packages remain preview builds. Safari needs Full Disk Access on macOS. Firefox support remains history-only; Atlas and Comet support remains limited to their validated macOS history profiles.
 
-These preview packages are unsigned. Installation is manual; in-app automatic updates are unavailable. macOS may block the downloaded app, and Full Disk Access may need to be granted again after updating. Windows may show Unknown Publisher or a SmartScreen prompt.
+These preview packages are unsigned. Installation is manual; in-app automatic updates are unavailable. macOS may block the downloaded app, and Full Disk Access may need to be granted again after updating. If the archive password is kept in the keychain, macOS also asks whether the new version may use it. Choose Always Allow; until then, automatic backups can't open an encrypted archive. Windows may show Unknown Publisher or a SmartScreen prompt.
 
 Verify downloaded files against `SHA256SUMS.txt` and `RELEASE-MANIFEST.json`. These preview packages do not include updater signatures or `latest.json`.
 

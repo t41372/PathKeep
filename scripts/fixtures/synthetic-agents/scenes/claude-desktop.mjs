@@ -21,7 +21,7 @@
 import path from 'node:path'
 import { MODELS } from '../bank.mjs'
 import { dayAt, hex, jsonl, seeded, uuid4 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, finish, mark, put, word } from '../context.mjs'
 import { claudeTurns } from '../formats/claude-code.mjs'
 import {
   COWORK_VERSION,
@@ -73,7 +73,7 @@ export function claudeDesktopScene(ctx) {
     dayAt(ctx.today, 10, 19, 30),
   )
   c.root = 'claude-desktop'
-  const w = word(c)
+  const w = word(c, 'Hualien')
   const picked = projectFolder(ctx.home, 'trip-notes')
   const session = coworkSession(
     path.join(root, 'local-agent-mode-sessions', account, organization),
@@ -89,12 +89,12 @@ export function claudeDesktopScene(ctx) {
     entrypoint: 'local-agent',
     version: COWORK_VERSION,
   }
-  const plan = `# Hualien, 4–7 December\n\n1. Train from Taipei, Taroko Gorge in the afternoon.\n2. Qingshui Cliffs at sunrise.\n3. Rent bikes along the coast.\n4. Night market, then the evening train back.\n\nPlan ${w}.`
+  const plan = `# Hualien, 4–7 December\n\n1. Train from Taipei, Taroko Gorge in the afternoon.\n2. Qingshui Cliffs at sunrise.\n3. Rent bikes along the coast.\n4. Night market, then the evening train back.${mark(c, w, ['\n\nPlan ', '.'])}`
   const out = claudeTurns(
     base,
     [
       {
-        user: `Plan a four-day trip to Hualien in early December from my notes, and save it as a document. Call the plan ${w}.`,
+        user: `Plan a four-day trip to Hualien in early December from my notes, and save it as a document.${mark(c, w, [' Call the plan ', '.'])}`,
         steps: [
           { text: 'I will read your notes first.' },
           {
@@ -103,7 +103,7 @@ export function claudeDesktopScene(ctx) {
             out: '- train, not the bus\n- Taroko if the trails are open\n- one slow day by the sea',
           },
           {
-            text: `Saved the plan as outputs/hualien-plan.md: train on the first morning, Taroko the same afternoon, one day by the sea, and the night market before the train home (${w}).`,
+            text: `Saved the plan as outputs/hualien-plan.md: train on the first morning, Taroko the same afternoon, one day by the sea, and the night market before the train home${mark(c, w)}.`,
           },
         ],
       },

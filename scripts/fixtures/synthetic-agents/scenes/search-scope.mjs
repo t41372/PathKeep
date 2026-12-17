@@ -21,11 +21,10 @@ import {
   iso,
   jsonl,
   later,
-  newWord,
   uuid4,
   uuid7,
 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, findable, finish, mark, put, word } from '../context.mjs'
 import { writeClaude } from '../formats/claude-code.mjs'
 import { writeCodex } from '../formats/codex.mjs'
 import {
@@ -52,20 +51,20 @@ export const TEXT_KINDS = [
 ]
 
 /**
- * Draws the conversation's words. The person's, the reply's and the
- * thinking's are words a reader of the conversation sees (`c.words`); the
- * rest only go in the scene's facts. A format without some kind of text
- * leaves that kind's list empty. `toolInput` words go in file contents a
- * tool was asked to write, never in a path or a tool's name, which the read
- * model may keep.
+ * Draws the conversation's words; `natural` is each one in presentable
+ * data. The person's, the reply's and the thinking's are words a reader of
+ * the conversation sees (`c.words`); the rest only go in the scene's facts.
+ * A format without some kind of text leaves that kind's list empty.
+ * `toolInput` words go in file contents a tool was asked to write, never in
+ * a path or a tool's name, which the read model may keep.
  */
 function wordsFor(c) {
   const words = Object.fromEntries(TEXT_KINDS.map((kind) => [kind, []]))
-  const take = (kind) => {
+  const take = (kind, natural) => {
     const value = ['person', 'assistant', 'thinking'].includes(kind)
-      ? word(c)
-      : newWord(c.ctx.taken, c.random)
-    words[kind].push(value)
+      ? word(c, natural)
+      : findable(c.ctx, c.key, c.random, natural)
+    if (value !== null) words[kind].push(value)
     return value
   }
   return { words, take }
@@ -75,15 +74,15 @@ function wordsFor(c) {
 const opaque = (random, bytes) =>
   Buffer.from(hex(random, bytes * 2), 'hex').toString('base64')
 
-/** The file the Claude Code agent writes, with the tool-input word in it. */
-const fixedWriter = (word) =>
+/** The file the Claude Code agent writes, the tool-input word marked in it. */
+const fixedWriter = (marked) =>
   [
     'use std::{fs::File, io};',
     '',
     'pub fn write_statement(file: File, rows: &[Row]) -> io::Result<()> {',
     '    let mut writer = csv::Writer::from_writer(file);',
     '    write_rows(&mut writer, rows)?;',
-    `    // Flush before the writer is dropped, or the last row is lost (${word}).`,
+    `    // Flush before the writer is dropped, or the last row is lost${marked}.`,
     '    writer.flush()?;',
     '    Ok(())',
     '}',
@@ -105,16 +104,16 @@ function claudeScope(ctx) {
     dayAt(ctx.today, 2, 10, 20),
   )
   const { words, take } = wordsFor(c)
-  const person = take('person')
-  const assistant = take('assistant')
-  const thinking = take('thinking')
-  const shell = take('shellCommand')
-  const toolInput = take('toolInput')
-  const toolOutput = take('toolOutput')
-  const reminder = take('injected')
-  const hook = take('injected')
-  const attachment = take('attachment')
-  const branch = take('metadata')
+  const person = take('person', 'ledger export')
+  const assistant = take('assistant', 'flush()')
+  const thinking = take('thinking', 'never flushed')
+  const shell = take('shellCommand', '--nocapture')
+  const toolInput = take('toolInput', 'write_statement')
+  const toolOutput = take('toolOutput', 'last_row_survives')
+  const reminder = take('injected', 'linter')
+  const hook = take('injected', 'PostToolUse')
+  const attachment = take('attachment', 'write_rows')
+  const branch = take('metadata', 'flush-last-row')
   const output = [
     'running 1 test',
     'test export::csv::tests::last_row_survives ... FAILED',
@@ -123,7 +122,7 @@ function claudeScope(ctx) {
     '',
     '---- export::csv::tests::last_row_survives stdout ----',
     "thread 'export::csv::tests::last_row_survives' panicked at src/export/csv.rs:112:9:",
-    `assertion failed: rows.len() == 3 (${toolOutput})`,
+    `assertion failed: rows.len() == 3${mark(c, toolOutput)}`,
     '',
     'failures:',
     '    export::csv::tests::last_row_survives',
@@ -132,7 +131,7 @@ function claudeScope(ctx) {
   ].join('\n')
   const turns = [
     {
-      user: `The ledger export drops the last row of every statement. Find out why (${person}).`,
+      user: `The ledger export drops the last row of every statement. Find out why${mark(c, person)}.`,
       steps: [
         {
           tool: 'run',
@@ -142,11 +141,11 @@ function claudeScope(ctx) {
         {
           tool: 'write',
           arg: 'src/export/statement.rs',
-          content: fixedWriter(toolInput),
+          content: fixedWriter(mark(c, toolInput)),
           out: `File created successfully at: ${path.join(c.cwd, 'src/export/statement.rs')}`,
         },
         {
-          text: `The CSV writer was dropped before its buffer was flushed, so the last row never reached the file. It now calls flush() before it returns (${assistant}).`,
+          text: `The CSV writer was dropped before its buffer was flushed, so the last row never reached the file. It now calls flush() before it returns${mark(c, assistant)}.`,
         },
       ],
     },
@@ -185,7 +184,7 @@ function claudeScope(ctx) {
             content: [
               {
                 type: 'thinking',
-                thinking: `The last row is missing only when the statement ends without a newline. That points at a writer that is never flushed (${thinking}).`,
+                thinking: `The last row is missing only when the statement ends without a newline. That points at a writer that is never flushed${mark(c, thinking)}.`,
                 signature: opaque(c.random, 96),
               },
             ],
@@ -207,7 +206,7 @@ function claudeScope(ctx) {
       rows[wrote].toolUseResult = {
         type: 'create',
         filePath: path.join(base.cwd, 'src/export/statement.rs'),
-        content: fixedWriter(toolInput),
+        content: fixedWriter(mark(c, toolInput)),
         structuredPatch: [],
       }
       const at = rows[result].timestamp
@@ -219,14 +218,14 @@ function claudeScope(ctx) {
             content: [
               {
                 type: 'text',
-                text: `<system-reminder>\nsrc/export/csv.rs was changed by the user or a linter after you read it. Take the change into account (${reminder}).\n</system-reminder>`,
+                text: `<system-reminder>\nsrc/export/csv.rs was changed by the user or a linter after you read it. Take the change into account${mark(c, reminder)}.\n</system-reminder>`,
               },
             ],
           },
         }),
         envelope('system', at, {
           subtype: 'informational',
-          content: `PostToolUse:Bash hook: cargo fmt --check found nothing to change (${hook})`,
+          content: `PostToolUse:Bash hook: cargo fmt --check found nothing to change${mark(c, hook)}`,
           level: 'info',
           isMeta: false,
           toolUseID: rows[call + 1].message.content[0].id,
@@ -238,7 +237,7 @@ function claudeScope(ctx) {
             displayPath: 'src/export/csv.rs',
             lineStart: 104,
             lineEnd: 106,
-            content: `    let mut writer = csv::Writer::from_writer(file);\n    write_rows(&mut writer, rows)?; // ${attachment}\n    Ok(())`,
+            content: `    let mut writer = csv::Writer::from_writer(file);\n    write_rows(&mut writer, rows)?;${mark(c, attachment, [' // ', ''])}\n    Ok(())`,
           },
         }),
       ])
@@ -264,27 +263,28 @@ function codexScope(ctx) {
     dayAt(ctx.today, 3, 14, 35),
   )
   const { words, take } = wordsFor(c)
-  const person = take('person')
-  const assistant = take('assistant')
-  const thinking = take('thinking')
-  const shell = take('shellCommand')
-  const toolInput = take('toolInput')
-  const toolOutput = take('toolOutput')
-  const permissions = take('injected')
-  const instructions = take('injected')
-  const branch = take('metadata')
+  const person = take('person', 'retries forever')
+  const assistant = take('assistant', 'backoff')
+  const thinking = take('thinking', 'counter')
+  const shell = take('shellCommand', 'retry::tests')
+  const toolInput = take('toolInput', 'stops_after_five_attempts_on_429')
+  const toolOutput = take('toolOutput', 'gives_up_after_five')
+  // Codex writes this text in every conversation.
+  const permissions = take('injected', null)
+  const instructions = take('injected', 'CHANGES.md')
+  const branch = take('metadata', 'retry-after-limit')
   const output = [
     'running 1 test',
     'test retry::tests::gives_up_after_five ... FAILED',
     '',
     "thread 'retry::tests::gives_up_after_five' panicked at src/retry.rs:57:9:",
-    `assertion failed: attempts <= 5 (${toolOutput})`,
+    `assertion failed: attempts <= 5${mark(c, toolOutput)}`,
     '',
     'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out',
   ].join('\n')
   const turns = [
     {
-      user: `The tidepool sync job retries forever when the API answers 429 (${person}).`,
+      user: `The tidepool sync job retries forever when the API answers 429${mark(c, person)}.`,
       steps: [
         {
           tool: 'run',
@@ -298,14 +298,14 @@ function codexScope(ctx) {
             '#[tokio::test]',
             'async fn stops_after_five_attempts_on_429() {',
             '    let server = MockServer::always(429).with_retry_after(1);',
-            `    // Retry-After must not reset the attempt counter (${toolInput}).`,
+            `    // Retry-After must not reset the attempt counter${mark(c, toolInput)}.`,
             '    assert_eq!(sync_once(&server).await.attempts, 5);',
             '}',
           ].join('\n'),
           out: 'Success. Updated the following files:\nA tests/retry_limit.rs\n',
         },
         {
-          text: `The backoff resets whenever a 429 comes with Retry-After, so the attempt counter never reaches the limit. It now counts every attempt and stops after five (${assistant}).`,
+          text: `The backoff resets whenever a 429 comes with Retry-After, so the attempt counter never reaches the limit. It now counts every attempt and stops after five${mark(c, assistant)}.`,
         },
       ],
     },
@@ -332,11 +332,11 @@ function codexScope(ctx) {
         0,
         item(
           'developer',
-          `<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write (${permissions}).\n</permissions instructions>`,
+          `<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. The sandbox is workspace-write${mark(c, permissions)}.\n</permissions instructions>`,
         ),
         item(
           'user',
-          `# AGENTS.md instructions for ${meta.payload.cwd}\n\n<INSTRUCTIONS>\nRun cargo fmt and cargo clippy before you say a change is done (${instructions}).\n</INSTRUCTIONS>`,
+          `# AGENTS.md instructions for ${meta.payload.cwd}\n\n<INSTRUCTIONS>\nRun cargo fmt and cargo clippy before you say a change is done${c.ctx.presentable ? `, and note each fix in ${instructions}` : ` (${instructions})`}.\n</INSTRUCTIONS>`,
         ),
         item(
           'user',
@@ -346,7 +346,7 @@ function codexScope(ctx) {
       const call = rows.findIndex(
         (row) => row.payload?.type === 'function_call',
       )
-      const summary = `**Looking at the retry loop**\n\nThe counter is reset in the Retry-After branch, which is the one a 429 takes (${thinking}).`
+      const summary = `**Looking at the retry loop**\n\nThe counter is reset in the Retry-After branch, which is the one a 429 takes${mark(c, thinking)}.`
       rows.splice(
         call,
         0,
@@ -388,33 +388,33 @@ function piScope(ctx) {
     dayAt(ctx.today, 4, 15, 5),
   )
   const { words, take } = wordsFor(c)
-  const person = take('person')
-  const assistant = take('assistant')
-  const thinking = take('thinking')
-  const shell = take('shellCommand')
-  const ran = take('personCommand')
-  const toolInput = take('toolInput')
-  const toolOutput = take('toolOutput')
-  const ranOutput = take('toolOutput')
-  const injected = take('injected')
-  const state = take('metadata')
+  const person = take('person', 'staging host')
+  const assistant = take('assistant', '41 more days')
+  const thinking = take('thinking', 'left out')
+  const shell = take('shellCommand', 'Skipping')
+  const ran = take('personCommand', '--no-pager')
+  const toolInput = take('toolInput', 'last 30 days')
+  const toolOutput = take('toolOutput', 'not yet due')
+  const ranOutput = take('toolOutput', 'certbot-renew.timer')
+  const injected = take('injected', 'other hosts')
+  const state = take('metadata', 'certbot-notes')
   const turns = [
     {
-      user: `Why did the certificate renewal skip the staging host last night (${person})?`,
+      user: `Why did the certificate renewal skip the staging host last night${mark(c, person)}?`,
       steps: [
         {
           tool: 'run',
           arg: `journalctl -u certbot-renew --since yesterday | grep ${shell}`,
-          out: `Nov 21 03:00:12 staging certbot[4121]: Skipping staging.example.net: not yet due for renewal (${toolOutput})\nNov 21 03:00:12 staging certbot[4121]: 0 renewed, 1 skipped`,
+          out: `Nov 21 03:00:12 staging certbot[4121]: Skipping staging.example.net: not yet due for renewal${mark(c, toolOutput)}\nNov 21 03:00:12 staging certbot[4121]: 0 renewed, 1 skipped`,
         },
         {
           tool: 'write',
           arg: 'notes/certbot-renewal.md',
-          content: `# Certificate renewal\n\nCertbot renews a certificate only in its last 30 days, so a host with 41 days left is skipped on purpose (${toolInput}).\n`,
+          content: `# Certificate renewal\n\nCertbot renews a certificate only in its last 30 days, so a host with 41 days left is skipped on purpose${mark(c, toolInput)}.\n`,
           out: 'Successfully wrote 142 bytes to notes/certbot-renewal.md',
         },
         {
-          text: `It was skipped on purpose: the certificate is valid for 41 more days and certbot renews only in the last 30 (${assistant}).`,
+          text: `It was skipped on purpose: the certificate is valid for 41 more days and certbot renews only in the last 30${mark(c, assistant)}.`,
         },
       ],
     },
@@ -428,7 +428,7 @@ function piScope(ctx) {
   )
   call.message.content.unshift({
     type: 'thinking',
-    thinking: `The log for last night should say why the staging host was left out (${thinking}).`,
+    thinking: `The log for last night should say why the staging host was left out${mark(c, thinking)}.`,
     thinkingSignature: opaque(c.random, 96),
   })
   rows.push(...out.rows)
@@ -452,14 +452,14 @@ function piScope(ctx) {
     }),
     entry('custom_message', {
       customType: 'todo-reminder',
-      content: `Open items: check the renewal timer on the other hosts too (${injected}).`,
+      content: `Open items: check the renewal timer on the other hosts too${mark(c, injected)}.`,
       display: true,
     }),
     entry('message', {
       message: {
         role: 'bashExecution',
-        command: `systemctl list-timers certbot-renew.timer --no-pager | grep ${ran}`,
-        output: `Sun 2026-11-23 03:00:00 UTC 13h left Sat 2026-11-22 03:00:12 UTC 10h ago certbot-renew.timer certbot-renew.service (${ranOutput})`,
+        command: `systemctl list-timers certbot-renew.timer --no-pager${mark(c, ran, [' | grep ', ''])}`,
+        output: `Sun 2026-11-23 03:00:00 UTC 13h left Sat 2026-11-22 03:00:12 UTC 10h ago certbot-renew.timer certbot-renew.service${mark(c, ranOutput)}`,
         exitCode: 0,
         cancelled: false,
         truncated: false,
@@ -490,33 +490,33 @@ function deepseekScope(ctx) {
     dayAt(ctx.today, 5, 17, 45),
   )
   const { words, take } = wordsFor(c)
-  const person = take('person')
-  const assistant = take('assistant')
-  const thinking = take('thinking')
-  const shell = take('shellCommand')
-  const toolInput = take('toolInput')
-  const toolOutput = take('toolOutput')
-  const developer = take('injected')
-  const context = take('injected')
-  const attachment = take('attachment')
-  const preset = take('metadata')
+  const person = take('person', "bank's total")
+  const assistant = take('assistant', 'sums match')
+  const thinking = take('thinking', 'counted twice')
+  const shell = take('shellCommand', 'itemize')
+  const toolInput = take('toolInput', 'in_month')
+  const toolOutput = take('toolOutput', 'bank total')
+  const developer = take('injected', 'writes outside')
+  const context = take('injected', 'project folder')
+  const attachment = take('attachment', 'statement-2026-10.csv')
+  const preset = take('metadata', 'bookkeeper')
   const turns = [
     {
-      user: `The October statement I attached does not add up to the bank's total (${person}).`,
+      user: `The October statement I attached does not add up to the bank's total${mark(c, person)}.`,
       steps: [
         {
           tool: 'run',
           arg: `python3 -m ledger.check statement-2026-10.csv --${shell}`,
-          out: `rows: 212\nsum: 18,402.55\nbank total: 18,415.05\ndifference: 12.50 on 2026-10-01 (${toolOutput})`,
+          out: `rows: 212\nsum: 18,402.55\nbank total: 18,415.05\ndifference: 12.50 on 2026-10-01${mark(c, toolOutput)}`,
         },
         {
           tool: 'write',
           arg: 'ledger/cutoff.py',
-          content: `def in_month(day, start, end):\n    # The first of the month belongs to that month only (${toolInput}).\n    return start <= day < end\n`,
+          content: `def in_month(day, start, end):\n    # The first of the month belongs to that month only${mark(c, toolInput)}.\n    return start <= day < end\n`,
           out: 'Wrote 112 bytes to ledger/cutoff.py',
         },
         {
-          text: `The first of October is counted in September too: the cut-off uses < where it needs <=. With that fixed the sums match (${assistant}).`,
+          text: `The first of October is counted in September too: the cut-off uses < where it needs <=. With that fixed the sums match${mark(c, assistant)}.`,
         },
       ],
     },
@@ -528,7 +528,7 @@ function deepseekScope(ctx) {
   count(c, out)
   const [frame] = out.frames
   const csv = Buffer.from(
-    `date,account,amount\n2026-10-01,cash,12.50\n2026-10-02,card,-40.00\n# exported by ledger for the October check (${attachment})\n`,
+    `date,account,amount\n2026-10-01,cash,12.50\n2026-10-02,card,-40.00\n# exported by ledger for the October check${mark(c, attachment)}\n`,
   )
   const digest = createHash('sha256').update(csv).digest('hex')
   put(
@@ -578,13 +578,13 @@ function deepseekScope(ctx) {
       'developer/message',
       'developer',
       'runtime-context',
-      `Work in ${base.cwd}. Ask before you run anything that writes outside it (${developer}).`,
+      `Work in ${base.cwd}. Ask before you run anything that writes outside it${mark(c, developer)}.`,
     ),
     message(
       'user/message',
       'user',
       'runtime-context',
-      `<environment>\nshell: zsh\ntoday: 2026-11-18\n</environment>\nThe person's files are in the project folder (${context}).`,
+      `<environment>\nshell: zsh\ntoday: 2026-11-18\n</environment>\nThe person's files are in the project folder${mark(c, context)}.`,
     ),
   )
   const reply = frame.findLast(
@@ -594,7 +594,7 @@ function deepseekScope(ctx) {
   )
   reply.data.message.content.unshift({
     type: 'reasoning',
-    text: `A difference of exactly one day's amount means a boundary is counted twice (${thinking}).`,
+    text: `A difference of exactly one day's amount means a boundary is counted twice${mark(c, thinking)}.`,
   })
   frame.forEach((event, index) => {
     event.seq = index
@@ -640,7 +640,7 @@ export function formatChangeScene(ctx) {
     claude,
     turnsFrom(
       TEMPLATES.filter((t) => t.stacks.includes('web'))[1].turns,
-      word(claude),
+      word(claude, 'compact-mode'),
     ),
   )
   const codex = begin(
@@ -654,7 +654,7 @@ export function formatChangeScene(ctx) {
     codex,
     turnsFrom(
       TEMPLATES.filter((t) => t.stacks.includes('ops'))[0].turns,
-      word(codex),
+      word(codex, 'postgres'),
     ),
   )
   return { claude: claude.key, codex: codex.key }

@@ -25,6 +25,9 @@ export default defineConfig([
     'src-tauri/coverage',
     // Generators that run in a v0.3.0 checkout, not this tree.
     'tests/fixtures',
+    // The landing site is its own package: `astro check` types its pages, and
+    // the painting lab's Bun scripts are checked by running them (site/README.md).
+    'site',
   ]),
   {
     files: ['**/*.{ts,tsx}'],

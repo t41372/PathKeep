@@ -10,13 +10,16 @@ import path from 'node:path'
 import { newWord, round, seeded, startOfDay } from './basics.mjs'
 import { ROOTS, ROOT_KEYS, projectFolder } from './projects.mjs'
 
-export function createContext(home, now, seed) {
+export function createContext(home, now, seed, presentable = false) {
   return {
     home,
     now,
     seed,
+    presentable,
     today: startOfDay(now),
     taken: new Set(),
+    // Presentable data's words, each with the conversation it belongs to.
+    naturals: new Map(),
     roots: Object.fromEntries(
       ROOT_KEYS.map((root) => [root, path.join(home, ROOTS[root])]),
     ),
@@ -69,17 +72,48 @@ export function begin(
   }
 }
 
-export const word = (c) => {
-  const value = newWord(c.ctx.taken, c.random)
-  c.words.push(value)
+/**
+ * A word for conversation `owner` that no other conversation uses, so
+ * search finds it in one place: a made-up one, or with presentable data
+ * `natural`, a real word the text around it reads well with. `natural`
+ * null is a spot where presentable data has no word, as the text there is
+ * what the tool writes in every conversation. The made-up word is drawn
+ * either way, so the rest of the conversation's random stream stays the
+ * same.
+ */
+export function findable(ctx, owner, random, natural) {
+  const value = newWord(ctx.taken, random)
+  if (!ctx.presentable) return value
+  if (natural === null) return null
+  if (!natural) throw new Error(`${owner} has a word with no presentable one`)
+  const key = natural.toLowerCase()
+  if (ctx.naturals.has(key))
+    throw new Error(
+      `${owner} and ${ctx.naturals.get(key)} both use "${natural}"`,
+    )
+  ctx.naturals.set(key, owner)
+  return natural
+}
+
+export const word = (c, natural) => {
+  const value = findable(c.ctx, c.key, c.random, natural)
+  if (value !== null) c.words.push(value)
   return value
 }
 
-export const unreadWord = (c) => {
-  const value = newWord(c.ctx.taken, c.random)
-  c.unreadWords.push(value)
+export const unreadWord = (c, natural) => {
+  const value = findable(c.ctx, c.key, c.random, natural)
+  if (value !== null) c.unreadWords.push(value)
   return value
 }
+
+/**
+ * The made-up word `value` marked onto the end of a sentence, between
+ * `open` and `close` (` (value)` unless told); presentable data leaves the
+ * mark out, as the sentence already holds that conversation's real word.
+ */
+export const mark = (c, value, [open, close] = [' (', ')']) =>
+  c.ctx.presentable ? '' : `${open}${value}${close}`
 
 /** Adds what a batch of rendered turns holds to the conversation's counts. */
 export function count(c, rendered) {

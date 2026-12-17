@@ -10,8 +10,8 @@
  */
 
 import path from 'node:path'
-import { dayAt, hex, jsonl, newWord, seeded, uuid4, uuid7 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { dayAt, hex, jsonl, seeded, uuid4, uuid7 } from '../basics.mjs'
+import { begin, count, findable, finish, mark, put, word } from '../context.mjs'
 import {
   conversationTotals,
   familyTotals,
@@ -80,12 +80,13 @@ function writeParent(c, base, timeline) {
 /**
  * A Claude Code subagent's transcript, `subagents/agent-<id>.jsonl` beside
  * its parent's, and the `.meta.json` that names the call that sent it.
+ * `natural` is its word in presentable data.
  */
-function writeSubagent(c, base, { agentId, call, title, events }) {
-  const own = newWord(c.ctx.taken, c.random)
+function writeSubagent(c, base, { agentId, call, title, events, natural }) {
+  const own = findable(c.ctx, c.key, c.random, natural)
   const state = { at: c.start, random: c.random, parent: null }
   const first = events[0]
-  first.prompt = `${first.prompt} (${own})`
+  first.prompt = `${first.prompt}${mark(c, own)}`
   const timeline = claudeTimeline({ ...base, agentId }, c.start, events, state)
   const folder = path.join(
     path.dirname(claudeMainFile(c.ctx, c.cwd, base.sessionId)),
@@ -143,7 +144,7 @@ function parallel(ctx) {
     'bee-hives',
     start,
   )
-  const w = word(c)
+  const w = word(c, 'brood')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -166,7 +167,7 @@ function parallel(ctx) {
   }))
   const ask = {
     at: 0,
-    prompt: `Go through the inspection logs and flag every frame with no brood for three weeks (${w}). One agent per hive.`,
+    prompt: `Go through the inspection logs and flag every frame with no brood for three weeks${mark(c, w)}. One agent per hive.`,
   }
   const list = {
     at: 15,
@@ -244,6 +245,7 @@ function parallel(ctx) {
       call: h.call,
       title: h.description,
       events: own,
+      natural: `logs/${h.hive}.csv`,
     })
     return {
       ...claudeTotals(
@@ -285,7 +287,7 @@ function unsettled(ctx) {
     'star-charts',
     start,
   )
-  const w = word(c)
+  const w = word(c, 'magnitude')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -351,7 +353,7 @@ function unsettled(ctx) {
   ]
   const ask = {
     at: 0,
-    prompt: `Re-plot the autumn star charts with the new magnitude cut-off, in the background (${w}).`,
+    prompt: `Re-plot the autumn star charts with the new magnitude cut-off, in the background${mark(c, w)}.`,
   }
   const send = {
     at: 20,
@@ -405,6 +407,7 @@ function unsettled(ctx) {
     call,
     title: description,
     events: own,
+    natural: 'charts/autumn/',
   })
   const progress = own.find((event) => event.progress !== undefined)
   const wake = own.find((event) => event.notify !== undefined)
@@ -447,7 +450,7 @@ function codexOutlives(ctx) {
     'choir-scores',
     start,
   )
-  const w = word(c)
+  const w = word(c, 'ave-verum')
   const thread = uuid7(c.random, c.start)
   const base = { thread, cwd: c.cwd, model: CODEX_MODEL, desktop: true }
   c.state.totals = {}
@@ -457,7 +460,7 @@ function codexOutlives(ctx) {
     events: [
       {
         at: 0,
-        prompt: `Split scores/ave-verum.musicxml into one part per voice and check each voice’s range (${w}).`,
+        prompt: `Split scores/ave-verum.musicxml into one part per voice and check each voice’s range${mark(c, w)}.`,
       },
       {
         at: 20,
@@ -485,8 +488,8 @@ function codexOutlives(ctx) {
   const childThread = uuid7(childRandom, childStart)
   const childBase = { ...base, thread: childThread }
   const childState = { at: childStart, random: childRandom, totals: {} }
-  const childWord = newWord(ctx.taken, childRandom)
-  const assignment = `Check the soprano, tenor and bass parts in parts/ against the choir’s ranges in ranges.toml, and list every note outside them (${childWord}).`
+  const childWord = findable(ctx, c.key, childRandom, 'ranges.toml')
+  const assignment = `Check the soprano, tenor and bass parts in parts/ against the choir’s ranges in ranges.toml, and list every note outside them${mark(c, childWord)}.`
   const childTask = {
     startedAt: childStart + 1000,
     settings: [-1],

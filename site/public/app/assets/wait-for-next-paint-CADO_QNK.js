@@ -1,0 +1,1 @@
+function e(){return new Promise(e=>{if(typeof window>`u`||typeof window.requestAnimationFrame!=`function`){e();return}let t=()=>e();window.requestAnimationFrame(()=>t()),window.setTimeout(t,16)})}export{e as t};

@@ -11,7 +11,7 @@
  */
 
 import { dayAt, jsonl, uuid4 } from '../basics.mjs'
-import { begin, count, finish, put, word } from '../context.mjs'
+import { begin, count, finish, mark, put, word } from '../context.mjs'
 import {
   conversationTotals,
   clipped,
@@ -80,7 +80,7 @@ export function claudeDesktopWakesScene(ctx) {
     'bird-counts',
     start,
   )
-  const w = word(c)
+  const w = word(c, 'species')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -91,7 +91,7 @@ export function claudeDesktopWakesScene(ctx) {
 
   const ask = {
     at: 0,
-    prompt: `Fetch this season’s counts from the survey site and total them per species (${w}).`,
+    prompt: `Fetch this season’s counts from the survey site and total them per species${mark(c, w)}.`,
   }
   const download = {
     at: 6,
@@ -234,7 +234,7 @@ export function claudeDesktopWakesScene(ctx) {
 export function claudeCliLoopsScene(ctx) {
   const start = dayAt(ctx.today, 52, 9, 5)
   const c = begin(ctx, 'claude-cli-loops', 'claude-code', 'kiln-log', start)
-  const w = word(c)
+  const w = word(c, 'overshoot')
   const base = {
     sessionId: uuid4(c.random),
     cwd: c.cwd,
@@ -243,7 +243,7 @@ export function claudeCliLoopsScene(ctx) {
 
   const ask = {
     at: 0,
-    prompt: `Check every firing profile in profiles/ against the kiln’s limits and tell me which overshoot (${w}).`,
+    prompt: `Check every firing profile in profiles/ against the kiln’s limits and tell me which overshoot${mark(c, w)}.`,
   }
   const check = {
     at: 4,

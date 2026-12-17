@@ -2,7 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: Troubleshooting guide
     url: https://github.com/t41372/PathKeep/blob/main/TROUBLESHOOTING.md
-    about: Start here for scheduler, permissions, keyring, remote backup, and derived-state troubleshooting.
+    about: Browser access, automatic backups, opening the archive, App Lock, Agent conversations and AI.
   - name: Support guide
     url: https://github.com/t41372/PathKeep/blob/main/SUPPORT.md
-    about: Read the diagnostics and redaction checklist before filing a bug.
+    about: What to put in a bug report, and what to leave out.

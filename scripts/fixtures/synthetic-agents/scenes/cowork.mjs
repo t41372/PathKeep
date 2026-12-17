@@ -13,7 +13,7 @@
 
 import path from 'node:path'
 import { dayAt, uuid4 } from '../basics.mjs'
-import { begin, count, finish, word } from '../context.mjs'
+import { begin, count, finish, mark, word } from '../context.mjs'
 import { claudeTimeline, writeClaude } from '../formats/claude-code.mjs'
 import { writeCodex } from '../formats/codex.mjs'
 import {
@@ -29,13 +29,18 @@ const PLAIN = 'fabric-swatches'
 /**
  * One Cowork session in `workspace`: the person's message, a read of the
  * first folder they picked when there is one, and the reply. `picked` is
- * the card's `userSelectedFolders`; null writes no card.
+ * the card's `userSelectedFolders`; null writes no card. `natural` is the
+ * session's word in presentable data.
  */
-function session(ctx, workspace, { key, days, picked, ask, read, reply }) {
+function session(
+  ctx,
+  workspace,
+  { key, days, picked, ask, read, reply, natural },
+) {
   const start = dayAt(ctx.today, days, 16, 30)
   const c = begin(ctx, key, 'claude-code', null, start)
   c.root = 'claude-desktop'
-  const w = word(c)
+  const w = word(c, natural)
   const folder = coworkSession(workspace, c.random)
   c.cwd = folder.outputs
   const sessionId = uuid4(c.random)
@@ -46,7 +51,7 @@ function session(ctx, workspace, { key, days, picked, ask, read, reply }) {
     entrypoint: 'local-agent',
     version: COWORK_VERSION,
   }
-  const events = [{ at: 0, prompt: `${ask} (${w})` }]
+  const events = [{ at: 0, prompt: `${ask}${mark(c, w)}` }]
   if (read)
     events.push({
       at: 7,
@@ -90,10 +95,10 @@ export function coworkScene(ctx, workspace) {
     REPOSITORY,
     dayAt(ctx.today, 36, 10, 0),
   )
-  const shopWord = word(codex)
+  const shopWord = word(codex, 'listing')
   writeCodex(codex, [
     {
-      user: `Add a size filter to the quilt listing page (${shopWord}).`,
+      user: `Add a size filter to the quilt listing page${mark(codex, shopWord)}.`,
       steps: [
         {
           tool: 'run',
@@ -114,12 +119,12 @@ export function coworkScene(ctx, workspace) {
     PLAIN,
     dayAt(ctx.today, 35, 11, 15),
   )
-  const swatchWord = word(swatches)
+  const swatchWord = word(swatches, 'swatch photos')
   writeClaude(
     swatches,
     [
       {
-        user: `Rename the swatch photos by fabric and colour (${swatchWord}).`,
+        user: `Rename the swatch photos by fabric and colour${mark(swatches, swatchWord)}.`,
         steps: [
           {
             tool: 'run',
@@ -150,6 +155,7 @@ export function coworkScene(ctx, workspace) {
         },
         reply:
           'Saved care-guide.md: wash cold without softener and dry the quilts flat.',
+        natural: 'softener',
       }),
       picked: [docs],
       project: REPOSITORY,
@@ -167,6 +173,7 @@ export function coworkScene(ctx, workspace) {
         },
         reply:
           'Added linen in ochre and cotton in teal to the shop’s fabric list.',
+        natural: 'cotton',
       }),
       picked: [plain, repository],
       project: REPOSITORY,
@@ -179,6 +186,7 @@ export function coworkScene(ctx, workspace) {
         ask: 'Draft a short thank-you note for customers who order a second time.',
         reply:
           'Here is a draft: “Thank you for coming back to us. Your second quilt ships with a free pillowcase.”',
+        natural: 'pillowcase',
       }),
       picked: [],
       project: null,
@@ -191,6 +199,7 @@ export function coworkScene(ctx, workspace) {
         ask: 'Suggest five names for a winter quilt collection.',
         reply:
           'Frost Fair, Hearthside, Long Night, Snow Lantern and Woodsmoke.',
+        natural: 'Woodsmoke',
       }),
       picked: null,
       project: null,

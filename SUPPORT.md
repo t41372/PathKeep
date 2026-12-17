@@ -1,58 +1,28 @@
 # Support
 
-PathKeep support is metadata-first. We need enough context to debug platform, scheduler, archive, or release issues without normalizing the habit of sending private history data or secrets.
+PathKeep never sends reports by itself, so a bug report holds only what you put in it. This page says what helps, and what to leave out.
 
-## Before Filing An Issue
+## Reporting a problem
 
-1. Read [TROUBLESHOOTING.md](./TROUBLESHOOTING.md).
-2. Reproduce the issue once with the exact steps written down.
-3. Capture the diagnostics listed below.
-4. File the GitHub bug report template instead of opening a blank issue.
+1. Look in [TROUBLESHOOTING.md](./TROUBLESHOOTING.md) first.
+2. Write down the steps that lead to the problem, and the exact message.
+3. In **Settings → About**, press **Copy** next to **Copy diagnostics**. You get the version, your system, which features are on, the last backup and the last crash: no history, passwords or keys. **Show what is copied** lets you read it first.
+4. Paste it into a [bug report](https://github.com/t41372/PathKeep/issues/new?template=bug-report.yml).
 
-## Diagnostics To Include
+If something failed or PathKeep closed by itself, the logs help. **Settings → About** opens their folder with **Show logs**, and the crash reports' folder with **Show folder**. Read a file before you attach it: messages can name files and folders on your computer.
 
-- app version
-- git short SHA
-- platform and installer type
-- archive mode
-- scheduler install state
-- keyring backend and whether a convenience secret is stored
-- latest run ID, audit artifact path, or remote bundle path if relevant
-- whether the problem happened in desktop dev (`bun run desktop:dev` / `dev:demo`) or a packaged release
+If PathKeep stops before you can reach Settings, the window that says why has **Copy the details**.
 
-## Redaction Rules
+## What to leave out
 
-Share these by default:
+- your archive, files made with **Move to another computer**, browser history files, Takeout exports and Agent conversation files
+- passwords, passcodes and API keys
+- screenshots of pages you'd rather keep to yourself
 
-- warning text
-- error codes
-- run IDs
-- audit artifact paths
-- checksum or verification status
-- sanitized screenshots
+The paths in the diagnostics and logs usually contain your user name. Take it out if you don't want it to be public.
 
-Do not share these by default:
+## For maintainers
 
-- archive database files
-- raw history exports
-- master passwords
-- API keys
-- S3 access keys or secret access keys
-- full prompt or note bodies if they contain personal browsing data not needed for the bug
-
-## Support Bundle Policy
-
-PathKeep does not currently ship an automatic support-bundle exporter. The intended operator path is still manual and redacted:
-
-- capture metadata from Settings, Schedule, Security, Audit, or Remote Backup verification
-- attach only the smallest artifact needed to reproduce or confirm the issue
-- prefer audit/report files over canonical archive data
-
-## Maintainer Expectations
-
-If you ask a user for extra artifacts:
-
-- explain why you need them
-- ask for the narrowest possible file set
-- prefer derived or audit artifacts over canonical history data
-- explicitly remind the user not to send secrets
+- Say why you need a file, and ask for the smallest one that shows the problem.
+- Ask for the record of a backup, a log or a crash report before anything from the archive.
+- Remind people not to send secrets.

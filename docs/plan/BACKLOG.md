@@ -306,6 +306,47 @@
 - [ ] **WORK-AH-ANTIGRAVITY-INVOKE-RESULT** — Antigravity 啟動子代理那一步（`INVOKE_SUBAGENT`）在父對話裡沒有結果（2026-12-13 Codex 審查，Opus 讀者核對屬實）
   - 根因：`adapters/antigravity/proto.rs` 的 `Step` 沒宣告欄位 143（子代理呼叫），prost 直接丟掉；只有 metadata 的工具摘要（欄位 30）在時才有字，閱讀器又把空的結果藏起來，所以那一步看起來沒有結果，子代理的編號也沒出現在啟動它的地方。子代理本身照樣靠自己的 metadata 掛在父對話底下，原始位元組也都在存檔裡。
   - 為什麼沒馬上修：測試資料裡 143 只放了子代理的 cascade ID（`field(143, field(10, field(1, CHILD)))`），真實資料裡它還有哪些欄位、哪一個是結果文字，研究文件沒寫。要先從 Antigravity 程式內附的描述檔（研究文件記的 `cortex.proto` 位移）解出 143 的訊息定義，再決定顯示什麼，不用猜的欄位。用戶的電腦上有 7 個這種步驟。
+- [ ] **WORK-REVIEW-1216-LEFT** — 2026-12-16 Codex 讀完 v0.6.0 全部改動後，用戶挑九條修掉，其餘不修（CHANGELOG 同一天）。下面是其餘之中 Claude 對過程式、確定屬實的；沒有一條會弄丟存下的內容。
+  - 閱讀器與匯出：
+    - Codex 產生的圖片、貼進 Claude Code 的 PDF 都存下來了，閱讀器和 HTML 匯出卻不顯示。
+    - Markdown 匯出把工具加入的文字、通知和指令輸入也寫成「你」：它看紀錄的角色，沒看是誰發的。
+    - 超過 256 KB 的訊息在閱讀器裡截斷，沒有說。
+    - 在對話裡找字，也會標到別的字裡面同樣的那幾個字母。
+    - HTML 匯出少了 Devin 對話裡的子代理；加密的 Antigravity 對話匯出是空的，沒說原因。
+    - 匯出很長、被 Codex 壓縮過的對話很慢：每 32 列就從頭解一次檔案。
+    - 兩台電腦各自接著聊過的同一段對話，匯出原始檔時兩份用同一個檔名。
+    - 對話提到的本機圖片，原檔刪掉、Codex 又搬動或壓縮了那段對話之後，顯示成不見了；存下的那份還在。
+  - 清單、專案與搜尋：
+    - Codex 把舊對話壓縮成 `.zst` 之後，語意搜尋、Ask 和 MCP 會把同一段列兩次。
+    - Codex 子代理帶著父對話的開頭時，標題寫成父對話的第一句。
+    - Antigravity 對話做過上下文壓縮時，壓縮前的快照也算進去，訊息、回合與 token 偏多。
+    - 日期篩選會列出兩個回合之間閒著的日子，那天其實沒有動靜。
+    - 取消一次備份之後，那次存下的對話要等下一次備份結束才搜得到；搜尋會說還有幾段沒進索引。
+    - 從語意搜尋結果打開的子代理可以單獨丟進垃圾桶，之後在垃圾桶裡看不到它。丟進垃圾桶還沒做完就打開另一段對話時，做完會把後來打開的那段關掉。
+    - 第一筆結果出來之前停止搜尋，會說「沒有對話提到…」。
+    - 每次 Agent 備份之後，開著的搜尋結果都說有更新的內容，即使什麼都沒變。
+    - git submodule 的專案資料夾顯示成 `.git/modules/…`；專案的最後活動時間不算後來的子代理；最後一段對話被收起來的專案說「還沒有對話」。
+    - 專案頁的名稱篩選邊打字邊向後端查，而不是篩選已經在畫面上的清單。
+    - 直接把 `sessions` 或 `projects` 資料夾加進來源時，「繼續對話」複製的指令不對。
+  - 備份與背景工作：
+    - 「加入其他資料夾」看過 A 之後把欄位改成 B 再按加入，加進來的是 A。
+    - Agent 的存檔打不開時，洞察、紀錄和專案一直停在骨架；備份頁有修復可以按。
+    - 第一次保存只存了一部分、又剛好沒有新東西時，說「都已經在存檔裡」。
+    - 選單列在 Agent 那一半還在備份或失敗時就說已經備份好；app 裡的備份頁是對的。
+    - 瀏覽紀錄暫停或關閉時，仍顯示它的下一次備份時間。選好瀏覽器之後，資料類型那張卡還說沒選，要等別處更新。
+    - 選單列圖示關著時，背景程式閒置 120 秒就結束，沒把 Agent 語意索引算進去，索引建得久就永遠做不完。
+    - 對話提到的本機檔案每次備份都整份重讀，沒有變也一樣；只是讀，沒量過時間。
+  - 語意搜尋：
+    - Agent 語意搜尋沒有加上模型要的提示語（E5、Nomic、Qwen3、EmbeddingGemma），排序比較差。
+    - 頁面都讀完、服務卻連不上時，建置一直重試，不會停下來說。服務網址結尾多或少一個斜線，就當成另一個服務，全部重算。第一次建到一半按「重建」，暫停之後不能接著做，會從頭來。
+    - 搜尋剛好碰上索引換新時，說索引是空的，那一次只給關鍵字的結果。
+  - 存檔：
+    - 匯入搬家檔，搬到一半當機，下次啟動打不開存檔；內容都在 `maintenance.bak-*` 裡。
+    - 匯入之後又還原「匯入之前」的副本，備份紀錄仍是匯入那份的，「檢查存檔」會說備份紀錄有問題；瀏覽紀錄本身是對的。
+    - 在 Windows 存下的網頁文字，搬到 Mac 或 Linux 之後找不到（記的路徑用反斜線）。
+    - 匯入的對話在這台接著聊過之後，那次匯入會標成已經收回。
+  - ⌘K：用 ⌘K 關掉再打開時，不按 Enter 就重跑上一次的搜尋。
+
 - [ ] **WORK-REVIEW-1213-AGENT** — 11/28–12/06 那段程式碼的 Codex 審查（gpt-6.3-astra，2026-12-13）Agent 這四塊裡不修的：機制都屬實（獨立 Opus 讀者逐條對過），要罕見情況、儲存損壞、或真實資料裡沒看過的檔案形狀才碰到，先記著。正常使用就碰得到的那幾條另外修了（CHANGELOG 2026-12-13）。
   - **附件多的對話，記憶體與交易大小沒有上限**：準備通道的共用額度在協調者等的那個檔案上不算，一段對話引用的附件（每個最多 32 MiB）全部留在記憶體裡、在同一個證據交易裡封存，這時加星號、改名要等這個交易。真實的大情況只有幾百張 Codex 產生的圖片。另一個觀察要先量：沒變、但有附件引用的 Codex/Claude 對話每次備份都排成 `Refresh`，把現存的附件整份重讀、算雜湊、壓縮，到收進存檔時才發現一樣丟掉；每小時一次。
   - **Cowork 的稽核檔在主檔重試成功時被當成對話**：新的 Cowork 工作第一次被讀時主檔還在寫、排到最後重試，稽核檔先被判成對話；主檔重試成功後兩段都列出來（搜尋與洞察各算一次），到下一次備份才收起稽核檔。
@@ -722,7 +763,7 @@
 
 - [ ] **WORK-KEYCHAIN-REFUSED-VS-MISSING** — 鑰匙圈拒絕給密碼時，也報成「存檔的密碼不在鑰匙圈裡」（2026-12-03 用戶的 dev 版排程備份失敗時看到）
   - `vault_platform::keyring_get_database_key` 把 `get_password` 的每一種錯誤都當成「沒有」（`Ok(None)`），所以紀錄、首頁和排程失敗的原因分不出「沒存」和「macOS 不給這個程式」。要做：只有「找不到」算沒有，其他錯誤照實報。
-  - 發布前要驗（可能擋發布）：用臨時簽章的版本存了密碼之後，換成新建的版本（簽章不同），沒有視窗時排程備份還拿不拿得到密碼。拿不到的話，沒有 Developer ID 簽章的 v0.6.0，每次更新後自動備份都會停到使用者重新存密碼。
+  - 2026-12-16 驗過，不擋發布：在臨時的鑰匙圈檔裡，存密碼的那個程式再讀沒問題，簽章不同的新版本去讀，macOS 不給（不准跳視窗時回 -25293，平常會問使用者）。所以沒有 Developer ID 簽章的版本，每次更新後 macOS 會問一次，選「永遠允許」之前，加密存檔的自動備份打不開。v0.5.0 也一樣；發布說明寫了。
 
 - [ ] **WORK-E2E-SEARCH-TOPIC-BY-NOW** — `insights.spec.ts`「a search made in several browsers is one row among the searches you came back to most」在某些時間必然失敗（2026-11-14 `WORK-SCHEMA-UPDATE-KILL-TEST` 的 gate 碰到）
   - 失敗在第 716 行，還沒打開 app：spec 假設「台北天氣」那一族在 Chrome · Work 的「最常回頭的搜尋」前五名裡。E2E 的合成資料以 `Date.now()`、`TZ=UTC` 產生，哪些造訪落在哪個設定檔、哪一天，隨 `now` 而變，前五名也跟著變。
@@ -873,6 +914,24 @@
   - 契約：憑證/私鑰只進加密 secrets，永不入 repo；reproducible build 原則不破；release rehearsal（`bun run verify`）通過。
   - 驗收：CI 產出 signed + notarized + stapled 的 `.app`/`.dmg`；裝在乾淨機器上 Gatekeeper 不擋；授一次 FDA 後，安裝下一個版本仍保有 FDA（備份不再靜默失效）。
 
+- [ ] **WORK-DAMAGE-TEST-WAL-HEADER** — `conversation_files_fail_as_one_group_and_browsing_works` 偶爾會紅（2026-12-16 在 GitHub 上第一次看到，說 `archive/history-vault.db-wal` 變了）
+  - 依程式推斷，沒有重現過：沒改到任何一列的寫入也會在 WAL 留下檔頭，寫入執行緒先回覆、再馬上清掉（`vault-store/src/checkpoint/schedule.rs` 的 `header_only`）。開啟存檔就有這種寫入，測試剛好在這中間讀檔，便當成檔案變了。存檔本身沒有問題。
+  - 要改的是測試：比對之前等 WAL 回到空的。只碰到這一次時，重跑就好。
+
+- [ ] **WORK-RELEASE-LINUX-RUNNER** — `release.yml` 在 GitHub 的 `ubuntu-22.04` 上建 Linux 安裝檔，GitHub 2027-04-17 移除這個環境（2027-03-23 起有幾次短暫停用），之後 Linux 版建不出來（2026-12-16 查到，v0.6.0 不受影響）
+  - 換成 `ubuntu-24.04` 就能建，但安裝檔需要的 glibc 會從 2.35 變成 2.39，Ubuntu 22.04、Debian 12 這類較舊的系統多半跑不起來。
+  - 來源：`actions/runner-images` 的 issue 14254。
+
+- [x] **WORK-SITE-DEMO-V060** — 官網的 demo 從 v0.6.0 重錄，加上 Agent 空間（2026-12-16 做完，見 CHANGELOG）
+  - 用戶 2026-11-15 選了「demo 固定在一個版本」：建好的 app 和錄音放在 git 的 `site/public/app/`，平常發版不碰；畫面明顯改了、或有值得展示的新功能時才重錄。做法與規則在 `site/README.md`「The demo」。
+  - 從 e2b30024f 錄的，「關於」顯示 `0.6.0 · e2b30024`。PR #43 用 merge commit 合併，這個 commit 才在 `main` 上找得到；squash 或 rebase 的話要重錄。
+  - demo 做不到的：兩個篩選一起用、改寫前的舊版本、原始紀錄、語意搜尋（要模型）、MCP 伺服器、頁面摘要。按了都會說 demo 做不到。
+
+- [ ] **WORK-AH-REPLAYED-START** — 接續的 Claude Code 對話，檔案開頭重抄的那幾句會被算兩次（2026-12-16 拿 demo 跟真後端比對時發現，只記錄）
+  - 閱讀器不顯示重抄的部分，搜尋和「在這段對話裡找」卻照算，筆數偏多。沒查過按到那幾處時畫面會怎樣。
+  - 「在這段對話裡找」的原因：`search/evidence.rs` 的 `FindLine` 只替 Codex 略過重抄的紀錄（`more_mirrors: source.harness == "codex"`）。搜尋那邊的原因沒查。
+  - 重現：合成資料的 `claude-resume-replay`（`scripts/fixtures/synthetic-agents/scenes/copies.mjs`），在對話裡找 `bash`，閱讀器看得到 2 處，後端回 3 處。
+
 - [!] **WORK-V060-REVIEW-BLOCKS** — v0.6.0 全部工作做完之後才做的分範圍審查（用戶 2026-11-20：做完一塊就審查的做法取消）。用戶 2026-12-16 放棄審查：「我們放棄審查吧」。下面沒審過的範圍，發布時照樣是沒審過
   - 2026-11-28：審查做完、要修的都修了（STATUS 已勾）。這一條留著不勾，因為下面「只記錄，不修」的發現都還在這裡，v0.6.0 之後照它們排。
   - 做法：每個範圍一次唯讀審查，找到的照「是不是正常使用會碰到」分：會碰到的資料遺失、打不開才修；其餘記進這一條下面，不修。每個範圍做完勾掉。新的工作做完，就把它的範圍加在這裡，不另外審。
@@ -968,7 +1027,11 @@
         - Linux 上用觸控螢幕縮放視窗，仍是 Tauri 那圈太寬的邊（縮放 200% 時 20 個螢幕像素）：PathKeep 只接手了滑鼠的按下與移動（`resize_edges.rs`），觸控事件照舊交給 Tauri。用手指點視窗按鈕的圖示，可能變成開始縮放。要做時，觸控也走同一個判斷。
         - 「放回」帶回子代理時，照的是讀取模型裡現有的子代理清單（`ah_chat_summary` 的 `live` 列）。某個子代理的那一列當下不在（例如它的發布被擱著），它在撤銷匯入時得到的垃圾桶標記就留著。正常使用碰不到；要做時改從證據層的父子關係找。
         - 鑰匙圈的問題讓「刪除所有資料」中斷、之後下次啟動補完時，資料夾裡留下空的 `derived`、`exports` 等資料夾（一次做完的刪除不會留）。
-        - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。
+        - agent-history 的 Rust 測試從沒在 Windows 上跑過：Platform Native 在 Windows 上只跑 vault-fs、vault-core、vault-worker（`scripts/run-platform-rust-tests.mjs`）。專案分組在 Windows 上合併不了 worktree（這版已修）就是這樣漏掉的；手動跑 `project_screens` 時，cowork 那個測試也因為斷言寫死 `/` 而失敗（已改）。把 agent-history 加進 Windows 的平台測試，先看還有哪些失敗。 2026-12-16 在 8a946aa24 上第一次全跑：694 過、32 失敗。照錯誤訊息和測試程式看，32 個都是測試的寫法不合 Windows，所以它們要查的行為在 Windows 上還沒查過；加進平台測試前要先改：
+          - 拿帶冒號的時間當檔名，檔案建不出來（13 個：`capture_round_trips`、`capture_unchanged`、`reopen_plans`，以及 `chat_screens` 的 8 個）。
+          - 預期的路徑寫成反斜線，存檔裡記的是 `/`（7 個：`codex_threads`、`conversation_identity`）。
+          - 用 `canonicalize()` 得到的 `\\?\C:\…` 當對話裡的附件路徑，app 刻意不讀這種寫法（6 個：`attachment_line`、`conversation_stability`、`retention_migration`）。
+          - 其餘 6 個：`chat_screens` 有 2 個預期 macOS、Linux 寫法的接續指令；`size_budget` 有 2 個用 `/subagents/` 認子代理的檔案；`export_parity` 在 JSON 文字裡換掉專案路徑，沒算到反斜線會跳脫；`cli_e2e` 用唯讀方式打開檔案再改修改時間。
         - 自動備份的詳情把「Agent 對話有讀取備註」說成瀏覽器的事：排程那一次也存 Agent 對話，只要有一段對話有備註（例如 PathKeep 還讀不了的格式），那次就記成 `Backup incomplete`，問題欄寫「Some selected browsers weren’t fully backed up」（`owner_requests/scheduled.rs` 把對話的 `partial` 併進這次的結果，`latest-attempt-incomplete` 的文案只講瀏覽器）。同一筆瀏覽紀錄的備份在 Recent runs 是成功的。這種備註不會自己消失，所以之後每次自動備份都會是「未完成」。Windows 6.3 的 FAIL 就是這個（合成資料故意放了讀不了的檔案），不是連結預覽。要決定：有備註算不算未完成，以及詳情怎麼說是哪一種資料、去哪裡看。
       - 以下是 2026-11-30 Devin 重驗 `v0.6.0-rc.3` 時看到、這版不修的：
         - Windows 上 rc.2 有一次從開始功能表打開沒有出現視窗：程序在，`Responding` 是 False，看不到錯誤；完整結束再打開就正常。只出現這一次，報告裡沒有記錄或錯誤訊息。要查就先收那台的 `logs\rust*.log` 和 Windows 的 Application Hang 事件（交接資料夾 `devin/collect-windows-launch.md`）；再遇到時也要當下的程序清單（`Get-Process *pathkeep*`）。
@@ -1104,7 +1167,8 @@
   - 先做前三條和跨版本那一條；會紅的那幾條連同它們揭露的問題一起排（`WORK-ENCRYPT-AT-REST-ALL`、`WORK-VAULT-FOLLOWUPS-2026-11`）。
   - 2026-11-27：第三條做了（`vault-worker` 的 `vault_lifecycle::support::person_entered`）。登記表 25 項，經過重開、改密碼、開關加密、從副本還原、搬家匯入空資料夾與已有對話的存檔、交給 0.5.0 再收回、打開 0.5.0 的存檔、刪除所有資料，各該是什麼值寫成表；七個資料庫的每一個表與設定檔的每一個欄位都要分類，新加的沒分類就失敗（拿掉星號那一項驗過會紅）。它抓到一件：搬家檔匯入已有對話的存檔時，舊電腦的專案名稱、資料夾歸屬、建議答覆、分區與釘選全部遺失，已修（`projects/merge.rs`，同一個資料夾就是同一個專案，這台電腦的選擇優先）。還原時設定用副本的、Ask 對話留這台的（2026-11-27 定），照這個寫進表裡。第四條（刪除後什麼都不剩）也在同一組測試裡。第二條要等 `WORK-ENCRYPT-AT-REST-ALL`（用戶 2026-11-18：不在 v0.6.0）。
 
-- [ ] **WORK-MOVE-FILE-APP-VERSION** — 搬家檔記的「PathKeep 版本」一直是 0.1.0
+- [x] **WORK-MOVE-FILE-APP-VERSION** — 搬家檔記的「PathKeep 版本」一直是 0.1.0
+  - v0.6.0 已照下面的方向做了（`vault_core::APP_VERSION`），2026-12-16 補勾。
   - 現況（2026-11-16，`upgrade-v05.spec` 在 v0.5.0 真正做的搬家檔上看到）：匯出把 vault-core 套件自己的版本（`migration/native.rs` 的 `env!("CARGO_PKG_VERSION")`，0.1.0）寫進 `appVersion`，不是 app 的版本；匯入的預覽照著顯示「PathKeep 版本 0.1.0」。v0.4.0、v0.5.0 做的檔案都這樣，這條分支做的也是。只影響顯示，判斷檔案新舊用的是格式與資料庫結構版本。
   - 做法方向：匯出寫發布流程定下的 app 版本（`docs/architecture/build-identity.md`）；格式 2 以下的檔案記的都是 0.1.0，預覽改說「PathKeep 0.5 或更早」，不顯示那個數字。三種語言。
 
@@ -1315,8 +1379,6 @@
 
 - [ ] **WORK-LINUX-TOUCH-BAND** — Linux 沒有標題列時，觸控仍用 20 像素的調整大小邊（2026-11-30）
   - 滑鼠的邊已經改回 5 點（`resize_edges.rs`），觸控沒有：tao 掛在視窗上、Tauri 掛在 webview 上的觸控處理器（`connect_touch_event`）在 5 × 縮放內的觸控都當成開始調整大小。200% 的觸控螢幕上，用手指點頂端的視窗按鈕可能變成調整大小，跟 rc.2 滑鼠的問題同一類。還沒有人在觸控螢幕上回報過。
-
-- [ ] **WORK-TROUBLESHOOTING-GUIDE** — `TROUBLESHOOTING.md` 在 v0.6.0 之前就過期了（2026-12-16，改 README 時看到，只記）：還在講已經拿掉的排程頁和遠端備份，`SUPPORT.md` 也叫人附上遠端備份的資訊；Agent 對話、安全副本和打不開存檔時的畫面都沒寫。
 
 - [ ] **WORK-REACT-DEV-WARNINGS** — 開發版的主控台有兩個 React 警告（2026-12-16，走查時看到；畫面沒有受影響，只記）
   - 第一次打開 Agent 對話、從預覽走到開始保存時：「Cannot update a component (`SpaceSwitcher`) while rendering a different component (`SaveFlow`)」。`src/features/enable-agent/enable-agent-dialog.tsx` 的 `SaveFlow` 在渲染途中動到空間切換器讀的狀態。

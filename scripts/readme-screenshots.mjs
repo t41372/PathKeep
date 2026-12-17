@@ -1,8 +1,8 @@
 /**
  * The README's pictures, made the same way each time, from the demo archive:
- * synthetic browsers, never anyone's own history.
+ * synthetic browsers and Agent conversations, never anyone's own.
  *
- *   bun run dev:demo -- --fresh                  (until it says ready)
+ *   bun run dev:demo -- --presentable --fresh    (until it says ready)
  *   node scripts/readme-screenshots.mjs          (every picture)
  *   node scripts/readme-screenshots.mjs ask      (only the shots named)
  *
@@ -31,6 +31,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
+import { RAIL_CSS, TRAFFIC_LIGHTS } from './mac-window.mjs'
 import { resolveDesktopBridgeEnv } from './pathkeep-dev-desktop-bridge.mjs'
 import {
   lastUserText,
@@ -77,15 +78,12 @@ const MATERIAL = {
   },
 }
 
-/**
- * The glass window's layers (index.css) without its Tauri check, and the
- * nav rail's room for the traffic lights (`hasMacOverlayTitlebar`).
- */
+/** The glass window's layers (index.css) without its Tauri check. */
 const WINDOW_CSS = `
   body { background: transparent !important; }
   :root { --window: rgb(250 250 252 / 0.14); --panel: rgb(255 255 255 / 0.42); }
   :root.dark { --window: rgb(24 24 34 / 0.18); --panel: rgb(30 30 42 / 0.3); }
-  nav > div[data-tauri-drag-region]:first-child { height: 46px !important; }
+  ${RAIL_CSS}
 `
 
 /** The few words a shot looks for, in each language. */
@@ -166,6 +164,22 @@ const SHOTS = [
     backdrop: 'path-dawn',
     show: (page) => rail(page, 'browsing/backup'),
   },
+  {
+    name: 'agent-chats',
+    theme: 'light',
+    backdrop: 'path-dawn',
+    // The newest conversation, open beside the list.
+    show: async (page) => {
+      await page.goto(`${devServerUrl}/#/agent/chats`)
+      await page.locator('[data-chat-id]').first().click()
+    },
+  },
+  {
+    name: 'agent-insights',
+    theme: 'light',
+    backdrop: 'path-dawn',
+    show: (page) => page.goto(`${devServerUrl}/#/agent/insights`),
+  },
   { name: 'home-dark', theme: 'dark', backdrop: 'path-dusk', show: () => {} },
   {
     name: 'rhythm',
@@ -235,6 +249,7 @@ const stage = await browser.newPage({
 
 try {
   if (shots.some((shot) => shot.name === 'ask')) await useFakeModel(model.url)
+  await saveAgentConversations()
   for (const language of LANGUAGES) {
     const words = WORDS[language]
     const context = await browser.newContext({
@@ -253,17 +268,20 @@ try {
 
     mkdirSync(path.join(out, language), { recursive: true })
     let theme = null
+    // Every shot starts here: `/` opens the space shown last, which after an
+    // Agent shot is the Agent one.
+    const home = `${devServerUrl}/#/browsing/home`
     for (const shot of shots) {
       if (shot.theme !== theme) {
         theme = shot.theme
-        await page.goto(`${devServerUrl}/#/`)
+        await page.goto(home)
         await page.evaluate((value) => {
           localStorage.setItem('pathkeep-theme', value)
         }, theme)
         await page.emulateMedia({ colorScheme: theme })
         await page.reload()
       } else {
-        await page.goto(`${devServerUrl}/#/`)
+        await page.goto(home)
       }
       await page.locator('nav a').first().waitFor()
       await shot.show(page, words)
@@ -310,14 +328,40 @@ async function useFakeModel(address) {
   await page.close()
 }
 
+/**
+ * Turns Agent conversations on as a user would, with the choices the dialog
+ * offers, and waits until they are saved and Insights have counted them.
+ */
+async function saveAgentConversations() {
+  const page = await browser.newPage({ locale: 'en-US' })
+  const { policy } = await backend('get_agent_settings', { request: {} })
+  if (policy.agentHistory !== 'on') {
+    await page.goto(`${devServerUrl}/#/browsing/home?enable=agent`)
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Next' }).click()
+    await dialog.getByRole('button', { name: 'Start saving' }).click()
+  }
+  // The dialog stays to show the first save; the backend says when it ends.
+  for (let saved = false; !saved;) {
+    await page.waitForTimeout(1_000)
+    const { items } = await backend('list_archive_runs', {
+      request: { space: 'agent-history', includeArchiveWide: false, limit: 1 },
+    })
+    const tasks = await backend('get_task_summary', { request: {} })
+    saved =
+      items.length > 0 &&
+      items[0].result !== 'running' &&
+      tasks.runningCount + tasks.queuedCount === 0
+  }
+  await page.close()
+}
+
 async function compose(stage, window, shot, file) {
   const backdrop = readFileSync(
     path.join(out, 'backdrops', `${shot.backdrop}.jpg`),
   ).toString('base64')
   const { filter, tint } = MATERIAL[shot.theme]
   const light = shot.theme === 'light'
-  const button = (color, x) =>
-    `<span style="position:absolute;left:${x}px;top:0;width:12px;height:12px;border-radius:50%;background:${color};box-shadow:inset 0 0 0 0.5px rgb(0 0 0 / 0.2)"></span>`
   await stage.setContent(`<!doctype html>
 <body style="margin:0;overflow:hidden">
   <div style="position:relative;width:${STAGE.width}px;height:${STAGE.height}px;background:url(data:image/jpeg;base64,${backdrop}) center/cover">
@@ -325,7 +369,7 @@ async function compose(stage, window, shot, file) {
       border-radius:14px;overflow:hidden;box-shadow:0 28px 70px rgb(0 0 0 / 0.38), 0 0 0 0.5px rgb(0 0 0 / ${light ? 0.18 : 0.6})">
       <div style="position:absolute;inset:0;backdrop-filter:${filter};background:${tint}"></div>
       <img src="data:image/png;base64,${window.toString('base64')}" style="position:absolute;inset:0;width:100%;height:100%">
-      <div style="position:absolute;left:18px;top:17px">${button('#ff5f57', 0)}${button('#febc2e', 20)}${button('#28c840', 40)}</div>
+      ${TRAFFIC_LIGHTS}
       <div style="position:absolute;inset:0;border-radius:14px;box-shadow:inset 0 0 0 0.5px rgb(255 255 255 / ${light ? 0.55 : 0.14})"></div>
     </div>
   </div>

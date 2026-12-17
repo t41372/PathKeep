@@ -1,11 +1,13 @@
 /**
  * Responsibilities: writing the whole fixture in a fixed order (projects,
- * scenes, background conversations) and returning the facts.
+ * scenes, background conversations) and returning the facts; for
+ * presentable data, checking that each real word stays in one conversation.
  * Not responsible for: changing the fixture afterwards (mutators.mjs).
  */
 
-import { mkdirSync, realpathSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { zstdDecompressSync } from 'node:zlib'
 import { TEMPLATES, turnsFrom } from './bank.mjs'
 import { DAYS, between, dayAt, pick, seeded } from './basics.mjs'
 import { begin, createContext, toolFacts, word } from './context.mjs'
@@ -63,6 +65,13 @@ export const WRITERS = {
   deepseek: writeDeepseek,
 }
 
+/** `text`'s first clause, as a DeepSeek session's name. */
+function clause(text) {
+  const first = text.split(/[.?。，,？]/)[0]
+  // A name the person typed ends at a word.
+  return first.length <= 48 ? first : first.slice(0, 48).replace(/\s+\S*$/, '')
+}
+
 function background(ctx, tool) {
   for (let index = 1; index <= BACKGROUND[tool]; index += 1) {
     const key = `${tool}-${String(index).padStart(2, '0')}`
@@ -90,17 +99,116 @@ function background(ctx, tool) {
   }
 }
 
+/** Presentable data's background: each template where it places it. */
+function presentableBackground(ctx) {
+  const written = Object.fromEntries(AGENT_TOOLS.map((tool) => [tool, 0]))
+  for (const template of TEMPLATES)
+    for (const { tool, project, word: natural } of template.presentable ?? []) {
+      written[tool] += 1
+      const key = `${tool}-${String(written[tool]).padStart(2, '0')}`
+      const random = seeded(ctx.seed, key)
+      const start = dayAt(
+        ctx.today,
+        between(random, 1, DAYS),
+        between(random, 9, 19),
+        between(random, 0, 59),
+      )
+      const c = begin(ctx, key, tool, project, start, random)
+      const turns = turnsFrom(template.turns, word(c, natural))
+      const title =
+        tool === 'deepseek' && random() < 0.5
+          ? clause(turns[0].user)
+          : undefined
+      WRITERS[tool](c, turns, { title })
+    }
+}
+
+/** A conversation's files, as text; DeepSeek and archived Codex files are zstd. */
+function textOf(conversation) {
+  return [...conversation.files, ...conversation.subagents.map((s) => s.file)]
+    .map((file) => {
+      const bytes = readFileSync(file)
+      const zstd = bytes.length >= 4 && bytes.readUInt32LE(0) === 0xfd2fb528
+      return (zstd ? zstdDecompressSync(bytes) : bytes).toString()
+    })
+    .join('\n')
+    .toLowerCase()
+}
+
+/**
+ * Han, kana and Hangul: the ranges the app's search tokenizer
+ * (agent-history's `search/tokenizer.rs`) takes one character at a time.
+ */
+const CJK =
+  /([\u2e80-\u2fff\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{323af}])/u
+
+/**
+ * The terms the app's Agent search splits text into: runs of letters,
+ * digits and `_`, with each CJK character a term of its own.
+ */
+function searchTerms(text) {
+  const terms = new Set()
+  for (const [run] of text.matchAll(/[\p{L}\p{N}_]+/gu))
+    for (const part of run.split(CJK)) if (part) terms.add(part)
+  return terms
+}
+
+/**
+ * A made-up word is in one conversation because nothing else could say it;
+ * a real word could turn up anywhere, and search would then find it in two
+ * places. So each must be in its own conversation's files and no other's,
+ * and no other conversation may hold all of its search terms either, since
+ * search finds words that are apart. Whole files are read, field names
+ * included, which is stricter than search.
+ */
+function checkNaturals(ctx) {
+  const texts = ctx.conversations.map((c) => {
+    const text = textOf(c)
+    return { key: c.key, text, terms: searchTerms(text) }
+  })
+  const own = new Map(texts.map((t) => [t.key, t.text]))
+  const problems = []
+  for (const [natural, owner] of ctx.naturals) {
+    if (!own.get(owner).includes(natural))
+      problems.push(`${owner} never says "${natural}"`)
+    const terms = [...searchTerms(natural)]
+    const others = texts
+      .filter(
+        (t) =>
+          t.key !== owner &&
+          (t.text.includes(natural) || terms.every((x) => t.terms.has(x))),
+      )
+      .map((t) => t.key)
+    if (others.length > 0)
+      problems.push(`"${natural}" of ${owner} is also in ${others.join(', ')}`)
+  }
+  if (problems.length > 0)
+    throw new Error(
+      `Presentable words that search would not find in one place: ${problems.join('; ')}`,
+    )
+}
+
 /**
  * Writes the four tools' folders, the Claude desktop app's folder and the
  * project folders under `home` (created if missing; its real path is used,
  * as the tools record it).
+ *
+ * `presentable` writes data for pictures people will look at, such as the
+ * landing page's demo: real words where default data has made-up ones,
+ * each template once, and none of the scenes that exist to try what the
+ * app notes on the Backup page or asks the person to look at.
  */
 export function writeSyntheticAgents(
   home,
-  { now = Date.now(), seed = 11 } = {},
+  { now = Date.now(), seed = 11, presentable = false } = {},
 ) {
   mkdirSync(home, { recursive: true })
-  const ctx = createContext(realpathSync(home), now, seed)
+  const ctx = createContext(realpathSync(home), now, seed, presentable)
+  // Scenes that try what the app notes on the Backup page (a format it
+  // reads only in part or not yet, a cut-off line, a record it doesn't
+  // know, an empty file) stay out of presentable data: someone looking at
+  // the demo would take them for something wrong.
+  const testsOnly = (write) => (presentable ? {} : write())
   const projects = writeProjects(ctx)
   const scenes = {
     subagents: subagentScene(ctx),
@@ -109,18 +217,21 @@ export function writeSyntheticAgents(
     codexArchived: codexArchivedScene(ctx),
     piUsage: piUsageScene(ctx),
     deepseekCurrent: deepseekCurrentScene(ctx),
-    deepseekPlain: deepseekPlainScene(ctx),
+    ...testsOnly(() => ({ deepseekPlain: deepseekPlainScene(ctx) })),
     large: largeScene(ctx),
     attachments: attachmentScene(ctx),
-    unknownEvents: unknownEventsScene(ctx),
-    malformed: malformedScene(ctx),
-    emptyFile: emptyFileScene(ctx),
-    newerVersion: newerVersionScene(ctx),
+    ...testsOnly(() => ({
+      unknownEvents: unknownEventsScene(ctx),
+      malformed: malformedScene(ctx),
+      emptyFile: emptyFileScene(ctx),
+      newerVersion: newerVersionScene(ctx),
+    })),
     git: { repository: 'pathkeep', worktree: 'pathkeep-search' },
     missingFolder: missingFolderScene(ctx),
     customTitle: customTitleScene(ctx),
   }
-  for (const tool of AGENT_TOOLS) background(ctx, tool)
+  if (presentable) presentableBackground(ctx)
+  else for (const tool of AGENT_TOOLS) background(ctx, tool)
   // Last, so nothing written before it depends on it.
   scenes.claudeDesktop = claudeDesktopScene(ctx)
   // Words are drawn from one shared set, so scenes added later go after
@@ -128,7 +239,8 @@ export function writeSyntheticAgents(
   scenes.searchScope = searchScopeScene(ctx)
   scenes.formatChange = formatChangeScene(ctx)
   scenes.codexDesktopTasks = codexDesktopTasksScene(ctx)
-  scenes.claudeDesktopWakes = claudeDesktopWakesScene(ctx)
+  // Its follow-up comes from a prompt source the app doesn't know yet.
+  if (!presentable) scenes.claudeDesktopWakes = claudeDesktopWakesScene(ctx)
   scenes.claudeCliLoops = claudeCliLoopsScene(ctx)
   scenes.copies = copiesScene(ctx)
   scenes.pricing = pricingScene(ctx)
@@ -142,6 +254,7 @@ export function writeSyntheticAgents(
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )
+  if (presentable) checkNaturals(ctx)
   return {
     home: ctx.home,
     now,
