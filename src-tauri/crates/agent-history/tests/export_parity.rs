@@ -1,7 +1,8 @@
 //! Frozen exports. Only installation-root spellings (including their
 //! path-derived source IDs and tar directory hashes) are normalized. The HTML
-//! digests were taken again when that export was redrawn like the reader; it
-//! writes times, so it is asked for in UTC to be the same on every machine.
+//! digests were taken again when that export was redrawn like the reader, and
+//! Codex's once more when an output without its call got a name; it writes
+//! times, so it is asked for in UTC to be the same on every machine.
 #[allow(dead_code)]
 #[path = "support/fixtures.rs"]
 mod fixtures;
