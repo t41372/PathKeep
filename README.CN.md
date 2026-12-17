@@ -100,6 +100,16 @@ Claude Code 会把 [30 天](https://code.claude.com/docs/en/settings-reference#c
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <a href="docs/screenshots/zh-CN/agent-chats.jpg"><img src="docs/screenshots/zh-CN/agent-chats.jpg" alt="Agent 对话：按日期排列的列表，旁边打开了一段对话，里面有工具调用和三个子代理"></a>
+      <br><b>Agent 对话</b> · 每段对话，连同工具调用和子代理。“继续对话”会复制接着做的命令。
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/zh-CN/agent-insights.jpg"><img src="docs/screenshots/zh-CN/agent-insights.jpg" alt="全部时间的 Agent 洞察：Agent 工作时间、你在场的时间、token、费用，以及一整年每天的工作量"></a>
+      <br><b>Agent 洞察</b> · Agent 工作了多少小时、用了多少 token、按 API 牌价花了多少，按项目、按工具看。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <a href="docs/screenshots/zh-CN/rhythm.jpg"><img src="docs/screenshots/zh-CN/rhythm.jpg" alt="深色模式的洞察：一周里什么时候浏览、新网站，以及搜索什么"></a>
       <br><b>什么时候浏览</b> · 一周里每个小时的浏览，以及你搜什么。深色模式。
     </td>
@@ -110,7 +120,7 @@ Claude Code 会把 [30 天](https://code.claude.com/docs/en/settings-reference#c
   </tr>
 </table>
 
-界面有英文、简体中文和繁体中文，有浅色和深色两种外观。图里是演示存档（`bun run dev:demo`）的虚构浏览记录，不是任何人自己的；助理那张图里模型的话是写好的。
+界面有英文、简体中文和繁体中文，有浅色和深色两种外观。图里是演示存档（`bun run dev:demo`）的虚构浏览记录和对话，不是任何人自己的；助理那张图里模型的话是写好的。
 
 ## 怎么运作
 
@@ -129,9 +139,9 @@ Claude Code 会把 [30 天](https://code.claude.com/docs/en/settings-reference#c
 
 从 [GitHub Releases](https://github.com/t41372/PathKeep/releases) 下载最新版本。
 
-- **macOS。** 打开 `.dmg`，把 PathKeep 拖进“应用程序”。应用还没有 Apple 签名，所以第一次打开前要去掉隔离标记（`xattr -dr com.apple.quarantine /Applications/PathKeep.app`），或者右键点它选“打开”。步骤和校验值在版本说明里。要备份 Safari，在 PathKeep 请求时给它“完全磁盘访问权限”。
-- **Windows。** 运行 `.msi` 或 `-setup.exe`。还没有签名，所以 Windows 会显示“未知发布者”，SmartScreen 可能要你选“更多信息 → 仍要运行”。缺少 WebView2 时，安装程序会下载它。
-- **Linux。** 支持还在路上。每个版本都附有安装包（`.AppImage`、`.deb`、`.rpm`）可以试用，但还没在真实桌面上测过。自动备份需要你自己打开 PathKeep 写好的 systemd 计时器。
+- **macOS。** 打开 `.dmg`，把 PathKeep 拖进“应用程序”。应用没有 Apple 签名，所以第一次打开前要去掉隔离标记（`xattr -dr com.apple.quarantine /Applications/PathKeep.app`），或者右键点它选“打开”。步骤和校验值在版本说明里。要备份 Safari，在 PathKeep 请求时给它“完全磁盘访问权限”。
+- **Windows。** 运行 `.msi` 或 `-setup.exe`。没有签名，所以 Windows 会显示“未知发布者”，SmartScreen 可能要你选“更多信息 → 仍要运行”。缺少 WebView2 时，安装程序会下载它。
+- **Linux。** 安装包（`.AppImage`、`.deb`、`.rpm`）是预览版：在虚拟机上试过，没有在真实桌面上测过。自动备份需要你自己打开 PathKeep 写好的 systemd 计时器。
 
 如果存档加了密又想自动备份，让 PathKeep 把密码存进系统钥匙串，后台备份才打得开存档。
 
@@ -184,7 +194,7 @@ bun run release:build     # 和正式版本一样的安装包
 bun run check             # 完整检查：lint、构建、Rust 检查和全部 E2E 测试
 ```
 
-README 里的截图由 `node scripts/readme-screenshots.mjs` 生成（同时开着 `bun run dev:demo -- --fresh`）。更新首页截图后，运行 `node scripts/readme-banner.mjs` 更新中英文横幅。示意图由 `node scripts/readme-diagram.mjs` 生成。
+README 里的截图由 `node scripts/readme-screenshots.mjs` 生成（同时开着 `bun run dev:demo -- --presentable --fresh`）。请在晚上拍，或者把 `TZ` 设成正值晚上的地方：早上拍的话，今天还没有浏览记录。更新首页截图后，运行 `node scripts/readme-banner.mjs` 更新中英文横幅。示意图由 `node scripts/readme-diagram.mjs` 生成。
 
 ## 文档
 

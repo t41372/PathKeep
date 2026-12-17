@@ -100,6 +100,16 @@ For years that didn't matter much, because nobody could get anything out of mill
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <a href="docs/screenshots/en/agent-chats.jpg"><img src="docs/screenshots/en/agent-chats.jpg" alt="Agent conversations: the list by day, and one conversation open beside it, with its tool calls and three subagents"></a>
+      <br><b>Agent conversations</b> · every conversation with its tool calls and subagents. Continue copies the command that picks it up again.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/en/agent-insights.jpg"><img src="docs/screenshots/en/agent-insights.jpg" alt="Agent insights over all time: agent work time, the time you were there, tokens, cost, and a year of work by day"></a>
+      <br><b>Agent insights</b> · the hours your agents worked, the tokens, and the cost at API prices, by project and tool.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <a href="docs/screenshots/en/rhythm.jpg"><img src="docs/screenshots/en/rhythm.jpg" alt="Insights in the dark theme: when you browse across the week, new sites, and what you search for"></a>
       <br><b>When you browse</b> · your week by the hour, and what you search for. In the dark theme.
     </td>
@@ -110,7 +120,7 @@ For years that didn't matter much, because nobody could get anything out of mill
   </tr>
 </table>
 
-The app is in English, Simplified Chinese and Traditional Chinese, in a light and a dark theme. The pictures are from the demo archive (`bun run dev:demo`), made-up browsing rather than anyone's own; in the Ask picture the model's words are scripted.
+The app is in English, Simplified Chinese and Traditional Chinese, in a light and a dark theme. The pictures are from the demo archive (`bun run dev:demo`), made-up browsing and conversations rather than anyone's own; in the Ask picture the model's words are scripted.
 
 ## How it works
 
@@ -129,9 +139,9 @@ The app is in English, Simplified Chinese and Traditional Chinese, in a light an
 
 Download the latest release from [GitHub Releases](https://github.com/t41372/PathKeep/releases).
 
-- **macOS.** Open the `.dmg` and drag PathKeep to Applications. The app isn't signed by Apple yet, so the first time, remove the quarantine flag (`xattr -dr com.apple.quarantine /Applications/PathKeep.app`) or right-click it and choose Open. The release notes have the steps and checksums. To back up Safari, give PathKeep Full Disk Access when it asks.
-- **Windows.** Run the `.msi` or `-setup.exe`. It isn't signed yet, so Windows shows `Unknown Publisher` and SmartScreen may ask you to choose **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
-- **Linux.** Support is on the way. Packages (`.AppImage`, `.deb`, `.rpm`) are attached to each release for trying it out, but Linux hasn't been tested on real desktops yet. Automatic backups need you to turn on the systemd timer PathKeep writes.
+- **macOS.** Open the `.dmg` and drag PathKeep to Applications. The app isn't signed by Apple, so the first time, remove the quarantine flag (`xattr -dr com.apple.quarantine /Applications/PathKeep.app`) or right-click it and choose Open. The release notes have the steps and checksums. To back up Safari, give PathKeep Full Disk Access when it asks.
+- **Windows.** Run the `.msi` or `-setup.exe`. It isn't signed, so Windows shows `Unknown Publisher` and SmartScreen may ask you to choose **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
+- **Linux.** The packages (`.AppImage`, `.deb`, `.rpm`) are a preview: they have been tried on virtual machines, not on a real desktop. Automatic backups need you to turn on the systemd timer PathKeep writes.
 
 If your archive is encrypted and you want automatic backups, let PathKeep keep the password in your system's keychain, so the background backup can open the archive.
 
@@ -184,7 +194,7 @@ bun run release:build     # the packages a release ships
 bun run check             # the full gate: lint, build, Rust checks and every E2E test
 ```
 
-The README's screenshots come from `node scripts/readme-screenshots.mjs` with `bun run dev:demo -- --fresh` running. After refreshing the Home screenshots, run `node scripts/readme-banner.mjs` to update both banners. The diagram comes from `node scripts/readme-diagram.mjs`.
+The README's screenshots come from `node scripts/readme-screenshots.mjs` with `bun run dev:demo -- --presentable --fresh` running. Take them in the evening, or with `TZ` set to a place where it is evening: in the morning, today is still empty. After refreshing the Home screenshots, run `node scripts/readme-banner.mjs` to update both banners. The diagram comes from `node scripts/readme-diagram.mjs`.
 
 ## Documentation
 
