@@ -1,0 +1,68 @@
+---
+/**
+ * Finding things again. The four things with a screen of their own show it,
+ * the app's whole window on the painting of the space it belongs to
+ * (browsing's orange, agents' teal); asking and notes stay in words below
+ * them.
+ */
+import type { Copy, Feature, Lang, Space } from '../content/copy'
+import { paintings } from '../content/paintings'
+import { featureScreens, screenSize, screenSrc } from '../content/screens'
+import Painting from './Painting.astro'
+import Phrases from './Phrases.astro'
+
+interface Props {
+  copy: Copy
+  lang: Lang
+}
+
+const { copy, lang } = Astro.props
+const f = copy.find
+
+/** Which features get a tile, in order, and the space each belongs to. */
+const tiles: { id: Feature['id']; space: Space['id'] }[] = [
+  { id: 'search', space: 'browsing' },
+  { id: 'history', space: 'browsing' },
+  { id: 'insights', space: 'browsing' },
+  { id: 'agent', space: 'agent' },
+]
+const item = (id: Feature['id']) => f.items.find((i) => i.id === id)!
+const words = f.items.filter((i) => !tiles.some((t) => t.id === i.id))
+---
+
+<section class="find wrap" id="find">
+  <div class="split" data-reveal="group">
+    <h2 class="title"><Phrases text={f.title} /></h2>
+    <p class="body">{f.body}</p>
+  </div>
+  <div class="wall">
+    {
+      tiles.map((t) => {
+        const it = item(t.id)
+        const screen = featureScreens[t.id]!
+        return (
+          <figure class:list={['tile', `tile--${t.space}`]} data-reveal>
+            <Painting painting={paintings[t.space]} sizes="(min-width: 900px) 50vw, 100vw" />
+            <figcaption class="tile__text">
+              <h3 class="tile__name">{it.title}</h3>
+              <p class="tile__says">{it.text}</p>
+            </figcaption>
+            <div class="window">
+              <img class="tile__screen" src={screenSrc(screen, lang)} alt={screen.alt[lang]} {...screenSize} loading="lazy" decoding="async" />
+            </div>
+          </figure>
+        )
+      })
+    }
+  </div>
+  <dl class="features">
+    {
+      words.map((w) => (
+        <div class="feature">
+          <dt>{w.title}</dt>
+          <dd>{w.text}</dd>
+        </div>
+      ))
+    }
+  </dl>
+</section>
