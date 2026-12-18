@@ -1,15 +1,16 @@
 # PathKeep's landing page
 
 A static site built with Astro: one page in English (`/`), Traditional
-Chinese (`/zh-tw/`) and Simplified Chinese (`/zh-cn/`). It has its own
-`package.json` and lockfile; nothing here is part of the app.
+Chinese (`/zh-tw/`) and Simplified Chinese (`/zh-cn/`), published at
+https://t41372.github.io/PathKeep/. It has its own `package.json` and
+lockfile; nothing here is part of the app.
 
 ```sh
 bun install
-bun run dev       # http://127.0.0.1:4391
+bun run dev       # http://127.0.0.1:4391/PathKeep/
 bun run check     # astro check: types in .astro and .ts files
 bun run build     # writes dist/, with the demo already built in public/app/
-bun run preview   # serves dist/ on 4391
+bun run preview   # serves dist/ on http://127.0.0.1:4391/PathKeep/
 ```
 
 The demo in `public/app/` is built and committed (see The demo), so
@@ -249,21 +250,22 @@ them.
 
 ## Publishing
 
-On Cloudflare Pages, with the Git repository connected:
+GitHub Pages serves the site at https://t41372.github.io/PathKeep/. The
+`Site` workflow (`.github/workflows/site.yml`) publishes it on every push
+to `main` that touches `site/`: the `dist/` the Chrome job built and
+checked goes out once both the Chrome and the WebKit checks pass. The
+repository's Settings › Pages › Source has to be "GitHub Actions".
 
-- Root directory: `site`
-- Build command:
-  `bun install --frozen-lockfile && bun run build`
-- Build output directory: `dist`
-- Environment variable `BUN_VERSION`: the root `package.json`'s
-  `packageManager` version.
-- Node: Cloudflare's default (22.23.4 in December 2026) is the oldest
-  Astro takes, and builds the same files as Node 26. If the build says its
-  Node is too old, set `NODE_VERSION`.
+The site lives in the repository's folder, `/PathKeep/` (`base` in
+`astro.config.mjs`). Every address the page writes for its own pages and
+files goes through `src/content/address.ts`; the scripts in `hero-lab/`
+reach the preview server through `hero-lab/preview.ts`, and
+`page-check.ts` fails on any address that leaves the folder.
 
-`public/_headers` sets the response headers: a year's cache for built
-files whose names carry their content's hash, and two basic safety
-headers everywhere.
+What GitHub Pages doesn't do: it sets no headers of ours, so the built
+files keep GitHub's own short cache; and crawlers read `robots.txt` only at
+the root of `t41372.github.io`, not in this folder, so the site has none.
+As long as the root has none either, every crawler may read every page.
 
 ## Notes
 

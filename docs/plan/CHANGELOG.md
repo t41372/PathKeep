@@ -3896,3 +3896,11 @@ Codex 讀過 v0.6.0 全部改動後，用戶挑了九條要修。
 - `TROUBLESHOOTING.md`、`SUPPORT.md` 和 GitHub 的錯誤回報表單重寫。原本還在講拿掉很久的排程頁與遠端備份，表單要人填的幾個欄位 app 裡也找不到了。現在照 app 的畫面寫，回報時貼上 設定 › 關於 的診斷資訊就好。
 - 發布說明的已知限制補上：工具的資料夾換過地方時，可以在 Agent 空間的備份頁自己加；Codex 產生的圖片和貼進 Claude Code 的 PDF 有存下來但看不到；匯出的 Markdown 把工具加入的文字列在「你」下面。
 - 2026-12-16 的審查裡，用戶決定不修的那些原本只寫在本機的筆記，現在列進 BACKLOG `WORK-REVIEW-1216-LEFT`。
+
+## 2026-12-18 — 官網放到 GitHub Pages（Claude）
+
+- 用戶決定官網放在 GitHub Pages，網址 https://t41372.github.io/PathKeep/，不用 Cloudflare Pages。
+- 網站在 repo 的資料夾 `/PathKeep/` 底下。頁面原本寫的路徑都從網址最上層開始（圖示、畫、截圖、demo、語言切換、404 頁、分享圖、llms.txt 的連結），放進資料夾全會壞。現在都經過 `site/src/content/address.ts`；`astro.config.mjs` 設了 `site` 和 `base`，所以分享圖和三個語言互相指向的連結也出現了。
+- `site/hero-lab/page-check.ts` 先改成從 `/PathKeep/` 打開頁面，並檢查頁面寫的每個位址（含 `<head>` 和 llms.txt 的完整網址）都在資料夾裡。在舊程式上失敗（圖片、demo、語言連結都 404），改完通過。`check:demo` 也過。
+- 拿掉 `robots.txt` 和 `_headers`：爬蟲只讀 `t41372.github.io` 最上層的 robots.txt，資料夾裡的不會被讀；`_headers` 只有 Cloudflare 會讀。只要 `t41372.github.io` 最上層也沒有 robots.txt，所有爬蟲都可以讀。
+- `Site` workflow 在 `main` 上，Chrome 與 WebKit 的檢查都過了，就把檢查過的那份 `dist/` 發布到 GitHub Pages。

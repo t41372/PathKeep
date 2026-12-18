@@ -3,6 +3,7 @@
  * The bar at the top of the hero, set in ink on the painting: the mark,
  * the page's sections, the other two languages, Download.
  */
+import { local } from '../content/address'
 import { copy as all, langs, type Copy, type Lang } from '../content/copy'
 
 interface Props {
@@ -17,7 +18,7 @@ const others = langs.filter((l) => l.lang !== lang)
 
 <nav class="nav" aria-label={n.label}>
   <a class="nav__brand" href="#top">
-    <img src="/brand/mark.svg" alt="" width="26" height="26" />
+    <img src={local('/brand/mark.svg')} alt="" width="26" height="26" />
     <span>PathKeep</span>
   </a>
   <div class="nav__end">
@@ -31,7 +32,7 @@ const others = langs.filter((l) => l.lang !== lang)
     <div class="nav__langs">
       {
         others.map((l) => (
-          <a href={l.path} hreflang={all[l.lang].htmlLang} lang={all[l.lang].htmlLang}>
+          <a href={local(l.path)} hreflang={all[l.lang].htmlLang} lang={all[l.lang].htmlLang}>
             {l.label}
           </a>
         ))

@@ -3,7 +3,7 @@
  * one per language) into `site/public/social/<slug>.jpg`: the top of the
  * opening card's painting, the name, the promise and the version line, set
  * in the page's own fonts. Needs the preview server on 4391; the page's
- * `<head>` points at the pictures once `site` is set.
+ * `<head>` points at the pictures.
  *
  *   bun site/hero-lab/export-social.ts
  */
@@ -11,6 +11,7 @@ import { chromium } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { copy, langs } from '../src/content/copy'
+import { preview } from './preview'
 
 const out = join(import.meta.dir, '..', 'public', 'social')
 await mkdir(out, { recursive: true })
@@ -22,7 +23,7 @@ for (const l of langs) {
     viewport: { width: 1200, height: 630 },
     deviceScaleFactor: 1,
   })
-  await page.goto(`http://127.0.0.1:4391${l.path}`, {
+  await page.goto(preview(l.path), {
     waitUntil: 'networkidle',
   })
   await page.evaluate(

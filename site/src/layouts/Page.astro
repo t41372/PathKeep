@@ -7,6 +7,7 @@
  * its window. The motion runs on Motion (motion.dev); site.css holds every
  * resting state.
  */
+import { absolute, local } from '../content/address'
 import { copy as all, langs, plain, type Copy, type Lang } from '../content/copy'
 import '../styles/fonts.css'
 import '../styles/site.css'
@@ -33,18 +34,18 @@ const site = Astro.site
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={plain(copy.description)} />
-    <link rel="icon" href="/brand/mark.svg" type="image/svg+xml" />
+    <link rel="icon" href={local('/brand/mark.svg')} type="image/svg+xml" />
     {
       site && (
         <>
-          <link rel="canonical" href={new URL(here.path, site).href} />
+          <link rel="canonical" href={absolute(here.path, site)} />
           {langs.map((l) => (
-            <link rel="alternate" hreflang={all[l.lang].htmlLang} href={new URL(l.path, site).href} />
+            <link rel="alternate" hreflang={all[l.lang].htmlLang} href={absolute(l.path, site)} />
           ))}
-          <link rel="alternate" hreflang="x-default" href={new URL('/', site).href} />
+          <link rel="alternate" hreflang="x-default" href={absolute('/', site)} />
           {/* Share cards need absolute addresses, so they wait for the domain too. */}
-          <meta property="og:url" content={new URL(here.path, site).href} />
-          <meta property="og:image" content={new URL(`/social/${here.slug}.jpg`, site).href} />
+          <meta property="og:url" content={absolute(here.path, site)} />
+          <meta property="og:image" content={absolute(`/social/${here.slug}.jpg`, site)} />
           <meta property="og:image:width" content="1200" />
           <meta property="og:image:height" content="630" />
           <meta property="og:image:alt" content={title} />

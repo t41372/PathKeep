@@ -7,6 +7,7 @@
  * version the demo was recorded from, since it stays at that version.
  */
 import type { Copy, Lang } from '../content/copy'
+import { local } from '../content/address'
 import { demoVersion } from '../content/demo'
 import { paintings } from '../content/paintings'
 import Phrases from './Phrases.astro'
@@ -19,7 +20,7 @@ interface Props {
 
 const { copy, lang } = Astro.props
 const d = copy.demo
-const app = `/app/?lang=${lang}`
+const app = local(`/app/?lang=${lang}`)
 ---
 
 <section class="demo wrap" id="demo">

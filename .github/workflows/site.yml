@@ -4,6 +4,9 @@ name: Site
 # part of the app's gate (`bun run check`), so it is checked here, whenever
 # the site or this workflow changes. Its demo is a frozen build with its
 # recording (site/README.md, "The demo"); the app's own changes don't touch it.
+# On main, the pages that passed both browsers are published to GitHub Pages,
+# https://t41372.github.io/PathKeep/ (the repository's Pages source must be
+# "GitHub Actions").
 on:
   push:
     branches:
@@ -20,6 +23,9 @@ on:
 concurrency:
   group: site-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   site:
@@ -55,14 +61,20 @@ jobs:
         run: |
           bun run preview > "$RUNNER_TEMP/preview.log" 2>&1 &
           for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null http://127.0.0.1:4391/ && break
+            curl -fsS -o /dev/null http://127.0.0.1:4391/PathKeep/ && break
             sleep 1
           done
-          curl -fsS -o /dev/null http://127.0.0.1:4391/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
+          curl -fsS -o /dev/null http://127.0.0.1:4391/PathKeep/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
           bun hero-lab/page-check.ts
       - name: The demo against its recording
         working-directory: site
         run: bun run check:demo
+      # The very files the checks above opened.
+      - name: Keep the pages for publishing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
 
   # Safari's engine. Playwright's WebKit on Linux is the GTK port, which
   # handles the wheel over the demo's frame differently from Safari: the
@@ -90,8 +102,23 @@ jobs:
         run: |
           bun run preview > "$RUNNER_TEMP/preview.log" 2>&1 &
           for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null http://127.0.0.1:4391/ && break
+            curl -fsS -o /dev/null http://127.0.0.1:4391/PathKeep/ && break
             sleep 1
           done
-          curl -fsS -o /dev/null http://127.0.0.1:4391/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
+          curl -fsS -o /dev/null http://127.0.0.1:4391/PathKeep/ || { cat "$RUNNER_TEMP/preview.log"; exit 1; }
           bun hero-lab/page-check.ts --webkit
+
+  publish:
+    needs: [site, site-webkit]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
+      - id: deploy
+        uses: actions/deploy-pages@v5

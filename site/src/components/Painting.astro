@@ -5,6 +5,7 @@
  * own cut where the panel's shape there needs a different part of the
  * painting behind the words.
  */
+import { local } from '../content/address'
 import type { Painting } from '../content/paintings'
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
 }
 
 const { painting, sizes, phone, eager = false, class: className } = Astro.props
-const url = (p: Painting, w: number) => `/paintings/${p.name}-${w}.webp`
+const url = (p: Painting, w: number) => local(`/paintings/${p.name}-${w}.webp`)
 const srcset = (p: Painting) => p.widths.map((w) => `${url(p, w)} ${w}w`).join(', ')
 const widest = painting.widths[painting.widths.length - 1]
 ---

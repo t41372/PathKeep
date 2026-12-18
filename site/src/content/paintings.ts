@@ -4,6 +4,8 @@
  * Not responsible for: where each sits, which is the stylesheet's.
  */
 
+import { local } from './address'
+
 export interface Painting {
   name: string
   /** File widths, smallest first. */
@@ -26,7 +28,7 @@ export const paintings = {
 
 /** The strip of paint the retention chart draws PathKeep's row with. */
 export const pathStrip = {
-  src: '/paintings/path-1920.webp',
+  src: local('/paintings/path-1920.webp'),
   width: 1920,
   height: 24,
 }

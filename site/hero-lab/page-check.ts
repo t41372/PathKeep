@@ -11,12 +11,14 @@
  * visible (and is never hidden without script), the retention chart draws
  * itself when scrolled to, and the tabs swap the window. Also fails on wording the page dropped on
  * purpose: the paintings are decoration, never exhibits, and sections
- * carry no numbered labels. Needs the preview server on 4391.
+ * carry no numbered labels. Every address the page writes stays inside the
+ * folder GitHub Pages serves it from. Needs the preview server on 4391.
  *
  *   bun site/hero-lab/page-check.ts            # in Chrome
  *   bun site/hero-lab/page-check.ts --webkit   # in WebKit, Safari's engine
  */
 import { chromium, webkit } from '@playwright/test'
+import { onSite, preview, published } from './preview'
 
 /**
  * Where the opening card shows. Its frame is a clip, and the clip clips hit
@@ -139,7 +141,7 @@ for (const path of PAGES) {
       'console',
       (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`),
     )
-    await page.goto(`http://127.0.0.1:4391${path}`, {
+    await page.goto(preview(path), {
       waitUntil: 'networkidle',
     })
 
@@ -154,6 +156,36 @@ for (const path of PAGES) {
         .filter((h) => h !== '#' && !document.getElementById(h.slice(1))),
     )
     if (badAnchors.length) fail(`links to nothing: ${badAnchors.join(', ')}`)
+    // GitHub Pages serves only the site's folder: an address from the
+    // owner's root (`/zh-tw/`, or the public address without the folder)
+    // leads out of the site.
+    const outside = await page.evaluate(
+      ({ base, origin }) =>
+        Array.from(
+          document.querySelectorAll(
+            '[href], [src], [srcset], meta[content^="http"]',
+          ),
+        )
+          .flatMap((e) => [
+            e.getAttribute('href'),
+            e.getAttribute('src'),
+            e.tagName === 'META' ? e.getAttribute('content') : null,
+            ...(e.getAttribute('srcset') ?? '')
+              .split(',')
+              .map((s) => s.trim().split(' ')[0]),
+          ])
+          .filter((a): a is string => !!a && !a.startsWith('#'))
+          .filter((a) => {
+            const url = new URL(a, location.href)
+            const ours = url.origin === location.origin || url.origin === origin
+            return ours && !url.pathname.startsWith(base)
+          }),
+      { base: onSite('/'), origin: published },
+    )
+    if (outside.length)
+      fail(
+        `addresses outside ${onSite('/')}: ${[...new Set(outside)].join(', ')}`,
+      )
     const sideways = await page.evaluate(
       () =>
         document.documentElement.scrollWidth -
@@ -184,15 +216,15 @@ for (const path of PAGES) {
     // Each language's windows and feature tiles show the screens taken in
     // that language.
     const foreign = await page.evaluate(
-      (slug) =>
+      (folder) =>
         Array.from(
           document.querySelectorAll<HTMLImageElement>(
             '.shot__screen, .tile__screen',
           ),
         )
           .map((i) => i.getAttribute('src')!)
-          .filter((src) => !src.startsWith(`/screens/${slug}/`)),
-      path.replaceAll('/', '') || 'en',
+          .filter((src) => !src.startsWith(folder)),
+      onSite(`/screens/${path.replaceAll('/', '') || 'en'}/`),
     )
     if (foreign.length)
       fail(`screens from another language: ${foreign.join(', ')}`)
@@ -423,11 +455,11 @@ for (const path of PAGES) {
 }
 
 // The files beside the pages: the Markdown for language models (whole, and
-// with every product token turned back into a name), the crawler rules, and
-// a lost address answered with 404 and a way home in every language.
-console.log('/llms.txt, /robots.txt, an unknown address')
+// with every product token turned back into a name), and a lost address
+// answered with 404 and a way home in every language.
+console.log('/llms.txt, an unknown address')
 const fetched = async (path: string) => {
-  const res = await fetch(`http://127.0.0.1:4391${path}`)
+  const res = await fetch(preview(path))
   return { status: res.status, text: await res.text() }
 }
 const llms = await fetched('/llms.txt')
@@ -435,10 +467,19 @@ if (llms.status !== 200 || !llms.text.startsWith('# PathKeep'))
   fail(`llms.txt: ${llms.status}`)
 if (/[{}|]/.test(llms.text.replace(/\]\(.*?\)/g, '')))
   fail('llms.txt still holds copy markup')
-if ((await fetched('/robots.txt')).status !== 200) fail('robots.txt missing')
+const llmsLinks = [...llms.text.matchAll(/\]\((.*?)\)/g)].map((m) => m[1])
+const llmsOutside = llmsLinks.filter(
+  (a) => a.startsWith(published) && !a.startsWith(published + onSite('/')),
+)
+if (!llmsLinks.some((a) => a.startsWith(published + onSite('/'))))
+  fail(`llms.txt links to none of the pages at ${published + onSite('/')}`)
+if (llmsOutside.length)
+  fail(`llms.txt links outside the site: ${llmsOutside.join(', ')}`)
 const lost = await fetched('/zh-tw/catalogue/')
 if (lost.status !== 404) fail(`an unknown address answers ${lost.status}`)
-for (const home of ['href="/"', 'href="/zh-tw/"', 'href="/zh-cn/"'])
+for (const home of ['/', '/zh-tw/', '/zh-cn/'].map(
+  (p) => `href="${onSite(p)}"`,
+))
   if (!lost.text.includes(home)) fail(`the 404 page has no link ${home}`)
 
 // With reduced motion nothing moves: the card rests framed from the start.
@@ -447,7 +488,7 @@ const still = await browser.newPage({
   viewport: { width: 1920, height: 900 },
   reducedMotion: 'reduce',
 })
-await still.goto('http://127.0.0.1:4391/', { waitUntil: 'networkidle' })
+await still.goto(preview('/'), { waitUntil: 'networkidle' })
 if (!(await still.evaluate(probeCard)).framed)
   fail('with reduced motion the opening card is not resting framed')
 const stillHidden = await still.evaluate(hiddenParts)
@@ -462,7 +503,7 @@ const bare = await browser.newPage({
   viewport: { width: 1440, height: 900 },
   javaScriptEnabled: false,
 })
-await bare.goto('http://127.0.0.1:4391/', { waitUntil: 'networkidle' })
+await bare.goto(preview('/'), { waitUntil: 'networkidle' })
 const bareHidden = await bare.evaluate(hiddenParts)
 if (bareHidden.length) fail(`hidden without script: ${bareHidden.join(' | ')}`)
 if (!(await bare.evaluate(probeCard)).framed)

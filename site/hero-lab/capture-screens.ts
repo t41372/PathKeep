@@ -16,8 +16,9 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RAIL_CSS, TRAFFIC_LIGHTS } from '../../scripts/mac-window.mjs'
 import { langs } from '../src/content/copy'
+import { preview } from './preview'
 
-const demo = 'http://127.0.0.1:4391/app/'
+const demo = preview('/app/')
 
 /** Each screen (`src/content/screens.ts`), by its address, and what to do there first. */
 const screens: {

@@ -4,6 +4,7 @@
  * in the language of its page (`hero-lab/capture-screens.ts` takes them).
  */
 
+import { local } from './address'
 import { langs, type Feature, type Lang, type Space } from './copy'
 
 export interface Screen {
@@ -17,7 +18,7 @@ export const screenSize = { width: 2720, height: 1720 }
 
 /** Where a screen's picture for a language lives. */
 export const screenSrc = (screen: Screen, lang: Lang) =>
-  `/screens/${langs.find((l) => l.lang === lang)!.slug}/${screen.file}`
+  local(`/screens/${langs.find((l) => l.lang === lang)!.slug}/${screen.file}`)
 
 /**
  * What the floating windows show of each space: the app's home page, where

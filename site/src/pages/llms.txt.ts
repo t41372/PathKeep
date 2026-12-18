@@ -1,17 +1,18 @@
 /**
  * `/llms.txt`: the page's facts as Markdown for language models, in the
  * shape llmstxt.org proposes. It is built from the English copy, so it
- * never says more than the page does; links become absolute once `site`
- * is set in `astro.config.mjs`.
+ * never says more than the page does. Its links are full addresses, under
+ * the folder the site is served from.
  */
 import type { APIRoute } from 'astro'
+import { absolute, local } from '../content/address'
 import { copy, langs, plain } from '../content/copy'
 
 const repo = 'https://github.com/t41372/PathKeep'
 
 export const GET: APIRoute = ({ site }) => {
   const c = copy.en
-  const at = (path: string) => (site ? new URL(path, site).href : path)
+  const at = (path: string) => (site ? absolute(path, site) : local(path))
   const list = (items: string[]) => items.map((i) => `- ${plain(i)}`)
   const lines = [
     '# PathKeep',

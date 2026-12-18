@@ -2,6 +2,7 @@
 /**
  * The foot of the page: licence, links and the other languages.
  */
+import { local } from '../content/address'
 import { copy as all, langs, type Copy, type Lang } from '../content/copy'
 
 interface Props {
@@ -17,7 +18,7 @@ const others = langs.filter((l) => l.lang !== lang)
 <footer class="footer wrap">
   <div class="footer__row">
     <span class="footer__brand">
-      <img src="/brand/mark-dark.svg" alt="" width="26" height="26" />
+      <img src={local('/brand/mark-dark.svg')} alt="" width="26" height="26" />
       <span>PathKeep</span>
     </span>
     <span class="footer__license">{f.license}</span>
@@ -27,7 +28,7 @@ const others = langs.filter((l) => l.lang !== lang)
       <a href="https://github.com/t41372/PathKeep#readme">{f.links.readme}</a>
       {
         others.map((l) => (
-          <a href={l.path} hreflang={all[l.lang].htmlLang} lang={all[l.lang].htmlLang}>
+          <a href={local(l.path)} hreflang={all[l.lang].htmlLang} lang={all[l.lang].htmlLang}>
             {l.label}
           </a>
         ))

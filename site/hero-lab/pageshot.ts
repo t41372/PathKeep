@@ -8,6 +8,7 @@
  */
 import { chromium, type Page } from '@playwright/test'
 import { join } from 'node:path'
+import { preview } from './preview'
 
 const argv = process.argv.slice(2)
 const width = Number(
@@ -25,7 +26,7 @@ const open = async (
   options: Parameters<typeof browser.newPage>[0],
 ): Promise<Page> => {
   const page = await browser.newPage(options)
-  await page.goto(`http://127.0.0.1:4391${path}`, { waitUntil: 'networkidle' })
+  await page.goto(preview(path), { waitUntil: 'networkidle' })
   await page.evaluate(async () => {
     await document.fonts.ready
     document.querySelector('.retention')?.classList.add('is-in')
