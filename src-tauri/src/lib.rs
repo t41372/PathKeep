@@ -289,6 +289,8 @@ fn run_app() -> Result<()> {
             save_onboarding_choices,
             get_agent_viewer_preferences,
             get_agent_semantic_index,
+            review_semantic_indexes,
+            delete_semantic_indexes,
             preview_free_semantic_index,
             free_semantic_index,
             preview_free_agent_semantic_index,

@@ -165,6 +165,59 @@ After a matching `done`, built-in setup submits this `build_ai_index` command pa
 
 The response is the usual `AiIndexReport` with `jobId`. Both transports share the owner's completion record. Only a successful transfer for this archive can authorize this form of the request. The saved selection is checked again at enqueue. A repeated request returns the first job ID even after completion. Ordinary builds omit `transferId`. Wipe clears the archive's records and process exit clears all records.
 
+### Review and delete semantic indexes
+
+Both commands run on the unlocked owner. Browsing semantic search can be on or off.
+`review_semantic_indexes` takes `{"request":{}}` and returns a one-use `previewId` (UUID) and
+`entries` (an array in no particular order, empty when there are no indexes). If the Agent
+store or its files cannot be read, the review omits that entry and still returns browsing
+indexes. Each entry has the following fields.
+
+| Field                          | Meaning                                                                                                                                                                                                                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                           | Stable opaque string for this folder. Pass it back unchanged.                                                                                                                                                                                                                          |
+| `kind`                         | `pages` for browsing pages, `visits` for a v0.5 model folder, `legacy` for all files under `sidecars/semantic-index/`, `agent` for the Agent publication and its pieces.                                                                                                               |
+| `providerId`, `model`          | Saved provider ID and model name. Both are null for an unidentified folder.                                                                                                                                                                                                            |
+| `configured`                   | Whether the provider ID is still in embedding settings, or null if unknown. Look up its service name there.                                                                                                                                                                            |
+| `bytes`                        | Regular file bytes as a decimal string, including encryption overhead. Empty folders have `"0"`.                                                                                                                                                                                       |
+| `pages`, `urlRows`, `passages` | Numeric counts from the page manifest or Agent publication. Null when unavailable or inapplicable.                                                                                                                                                                                     |
+| `role`                         | `serving` for the selected complete index, `building` for incomplete chosen pages, `older-to-move` for a reusable v0.5 source, `unused` otherwise.                                                                                                                                     |
+| `serving`                      | Whether search selects this index when enabled. A partial `building` index can also serve. While off no semantic search runs.                                                                                                                                                          |
+| `chosen`                       | True when deleting the entry stops the chosen browsing model's work, if any. This covers its page folder and any v0.5 source it can still copy, including a started move. False for an uncopyable v0.5 folder even if the model matches, for other models, for `legacy` and for Agent. |
+| `buildState`                   | For a chosen entry, `queued`, `running` or `paused` if a build exists. Null otherwise.                                                                                                                                                                                                 |
+| `deleteBlockedBy`              | Null when deletion is available. Agent can report `task-action-unavailable` or `archive-busy` under its Free rules.                                                                                                                                                                    |
+
+An entry with `role: "building"`, `buildState: null` and `pages: null` is a folder with nothing
+built in it. A `legacy` entry is always `unused`, with null provider, model, configuration and counts.
+
+After confirmation, call `delete_semantic_indexes` with
+`{"request":{"previewId":"<uuid>","entryIds":["<id>","<id>"],"confirm":true}}`.
+The reply `{"freedBytes":"16384"}` reports the regular-file bytes removed as a decimal string.
+The owner measures browsing files under the publication lock immediately before removal.
+The size can change after review, including while a running build stops.
+Only reviewed IDs are accepted. A selected build stops automatically. Other models' builds
+can continue. See [individual removal](semantic-index-control.md#reviewing-and-removing-individual-indexes)
+for migration and automatic update behavior.
+
+- A replaced, consumed or five-minute-old receipt, a different owner or chosen model, an unknown
+  entry ID, a missing selected folder or a changed selected ledger row gives `preview-expired`.
+  File changes also expire a selected entry unless `chosen` is true. Batch writes to a chosen
+  entry are allowed. Read a fresh review and ask for confirmation again after expiry.
+  The two Free dialogs have independent receipts.
+- Missing or malformed fields, extra fields, duplicate IDs, an empty selection or `confirm:false`
+  give `invalid-request`. Archive operations or a backup blocking browsing deletion give
+  `archive-busy`. Agent deletion requires effective Agent indexing off (`task-action-unavailable`
+  while enabled) and its job stopped (`archive-busy` otherwise). Mixed deletion checks Agent
+  twice. If permission or the publication changes during browsing deletion, the final Agent
+  check can refuse after browsing files have gone. Refresh sizes and the review on that refusal.
+- The same unlock, initialization, compatibility and filesystem refusals as browsing Free apply.
+  A linked browsing index folder gives `kind-unavailable`. Inventory skips links inside it.
+
+On success re-read `app_snapshot` (especially `aiStatus.semanticSidecarBytes` and serving counts),
+`load_ai_queue_status`, the review and any open Storage or dashboard sizes. Refresh
+`get_agent_semantic_index` and the Agent storage totals after Agent removal. As with Free, use
+the command reply to trigger these reads. No new event is emitted.
+
 ### Free the browsing semantic index
 
 | Command                       | Request                                             | Response                                     |
@@ -172,7 +225,7 @@ The response is the usual `AiIndexReport` with `jobId`. Both transports share th
 | `preview_free_semantic_index` | `{"request":{}}`                                    | `{"previewId":"<uuid>","keptBytes":"16384"}` |
 | `free_semantic_index`         | `{"request":{"previewId":"<uuid>","confirm":true}}` | `{"freedBytes":"16384","keptBytes":"0"}`     |
 
-Settings reads the existing numeric `AiIndexStatus.semanticSidecarBytes` for both the retained size and the model-switch prompt. Storage counts the same regular-file lengths under `derived/vectors/` and `sidecars/semantic-index/`, including every provider, model, lineage, generation and GC leftover. The command receipts encode byte counts as decimal strings. `semanticMetadataBytes` estimates row payload in the shared Intelligence database. Removing provenance and ledger rows releases pages for database reuse, so the receipts exclude those estimates. Directory allocation and the filesystem's free-block count are outside this measure.
+Settings reads the existing numeric `AiIndexStatus.semanticSidecarBytes` for both the retained size and the model-switch prompt. Storage counts the same regular-file lengths under `derived/semantic-index/`, `derived/vectors/` and `sidecars/semantic-index/`, including every provider, model, lineage, generation and GC leftover. The command receipts encode byte counts as decimal strings. `semanticMetadataBytes` estimates row payload in the shared Intelligence database. Removing provenance and ledger rows releases pages for database reuse, so the receipts exclude those estimates. Directory allocation and the filesystem's free-block count are outside this measure.
 
 Preview and free require an initialized, unlocked archive and effective browsing semantic search off. Both return `task-action-unavailable` while the AI master and semantic search switches are on, or `archive-busy` while an archive operation, backup, index worker, or queued/running browsing build or clear owns the work. App Lock returns `lock-required`, a missing archive unlock can return `archive-password-required`, and an uninitialized archive returns `archive-uninitialized`. The normal root compatibility and recovery refusals apply. An unclassified storage or filesystem failure uses the shared surface error code `kind-unavailable`. Malformed requests, unknown request fields and `confirm:false` return `invalid-request`.
 
@@ -928,6 +981,14 @@ To scroll, repeat the same request with its opaque continuation at `request.curs
 When the Agent index preference is on and the global AI master or semantic capability is off, status returns `{"enabled":false,"reason":"ai-disabled","keptBytes":"0","serving":null,"job":null}` or the same shape with `"reason":"semantic-index-disabled"`. The master switch takes precedence. When the Agent preference itself is off, the existing disabled response omits `reason`.
 
 `keptBytes` is a decimal byte count for what the index's folder holds on disk, including encryption overhead: the manifest, the published pieces, retired pieces not yet removed, what a stopped build left, and while a build runs, the files it has written so far. It is zero when nothing is there: before the first build and after removal. Show this size while indexing is off, when no build runs. Preview is read-only. Confirm the displayed size before submitting the one-use receipt. A new preview replaces the previous one. Receipts expire after five minutes or a change of archive owner or generation. Both commands require an unlocked archive, indexing disabled and the build stopped. A running or cancelling job gives `archive-busy`, enabled indexing gives `task-action-unavailable`, an invalid receipt gives `preview-expired`, and missing confirmation (`confirm:false`) gives `invalid-request`. Refresh status after freeing. The source transcripts, lexical index and browsing embeddings remain available.
+
+The [shared index review](#review-and-delete-semantic-indexes) includes one `agent` entry for
+the bytes under `derived/agent-history-search/semantic/`. Changing the model immediately makes a
+mismatched publication unavailable for search. The old manifest still identifies the stored
+model until a successful build replaces `current` and retires its pieces. Deleting this entry
+uses the same disabled-and-stopped check, generation check, publication lock and ranking
+invalidation as `free_agent_semantic_index`. The Agent preference, transcripts and lexical
+index stay intact.
 
 A running, paused or cancelling Agent build is foreground work. `get_quit_request` and `pathkeep://quit-request` include `"agent-semantic-index"` in `work` until the build finishes or cancellation completes.
 

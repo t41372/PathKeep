@@ -294,3 +294,157 @@ fn a_rebuild_makes_every_vector_again() {
     assert_eq!(build(&vault, "moved", true).made, rows.len() as u64);
     assert!(!dir.exists());
 }
+
+/// Build admission used to retain both folders just because both have the chosen stem.
+#[test]
+fn cleanup_keeps_only_visit_indexes_the_new_build_can_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let (vault, _) = archive(root.path(), 3);
+    for (id, copyable) in [("can-move", true), ("too-old", false)] {
+        let vault = choosing(&vault, id);
+        let mut old = V05::all(id, &rows(&vault));
+        if !copyable {
+            old.header["embeddedText"] = "1/plain".into();
+        }
+        let folder = old.write(&vault, id);
+        let pages = files(&vault, id, MODEL);
+        std::fs::create_dir_all(pages.path()).unwrap();
+        crate::forget_unconfigured_indexes(&vault, &[(id.into(), MODEL.into())], None).unwrap();
+        assert!(pages.path().is_dir());
+        assert_eq!(folder.exists(), copyable, "{id} before the first batch");
+        if copyable {
+            assert_eq!(build(&vault, id, false).made, 0);
+        } else {
+            assert!(
+                crate::ai_queue::request_index_job(&vault, &Default::default(), true)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+}
+
+/// The worker can reach this write after deletion requested a stop, because the first
+/// cancellation checkpoint follows the ledger write.
+fn record_start(vault: &Vault, id: &str) {
+    use crate::ai::native_ledger::{begin_ai_run, record_index_ledger_start};
+    let run = begin_ai_run(vault, "ai_index", "manual", serde_json::json!({})).unwrap();
+    record_index_ledger_start(
+        vault,
+        &provider(id),
+        run,
+        &crate::utils::now_rfc3339(),
+        &Default::default(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn cleanup_checks_the_visit_header_after_the_ledger_has_converted() {
+    let root = tempfile::tempdir().unwrap();
+    let (vault, _) = archive(root.path(), 3);
+    for (id, copyable) in [("reusable", true), ("incompatible", false)] {
+        let vault = choosing(&vault, id);
+        let mut old = V05::all(id, &rows(&vault));
+        if !copyable {
+            old.header["embeddedText"] = "1/plain".into();
+        }
+        let dir = old.write(&vault, id);
+        record_start(&vault, id);
+        let pages = files(&vault, id, MODEL);
+        std::fs::create_dir_all(pages.path()).unwrap();
+        crate::forget_unconfigured_indexes(&vault, &[(id.into(), MODEL.into())], None).unwrap();
+        assert!(pages.path().is_dir());
+        assert_eq!(dir.exists(), copyable, "{id} after conversion");
+        if copyable {
+            assert_eq!(build(&vault, id, false).made, 0);
+        }
+    }
+}
+
+#[test]
+fn deleting_partial_pages_keeps_the_visit_pointer_for_a_manual_build() {
+    let root = tempfile::tempdir().unwrap();
+    let (vault, _) = archive(root.path(), PAGES + 5);
+    let vault = choosing(&vault, "moving");
+    let mut old = V05::all("moving", &rows(&vault));
+    old.records.remove(0);
+    let visits = old.write(&vault, "moving");
+    build_until(&vault, "moving", 1);
+    assert!(!served(&vault, "moving").complete);
+    let selected = review_indexes(&vault)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.kind == removal::IndexKind::Pages)
+        .collect();
+    delete_indexes(&vault, selected, &crate::ai::SemanticWorkGate::new()).unwrap();
+    assert!(!files(&vault, "moving", MODEL).path().exists());
+    assert!(visits.is_dir());
+    assert_eq!(crate::ai_queue::resume_index_work(&vault).unwrap(), 0);
+    assert_eq!(build(&vault, "moving", false).made, 1, "only the missing vector is requested");
+}
+
+/// Delay the claimed writer's first ledger write until the deletion has requested its stop.
+/// Run the backup's automatic request before the writer releases the execution permit.
+fn delete_pages_during_claim(vault: &Vault, id: &str) -> Option<crate::AiQueueJob> {
+    use crate::ai_queue;
+    let gate = crate::ai::SemanticWorkGate::new();
+    let permit = gate.enter();
+    let first = ai_queue::request_index_job(vault, &Default::default(), false).unwrap().unwrap();
+    assert_eq!(ai_queue::claim_next_ai_job(vault, 300).unwrap().unwrap().id, first.id);
+    let selected = review_indexes(vault)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.kind == removal::IndexKind::Pages)
+        .collect();
+    std::thread::scope(|scope| {
+        let deletion = scope.spawn(|| delete_indexes(vault, selected, &gate));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !ai_queue::ai_job_stop_requested(vault, first.id).unwrap() {
+            assert!(!deletion.is_finished() && std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        record_start(vault, id);
+        ai_queue::mark_running_ai_job_cancelled(vault, first.id, None).unwrap();
+        let job = ai_queue::request_index_job(vault, &Default::default(), true).unwrap();
+        drop(permit);
+        deletion.join().unwrap().unwrap();
+        job
+    })
+}
+
+#[test]
+fn deletion_cancels_the_automatic_update_queued_by_a_late_ready_row() {
+    let root = tempfile::tempdir().unwrap();
+    let (vault, mut chrome) = archive(root.path(), 3);
+    let vault = choosing(&vault, "current");
+    build(&vault, "current", false);
+    // A backup has added a page, so its delayed request has work when readiness returns.
+    chrome.visit(&site(4), &title(4), T0 + DAY);
+    chrome.back_up(&vault);
+    let late = delete_pages_during_claim(&vault, "current").unwrap();
+    assert_eq!(crate::ai_queue::load_ai_job(&vault, late.id).unwrap().state, "cancelled");
+    assert!(crate::semantic_index::load_state(&vault).unwrap().build.is_none());
+    assert_eq!(
+        vault
+            .read(Db::Intelligence, |s| Ok(s.query_one(
+                "SELECT COUNT(*) FROM ai_index_ledger",
+                (),
+                |r| Ok(r.get::<i64>(0)?)
+            )?))
+            .unwrap(),
+        0
+    );
+    assert!(!files(&vault, "current", MODEL).path().exists());
+}
+
+#[test]
+fn a_late_ledger_write_cannot_take_the_retained_visit_pointer() {
+    let root = tempfile::tempdir().unwrap();
+    let (vault, _) = archive(root.path(), 3);
+    let vault = choosing(&vault, "moving");
+    V05::all("moving", &rows(&vault)).write(&vault, "moving");
+    std::fs::create_dir_all(files(&vault, "moving", MODEL).path()).unwrap();
+    assert!(delete_pages_during_claim(&vault, "moving").is_none());
+    assert_eq!(build(&vault, "moving", false).made, 0);
+}

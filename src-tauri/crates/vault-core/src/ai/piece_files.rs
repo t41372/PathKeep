@@ -308,3 +308,32 @@ pub(crate) fn sweep<'p>(root: &Path, published: impl IntoIterator<Item = &'p str
         }
     }
 }
+
+/// The bytes a removal would free and a stamp for detecting changes of the same size.
+/// The caller supplies the owned roots in a stable order. A build can retire a temporary
+/// file while Settings lists it. No vector content is read.
+pub(crate) fn inventory(roots: impl IntoIterator<Item = std::path::PathBuf>) -> Result<(u64, u64)> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut bytes = 0;
+    let mut signature = DefaultHasher::new();
+    for path in roots {
+        for entry in walkdir::WalkDir::new(path).follow_root_links(false).sort_by_file_name() {
+            let (entry, meta) = match entry.and_then(|e| e.metadata().map(|m| (e, m))) {
+                Ok(pair) => pair,
+                Err(e)
+                    if e.io_error().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            entry.path().hash(&mut signature);
+            meta.modified()?.hash(&mut signature);
+            meta.len().hash(&mut signature);
+            if meta.is_file() {
+                bytes += meta.len();
+            }
+        }
+    }
+    Ok((bytes, signature.finish()))
+}

@@ -1,14 +1,15 @@
 //! Responsibilities: the vectors of a model's index of visits, the one v0.5 built under
 //! `derived/vectors/`, found by the key v0.5 gave a page's content, so the first build of the
 //! model's index of pages copies them instead of sending those texts to the embedding service
-//! again; and removing that index once the index of pages is complete.
+//! again, and removing it when a build can no longer use it.
 //! Not responsible for: anything else v0.5 kept about that index (its maps of visits, its
 //! generations), which nothing reads.
 //! Failure modes: a file of another model or text format, or one whose header does not parse,
 //! gives no vectors, so the build sends those texts to the service as it would without it. A
 //! record cut short at the end is left out; a key written twice reads its later vector, as v0.5
-//! read it. A vector that is all zeros or not finite is not copied. The index is removed only
-//! after the index of pages is complete, so a first build that stops keeps it for the next one.
+//! read it. At each build start the lineage pointer and file header decide whether the
+//! next pass can copy vectors, even after the ledger changed to the page format. Cleanup
+//! drops incompatible files and keeps a usable source until the page index is complete.
 //!
 //! v0.5 kept one vector per page content under the key
 //! `sha256("dedup/v1\ncanonical=…\ntitle=…\nenrichment=…")` (its first 16 hex digits as a u64),
@@ -38,6 +39,12 @@ struct Header {
     dim: usize,
     #[serde(default)]
     embedded_text: Option<String>,
+}
+
+/// A folder without a ledger row can still identify itself by its v0.5 header.
+pub(super) fn identity(path: &std::path::Path) -> Option<crate::EmbeddingIndexRef> {
+    let (header, _) = read_header(&mut File::open(path).ok()?).ok()??;
+    Some(crate::EmbeddingIndexRef { provider_id: header.provider_id, model: header.model_id })
 }
 
 /// The vectors of one model's v0.5 index, by content key.
@@ -149,6 +156,7 @@ pub(crate) fn content_key(address: &str, title: Option<&str>, summary: Option<&s
 /// Removes the model's v0.5 index, once its index of pages is complete.
 pub(crate) fn remove(vault: &crate::Vault, provider: &str, model: &str) -> Result<()> {
     let dir = vault.paths().vectors_dir.join(provider_table_name(provider, model));
+    let _lock = super::SWITCH.write().unwrap();
     match std::fs::remove_dir_all(&dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -156,10 +164,15 @@ pub(crate) fn remove(vault: &crate::Vault, provider: &str, model: &str) -> Resul
     }
 }
 
-/// Removes the v0.5 index of every model but `kept`: nothing will copy from them.
+/// Keep a chosen or serving model’s visit files only while they may supply vectors.
 pub(crate) fn remove_others(vault: &crate::Vault, kept: &[(String, String)]) -> Result<()> {
-    let keep: std::collections::HashSet<String> =
-        kept.iter().map(|(provider, model)| provider_table_name(provider, model)).collect();
+    let mut keep = std::collections::HashSet::new();
+    for (provider, model) in kept {
+        if super::copies_visits(vault, provider, model) {
+            keep.insert(provider_table_name(provider, model));
+        }
+    }
+    let _lock = super::SWITCH.write().unwrap();
     let entries = match std::fs::read_dir(&vault.paths().vectors_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),

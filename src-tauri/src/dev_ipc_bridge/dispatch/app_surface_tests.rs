@@ -856,6 +856,8 @@ fn conversation_repair_screen_wire_contract() {
 
 #[path = "chat_wire_tests.rs"]
 mod chat_wire;
+#[path = "semantic_index_tests.rs"]
+mod semantic_indexes;
 
 #[test]
 fn onboarding_choices_are_a_window_contract_before_setup() {
