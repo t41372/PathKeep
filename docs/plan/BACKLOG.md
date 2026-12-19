@@ -1383,3 +1383,10 @@
 - [ ] **WORK-REACT-DEV-WARNINGS** — 開發版的主控台有兩個 React 警告（2026-12-16，走查時看到；畫面沒有受影響，只記）
   - 第一次打開 Agent 對話、從預覽走到開始保存時：「Cannot update a component (`SpaceSwitcher`) while rendering a different component (`SaveFlow`)」。`src/features/enable-agent/enable-agent-dialog.tsx` 的 `SaveFlow` 在渲染途中動到空間切換器讀的狀態。
   - Agent 的「備份」頁還在載入時：`PageHeader` 的副標題是 `<p>`，裡面放了骨架的 `<div>`（`src/features/agent-backup/backup-header.tsx`）。
+
+- [ ] **WORK-BACKUP-WARNING-GAPS** — 2026-12-19 的審查裡確認是真的、這次沒有改的（只記）
+  - 一種資料類型關掉之後，它先前「上次的自動備份未完成／失敗」的提醒還留在首頁，按鈕帶到的是「這種類型沒有開啟」的頁面。排程狀態照舊回報已經關掉的類型的舊問題（`schedule_attempts.rs` 的 `derive_health_issues` 不看類型的開關）。
+  - 背景工作頁上 Agent 對話的那幾列沒有原因：瀏覽紀錄的列現在寫第一個原因，Agent 的列只有用戶自己停下或後端給了 `reason` 時才有（`tasks.rs`），沒存完整的那種沒有。
+  - `source-permission-denied` 的說法（`backupRuns.warnings`）在 Windows、Linux 上也寫「給完整磁碟取用權限」。首頁那一則分了平台，這一句沒有；現在它也出現在首頁的原因和背景工作頁。
+  - 搜尋結果把用程式送進 Claude Code 的輸入（`entrypoint: sdk-cli`）標成「你」：閱讀器標「程式」，搜尋和段落只看作者類別（`search/spans.rs`、`chats/passages.rs`）。
+  - 不打算做的，記下理由：(1) 問題在別的頁面修好又壞掉、中間沒有一次完整備份時，首頁仍然記得關過它。要連續發生三件少見的事，為它加跨頁面的監看不值得。(2) 讀不到 `.git` 的資料夾超過 128 個時，備註的數字是取樣的數。備註本來就該少，不為準確的總數多記。

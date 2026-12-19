@@ -320,7 +320,7 @@ pub(super) fn decode_profile_scope(value: Option<&str>) -> Vec<String> {
 /// written by an older build keeps its warnings visible in Audit — a run whose
 /// warnings silently vanished would be worse than an unlocalized one. Non-backup
 /// run types (maintenance, doctor, projection) still write plain strings.
-pub(super) fn decode_run_warnings(value: Option<&str>) -> Vec<BackupWarning> {
+pub fn decode_run_warnings(value: Option<&str>) -> Vec<BackupWarning> {
     let Some(parsed) = value.and_then(|content| serde_json::from_str::<Value>(content).ok()) else {
         return Vec::new();
     };

@@ -42,6 +42,9 @@ export const tasks = defineMessages({
       done_one: '{count} done so far',
       done_other: '{count} done so far',
       youPaused: 'You paused it',
+      /** After the first thing a run missed: how many more its record lists. */
+      moreMissed_one: 'and {count} more',
+      moreMissed_other: 'and {count} more',
     },
     browsing: {
       backup: 'Back up browsing history',
@@ -119,6 +122,8 @@ export const tasks = defineMessages({
       done_one: '已完成 {count} 项',
       done_other: '已完成 {count} 项',
       youPaused: '你暂停了',
+      moreMissed_one: '还有 {count} 项',
+      moreMissed_other: '还有 {count} 项',
     },
     browsing: {
       backup: '备份浏览记录',
@@ -196,6 +201,8 @@ export const tasks = defineMessages({
       done_one: '已做完 {count} 項',
       done_other: '已做完 {count} 項',
       youPaused: '你暫停了',
+      moreMissed_one: '還有 {count} 項',
+      moreMissed_other: '還有 {count} 項',
     },
     browsing: {
       backup: '備份瀏覽紀錄',

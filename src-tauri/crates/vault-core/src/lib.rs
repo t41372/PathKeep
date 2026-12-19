@@ -118,7 +118,7 @@ pub use archive::{
     DiskEncryptionMode, ExportCancelled, LaunchRecovery, McpQueryPage, McpQueryRecord,
     ReconcileReport, RunPage, SettledWipe, WipeOutsideState, append_run_warnings,
     archive_availability, archive_status, backup_due_anchor, cancel_export, data_wipe_interrupted,
-    derived_health, detect_disk_encryption_mode, doctor, export_history,
+    decode_run_warnings, derived_health, detect_disk_encryption_mode, doctor, export_history,
     finish_interrupted_data_wipe, get_export_progress, get_url_detail, is_visited_url,
     last_finished_backup, list_history, load_audit_run_detail, load_dashboard_snapshot,
     load_history_favicons, load_mcp_queries, load_recent_runs, load_site_favicons,

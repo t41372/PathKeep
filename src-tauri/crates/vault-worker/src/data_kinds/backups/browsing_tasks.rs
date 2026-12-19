@@ -59,7 +59,7 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
         } else {
             (source, "0")
         };
-        let sql=format!("SELECT id,operation,state,{time},ended,artifact,stopped,wide,{marker} FROM ({source}) WHERE {predicate}
+        let sql=format!("SELECT id,operation,state,{time},ended,artifact,stopped,wide,{marker},missed,error FROM ({source}) WHERE {predicate}
             AND ({time},id)<(?1,?2) ORDER BY {time} DESC,id DESC LIMIT ?3");
         rows.extend(vault.store().read(db, move |s| {
             let origin =
@@ -99,16 +99,18 @@ fn sources(with_browsing: bool) -> Vec<(&'static str, Db, String)> {
         format!(
             "SELECT id,run_type AS operation,status AS state,started_at AS created,
         finished_at AS ended,NULL AS artifact,0 AS stopped,run_type IN ({WIDE}) AS wide,
-        json_array(id,started_at,coalesce(finished_at,started_at)) AS stamp FROM runs WHERE {filter}"
+        json_array(id,started_at,coalesce(finished_at,started_at)) AS stamp,
+        CASE WHEN status IN ('partial','failed') THEN warnings_json END AS missed,
+        CASE WHEN status='failed' THEN error_message END AS error FROM runs WHERE {filter}"
         ),
     )];
     if with_browsing {
         sources.extend([("intelligence",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,
             finished_at AS ended,artifact_json AS artifact,stop_requested AS stopped,0 AS wide,
-            json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp FROM intelligence_jobs".into()),
+            json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp,NULL AS missed,NULL AS error FROM intelligence_jobs".into()),
             ("index",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,finished_at AS ended,
-            NULL AS artifact,0 AS stopped,0 AS wide,json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp
-            FROM ai_jobs WHERE job_type IN ('index-build','index-clear')".into())]);
+            NULL AS artifact,0 AS stopped,0 AS wide,json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp,
+            NULL AS missed,NULL AS error FROM ai_jobs WHERE job_type IN ('index-build','index-clear')".into())]);
     }
     sources
 }
@@ -150,7 +152,7 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
             let active = s.query(
                 &format!(
                     "SELECT id,operation,state,created,ended,artifact,stopped,wide,
-                0 FROM ({source}) WHERE state IN ('started','running') ORDER BY created,id"
+                0,missed,error FROM ({source}) WHERE state IN ('started','running') ORDER BY created,id"
                 ),
                 (),
                 |r| Ok(read_row(r, table, native, origin.as_deref())?.value),
@@ -231,6 +233,12 @@ fn read_row(
     if attention {
         commands.push("dismiss");
     }
+    // What a run that didn't finish recorded, so its row can say who and why (user 2026-12-19:
+    // a column of "didn't finish everything" with no reason told nothing). All of it: a run
+    // records a few entries per browser, its notes first, and a plain sentence from a
+    // maintenance run or an older archive is an entry without a code, as in the run's record.
+    let missed = r.get::<Option<String>>(9)?.map(|s| vault_core::decode_run_warnings(Some(&s)));
+    let error = r.get::<Option<String>>(10)?;
     let millis = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|t| t.timestamp_millis());
     let display_state = match state.as_str() {
         "success" | "complete" => "succeeded",
@@ -241,7 +249,8 @@ fn read_row(
         "taskId":format!("{kind}:{native}/{id}"),"jobId":id,"kind":kind,
         "operation":operation,"state":display_state,"at":millis(&at),"endedAt":ended.as_deref().and_then(millis),
         "progress":progress,"attention":attention,
-        "runRef":origin.map(|o|format!("browsing:{o}/{id}")),"commands":commands
+        "runRef":origin.map(|o|format!("browsing:{o}/{id}")),"commands":commands,
+        "missed":missed,"error":error
     });
     Ok(Row { table, at, id, value })
 }
