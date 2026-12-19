@@ -7,8 +7,10 @@
  * Responsibilities: the card and its states: rows still on their way (a
  * skeleton the size of a row), a read that failed (with Try again), empty.
  * A group with no empty sentence is left out while empty, as "Needs a look"
- * and "Waiting" are. Not responsible for: which rows it has
- * (`use-task-group.ts`) or a row (`task-row.tsx`).
+ * and "Waiting" are. A group can offer one button for all its rows, beside
+ * its title ("Hide all" under "Needs a look").
+ * Not responsible for: which rows it has (`use-task-group.ts`) or a row
+ * (`task-row.tsx`).
  */
 import type { ReactNode } from 'react'
 import { CardError } from '@/components/app/section-card'
@@ -27,12 +29,15 @@ export function TaskGroupCard({
   rows,
   entries = rows.entries,
   empty,
+  action,
   controls,
   live,
 }: {
   group: Group
   title: string
   icon?: ReactNode
+  /** A button for all the group's rows, beside its title. */
+  action?: ReactNode
   rows: TaskGroupRows
   /** The rows to draw, when the caller leaves some out. */
   entries?: TaskEntry[]
@@ -51,10 +56,13 @@ export function TaskGroupCard({
       data-task-group={group}
       className="animate-in overflow-hidden rounded-xl border bg-card shadow-card duration-200 fade-in-0"
     >
-      <h2 className="flex items-center gap-1.5 border-b px-4 py-2.5 text-sm font-semibold">
-        {icon}
-        {title}
-      </h2>
+      <div className="flex items-center gap-2 border-b px-4 py-2.5">
+        <h2 className="flex flex-1 items-center gap-1.5 text-sm font-semibold">
+          {icon}
+          {title}
+        </h2>
+        {action}
+      </div>
       {rows.loading ? (
         <div className="flex items-start gap-3 px-4 py-3">
           <span className="sr-only">{t('tasks.groups.loading')}</span>

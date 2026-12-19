@@ -131,13 +131,31 @@ pub(super) fn dismissals(session: &VaultSession, sample: Option<Sample>) -> Valu
             });
             current = backups::control(session, request(action), events()).unwrap()["task"].clone();
         }
-        assert!(current["actions"].as_array().unwrap().contains(&json!("dismiss")), "{current}");
-        let dismiss = json!({
-            "action":"dismiss","taskId":task["taskId"],"expectedToken":current["snapshotToken"],
-            "requestId":uuid::Uuid::new_v4().to_string()
-        });
-        let reply = backups::control(session, request(dismiss), events()).unwrap();
-        assert_eq!(reply["task"]["attention"], false);
+        if current["actions"].as_array().unwrap().contains(&json!("dismiss")) {
+            let dismiss = json!({
+                "action":"dismiss","taskId":task["taskId"],"expectedToken":current["snapshotToken"],
+                "requestId":uuid::Uuid::new_v4().to_string()
+            });
+            current =
+                backups::control(session, request(dismiss), events()).unwrap()["task"].clone();
+        } else {
+            // The same archive's first sample was set aside and missed what this one missed, so
+            // this one is not listed again (`data-spaces.md` §5.2) and offers nothing to dismiss.
+            let set_aside = session
+                .vault()
+                .unwrap()
+                .store()
+                .read(vault_store::Db::AgentHistoryEvidence, |tx| {
+                    tx.query_one(
+                        "SELECT count(*) FROM ah_desktop_backups WHERE acknowledged=1",
+                        (),
+                        |r| Ok(r.get::<i64>(0)?),
+                    )
+                })
+                .unwrap();
+            assert!(set_aside > 0, "{current}");
+        }
+        assert_eq!(current["attention"], false, "{current}");
     }
     let sql = "SELECT d.task_id, notice.tool, notice.version, notice.dismissed, d.acknowledged
                FROM (SELECT run_id,tool,version,dismissed FROM ah_format_notices UNION ALL

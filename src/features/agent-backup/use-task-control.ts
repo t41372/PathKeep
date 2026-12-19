@@ -10,6 +10,8 @@
  * with in every cached copy, so the next action has its token; saying what
  * happened when an action could not be done; and when a retry needs the
  * folders looked at again, opening that review (`use-open-review.ts`).
+ * Putting a task away from the background tasks page's "Needs a look"
+ * (`putAwayTask`) waits for nothing else: the page hides the row at once.
  * Not responsible for: which actions a task offers (the backend's `actions`).
  */
 import { useState } from 'react'
@@ -23,7 +25,7 @@ import {
 } from '@/lib/backend-client/agent-backup'
 import { dataKindsErrorCode } from '@/lib/backend-client/data-kinds'
 import { describeError } from '@/lib/errors'
-import { useI18n } from '@/lib/i18n'
+import { useI18n, type Translator } from '@/lib/i18n'
 import { queryClient, queryKeys } from '@/lib/query'
 import {
   cachedTask,
@@ -41,6 +43,83 @@ async function freshTask(task: KindTask) {
     }),
   ])
   return cachedTask(task.taskId)
+}
+
+/**
+ * Sends an action with the task's newest token, and once more with a fresh
+ * one when the backend says the task changed meanwhile; `null` when the
+ * fresh task no longer offers the action.
+ */
+async function sendFresh(
+  task: KindTask,
+  action: TaskAction,
+  notice?: FormatNotice,
+): Promise<ControlResult | null> {
+  const latest = cachedTask(task.taskId) ?? task
+  const control = (token: string) =>
+    agentBackupClient.control(
+      task.taskId,
+      action,
+      token,
+      crypto.randomUUID(),
+      notice,
+    )
+  try {
+    return await control(latest.snapshotToken)
+  } catch (error) {
+    if (dataKindsErrorCode(error) !== 'policy-changed') throw error
+    // It moved to another phase between the read and the press.
+    const fresh = await freshTask(task)
+    if (!fresh?.actions.includes(action)) return null
+    return control(fresh.snapshotToken)
+  }
+}
+
+/** Says why an action could not be done. */
+export function toastControlError(t: Translator, error: unknown) {
+  switch (dataKindsErrorCode(error)) {
+    case 'operation-finishing':
+      toast(t('agentTasks.control.finishing'))
+      break
+    case 'archive-busy':
+      toast(t('agentTasks.control.busy'))
+      break
+    case 'task-action-unavailable':
+    case 'policy-changed':
+      toast(t('agentTasks.control.changed'))
+      break
+    case 'lock-required':
+      // The lock screen is already on its way.
+      break
+    default:
+      toast.error(t('agentTasks.control.failed'), {
+        description: describeError(error, 'control_background_task'),
+      })
+  }
+}
+
+/**
+ * Takes a task out of "Needs a look": dismisses it when it offers that, and
+ * puts away each of its format notices. Throws what the backend refused.
+ */
+export async function putAwayTask(task: KindTask) {
+  // A step the task no longer offers is skipped; the ones after still go.
+  const step = async (
+    current: KindTask,
+    action: TaskAction,
+    notice?: FormatNotice,
+  ) => {
+    const reply = await sendFresh(current, action, notice)
+    if (reply) rememberTask(reply.task)
+    return reply?.task ?? cachedTask(task.taskId)
+  }
+  let current: KindTask | undefined = task
+  if (task.actions.includes('dismiss')) current = await step(task, 'dismiss')
+  for (const notice of task.formatNotices ?? []) {
+    if (!current) break
+    current = await step(current, 'dismiss-notice', notice)
+  }
+  refetchAfterBackup(task.runRef)
 }
 
 /** What `busy` holds while an action is on its way. */
@@ -67,27 +146,10 @@ export function useTaskControl() {
     if (busy !== null) return null
     setBusy(actionKey(task, action, notice))
     try {
-      const latest = cachedTask(task.taskId) ?? task
-      const control = (token: string) =>
-        agentBackupClient.control(
-          task.taskId,
-          action,
-          token,
-          crypto.randomUUID(),
-          notice,
-        )
-      let result: ControlResult
-      try {
-        result = await control(latest.snapshotToken)
-      } catch (error) {
-        if (dataKindsErrorCode(error) !== 'policy-changed') throw error
-        // It moved to another phase between the read and the press.
-        const fresh = await freshTask(task)
-        if (!fresh?.actions.includes(action)) {
-          toast(t('agentTasks.control.changed'))
-          return null
-        }
-        result = await control(fresh.snapshotToken)
+      const result = await sendFresh(task, action, notice)
+      if (!result) {
+        toast(t('agentTasks.control.changed'))
+        return null
       }
       // The original task answers with its new token; a retry's new task
       // arrives with the lists.
@@ -96,25 +158,7 @@ export function useTaskControl() {
       refetchAfterBackup(task.runRef)
       return result
     } catch (error) {
-      switch (dataKindsErrorCode(error)) {
-        case 'operation-finishing':
-          toast(t('agentTasks.control.finishing'))
-          break
-        case 'archive-busy':
-          toast(t('agentTasks.control.busy'))
-          break
-        case 'task-action-unavailable':
-        case 'policy-changed':
-          toast(t('agentTasks.control.changed'))
-          break
-        case 'lock-required':
-          // The lock screen is already on its way.
-          break
-        default:
-          toast.error(t('agentTasks.control.failed'), {
-            description: describeError(error, 'control_background_task'),
-          })
-      }
+      toastControlError(t, error)
       refetchAfterBackup(task.runRef)
       return null
     } finally {

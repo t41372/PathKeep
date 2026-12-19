@@ -1,7 +1,7 @@
 //! Browsing contributions to Tasks. The native run ledger, intelligence queue and index queue
 //! remain authoritative. The cursor advances each producer only through rows actually delivered.
 use super::{
-    Refusal, VaultSession, admitted_config, check_reply,
+    Refusal, VaultSession, admitted_config, attention, check_reply,
     runs::{decode, limit, page},
     tasks::{Group, ListTasks},
 };
@@ -33,6 +33,8 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
     let mut rows = Vec::new();
     let today = Local::now().date_naive();
     let (lo, hi) = super::tasks::local_day(today)?;
+    let settles = matches!(req.group, Group::Attention | Group::Today);
+    let look = if with_browsing && settles { attention::browsing(&vault)? } else { None };
     for (table, (native, db, source)) in sources(with_browsing).into_iter().enumerate() {
         let (before, id) =
             cursor.positions[table].clone().unwrap_or_else(|| ("9999".into(), i64::MAX));
@@ -40,7 +42,7 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
             Group::Running => ("state IN ('running','started')", "created"),
             Group::Waiting => ("state IN ('queued','paused','stale')", "created"),
             Group::Attention => {
-                ("state IN ('failed','partial') AND NOT dismissed", "coalesce(ended,created)")
+                ("state IN ('failed','partial') AND NOT settled", "coalesce(ended,created)")
             }
             Group::Today => ("ended IS NOT NULL AND ended>=?4 AND ended<?5", "ended"),
         };
@@ -54,8 +56,8 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
                 ));
             }
         }
-        let (source, marker) = if matches!(req.group, Group::Attention | Group::Today) {
-            (with_dismissals(&vault, native, &source, &mut args)?, "dismissed")
+        let (source, marker) = if settles {
+            (settled(&vault, native, &source, look.as_ref(), &mut args)?, "settled")
         } else {
             (source, "0")
         };
@@ -66,6 +68,12 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
                 if native == "run" { Some(super::browsing_runs::origin(s)?) } else { None };
             s.query(&sql, args, |r| read_row(r, table, native, origin.as_deref()))
         })?);
+    }
+    if let Some(look) = &look
+        && let Some(row) = rows.iter_mut().find(|r| r.table == 0 && r.id == look.run)
+        && let Some(streak) = look.streak()
+    {
+        row.value["streak"] = streak;
     }
     rows.sort_by(|a, b| {
         b.at.cmp(&a.at).then_with(|| b.table.cmp(&a.table)).then_with(|| b.id.cmp(&a.id))
@@ -114,12 +122,24 @@ fn sources(with_browsing: bool) -> Vec<(&'static str, Db, String)> {
     }
     sources
 }
-// Only explicit dismissals occupy metadata rows. Runs can seek their key in the same
-// database. The queues receive just their family's acknowledgement keys as a bound set.
-fn with_dismissals(v: &Vault, native: &str, source: &str, args: &mut Vec<Sql>) -> Result<String> {
+// A row is settled once set aside, and a browsing backup also once it is not the one that needs
+// a look (`attention.rs`). Only rows set aside occupy metadata rows. Runs can seek their key in
+// the same database. The queues receive just their family's acknowledgement keys as a bound set.
+fn settled(
+    v: &Vault,
+    native: &str,
+    source: &str,
+    look: Option<&attention::Look>,
+    args: &mut Vec<Sql>,
+) -> Result<String> {
     let prefix = dismissal_prefix(native);
     let predicate = if native == "run" {
-        format!("EXISTS(SELECT 1 FROM archive_meta WHERE name='{prefix}' || task.stamp)")
+        args.push(look.map_or(Sql::Null, |look| Sql::Integer(look.run)));
+        format!(
+            "(EXISTS(SELECT 1 FROM archive_meta WHERE name='{prefix}' || task.stamp)
+             OR (task.operation='backup' AND task.id IS NOT ?{}))",
+            args.len()
+        )
     } else {
         let keys = v.store().read(Db::Archive, move |s| {
             s.query_one("SELECT json_group_array(substr(name,length(?1)+1)) FROM archive_meta WHERE name GLOB ?2",
@@ -128,12 +148,12 @@ fn with_dismissals(v: &Vault, native: &str, source: &str, args: &mut Vec<Sql>) -
         args.push(Sql::Text(keys));
         format!("task.stamp IN (SELECT value FROM json_each(?{}))", args.len())
     };
-    Ok(format!("SELECT task.*, {predicate} AS dismissed FROM ({source}) task"))
+    Ok(format!("SELECT task.*, {predicate} AS settled FROM ({source}) task"))
 }
 
 fn dismissal_prefix(native: &str) -> String {
     if native == "run" {
-        "taskDismissal/run/".into()
+        attention::RUN_SET_ASIDE.into()
     } else {
         format!("taskDismissal/job/{native}/")
     }
@@ -142,10 +162,11 @@ fn dismissal_prefix(native: &str) -> String {
 pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64, i64)> {
     let mut running = Vec::new();
     let mut waiting = 0;
-    let mut attention = 0;
+    let mut failed_count = 0;
+    let look = if with_browsing { attention::browsing(v)? } else { None };
     for (table, (native, db, source)) in sources(with_browsing).into_iter().enumerate() {
         let mut args = Vec::new();
-        let counted = with_dismissals(v, native, &source, &mut args)?;
+        let counted = settled(v, native, &source, look.as_ref(), &mut args)?;
         let (active, queued, failed) = v.store().read(db, move |s| {
             let origin =
                 if native == "run" { Some(super::browsing_runs::origin(s)?) } else { None };
@@ -160,7 +181,7 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
             let counts = s.query_one(
                 &format!(
                     "SELECT count(CASE WHEN state IN ('queued','paused','stale') THEN 1 END),
-                count(CASE WHEN state IN ('failed','partial') AND NOT dismissed THEN 1 END)
+                count(CASE WHEN state IN ('failed','partial') AND NOT settled THEN 1 END)
                 FROM ({counted}) WHERE state IN ('queued','paused','stale','failed','partial')"
                 ),
                 args,
@@ -170,9 +191,9 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
         })?;
         running.extend(active);
         waiting += queued;
-        attention += failed;
+        failed_count += failed;
     }
-    Ok((running, waiting, attention))
+    Ok((running, waiting, failed_count))
 }
 
 pub(super) fn dismiss(session: &VaultSession, task: &str) -> Result<Value> {

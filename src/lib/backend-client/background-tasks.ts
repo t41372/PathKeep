@@ -18,7 +18,7 @@
  * and export control) and `vault-worker/src/data_kinds/backups/browsing_tasks.rs`.
  * Times are UTC epoch milliseconds.
  */
-import type { CursorPage, TaskGroup } from './agent-backup'
+import type { CursorPage, TaskGroup, TaskStreak } from './agent-backup'
 import { call } from './shared'
 import type { BackupWarning } from '@/lib/types'
 
@@ -70,7 +70,13 @@ export interface BrowsingTask {
   endedAt: number | null
   /** Done and total where the job counts them; `null` before it reports. */
   progress: { done: number; total: number | null } | null
+  /**
+   * A backup needs a look only while it is the newest one that finished
+   * (and nothing it missed was put away before); other rows, until
+   * dismissed.
+   */
   attention: boolean
+  streak?: TaskStreak
   /** A run's reference (`browsing:<origin>/<id>`); `null` for a queue job. */
   runRef: string | null
   commands: BrowsingTaskCommand[]

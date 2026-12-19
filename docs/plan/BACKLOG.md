@@ -1390,3 +1390,4 @@
   - `source-permission-denied` 的說法（`backupRuns.warnings`）在 Windows、Linux 上也寫「給完整磁碟取用權限」。首頁那一則分了平台，這一句沒有；現在它也出現在首頁的原因和背景工作頁。
   - 搜尋結果把用程式送進 Claude Code 的輸入（`entrypoint: sdk-cli`）標成「你」：閱讀器標「程式」，搜尋和段落只看作者類別（`search/spans.rs`、`chats/passages.rs`）。
   - 不打算做的，記下理由：(1) 問題在別的頁面修好又壞掉、中間沒有一次完整備份時，首頁仍然記得關過它。要連續發生三件少見的事，為它加跨頁面的監看不值得。(2) 讀不到 `.git` 的資料夾超過 128 個時，備註的數字是取樣的數。備註本來就該少，不為準確的總數多記。
+- [ ] **WORK-E2E-ROLLBACK-COPY-FLAKE** — `rollback-v05.spec` 第二個測試在 PR #48 的 CI 上失敗過一次（2026-12-19，run 50491815955 第 1 次）：`withArchiveStopped` 裡用 `cpSync` 複製資料資料夾時，`derived/` 底下有個檔案在列出之後、複製之前不見了（ENOENT）。存檔那時沒打開（`browsing-group-open` 的故障擋著），所以是誰在刪 `derived/` 的檔案還沒查到；重跑通過。要先在本機重現，找出那個程序，再決定是等它做完還是改複製的方式。
