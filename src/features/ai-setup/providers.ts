@@ -169,6 +169,11 @@ export function usableAssistantProviders(ai: AiSettings): AiProviderConfig[] {
   return [selected, ...others]
 }
 
+/** `minishlab/potion-multilingual-128M` → `potion-multilingual-128M`. */
+export function shortModel(model: string) {
+  return model.split('/').at(-1) ?? model
+}
+
 export function providerLabel(provider: AiProviderConfig) {
   return `${provider.name} · ${provider.defaultModel}`
 }

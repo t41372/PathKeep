@@ -64,6 +64,51 @@ import type { FreeSemanticPreview } from './agent-semantic'
 import { call } from './shared'
 
 /**
+ * One semantic search index on this computer, as `review_semantic_indexes`
+ * lists it: browsing history's pages index of one model, a v0.5 visits
+ * index, or Agent conversations' index. Lets Settings › AI say what each
+ * model's index takes and whether anything still uses it, with semantic
+ * search on or off (user 2026-12-19: no way to see or delete an old model's
+ * index).
+ */
+export interface SemanticIndexEntry {
+  /** Opaque; sent back unchanged to delete it. */
+  id: string
+  /**
+   * `legacy`: every file an older PathKeep left under `sidecars/semantic-index`,
+   * as one entry; nothing uses it.
+   */
+  kind: 'pages' | 'visits' | 'legacy' | 'agent'
+  /** Null when the files don't say which provider or model made them. */
+  providerId: string | null
+  model: string | null
+  /** Whether that provider is still in the embeddings settings. */
+  configured: boolean | null
+  /** Decimal string. */
+  bytes: string
+  pages: number | null
+  urlRows: number | null
+  passages: number | null
+  role: 'serving' | 'building' | 'older-to-move' | 'unused'
+  /**
+   * Deleting it stops the chosen model's build: its pages folder, and the
+   * PathKeep 0.5 index a build copies from, also once the copying started.
+   */
+  chosen: boolean
+  /** Search reads it now. */
+  serving: boolean
+  buildState: 'queued' | 'running' | 'paused' | null
+  /** Why it can't be deleted now (`task-action-unavailable`, `archive-busy`). */
+  deleteBlockedBy: string | null
+}
+
+export interface SemanticIndexReview {
+  /** One use, five minutes; a new review replaces it. */
+  previewId: string
+  entries: SemanticIndexEntry[]
+}
+
+/**
  * Exposes the focused client surface for intelligence commands.
  *
  * The backend-client layer exists to keep command names, transport, and route code decoupled, so focused declarations here are intentional.
@@ -114,6 +159,17 @@ export const intelligenceClient = {
   freeSemanticIndex: (previewId: string) =>
     call<{ freedBytes: string; keptBytes: string }>('free_semantic_index', {
       request: { previewId, confirm: true },
+    }),
+  /** Every semantic index on disk, for Settings › AI's list; with search on or off. */
+  reviewSemanticIndexes: () =>
+    call<SemanticIndexReview>('review_semantic_indexes', { request: {} }),
+  /**
+   * Deletes the reviewed entries; `preview-expired` when any of them, or
+   * the chosen model, changed since the review.
+   */
+  deleteSemanticIndexes: (previewId: string, entryIds: string[]) =>
+    call<{ freedBytes: string }>('delete_semantic_indexes', {
+      request: { previewId, entryIds, confirm: true },
     }),
   estimateReembed: (scope: ReembedScope) =>
     call<ReembedEstimate>('estimate_reembed', { scope }),

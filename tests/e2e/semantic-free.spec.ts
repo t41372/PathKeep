@@ -1,8 +1,9 @@
 /**
- * Freeing browsing history's semantic search index, which stays on disk when
- * semantic search is off (`intelligence.md`, "Free the browsing semantic
- * index" in `desktop-command-surface.md`). The index is built for real, with
- * an OpenAI-compatible embeddings service on this computer
+ * Deleting browsing history's semantic search index, which stays on disk when
+ * semantic search is off (`intelligence.md`; "Review and delete semantic
+ * indexes" and "Free the browsing semantic index" in
+ * `desktop-command-surface.md`). The index is built for real, with an
+ * OpenAI-compatible embeddings service on this computer
  * (`support/fake-embeddings.ts`).
  *
  * Proves:
@@ -12,14 +13,15 @@
  *   reports. Cancel keeps the model, in the picker and in the saved settings.
  * - Free up space lists the index with that size, but can't tick it while
  *   semantic search is on, and says to turn it off in Settings › AI first.
- * - Off, Settings › AI says the index is still on this computer, unused, at
- *   the size the backend reports. Free… asks first with that size, what a
- *   later build costs and what stays. When the index changes between the size
- *   being read and the confirmation (here, another preview replaces the one
- *   on screen), nothing is freed: the dialog reads the size again and asks
- *   again. Confirmed then, the backend frees exactly that many bytes, the line
- *   goes, the backend has no index left, the switch prompt no longer speaks
- *   of disk space, and Storage's search indexes figure drops.
+ * - Off, Settings › AI says how much the indexes on this computer take, at
+ *   the size the backend reports. See… lists the index at that size, says
+ *   what a later build costs and what stays, and asks first with that size.
+ *   When the indexes change between the list being read and the
+ *   confirmation (here, another review replaces the one on screen), nothing
+ *   is deleted: the list is read again and asks again. Confirmed then, the
+ *   backend frees exactly that many bytes, the line goes, the backend has no
+ *   index left, the switch prompt no longer speaks of disk space, and
+ *   Storage's search indexes figure drops.
  * - Built again and off again, Free up space frees the index together with
  *   another ticked row (a leftover file in the temporary files) in one
  *   confirmation: the index first, since a prune records its run in the
@@ -291,7 +293,7 @@ test('with an index built, the model switch says what it takes on disk and Cance
   await expect(dialog).toBeHidden()
 })
 
-test('off, Settings › AI frees the index after showing its size, and asks again when it changed', async ({
+test('off, Settings › AI deletes the index after showing its size, and asks again when it changed', async ({
   page,
 }, info) => {
   test.setTimeout(240_000)
@@ -305,71 +307,75 @@ test('off, Settings › AI frees the index after showing its size, and asks agai
   await turnOff(page)
   const kept = await indexBytes()
   expect(kept, 'off keeps the index').toBeGreaterThan(0)
-  const keptLine = page.locator('[data-kept-bytes]')
-  await expect(keptLine).toHaveAttribute('data-kept-bytes', String(kept))
-  const lineText = await keptLine.innerText()
-  const size = /^The index is still on this computer, unused: (.+)\.$/.exec(
+  const line = page.locator('[data-semantic-indexes-bytes]')
+  await expect(line).toHaveAttribute(
+    'data-semantic-indexes-bytes',
+    String(kept),
+  )
+  const lineText = await line.innerText()
+  const size = /^Semantic search indexes on this computer: (.+)\.$/.exec(
     lineText,
   )?.[1]
   expect(size, `a size in “${lineText}”`).toBeTruthy()
 
   await page
     .getByRole('button', {
-      name: 'Free the semantic search index kept on this computer',
+      name: 'See the semantic search indexes on this computer',
     })
     .click()
-  const dialog = page.getByRole('alertdialog', {
-    name: 'Free the semantic search index?',
+  const dialog = page.getByRole('dialog', { name: 'Semantic search indexes' })
+  await expect(dialog).toContainText(
+    'if semantic search needs it again, it is built again from the start, which can take a long time on a big archive. Your visits, full-text search and saved page text stay.',
+  )
+  const box = () =>
+    dialog.getByRole('checkbox', { name: new RegExp(`^${SERVICE.model}`) })
+  // `has` looks inside each row, so its locator must not start at the dialog.
+  const row = dialog.getByRole('listitem').filter({
+    has: page.getByRole('checkbox', { name: new RegExp(`^${SERVICE.model}`) }),
   })
-  await expect(dialog).toContainText(
-    `This deletes the semantic search index from this computer, for every model it was built with: ${size}.`,
-  )
-  await expect(dialog).toContainText(
-    'If you turn semantic search on later, the index is built again from the start, which can take a long time on a big archive.',
-  )
-  await expect(dialog).toContainText(
-    'Your visits, full-text search and saved page text stay.',
-  )
-  const confirm = dialog.getByRole('button', { name: `Free ${size}` })
-  await expect(confirm).toBeVisible()
-  await info.attach('free confirmation', {
+  await expect(row).toContainText(size!)
+  await box().check()
+  const confirm = dialog.getByRole('button', { name: `Delete ${size}` })
+  await expect(confirm).toBeEnabled()
+  await info.attach('index list', {
     body: await dialog.screenshot(),
     contentType: 'image/png',
   })
 
-  // Another preview replaces the one on screen: confirming it frees nothing,
-  // and the dialog reads the size again and asks again.
-  await backend('preview_free_semantic_index', { request: {} })
+  // Another review replaces the one on screen: confirming it deletes
+  // nothing, and the list is read again and asks again.
+  await backend('review_semantic_indexes', { request: {} })
   const refused = page.waitForResponse((response) =>
-    response.url().endsWith('/commands/free_semantic_index'),
+    response.url().endsWith('/commands/delete_semantic_indexes'),
   )
   await confirm.click()
   const refusal = await refused
-  expect(refusal.ok(), 'the replaced preview is refused').toBe(false)
+  expect(refusal.ok(), 'the replaced review is refused').toBe(false)
   expect(((await refusal.json()) as { code?: string }).code).toBe(
     'preview-expired',
   )
   await expect(dialog).toContainText(
-    'The index changed since its size was read. Here is its size now.',
+    'The indexes changed since this list was read. Here they are now; choose again.',
   )
-  expect(await indexBytes(), 'nothing freed yet').toBe(kept)
+  expect(await indexBytes(), 'nothing deleted yet').toBe(kept)
 
-  const freed = page.waitForResponse(
+  const deleted = page.waitForResponse(
     (response) =>
-      response.url().endsWith('/commands/free_semantic_index') && response.ok(),
+      response.url().endsWith('/commands/delete_semantic_indexes') &&
+      response.ok(),
   )
-  await dialog.getByRole('button', { name: `Free ${size}` }).click()
-  const result = (await (await freed).json()) as {
-    freedBytes: string
-    keptBytes: string
-  }
-  evidence.push({ step: 'freed in Settings › AI', kept, result })
-  expect(result).toEqual({ freedBytes: String(kept), keptBytes: '0' })
+  await box().check()
+  await dialog.getByRole('button', { name: `Delete ${size}` }).click()
+  const result = (await (await deleted).json()) as { freedBytes: string }
+  evidence.push({ step: 'deleted in Settings › AI', kept, result })
+  expect(result).toEqual({ freedBytes: String(kept) })
   await expect(dialog).toHaveCount(0)
   await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: `Freed ${size}` }),
+    page
+      .locator('[data-sonner-toast]')
+      .filter({ hasText: `Deleted 1 index, ${size} freed` }),
   ).toBeVisible()
-  await expect(keptLine).toHaveCount(0)
+  await expect(line).toHaveCount(0)
 
   // No index is left: the backend has none, and the switch prompt has no
   // disk space to speak of.

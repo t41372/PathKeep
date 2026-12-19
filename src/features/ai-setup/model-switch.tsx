@@ -32,6 +32,7 @@ import {
   type EmbeddingIndexRef,
 } from '@/lib/types'
 import { aiQueueKey } from '../settings/background/use-background-work'
+import { shortModel } from './providers'
 import { STATIC_MODEL_APPROX_BYTES } from './use-semantic-index'
 
 /** The model semantic search would use instead of the chosen one. */
@@ -41,11 +42,6 @@ export interface SwitchTarget {
   model: string
   /** The embeddings service that runs it; null for the in-app model. */
   service: { name: string; local: boolean } | null
-}
-
-/** `minishlab/potion-multilingual-128M` → `potion-multilingual-128M`. */
-function shortModel(model: string) {
-  return model.split('/').at(-1) ?? model
 }
 
 function sameRef(a: EmbeddingIndexRef, b: EmbeddingIndexRef | null) {
