@@ -109,6 +109,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: 'An empty file: it holds no conversation yet.',
+      git: 'Its project’s .git couldn’t be read, so the repository it belongs to wasn’t recorded this time. The conversation is saved.',
+      gitNotPermitted:
+        'The system didn’t let PathKeep read its project’s .git, so the repository it belongs to wasn’t recorded. The conversation is saved. On a Mac, folders in iCloud Drive or Documents need Full Disk Access for PathKeep; if you don’t need this, turn off “Also read each project folder’s .git when backing up”.',
       damaged:
         'Part of it couldn’t be read, such as a damaged or cut-off line; the rest was read.',
       details:
@@ -297,6 +300,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: '空文件：里面还没有对话。',
+      git: '读不到项目的 .git，这次没记下它属于哪个 repo。对话已经存下了。',
+      gitNotPermitted:
+        '系统不让 PathKeep 读项目的 .git，所以没记下它属于哪个 repo。对话已经存下了。在 Mac 上，iCloud 云盘和「文稿」里的文件夹要先给 PathKeep 完全磁盘访问权限；不需要这些信息的话，关掉「备份时也读项目文件夹的 .git」。',
       damaged: '有一部分读不了，例如坏掉或被截断的一行；其余的都读了。',
       details: '会话信息缺了或坏了；读得到的都读了。',
       format: '格式 PathKeep 还读不懂；更新之后就能读。',
@@ -471,6 +477,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: '空檔案：裡面還沒有對話。',
+      git: '讀不到專案的 .git，這次沒記下它屬於哪個 repo。對話已經存下了。',
+      gitNotPermitted:
+        '系統不讓 PathKeep 讀專案的 .git，所以沒記下它屬於哪個 repo。對話已經存下了。在 Mac 上，iCloud 雲碟和「文件」裡的資料夾要先給 PathKeep 完整磁碟取用權限；不需要這些資訊的話，關掉「備份時也讀專案資料夾的 .git」。',
       damaged: '有一部分讀不了，例如壞掉或被截斷的一行；其餘的都讀了。',
       details: '工作階段的資訊缺了或壞了；讀得到的都讀了。',
       format: '格式 PathKeep 還讀不懂；更新之後就能讀。',

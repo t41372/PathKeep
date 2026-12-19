@@ -718,6 +718,46 @@ fn browsing_tasks_page_survives_agent_off_and_pages_terminal_runs() {
     assert!(next["items"][0]["runRef"].as_str().unwrap().ends_with("/501"));
 }
 
+/// A run records what it warned about as coded entries; maintenance runs and archives written
+/// before codes record plain sentences. A row carries either as an entry with a code (empty for
+/// a sentence), every one of them, and a failed run's error: the page writes a row's reason from
+/// these, and an entry without a code once broke the page.
+#[test]
+fn browsing_task_rows_say_what_a_run_missed_and_why_it_failed() {
+    use vault_worker::data_kinds::backups;
+    let f = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    let coded = (0..20)
+        .map(|n| json!({"code":"profile-search-terms-captured","message":"note","profileId":format!("p{n}")}))
+        .chain([json!({"code":"source-unreadable","message":"m","profileId":"chrome"})])
+        .collect::<Vec<_>>();
+    let coded = serde_json::to_string(&coded).unwrap();
+    f.vault().store().write(vault_store::Db::Archive,vault_store::Priority::Interactive,move|s|{
+        s.execute("INSERT INTO runs(id,run_type,started_at,finished_at,trigger,status,warnings_json,error_message)
+            VALUES(601,'maintenance',?1,?1,'manual','failed','[\"an old plain sentence\"]','the disk was full')",[now.as_str()])?;
+        s.execute("INSERT INTO runs(id,run_type,started_at,finished_at,trigger,status,warnings_json)
+            VALUES(602,'backup',?1,?1,'schedule','partial',?2)",vault_store::params![now.as_str(),coded.as_str()])?;
+        s.execute("INSERT INTO runs(id,run_type,started_at,finished_at,trigger,status,warnings_json,error_message)
+            VALUES(603,'backup',?1,?1,'schedule','success','[\"said by a run that finished\"]',NULL)",[now.as_str()])?;
+        Ok(())
+    }).unwrap();
+    let page = backups::tasks(
+        &f.session,
+        from_value(json!({"group":"today","kind":"browsing","limit":10})).unwrap(),
+    )
+    .unwrap();
+    let row = |id: i64| {
+        page["items"].as_array().unwrap().iter().find(|row| row["jobId"] == id).unwrap().clone()
+    };
+    assert_eq!(row(601)["missed"], json!([{"code":"","message":"an old plain sentence"}]));
+    assert_eq!(row(601)["error"], "the disk was full");
+    let missed = row(602)["missed"].as_array().unwrap().clone();
+    assert_eq!(missed.len(), 21, "the profile that was missed is after the notes");
+    assert_eq!(missed[20]["code"], "source-unreadable");
+    assert!(row(602)["error"].is_null());
+    assert!(row(603)["missed"].is_null(), "a run that finished missed nothing");
+}
+
 #[test]
 fn undo_uses_decoded_novelty_and_whole_imported_families() {
     use agent_history::{Archive, Harness, SourceRoot, capture::BackupOptions};

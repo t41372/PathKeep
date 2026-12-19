@@ -23,6 +23,11 @@ pub(super) fn observe(folder: &Path) -> (Option<GitObservation>, Option<Diagnost
             let code = match error {
                 Error::LimitExceeded(_) => "git_file_too_large",
                 Error::InvalidInput(_) => "git_symlink_skipped",
+                // The system's refusal, kept apart because it has a fix: on a Mac, folders
+                // in iCloud Drive or Documents are refused until PathKeep has Full Disk Access.
+                Error::Io(ref cause) if cause.kind() == std::io::ErrorKind::PermissionDenied => {
+                    "git_not_permitted"
+                }
                 _ => "git_unreadable",
             };
             (

@@ -24,10 +24,24 @@ export const backupSchedule = defineMessages({
     changeCustom: 'Change',
     lastRun: 'Last automatic backup',
     lastRunNever: 'None yet',
-    // With more than one kind of data on: each kind's own last success.
+    // With more than one kind of data on: each kind's own.
     lastRunKind: {
       browsing: 'Last automatic backup of browsing history',
       agent: 'Last automatic backup of Agent conversations',
+    },
+    /** How the last automatic backup ended, after its time, when not well. */
+    lastRunOutcome: {
+      partial: 'didn’t finish everything',
+      failed: 'failed',
+      interrupted: 'stopped partway',
+    },
+    /** Opens the run the row names. */
+    seeRun: 'See it',
+    /** Shown while the last automatic backup didn't finish: the last one that did. */
+    lastComplete: 'Last complete automatic backup',
+    lastCompleteKind: {
+      browsing: 'Last complete automatic backup of browsing history',
+      agent: 'Last complete automatic backup of Agent conversations',
     },
     details: 'Details',
     // A problem with the last automatic backup that belongs to one kind.
@@ -302,6 +316,17 @@ export const backupSchedule = defineMessages({
       browsing: '浏览记录上次自动备份',
       agent: 'Agent 对话上次自动备份',
     },
+    lastRunOutcome: {
+      partial: '没有全部做完',
+      failed: '失败',
+      interrupted: '中途停止',
+    },
+    seeRun: '查看',
+    lastComplete: '上次完整的自动备份',
+    lastCompleteKind: {
+      browsing: '浏览记录上次完整的自动备份',
+      agent: 'Agent 对话上次完整的自动备份',
+    },
     details: '详情',
     kindIssue: {
       browsing: {
@@ -541,6 +566,17 @@ export const backupSchedule = defineMessages({
     lastRunKind: {
       browsing: '瀏覽紀錄上次自動備份',
       agent: 'Agent 對話上次自動備份',
+    },
+    lastRunOutcome: {
+      partial: '沒有全部做完',
+      failed: '失敗',
+      interrupted: '中途停止',
+    },
+    seeRun: '查看',
+    lastComplete: '上次完整的自動備份',
+    lastCompleteKind: {
+      browsing: '瀏覽紀錄上次完整的自動備份',
+      agent: 'Agent 對話上次完整的自動備份',
     },
     details: '詳情',
     kindIssue: {

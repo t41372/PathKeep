@@ -20,6 +20,7 @@
  */
 import type { CursorPage, TaskGroup } from './agent-backup'
 import { call } from './shared'
+import type { BackupWarning } from '@/lib/types'
 
 /**
  * A committed write changed the ledger's rows (a run or a queue job began,
@@ -73,6 +74,13 @@ export interface BrowsingTask {
   /** A run's reference (`browsing:<origin>/<id>`); `null` for a queue job. */
   runRef: string | null
   commands: BrowsingTaskCommand[]
+  /**
+   * A run that didn't finish: what it recorded, so its row says what it
+   * missed and why. Absent for every other row.
+   */
+  missed?: BackupWarning[] | null
+  /** A run that failed: the error it stopped on. */
+  error?: string | null
 }
 
 /** Which ledger a row came from, read from its id. */

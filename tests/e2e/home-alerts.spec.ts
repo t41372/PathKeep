@@ -383,11 +383,21 @@ test('a browser the system refuses is named on Home and in Backup, and both clea
     await openHome(page)
     await expect(refusedAlert).toContainText(
       mac
-        ? 'until you give it Full Disk Access'
+        ? 'macOS keeps their history from PathKeep until it has Full Disk Access'
         : 'The system doesn’t let PathKeep open their folders',
     )
     await expect(alerts(page)).not.toContainText('Safari')
-    await refusedAlert.getByRole('link', { name: 'Open Backup' }).click()
+    if (mac) {
+      // The fix is in System Settings, so the alert's button opens that. A
+      // test doesn't open it on the computer it runs on: the button is
+      // there, and Backup is opened by its address.
+      await expect(
+        refusedAlert.getByRole('button', { name: 'Open System Settings' }),
+      ).toBeVisible()
+      await page.goto('/#/browsing/backup')
+    } else {
+      await refusedAlert.getByRole('link', { name: 'Open Backup' }).click()
+    }
     await expect(page).toHaveURL(/#\/browsing\/backup$/)
     await expect(notice).toBeVisible()
     if (mac) {

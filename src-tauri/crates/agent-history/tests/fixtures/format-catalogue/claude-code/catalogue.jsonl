@@ -53,3 +53,43 @@
 {"type":"user","message":{"role":"user","content":"cold meta from coordinator"},"isMeta":true,"origin":{"kind":"coordinator"}}
 {"type":"user","message":{"role":"user","content":"cold meta from peer"},"isMeta":true,"origin":{"kind":"peer"}}
 {"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"cold notification","delivery_id":"fake-notification"}}
+{"type":"data-flow-records","sessionId":"fake-catalogue-session"}
+{"type":"api-request-route","sessionId":"fake-catalogue-session"}
+{"type":"relocated","sessionId":"fake-catalogue-session"}
+{"type":"worktree-state","sessionId":"fake-catalogue-session"}
+{"type":"call-started","sessionId":"fake-catalogue-session"}
+{"type":"data-flow-incomplete","sessionId":"fake-catalogue-session"}
+{"type":"derived-from","sessionId":"fake-catalogue-session"}
+{"type":"fork-context-ref","sessionId":"fake-catalogue-session"}
+{"type":"failed","sessionId":"fake-catalogue-session"}
+{"type":"launched","sessionId":"fake-catalogue-session"}
+{"type":"continued-in","sessionId":"fake-catalogue-session"}
+{"type":"attachment","attachment":{"type":"batching_reminder_sent"}}
+{"type":"attachment","attachment":{"type":"bash_output_audience_note"}}
+{"type":"attachment","attachment":{"type":"critical_system_reminder"}}
+{"type":"attachment","attachment":{"type":"read_truncation_notice"}}
+{"type":"attachment","attachment":{"type":"remote_session_change"}}
+{"type":"attachment","attachment":{"type":"opened_file_in_ide"}}
+{"type":"attachment","attachment":{"type":"structured_output"}}
+{"type":"attachment","attachment":{"type":"diagnostics"}}
+{"type":"attachment","attachment":{"type":"thinking_stripped"}}
+{"type":"attachment","attachment":{"type":"session_cron_carry"}}
+{"type":"attachment","attachment":{"type":"ultra_effort_enter"}}
+{"type":"attachment","attachment":{"type":"ultra_effort_exit"}}
+{"type":"attachment","attachment":{"type":"already_read_file"}}
+{"type":"attachment","attachment":{"type":"inlined_image_paths"}}
+{"type":"attachment","attachment":{"type":"hook_system_message"}}
+{"type":"attachment","attachment":{"type":"auto_mode_exit"}}
+{"type":"attachment","attachment":{"type":"goal_status"}}
+{"type":"attachment","attachment":{"type":"fork_briefing"}}
+{"type":"attachment","attachment":{"type":"hook_cancelled"}}
+{"type":"attachment","attachment":{"type":"hook_non_blocking_error"}}
+{"type":"system","subtype":"model_refusal_fallback"}
+{"type":"system","subtype":"agents_killed"}
+{"type":"system","subtype":"model_refusal_no_fallback"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"fallback","from":"fake-model-a","to":"fake-model-b"}]}}
+{"type":"user","message":{"role":"user","content":"typed in the desktop app"},"promptSource":"sdk","entrypoint":"claude-desktop"}
+{"type":"user","message":{"role":"user","content":"cold continuation"},"origin":{"kind":"auto-continuation"}}
+{"type":"user","message":{"role":"user","content":"typed, origin unclassified"},"origin":{"kind":"unclassified"}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"cold coordinator note","isMeta":true,"origin":{"kind":"coordinator"}}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"cold peer handback","isMeta":true,"origin":{"kind":"peer","from":"fake-peer"}}}

@@ -66,7 +66,7 @@ export const backup = defineMessages({
         fullDiskAccess: {
           title: 'Allow Full Disk Access to back up {browsers}',
           titleUnnamed: 'Allow Full Disk Access to back up your browsers',
-          body: 'macOS keeps their history from PathKeep until you add it in System Settings → Privacy & Security → Full Disk Access. Until then it isn’t backed up.',
+          body: 'macOS keeps their history from PathKeep until you add it in System Settings → Privacy & Security → Full Disk Access. Until then it isn’t backed up. If PathKeep is already in the list, macOS no longer recognizes it since it was updated: remove it with −, add it again with +, then reopen PathKeep.',
         },
         /** Elsewhere the system refuses a browser's folder, named in the lines below. */
         denied: {
@@ -298,7 +298,7 @@ export const backup = defineMessages({
         fullDiskAccess: {
           title: '允许完全磁盘访问权限，才能备份 {browsers}',
           titleUnnamed: '允许完全磁盘访问权限，才能备份你的浏览器',
-          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中加入 PathKeep 之前，macOS 不让它读取这些历史记录，它们也不会被备份。',
+          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中加入 PathKeep 之前，macOS 不让它读取这些历史记录，它们也不会被备份。如果 PathKeep 已经在列表里，那是 PathKeep 更新后 macOS 不再认得它：先用「−」移除，再用「+」加回来，然后重新打开 PathKeep。',
         },
         denied: {
           title: 'PathKeep 读不到 {browsers}',
@@ -525,7 +525,7 @@ export const backup = defineMessages({
         fullDiskAccess: {
           title: '允許「完整磁碟取用權限」，才能備份 {browsers}',
           titleUnnamed: '允許「完整磁碟取用權限」，才能備份你的瀏覽器',
-          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」加入 PathKeep 之前，macOS 不讓它讀取這些歷史記錄，它們也不會被備份。',
+          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」加入 PathKeep 之前，macOS 不讓它讀取這些歷史記錄，它們也不會被備份。如果 PathKeep 已經在清單裡，那是 PathKeep 更新後 macOS 不再認得它：先用「−」移除，再用「+」加回來，然後重新打開 PathKeep。',
         },
         denied: {
           title: 'PathKeep 讀不到 {browsers}',
