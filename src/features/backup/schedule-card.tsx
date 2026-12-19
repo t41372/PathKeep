@@ -11,10 +11,12 @@
  */
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { CloseNotice } from '@/components/app/close-notice'
 import { SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useNow } from '@/lib/hooks/use-now'
 import { useFormat, useI18n } from '@/lib/i18n'
 import {
@@ -145,6 +147,23 @@ export function ScheduleCard() {
   const next = nextScheduledBackupOfAny(status, now)
   const platform = normalizePlatform(status?.platform)
   const changeMode = applySupported && active ? 'update' : 'install'
+  // Closed, it stays away while the scheduler is in the same state.
+  const attention = useClosedNotice(
+    'schedule:attention',
+    status
+      ? applySupported && needsSchedulerReview(status)
+        ? status.installState
+        : null
+      : undefined,
+  )
+
+  function fixScheduler() {
+    setIntent(
+      status?.installState === 'legacy-install-detected'
+        ? { kind: 'legacy' }
+        : { kind: 'set', hours: savedHours, mode: 'reinstall' },
+    )
+  }
 
   function choose(choice: Choice) {
     if (choice === value) return
@@ -219,21 +238,30 @@ export function ScheduleCard() {
             {t(
               `backup.schedule.state.${installStates[status.installState] ?? 'manual'}`,
             )}
+            {/* Closing the box puts its words away, not the only repair. */}
+            {attention.closed && (
+              <Button
+                size="xs"
+                variant="outline"
+                className="ml-2 font-sans"
+                onClick={fixScheduler}
+              >
+                {t('backup.schedule.attention.repair')}
+              </Button>
+            )}
           </Row>
         </div>
       )}
-      {status && applySupported && needsSchedulerReview(status) && (
-        <Attention
-          status={status}
-          onFix={() =>
-            setIntent(
-              status.installState === 'legacy-install-detected'
-                ? { kind: 'legacy' }
-                : { kind: 'set', hours: savedHours, mode: 'reinstall' },
-            )
-          }
-        />
-      )}
+      {status &&
+        applySupported &&
+        needsSchedulerReview(status) &&
+        !attention.closed && (
+          <Attention
+            status={status}
+            onClose={attention.close}
+            onFix={fixScheduler}
+          />
+        )}
       {status && !applySupported && (
         <div className="flex flex-col gap-2 rounded-lg bg-muted p-3 text-[13px]">
           <span className="font-medium">
@@ -280,9 +308,11 @@ export function ScheduleCard() {
 function Attention({
   status,
   onFix,
+  onClose,
 }: {
   status: ScheduleStatus
   onFix: () => void
+  onClose: () => void
 }) {
   const { t } = useI18n()
   const body =
@@ -303,6 +333,11 @@ function Attention({
       <Button size="sm" variant="outline" onClick={onFix}>
         {t('backup.schedule.attention.repair')}
       </Button>
+      <CloseNotice
+        title={t('backup.schedule.attention.title')}
+        onClose={onClose}
+        className="mt-1"
+      />
     </div>
   )
 }

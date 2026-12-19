@@ -6,10 +6,12 @@
  * conversations…" when a repair can help.
  *
  * Responsibilities: the words (`kind-damage.ts` picks them) and the
- * buttons. Not responsible for: the retry itself (`use-retry-store.ts`) or
+ * buttons, with an X where the screen lets it be put away (the card; on the
+ * backup page it is the page). Not responsible for: the retry itself (`use-retry-store.ts`) or
  * the repair (`features/agent-repair/`, opened over the current screen).
  */
 import { CircleAlert } from 'lucide-react'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Button } from '@/components/ui/button'
 import type { DataKindRow } from '@/lib/backend-client/data-kinds'
 import { useI18n } from '@/lib/i18n'
@@ -22,11 +24,13 @@ export function StoreDamage({
   row,
   onRetry,
   busy = false,
+  onClose,
 }: {
   space: DataSpace
   row: DataKindRow
   onRetry: () => void
   busy?: boolean
+  onClose?: () => void
 }) {
   const { t } = useI18n()
   const openRepair = useOpenAgentRepair()
@@ -64,6 +68,13 @@ export function StoreDamage({
           </Button>
         )}
       </div>
+      {onClose && (
+        <CloseNotice
+          title={t('dataKinds.damage.title', { name: t(space.name) })}
+          onClose={onClose}
+          className="mt-1"
+        />
+      )}
     </div>
   )
 }

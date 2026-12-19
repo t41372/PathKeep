@@ -23,10 +23,12 @@ import {
   HardDriveDownload,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { PageHeader, PageScroll } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { desktopClient } from '@/lib/backend-client/desktop'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useNow } from '@/lib/hooks/use-now'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useAgentKind } from '@/lib/queries/agent-backup'
@@ -112,6 +114,10 @@ export default function TasksPage() {
     agentKind.row !== undefined &&
     agentKind.row.state !== 'off' &&
     agentKind.row.availability === 'unavailable'
+  const unavailableNote = useClosedNotice(
+    'tasks:agent-unavailable',
+    agentKind.row === undefined ? undefined : unavailable ? '' : null,
+  )
 
   return (
     <PageScroll>
@@ -138,13 +144,14 @@ export default function TasksPage() {
           </>
         }
       />
-      {unavailable && (
-        <p
+      {unavailable && !unavailableNote.closed && (
+        <div
           role="status"
-          className="rounded-xl border bg-card px-4 py-3 text-[13px] text-muted-foreground"
+          className="flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-[13px] text-muted-foreground"
         >
-          {t('tasks.groups.agentUnavailable')}
-        </p>
+          <p className="min-w-0 flex-1">{t('tasks.groups.agentUnavailable')}</p>
+          <CloseNotice onClose={unavailableNote.close} className="-my-0.5" />
+        </div>
       )}
       <TaskGroupCard
         group="attention"
