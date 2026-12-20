@@ -34,11 +34,16 @@ import {
   type ProviderDraft,
 } from './providers'
 
-/** What reading a saved service's model list found. */
+/**
+ * What reading a saved service's model list found. `not-embedding`: semantic
+ * search's service lists the model, but as a chat model (LM Studio runs some
+ * embedding models' MLX builds that way), so it won't make embeddings with it.
+ */
 export type ProviderCheck =
   | { kind: 'checking' }
   | { kind: 'found' }
   | { kind: 'missing' }
+  | { kind: 'not-embedding' }
   | { kind: 'unreachable'; message: string }
 
 function masterStaysOn(ai: AiSettings) {
@@ -88,10 +93,13 @@ export function useAiProviders(purpose: AiProviderPurpose = 'llm') {
         providerId: provider.id,
         apiRootOnly: true,
       })
+      const listed = models.find((model) => model.id === provider.defaultModel)
       settle({
-        kind: models.some((model) => model.id === provider.defaultModel)
-          ? 'found'
-          : 'missing',
+        kind: !listed
+          ? 'missing'
+          : provider.purpose === 'embedding' && listed.kind === 'chat'
+            ? 'not-embedding'
+            : 'found',
       })
     } catch (reason) {
       settle({ kind: 'unreachable', message: describeError(reason) })

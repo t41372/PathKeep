@@ -1,18 +1,26 @@
 /**
- * An OpenAI-compatible embeddings service on 127.0.0.1, for
- * `semantic-index.spec`: each input's vector counts its words, each word in a
- * slot picked by its hash, so texts that share words are close and a search
- * for a page's words finds that page. A query in Qwen3-Embedding's form
+ * An embeddings service on 127.0.0.1 that answers the way LM Studio 0.4.31
+ * does, for the specs that set up semantic search with a service of one's
+ * own: each input's vector counts its words, each word in a slot picked by
+ * its hash, so texts that share words are close and a search for a page's
+ * words finds that page. A query in Qwen3-Embedding's form
  * (`Instruct: …\nQuery:…`) counts only the words after `Query:`: the
  * instruction tells a real model what to look for, it is not looked for.
+ *
+ * Only a model it lists as `embeddings` (loaded or not) gets vectors. For a
+ * model it lists as anything else (LM Studio lists an MLX build of an
+ * embedding model as `llm`) or does not list at all, it answers
+ * `POST /v1/embeddings` as LM Studio does: HTTP 400 with
+ * `{"error":"No models loaded. Please load a model in the developer page or use the 'lms load' command."}`,
+ * at once, never held.
  *
  * It can answer a few requests and then hold every later one until
  * `release()`, so a build stops half way for as long as a test needs, with
  * no timing involved; `holdAfter(n)` does it again later. Every text it
  * answered for is kept, in order; a held request whose app went away before
  * the release is never answered and not kept. `requests()` counts every
- * embeddings request that arrived, answered or not, and `requestsFor(model)`
- * those that named one model.
+ * embeddings request that arrived, answered, refused, held or dropped, and
+ * `requestsFor(model)` those that named one model.
  *
  * It answers the rest the way LM Studio does: its models at `/api/v0/models`
  * (with their kind, whether loaded, and their context lengths) and at
@@ -49,7 +57,7 @@ export interface FakeEmbeddings {
   held(): number
   /** The texts those requests carry: which pages or questions wait. */
   heldInputs(): string[]
-  /** Every embeddings request that arrived, answered, held or dropped. */
+  /** Every embeddings request that arrived, answered, refused, held or dropped. */
   requests(): number
   /** Those requests that named `model`. */
   requestsFor(model: string): number
@@ -61,6 +69,16 @@ export interface FakeEmbeddings {
 }
 
 const INSTRUCTED_QUERY = /^Instruct: [^\n]*\nQuery:/
+
+/**
+ * What LM Studio 0.4.31 answers, with HTTP 400, to embeddings for a model it
+ * does not list as an embedding model, whether it lists it as a chat model
+ * or not at all.
+ */
+const LM_STUDIO_NO_EMBEDDING_MODEL = {
+  error:
+    "No models loaded. Please load a model in the developer page or use the 'lms load' command.",
+}
 
 /** Word counts in hashed slots, scaled to length 1. */
 export function fakeEmbeddingVector(text: string, dimensions: number) {
@@ -128,6 +146,14 @@ export async function startFakeEmbeddings({
       }
       const model = body.model ?? ''
       arrivedFor.set(model, (arrivedFor.get(model) ?? 0) + 1)
+      const embeds = models.some(
+        (listed) => listed.id === model && listed.type === 'embeddings',
+      )
+      if (!embeds) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(LM_STUDIO_NO_EMBEDDING_MODEL))
+        return
+      }
       const texts =
         typeof body.input === 'string' ? [body.input] : (body.input ?? [])
       const answer = () => {

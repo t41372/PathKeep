@@ -245,6 +245,9 @@ export default defineConfig({
         'lock.spec.ts',
         'mcp-log.spec.ts',
         'security.spec.ts',
+        // Leaves a cancelled index build, as backup.spec (before it by name)
+        // leaves one.
+        'semantic-chat-model.spec.ts',
         'settings-durability.spec.ts',
         'site-category.spec.ts',
         // After lock.spec, so App Lock is on for the preview that locks.

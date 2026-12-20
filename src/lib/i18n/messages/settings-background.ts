@@ -113,6 +113,10 @@ export const settingsBackground = defineMessages({
         user: 'Paused by you.',
         service:
           'Paused because the service could not run the model: {message}',
+        serviceNotEmbedding:
+          'Paused because the service treats {model} as a chat model. Choose an embedding model in Settings › AI.',
+        serviceNoModel:
+          'Paused because the service has no model called {model}. Choose another model in Settings › AI.',
         queue: 'Paused with all background work.',
       },
     },
@@ -336,6 +340,10 @@ export const settingsBackground = defineMessages({
       pausedBy: {
         user: '你暂停了它。',
         service: '服务没能运行模型，已暂停：{message}',
+        serviceNotEmbedding:
+          '服务把 {model} 当成聊天模型，已暂停。请在“设置 › AI”里选一个嵌入模型。',
+        serviceNoModel:
+          '服务上没有叫 {model} 的模型，已暂停。请在“设置 › AI”里换一个模型。',
         queue: '随所有后台工作一起暂停。',
       },
     },
@@ -555,6 +563,10 @@ export const settingsBackground = defineMessages({
       pausedBy: {
         user: '你暫停了它。',
         service: '服務沒能執行模型，已暫停：{message}',
+        serviceNotEmbedding:
+          '服務把 {model} 當成聊天模型，已暫停。請在「設定 › AI」裡選一個嵌入模型。',
+        serviceNoModel:
+          '服務上沒有叫 {model} 的模型，已暫停。請在「設定 › AI」裡換一個模型。',
         queue: '隨所有背景工作一起暫停。',
       },
     },
