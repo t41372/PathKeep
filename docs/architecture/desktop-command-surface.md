@@ -165,6 +165,70 @@ After a matching `done`, built-in setup submits this `build_ai_index` command pa
 
 The response is the usual `AiIndexReport` with `jobId`. Both transports share the owner's completion record. Only a successful transfer for this archive can authorize this form of the request. The saved selection is checked again at enqueue. A repeated request returns the first job ID even after completion. Ordinary builds omit `transferId`. Wipe clears the archive's records and process exit clears all records.
 
+### AI provider checks
+
+`list_ai_provider_models` returns an array. With `purpose: "embedding"`, `requestFormat: "lm-studio"`
+and `apiRootOnly: true`, the saved-service check first requires a readable `GET {root}/models`
+at the exact API root used for embeddings. A wrong path still fails. Only those IDs are returned.
+A second read of `/api/v0/models` at the same origin supplies `kind` by exact ID. A missing match,
+unrecognized type or unavailable native list leaves `kind` as `"unknown"`, even for an ID containing
+“embed”. The saved-service check leaves the three load and context fields null.
+
+```json
+{
+  "id": "qwen3-embedding-0.6b-dwq",
+  "kind": "chat",
+  "loaded": null,
+  "loadedContextLength": null,
+  "maxContextLength": null
+}
+```
+
+`test_ai_provider_connection` runs one probe. After an LM Studio embedding refusal, the native
+list determines the model diagnosis before any text classification. Successful embeddings and
+transport failures skip this lookup. The same rule applies to [index service pauses](semantic-index-control.md#service-pauses).
+
+| Native list entry for the exact ID     | Saved check for a root ID | Probe after refusal                            |
+| -------------------------------------- | ------------------------- | ---------------------------------------------- |
+| Absent                                 | `kind: "unknown"`         | `bad-model`                                    |
+| `llm` or `vlm`                         | `kind: "chat"`            | `not-embedding-model` with `modelKind: "chat"` |
+| `embeddings`, loaded or unloaded       | `kind: "embedding"`       | Usual error classification                     |
+| Unknown type or unreadable native list | `kind: "unknown"`         | Usual error classification                     |
+
+The report always names the configured `model`. Only `not-embedding-model` adds `modelKind`.
+A successful report has `errorCode: null`. The complete error vocabulary is `provider-disabled`,
+`secret-missing`, `rate-limited`, `unsupported-capability`, `bad-model`, `not-embedding-model`,
+`bad-endpoint`, `network-error` and `provider-error`.
+
+```json
+{
+  "providerId": "embed",
+  "purpose": "embedding",
+  "model": "qwen3-embedding-0.6b-dwq",
+  "modelKind": "chat",
+  "ok": false,
+  "latencyMs": 12,
+  "capabilities": {
+    "supportsChat": false,
+    "supportsEmbeddings": true,
+    "supportsStreaming": false,
+    "supportsToolUse": false,
+    "supportsStructuredOutput": false
+  },
+  "llmCapabilities": null,
+  "errorCode": "not-embedding-model",
+  "actionHint": null,
+  "retryHint": null,
+  "warnings": [],
+  "message": "No models loaded. Please load a model in the developer page or use the 'lms load' command."
+}
+```
+
+For any service, a transport failure uses `network-error`. An unclassified service reply uses
+`provider-error`, even if its text mentions a refused connection. The service text in `message`
+is the trimmed string at `error` or `error.message`, otherwise the trimmed response body.
+Use the codes for localized advice. `message` is diagnostic text.
+
 ### Free the browsing semantic index
 
 | Command                       | Request                                             | Response                                     |

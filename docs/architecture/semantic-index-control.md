@@ -75,8 +75,8 @@ service added or changed while the archive is open is seen. Explicit run-now use
 lock attempt and returns status when another build owns it. Build status excludes clear-only jobs
 and prefers a running build over other matching work.
 
-Only progress that saved a piece renews retry attempts. Typed embedding-service errors survive anyhow contexts;
-exhausted retries pause with the complete error chain. A drain stays alive while a queued retry
+Only progress that saved a piece renews retry attempts. Typed embedding-service errors survive
+added context. Exhausted retries pause the build. A drain stays alive while a queued retry
 waits for its `available_at`, without depending on UI polling: it sleeps until the earliest due
 time, capped at 30 seconds, and exits when paused or no queued index job remains. Local database,
 configuration and consistency errors remain failures.
@@ -87,6 +87,53 @@ still-chosen pair, a change committed while the build ran gets an update of its 
 job or a clear creates none. At the start of every index job and after each one that succeeds,
 the index of every model other than the chosen one and the one searches read is removed, ledger
 row and files; so once the chosen model's index is complete, every other model's goes.
+
+### Service pauses
+
+The [provider check](desktop-command-surface.md#ai-provider-checks) and a refused batch use the
+same LM Studio model diagnosis. A batch with `bad-model` or `not-embedding-model` from the model
+list pauses the build on that attempt, with no backoff or automatic retry. A refusal without a
+model diagnosis keeps the existing retry budget. A regular build makes up to three attempts,
+waiting 30 seconds before the second and 60 seconds before the third.
+
+When the build pauses, `semanticIndex.build` and the corresponding `AiQueueJob` in `recentJobs` and `list_ai_jobs`
+both carry `pausedBy: "service"`. The job keeps its queue `errorCode: "service-unavailable"`.
+The service's own text appears in `pauseMessage` on the build and `errorMessage` on the job.
+A transport failure retains its diagnostic chain.
+
+```json
+{
+  "jobId": 1,
+  "state": "paused",
+  "pausedBy": "service",
+  "pauseMessage": "No models loaded. Please load a model in the developer page or use the 'lms load' command.",
+  "modelError": {
+    "errorCode": "not-embedding-model",
+    "model": "qwen3-embedding-0.6b-dwq",
+    "modelKind": "chat"
+  },
+  "progress": { "phase": "pages", "done": 0, "total": 1, "made": 0 },
+  "done": 0,
+  "total": 1
+}
+```
+
+Both objects use the same optional `modelError`. For an absent ID its value is
+`{"errorCode":"bad-model","model":"text-embedding-qwen3-embedding-0.6b"}`. Omit the field
+without a list diagnosis and on all other states, including a queued retry.
+
+The queue saves `modelError` in `ai_jobs.payload_json` in the same transaction as the pause and
+message. Each later service failure replaces it with its own answer, or removes it. Reads return
+it only while the build is paused by the service, and new readers must keep that rule: a build
+cancelled while paused keeps the old diagnosis in its payload, through a replay. Only its next
+service failure replaces it. Replay resets the attempt count and, for a build paused by the
+service, clears the diagnosis. If the model is still missing or still listed as chat, the first
+attempt after replay pauses again.
+Older jobs default to no diagnosis. The v0.5 reader ignores the extra member after handoff.
+The field follows the Intelligence database through open, snapshot, restore, encryption changes
+and wipe. Move exports omit that database. No index files or schema change. The worker test
+`service_pause_keeps_the_model_verdict_in_settings_and_tasks_until_replay` checks the stored
+reason through both reads and replay.
 
 ## Files on disk
 

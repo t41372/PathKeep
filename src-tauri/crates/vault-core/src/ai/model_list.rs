@@ -12,11 +12,11 @@
 //! - Google: `GET /v1beta/models`, with the methods each supports and its input limit.
 //! - Anything else OpenAI-compatible: `GET /models` under the API root, ids only.
 //!
-//! `api_root_only` reads LM Studio and Ollama the last way too: the list under the exact root
-//! their requests use, so checking a saved service catches an address that only reaches the server.
+//! `api_root_only` requires IDs from the exact request root. LM Studio's native list can
+//! enrich an embedding check with kinds only after that address check succeeds.
 
 use super::provider::openai_api_root;
-use crate::models::{AiModelKind, AiProviderModel, AiRequestFormat};
+use crate::models::{AiModelKind, AiProviderModel, AiProviderPurpose, AiRequestFormat};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::{collections::HashMap, time::Duration};
@@ -30,6 +30,7 @@ pub async fn list_provider_models(
     base_url: Option<&str>,
     api_key: Option<&str>,
     api_root_only: bool,
+    purpose: &AiProviderPurpose,
 ) -> Result<Vec<AiProviderModel>> {
     let client = reqwest::Client::builder()
         .timeout(LIST_TIMEOUT)
@@ -39,10 +40,18 @@ pub async fn list_provider_models(
     let root = service_root(format, base_url)?;
     let mut models = match format {
         AiRequestFormat::LmStudio | AiRequestFormat::Ollama if api_root_only => {
-            parse_openai(&fetch.get(&format!("{root}/models")).await?)?
+            let mut ids = parse_openai(&fetch.get(&format!("{root}/models")).await?)?;
+            if *format == AiRequestFormat::LmStudio && *purpose == AiProviderPurpose::Embedding {
+                // An ID containing "embed" can still be a chat model. Never guess on this check.
+                let kinds = fetch.lm_studio_kinds(&root).await.unwrap_or_default();
+                for model in &mut ids {
+                    model.kind = kinds.get(&model.id).copied().unwrap_or(AiModelKind::Unknown);
+                }
+            }
+            ids
         }
         AiRequestFormat::LmStudio => {
-            match fetch.get(&format!("{}/api/v0/models", origin(&root))).await {
+            match fetch.lm_studio(&root).await {
                 Ok(body) => parse_lm_studio(&body)?,
                 // LM Studio before 0.3.6 has only the OpenAI-compatible list.
                 Err(_) => parse_openai(&fetch.get(&format!("{root}/models")).await?)?,
@@ -61,6 +70,33 @@ pub async fn list_provider_models(
         b.loaded.unwrap_or(false).cmp(&a.loaded.unwrap_or(false)).then_with(|| a.id.cmp(&b.id))
     });
     Ok(models)
+}
+
+/// LM Studio gives a missing model and a loaded chat model the same refusal. Only its
+/// native listing can explain the difference. A failed lookup leaves the original error intact.
+#[cfg(not(test))]
+pub(super) async fn embedding_model_error(
+    client: &reqwest::Client,
+    runtime: &super::AiProviderRuntime,
+) -> Option<crate::EmbeddingModelError> {
+    use crate::EmbeddingModelError;
+    let config = &runtime.config;
+    if config.request_format != AiRequestFormat::LmStudio
+        || config.purpose != AiProviderPurpose::Embedding
+    {
+        return None;
+    }
+    let fetch = Fetch { client, api_key: runtime.api_key_for_transport() };
+    let root = service_root(&config.request_format, config.base_url.as_deref()).ok()?;
+    let kinds = fetch.lm_studio_kinds(&root).await.ok()?;
+    let model = &config.default_model;
+    match kinds.get(model).copied() {
+        None => Some(EmbeddingModelError::BadModel { model: model.clone() }),
+        Some(model_kind @ AiModelKind::Chat) => {
+            Some(EmbeddingModelError::NotEmbeddingModel { model: model.clone(), model_kind })
+        }
+        Some(AiModelKind::Embedding | AiModelKind::Unknown) => None,
+    }
 }
 
 /// The root every request of `format`'s model list goes under: the API root of `base_url`, or the
@@ -119,6 +155,7 @@ pub async fn chat_context_length(
         runtime.config.base_url.as_deref(),
         runtime.api_key_for_transport(),
         false,
+        &AiProviderPurpose::Llm,
     )
     .await
     .ok()?;
@@ -149,9 +186,19 @@ struct Fetch<'a> {
 }
 
 impl Fetch<'_> {
+    async fn lm_studio(&self, root: &str) -> Result<Vec<u8>> {
+        self.get(&format!("{}/api/v0/models", origin(root))).await
+    }
+
+    async fn lm_studio_kinds(&self, root: &str) -> Result<HashMap<String, AiModelKind>> {
+        let models = parse_lm_studio(&self.lm_studio(root).await?)?;
+        Ok(models.into_iter().map(|model| (model.id, model.kind)).collect())
+    }
+
     /// An OpenAI-style read: the key, when there is one, as a bearer token.
     async fn get(&self, url: &str) -> Result<Vec<u8>> {
-        let request = self.client.get(url);
+        // A failed embedding request reuses its client, whose batch timeout is much longer.
+        let request = self.client.get(url).timeout(LIST_TIMEOUT);
         let request = match self.api_key {
             Some(key) => request.bearer_auth(key),
             None => request,

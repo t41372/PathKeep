@@ -807,6 +807,7 @@ pub fn list_ai_provider_models(
         base_url,
         key.as_deref(),
         request.api_root_only,
+        &request.purpose,
     ))
 }
 
