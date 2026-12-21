@@ -3902,3 +3902,9 @@ Codex 讀過 v0.6.0 全部改動後，用戶挑了九條要修。
 - 12 月 18 日之後發布的三個 Wasmtime 公告讓每個 PR 的供應鏈檢查失敗：在 async fiber 上巢狀進入 Wasm 時堆疊上限被重設、訪客可以讓主程式中止（0691），Winch 的 `table.copy`／`table.fill`／`table.init`（0692），另一個執行緒的 GC 漏掉 Wasm 堆疊上的根（0693）。PathKeep 的 code-mode 沙盒用 Cranelift、開著 `async`，沒有開 Winch 和 GC，所以對得上的是第一個。
 - `Cargo.toml` 的下限改成 48.0.12。鎖定檔只改 Wasmtime 與 Cranelift 那一族 32 個套件自己的版本與 checksum；`cargo update` 另外會把十一處 `windows-sys` 和一處 `itertools` 換成舊版，那些照舊不動（CI 不建 Windows，換了沒人驗）。`cargo metadata --locked` 通過，供應鏈檢查通過，沒有新增例外。
 - 沒有在本機編譯或跑沙盒的測試，交給 GitHub 上的檢查。
+
+## 2026-12-21 — hast-util-raw 升到 9.2.2，不再用有漏洞的 parse5 7（GHSA-wp8c-jm64-5g84）（Claude）
+
+- 新的公告：parse5 8.1.1 以前的版本，遇到某些不成對的代理字元（surrogate）會卡死。它讓每個 PR 的 JS 套件檢查失敗。PathKeep 用得到這段程式：`streamdown` 顯示對話和 Ask 回答裡的 HTML 時，會經過 `rehype-raw`、`hast-util-raw`、parse5。
+- `hast-util-raw` 9.2.2 改用 parse5 8，而 8.1.1 本來就在鎖定檔裡。只手動改這一個套件，並拿掉它自己帶的 parse5 7.3.0 和 entities 6.0.1；`package.json` 沒有改。
+- `bun audit` 沒有公告了；格式、lint、翻譯、型別和 Vitest 都過。用 11 段 HTML（沒關的標籤、表格、`<script>`、`javascript:` 連結、不成對的代理字元等）比對升級前後畫出來的結果，完全一樣。
