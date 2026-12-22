@@ -24,7 +24,7 @@ use super::provider::l2_normalize;
 use super::traits::{
     EmbeddingDescriptor, EmbeddingDtype, EmbeddingPooling, EmbeddingProvider, EmbeddingRole,
 };
-use super::{AiProviderRuntime, AiRequestFormat};
+use super::{AiProviderRuntime, AiRequestFormat, EmbeddingServiceError};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -284,57 +284,41 @@ pub(super) fn build_embeddings_request(
     }
 }
 
-/// Turns one `/v1/embeddings` HTTP outcome into vectors, or surfaces the PROVIDER's OWN error.
-///
-/// Always compiled (not behind the network cfg) so the test stub decodes through it too. A
-/// NON-success status (the provider's
-/// real 401/403/429/5xx — e.g. a key-enforcing cloud server rejecting a missing/invalid key)
-/// surfaces verbatim, carrying the server's own response body, NOT a synthetic PathKeep
-/// precondition. A success status decodes + normalizes the vectors. `status_code` is the numeric
-/// HTTP status (e.g. `401`); `success` mirrors `StatusCode::is_success` so the pure helper does not
-/// need the reqwest status type.
+/// A transport failure can include the URL in its diagnostic. Digits in the address
+/// (for example, 429 in the port) say nothing about the HTTP status.
+pub(super) fn is_transport_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<reqwest::Error>())
+}
+
+/// Preserve the status and original cause for diagnostics, and the service's words for IPC.
+/// LM Studio can also return a 2xx error envelope on a wrong API path.
 pub(super) fn embeddings_response_to_vectors(
     status_code: u16,
     success: bool,
     body: &[u8],
     expected_count: usize,
-) -> Result<Vec<Vec<f32>>> {
+) -> Result<Vec<Vec<f32>>, EmbeddingServiceError> {
     if !success {
         let detail = String::from_utf8_lossy(body);
-        return Err(super::EmbeddingServiceError::wrap(anyhow::anyhow!(
-            "embeddings request failed with status {status_code}: {detail}"
-        )));
+        return Err(EmbeddingServiceError::reply(
+            anyhow::anyhow!("embeddings request failed with status {status_code}: {detail}"),
+            super::provider::service_message(&detail),
+        ));
     }
-    if let Some(said) = service_error(body) {
-        return Err(super::EmbeddingServiceError::wrap(anyhow::anyhow!(
-            "the embedding service answered with an error: {said}"
-        )));
+    // A server may include "error": null beside its vectors.
+    if let Ok(reply) = serde_json::from_slice::<serde_json::Value>(body)
+        && reply.get("data").is_none()
+        && let Some(error) = reply.get("error").filter(|value| !value.is_null())
+    {
+        let message = super::provider::error_text(error)
+            .map(str::to_owned)
+            .unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_owned());
+        return Err(EmbeddingServiceError::reply(
+            anyhow::anyhow!("the embedding service answered with an error: {message}"),
+            message,
+        ));
     }
-    decode_response_body(body, expected_count).map_err(super::EmbeddingServiceError::wrap)
-}
-
-/// The error a service put in a successful (2xx) reply instead of vectors.
-///
-/// LM Studio answers a path it does not serve with HTTP 200 and
-/// `{"error":"Unexpected endpoint or method. (POST /embeddings)"}`; OpenAI-style servers put
-/// `{"error":{"message":…}}`. Only a reply with an `error` and no `data` counts, so a server
-/// that sends `"error": null` beside its vectors still works.
-fn service_error(body: &[u8]) -> Option<String> {
-    let reply: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let reply = reply.as_object()?;
-    if reply.contains_key("data") {
-        return None;
-    }
-    match reply.get("error")? {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(message) => Some(message.clone()),
-        error => Some(
-            error
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .map_or_else(|| error.to_string(), str::to_owned),
-        ),
-    }
+    decode_response_body(body, expected_count).map_err(EmbeddingServiceError::new)
 }
 
 /// The start of a reply that could not be read as vectors, for the error that says so.
@@ -384,7 +368,7 @@ async fn embed_impl(
                 if error.is_builder() {
                     anyhow::Error::from(error)
                 } else {
-                    super::EmbeddingServiceError::wrap(error.into())
+                    EmbeddingServiceError::wrap(error.into())
                 }
             })
             .context("sending embeddings request")?;
@@ -392,14 +376,23 @@ async fn embed_impl(
         let bytes = response
             .bytes()
             .await
-            .map_err(|error| super::EmbeddingServiceError::wrap(error.into()))
+            .map_err(|error| EmbeddingServiceError::wrap(error.into()))
             .context("reading embeddings response body")?;
-        out.extend(embeddings_response_to_vectors(
+        match embeddings_response_to_vectors(
             status.as_u16(),
             status.is_success(),
             &bytes,
             chunk.len(),
-        )?);
+        ) {
+            Ok(vectors) => out.extend(vectors),
+            Err(mut error) => {
+                if error.message.is_some() {
+                    error.model_error =
+                        super::model_list::embedding_model_error(&client, &provider.runtime).await;
+                }
+                return Err(error.into());
+            }
+        }
     }
     Ok(out)
 }

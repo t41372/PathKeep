@@ -151,6 +151,7 @@ function ModelPicker({ index }: { index: SemanticIndex }) {
           // The new model needs its own index; the row offers to build it.
           onModelChanged={() => void index.chooseModel(index.modelId)}
           hasIndex={index.status.indexedItems > 0}
+          pausedFor={index.build?.modelError ?? null}
         />
       ) : (
         <InAppModel index={index} />

@@ -382,10 +382,17 @@ export interface AiProviderConnectionTestReport {
   latencyMs: number
   capabilities: AiProviderCapabilityReport
   llmCapabilities?: LlmProviderCapabilityReport | null
+  /**
+   * `not-embedding-model`: the service lists the model as one that can't make
+   * embeddings (LM Studio's chat models); `bad-model`: it doesn't list it.
+   */
   errorCode?: string | null
+  /** With `not-embedding-model` only: what the service lists the model as. */
+  modelKind?: AiModelKind | null
   actionHint?: string | null
   retryHint?: string | null
   warnings: string[]
+  /** The service's own words when it answered; the error chain when it didn't. */
   message: string
 }
 
@@ -414,6 +421,8 @@ export interface AiQueueJob {
   indexProgress?: IndexBuildProgress | null
   /** Who paused it, when its state is `paused`. */
   pausedBy?: IndexBuildPause | null
+  /** Why the service can't make its embeddings, when it paused it and its model list says. */
+  modelError?: EmbeddingModelError | null
 }
 
 /** One semantic index: the service it was made with and the model. */
@@ -421,6 +430,17 @@ export interface EmbeddingIndexRef {
   providerId: string
   model: string
 }
+
+/**
+ * Why the embeddings service can't use the chosen model, from its model list:
+ * it doesn't list the model, or lists it as a model of another kind (LM Studio
+ * runs some embedding models' MLX builds as chat models). Only these two say
+ * the person has to choose another model; any other refusal may clear by
+ * itself.
+ */
+export type EmbeddingModelError =
+  | { errorCode: 'bad-model'; model: string }
+  | { errorCode: 'not-embedding-model'; model: string; modelKind: AiModelKind }
 
 /**
  * Who paused an index build: `user` (the pause button), `service` (the
@@ -450,6 +470,8 @@ export interface IndexBuildJob {
   pausedBy?: IndexBuildPause | null
   /** The service's own words when `pausedBy` is `service`. */
   pauseMessage?: string | null
+  /** Why, when the service paused it and its model list says. */
+  modelError?: EmbeddingModelError | null
   /** The chosen model's index build, while it is queued, running or paused. */
   progress: IndexBuildProgress
   /** Pages read in the current phase. */

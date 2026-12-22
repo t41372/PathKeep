@@ -107,7 +107,7 @@ test('the connection test says why it could not connect, and an edited key fixes
     await page.getByRole('button', { name: 'Test connection' }).click()
     await expect(
       page.getByText(
-        'Could not connect. The service did not accept the API key. Check the key and test again.',
+        'The service did not accept the API key. Check the key and test again.',
       ),
     ).toBeVisible({ timeout: 30_000 })
 
@@ -135,7 +135,7 @@ test('the connection test says why it could not connect, and an edited key fixes
     await page.getByRole('button', { name: 'Test connection' }).click()
     await expect(
       page.getByText(
-        `Could not connect. Could not reach ${nowhere}. Check the address and that the service is running.`,
+        `Could not reach ${nowhere}. Check the address and that the service is running.`,
       ),
     ).toBeVisible({ timeout: 30_000 })
   } finally {

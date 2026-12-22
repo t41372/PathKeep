@@ -20,7 +20,10 @@ import { cn } from '@/lib/cn'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useSnapshot } from '@/lib/queries/app'
-import { BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID } from '@/lib/types'
+import {
+  BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID,
+  type IndexBuildJob,
+} from '@/lib/types'
 import { presentIndexProgress } from '../ai-setup/index-progress'
 import { RebuildDialog } from './rebuild-dialog'
 import type { SemanticIndex } from './semantic-row'
@@ -120,10 +123,7 @@ export function IndexState({ index }: { index: SemanticIndex }) {
           )}
         >
           {byService
-            ? t('settingsAi.semantic.pausedByService', {
-                name: index.service?.name ?? chosenName(index),
-                message: build.pauseMessage ?? '',
-              })
+            ? servicePause(t, build, index.service?.name ?? chosenName(index))
             : byQueue
               ? t('settingsAi.semantic.pausedByQueue')
               : progress.total === null
@@ -357,6 +357,31 @@ export function AutoUpdate({ index }: { index: SemanticIndex }) {
       />
     </div>
   )
+}
+
+/**
+ * Why the service paused the build. When its model list says the model is
+ * missing or isn't an embedding model, say that and what to do: waiting
+ * won't change it, the person has to choose another model. Otherwise its own
+ * words.
+ */
+function servicePause(
+  t: ReturnType<typeof useI18n>['t'],
+  build: IndexBuildJob,
+  name: string,
+) {
+  const reason = build.modelError
+  if (reason?.errorCode === 'not-embedding-model')
+    return t('settingsAi.semantic.pausedNotEmbedding', {
+      name,
+      model: reason.model,
+    })
+  if (reason?.errorCode === 'bad-model')
+    return t('settingsAi.semantic.pausedNoModel', { name, model: reason.model })
+  return t('settingsAi.semantic.pausedByService', {
+    name,
+    message: build.pauseMessage ?? '',
+  })
 }
 
 /** The chosen model, by its short name. */

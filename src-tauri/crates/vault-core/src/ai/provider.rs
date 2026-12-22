@@ -26,7 +26,8 @@ use super::llm::rig_llm_capabilities;
 use super::read_model::provider_capabilities;
 use super::traits::{EmbeddingDescriptor, EmbeddingDtype, EmbeddingPooling, EmbeddingRole};
 use super::*;
-use crate::models::LlmProviderCapabilityReport;
+use crate::models::{EmbeddingModelError, LlmProviderCapabilityReport};
+use rig_core::error::ProviderError;
 
 /// Test-only synthetic dimension used by the deterministic embedding stubs.
 ///
@@ -315,9 +316,28 @@ pub(super) fn provider_connection_report_from_probe(
             ..AiProviderConnectionTestReport::default()
         }),
         Err(error) => {
-            // The whole chain: the reason ("connection refused") is below the client's message.
+            let embedding = error.downcast_ref::<EmbeddingServiceError>();
+            let rig = error.downcast_ref::<ProviderError>();
+            let reply = embedding.and_then(|e| e.message.clone()).or_else(|| {
+                rig.and_then(ProviderError::provider_response_body).map(service_message)
+            });
+            let diagnostic = format!("{error:#}");
+            let mut model_kind = None;
             let (error_code, action_hint, retry_hint) =
-                classify_provider_error(&format!("{error:#}"));
+                match embedding.and_then(|e| e.model_error.as_ref()) {
+                    Some(EmbeddingModelError::BadModel { .. }) => bad_model(),
+                    Some(EmbeddingModelError::NotEmbeddingModel { model_kind: kind, .. }) => {
+                        model_kind = Some(*kind);
+                        (Some("not-embedding-model".into()), None, None)
+                    }
+                    None if matches!(rig, Some(ProviderError::Http(_)))
+                        || (embedding.is_some()
+                            && super::embedding_external::is_transport_error(&error)) =>
+                    {
+                        network_error()
+                    }
+                    None => classify_provider_error(&diagnostic, reply.is_some()),
+                };
             Ok(AiProviderConnectionTestReport {
                 provider_id: provider.config.id.clone(),
                 purpose: match provider.config.purpose {
@@ -325,6 +345,7 @@ pub(super) fn provider_connection_report_from_probe(
                     AiProviderPurpose::Llm => "llm".to_string(),
                 },
                 model: provider.config.default_model.clone(),
+                model_kind,
                 ok: false,
                 latency_ms,
                 capabilities,
@@ -333,8 +354,7 @@ pub(super) fn provider_connection_report_from_probe(
                 action_hint,
                 retry_hint,
                 warnings: Vec::new(),
-                // The whole chain: the service's own words are often below our context.
-                message: format!("{error:#}"),
+                message: reply.unwrap_or(diagnostic),
             })
         }
     }
@@ -372,12 +392,43 @@ pub(super) fn validate_provider(
     Ok(())
 }
 
+/// The two OpenAI-compatible error shapes. Anything else stays in its original wire form.
+pub(super) fn error_text(error: &serde_json::Value) -> Option<&str> {
+    error.as_str().or_else(|| error.get("message")?.as_str()).map(str::trim)
+}
+
+pub(super) fn service_message(body: &str) -> String {
+    let reply = serde_json::from_str::<serde_json::Value>(body).ok();
+    reply
+        .as_ref()
+        .and_then(|value| error_text(value.get("error")?))
+        .unwrap_or_else(|| body.trim())
+        .to_owned()
+}
+
+fn bad_model() -> (Option<String>, Option<String>, Option<String>) {
+    (
+        Some("bad-model".to_string()),
+        Some("Select a valid default model for this provider.".to_string()),
+        Some("Save the model selection and test again.".to_string()),
+    )
+}
+
+fn network_error() -> (Option<String>, Option<String>, Option<String>) {
+    (
+        Some("network-error".to_string()),
+        Some("Check the base URL, local daemon, or network path for this provider.".to_string()),
+        Some("Retry after the endpoint is reachable.".to_string()),
+    )
+}
+
 /// Maps raw provider failures into the stable action/retry hints shown in the UI.
 ///
 /// Settings and worker surfaces need consistent failure language regardless of which
 /// provider produced the original transport/model error.
 pub(super) fn classify_provider_error(
     message: &str,
+    received_reply: bool,
 ) -> (Option<String>, Option<String>, Option<String>) {
     let normalized = message.to_lowercase();
     if normalized.contains("enable provider") {
@@ -421,11 +472,7 @@ pub(super) fn classify_provider_error(
         );
     }
     if normalized.contains("model") && normalized.contains("not found") {
-        return (
-            Some("bad-model".to_string()),
-            Some("Select a valid default model for this provider.".to_string()),
-            Some("Save the model selection and test again.".to_string()),
-        );
+        return bad_model();
     }
     // LM Studio's answer to a path it does not serve, and a plain 404 from anyone else: the
     // address reaches a server, but not its OpenAI-compatible API.
@@ -436,20 +483,15 @@ pub(super) fn classify_provider_error(
             Some("Save the address and test again.".to_string()),
         );
     }
-    // "error sending request" is how the HTTP client says nothing answered at the address.
-    if normalized.contains("timed out")
-        || normalized.contains("dns")
-        || normalized.contains("refused")
-        || normalized.contains("network")
-        || normalized.contains("error sending request")
+    // A reply such as "refused by engine" proves that the service answered.
+    if !received_reply
+        && (normalized.contains("timed out")
+            || normalized.contains("dns")
+            || normalized.contains("refused")
+            || normalized.contains("network")
+            || normalized.contains("error sending request"))
     {
-        return (
-            Some("network-error".to_string()),
-            Some(
-                "Check the base URL, local daemon, or network path for this provider.".to_string(),
-            ),
-            Some("Retry after the endpoint is reachable.".to_string()),
-        );
+        return network_error();
     }
     (
         Some("provider-error".to_string()),

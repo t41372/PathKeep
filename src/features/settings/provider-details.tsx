@@ -21,13 +21,17 @@ import {
 import { Button } from '@/components/ui/button'
 import { ProviderDialog } from '@/features/ai-setup/provider-dialog'
 import { isLocalProvider } from '@/features/ai-setup/providers'
-import type { useAiProviders } from '@/features/ai-setup/use-ai-providers'
+import type {
+  ProviderCheck,
+  useAiProviders,
+} from '@/features/ai-setup/use-ai-providers'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useSnapshot } from '@/lib/queries/app'
 import type {
   AiProviderConfig,
   AiProviderConnectionTestReport,
+  EmbeddingModelError,
 } from '@/lib/types'
 
 /** The reasons `classify_provider_error` gives, each said in the user's language. */
@@ -36,6 +40,7 @@ const TEST_ERRORS = [
   'network-error',
   'rate-limited',
   'bad-model',
+  'not-embedding-model',
   'bad-endpoint',
   'unsupported-capability',
   'provider-disabled',
@@ -44,7 +49,9 @@ const TEST_ERRORS = [
 /**
  * Why a connection test failed, from the reason the backend classified (its
  * own message is English and technical); the message itself only when the
- * reason is unknown.
+ * reason is unknown, which is then the service's own words. Each reason says
+ * what happened by itself, so none of them starts with "Could not connect":
+ * that is `network-error`'s to say, when nothing answered.
  */
 function testFailure(
   t: ReturnType<typeof useI18n>['t'],
@@ -59,7 +66,33 @@ function testFailure(
   return t(`settingsAi.provider.testErrors.${code}`, {
     address: provider.baseUrl ?? '',
     model: report.model || provider.defaultModel,
+    name: provider.name,
   })
+}
+
+/** What reading the saved service's model list found, in a sentence. */
+function checkText(
+  t: ReturnType<typeof useI18n>['t'],
+  checked: ProviderCheck,
+  provider: AiProviderConfig,
+) {
+  const said = { name: provider.name, model: provider.defaultModel }
+  switch (checked.kind) {
+    case 'checking':
+      return t('settingsAi.provider.checking', said)
+    case 'found':
+      return t('settingsAi.provider.checkOk', said)
+    case 'missing':
+      return t('settingsAi.provider.checkNoModel', said)
+    // The same sentence as the connection test's, which comes to it.
+    case 'not-embedding':
+      return t('settingsAi.provider.testErrors.not-embedding-model', said)
+    case 'unreachable':
+      return t('settingsAi.provider.checkFailed', {
+        name: provider.name,
+        message: checked.message,
+      })
+  }
 }
 
 export function ProviderDetails({
@@ -67,6 +100,7 @@ export function ProviderDetails({
   providers,
   onModelChanged,
   hasIndex = false,
+  pausedFor = null,
 }: {
   provider: AiProviderConfig
   providers: ReturnType<typeof useAiProviders>
@@ -74,6 +108,11 @@ export function ProviderDetails({
   onModelChanged?: () => void
   /** Semantic search has an index made with this service, which removing it gives up. */
   hasIndex?: boolean
+  /**
+   * Why semantic search's index build is paused, when the service's model
+   * list said: the build's own line says it, and it stays after a restart.
+   */
+  pausedFor?: EmbeddingModelError | null
 }) {
   const { t } = useI18n()
   const format = useFormat()
@@ -96,6 +135,7 @@ export function ProviderDetails({
     report instanceof Error
       ? {
           ok: false,
+          // The test itself could not run; nothing was asked of the service.
           text: t('settingsAi.provider.testFailed', {
             message: describeError(report),
           }),
@@ -109,35 +149,22 @@ export function ProviderDetails({
                 ms: report.latencyMs ?? 0,
               }),
             }
-          : {
-              ok: false,
-              text: t('settingsAi.provider.testFailed', {
-                message: testFailure(t, report, provider),
-              }),
-            }
+          : { ok: false, text: testFailure(t, report, provider) }
         : null
   const checked = result ? null : providers.checks[provider.id]
-  const checkLine = checked && {
-    ok: checked.kind === 'found',
-    busy: checked.kind === 'checking',
-    text:
-      checked.kind === 'checking'
-        ? t('settingsAi.provider.checking', { name: provider.name })
-        : checked.kind === 'found'
-          ? t('settingsAi.provider.checkOk', {
-              name: provider.name,
-              model: provider.defaultModel,
-            })
-          : checked.kind === 'missing'
-            ? t('settingsAi.provider.checkNoModel', {
-                name: provider.name,
-                model: provider.defaultModel,
-              })
-            : t('settingsAi.provider.checkFailed', {
-                name: provider.name,
-                message: checked.message,
-              }),
-  }
+  // What saving found, unless the paused build below already says the same:
+  // the same sentence twice is noise. A test's answer always shows.
+  const saidBelow =
+    pausedFor?.model === provider.defaultModel &&
+    ((checked?.kind === 'not-embedding' &&
+      pausedFor.errorCode === 'not-embedding-model') ||
+      (checked?.kind === 'missing' && pausedFor.errorCode === 'bad-model'))
+  const checkLine = checked &&
+    !saidBelow && {
+      ok: checked.kind === 'found',
+      busy: checked.kind === 'checking',
+      text: checkText(t, checked, provider),
+    }
 
   return (
     <div className="flex flex-col gap-2 border-t pt-3 text-[13px]">

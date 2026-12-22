@@ -410,7 +410,7 @@ pub fn provider_connection_failure_report(
     config: &AiProviderConfig,
     message: &str,
 ) -> AiProviderConnectionTestReport {
-    let (error_code, action_hint, retry_hint) = classify_provider_error(message);
+    let (error_code, action_hint, retry_hint) = classify_provider_error(message, false);
     AiProviderConnectionTestReport {
         provider_id: config.id.clone(),
         purpose: match config.purpose {
@@ -418,6 +418,7 @@ pub fn provider_connection_failure_report(
             AiProviderPurpose::Llm => "llm".to_string(),
         },
         model: config.default_model.clone(),
+        model_kind: None,
         ok: false,
         latency_ms: 0,
         capabilities: provider_capabilities(config),

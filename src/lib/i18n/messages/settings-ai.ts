@@ -210,6 +210,10 @@ export const settingsAi = defineMessages({
       pausedByUser: 'Paused at {done} of {total} pages.',
       pausedByService:
         '{name} could not run the model, so building the index is paused. It said: {message}',
+      pausedNotEmbedding:
+        '{name} treats {model} as a chat model, so building the index is paused. Press Edit and choose an embedding model from the list.',
+      pausedNoModel:
+        '{name} has no model called {model}, so building the index is paused. Press Edit and choose one from the list.',
       pausedByQueue:
         'All background work is paused. Building the index goes on when it resumes.',
       actionFailed: 'Could not do that. {message}',
@@ -238,7 +242,7 @@ export const settingsAi = defineMessages({
       test: 'Test connection',
       testing: 'Testing…',
       testOk: 'Connected to {model} in {ms} ms.',
-      testFailed: 'Could not connect. {message}',
+      testFailed: 'Could not run the test. {message}',
       testErrors: {
         'secret-missing':
           'The service did not accept the API key. Check the key and test again.',
@@ -248,6 +252,8 @@ export const settingsAi = defineMessages({
           'The service is limiting requests right now. Try again in a while.',
         'bad-model':
           'The service has no model called {model}. Check the model name.',
+        'not-embedding-model':
+          '{name} treats {model} as a chat model, so it can’t build the index. Press Edit and choose an embedding model from the list.',
         'bad-endpoint':
           '{address} reaches a server, but not its API. For LM Studio and Ollama the address usually ends in /v1, like http://localhost:1234/v1.',
         'unsupported-capability': 'This service cannot be used for this.',
@@ -602,6 +608,10 @@ export const settingsAi = defineMessages({
       pausedByUser: '已暂停：{done} / {total} 个页面。',
       pausedByService:
         '{name} 没能运行这个模型，建立索引已暂停。它的回复：{message}',
+      pausedNotEmbedding:
+        '{name} 把 {model} 当成聊天模型，建立索引已暂停。点“编辑”，从列表里选一个嵌入模型。',
+      pausedNoModel:
+        '{name} 上没有叫 {model} 的模型，建立索引已暂停。点“编辑”，从列表里选一个模型。',
       pausedByQueue: '所有后台工作都已暂停，恢复后会继续建立索引。',
       actionFailed: '没能完成这个操作。{message}',
       autoUpdate: '每次备份后更新索引',
@@ -626,12 +636,14 @@ export const settingsAi = defineMessages({
       test: '测试连接',
       testing: '测试中…',
       testOk: '已连接到 {model}，耗时 {ms} 毫秒。',
-      testFailed: '无法连接。{message}',
+      testFailed: '没能完成测试。{message}',
       testErrors: {
         'secret-missing': '服务不接受这个 API 密钥。检查密钥后再测试一次。',
         'network-error': '连不上 {address}。检查地址，以及服务是否在运行。',
         'rate-limited': '服务暂时限制了请求，稍后再试。',
         'bad-model': '服务上没有名为 {model} 的模型。检查模型名称。',
+        'not-embedding-model':
+          '{name} 把 {model} 当成聊天模型，不能用它建立索引。点“编辑”，从列表里选一个嵌入模型。',
         'bad-endpoint':
           '{address} 有服务在运行，但不是它的 API 地址。LM Studio 和 Ollama 的地址通常以 /v1 结尾，例如 http://localhost:1234/v1。',
         'unsupported-capability': '这个服务不能用在这里。',
@@ -982,6 +994,10 @@ export const settingsAi = defineMessages({
       pausedByUser: '已暫停：{done} / {total} 個頁面。',
       pausedByService:
         '{name} 沒能執行這個模型，建立索引已暫停。它的回覆：{message}',
+      pausedNotEmbedding:
+        '{name} 把 {model} 當成聊天模型，建立索引已暫停。按「編輯」，從清單裡選一個嵌入模型。',
+      pausedNoModel:
+        '{name} 上沒有叫 {model} 的模型，建立索引已暫停。按「編輯」，從清單裡選一個模型。',
       pausedByQueue: '所有背景工作都已暫停，恢復後會繼續建立索引。',
       actionFailed: '沒能完成這個操作。{message}',
       autoUpdate: '每次備份後更新索引',
@@ -1006,12 +1022,14 @@ export const settingsAi = defineMessages({
       test: '測試連線',
       testing: '測試中…',
       testOk: '已連線到 {model}，耗時 {ms} 毫秒。',
-      testFailed: '無法連線。{message}',
+      testFailed: '沒能完成測試。{message}',
       testErrors: {
         'secret-missing': '服務不接受這個 API 金鑰。檢查金鑰後再測試一次。',
         'network-error': '連不上 {address}。檢查位址，以及服務是否在執行。',
         'rate-limited': '服務暫時限制了請求，稍後再試。',
         'bad-model': '服務上沒有叫 {model} 的模型。檢查模型名稱。',
+        'not-embedding-model':
+          '{name} 把 {model} 當成聊天模型，不能用它建立索引。按「編輯」，從清單裡選一個嵌入模型。',
         'bad-endpoint':
           '{address} 有服務在執行，但不是它的 API 位址。LM Studio 和 Ollama 的位址通常以 /v1 結尾，例如 http://localhost:1234/v1。',
         'unsupported-capability': '這個服務不能用在這裡。',

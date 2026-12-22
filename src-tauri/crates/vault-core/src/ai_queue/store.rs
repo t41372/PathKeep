@@ -33,6 +33,7 @@ pub(crate) fn enqueue_index_job(
         AiJobPayload::Index {
             request: request.clone(),
             model: model.map(str::to_owned),
+            model_error: None,
             progress: crate::IndexBuildProgress::default(),
         },
         paused,
@@ -409,6 +410,22 @@ pub(crate) fn mark_ai_job_succeeded(
     Ok(updated == 1)
 }
 
+/// Include a changed diagnosis in the same guarded write as the attempt outcome. Read
+/// progress from the current payload, since it may have advanced since the worker claimed it.
+fn payload_with_model_error(
+    connection: &Session<'_>,
+    job_id: i64,
+    reason: Option<crate::EmbeddingModelError>,
+) -> Result<Option<String>> {
+    let mut payload = load_ai_job_payload(connection, job_id)?;
+    let AiJobPayload::Index { model_error, .. } = &mut payload else { return Ok(None) };
+    if *model_error == reason {
+        return Ok(None);
+    }
+    *model_error = reason;
+    Ok(Some(serde_json::to_string(&payload)?))
+}
+
 /// Marks a running AI job as failed and decides whether it should retry.
 pub(crate) fn mark_ai_job_failed(
     connection: &Session<'_>,
@@ -432,6 +449,12 @@ pub(crate) fn mark_ai_job_failed(
         now.to_rfc3339()
     };
     let service_unavailable = failure.error_code.as_deref() == Some("service-unavailable");
+    // Save the model diagnosis with the service pause so both survive a restart.
+    let payload = if service_unavailable {
+        payload_with_model_error(connection, job_id, failure.model_error.clone())?
+    } else {
+        None
+    };
     let next_state = if paused || (service_unavailable && !should_retry) {
         AiQueueJobState::Paused
     } else if should_retry {
@@ -451,7 +474,8 @@ pub(crate) fn mark_ai_job_failed(
              available_at = ?5,
              finished_at = CASE WHEN ?1 = 'failed' THEN ?4 ELSE NULL END,
              error_code = ?6,
-             error_message = ?7
+             error_message = ?7,
+             payload_json = COALESCE(?9, payload_json)
          WHERE id = ?8
            AND state = 'running'
            AND stop_requested = 0",
@@ -464,6 +488,7 @@ pub(crate) fn mark_ai_job_failed(
             if paused && !service_unavailable { None } else { failure.error_code.as_deref() },
             failure.error_message.as_str(),
             job_id,
+            payload,
         ],
     )?;
     index_control::mark_incomplete(connection, job_id)?;
@@ -533,6 +558,11 @@ pub(crate) fn replay_ai_job(
     ) {
         anyhow::bail!("Only failed, cancelled, stale, or paused AI jobs can be replayed.");
     }
+    let payload = if job.model_error.is_some() {
+        payload_with_model_error(connection, job_id, None)?
+    } else {
+        None
+    };
     let now = now_rfc3339();
     connection.execute(
         "UPDATE ai_jobs
@@ -548,7 +578,8 @@ pub(crate) fn replay_ai_job(
             lease_expires_at = NULL,
             stop_requested = 0,
             error_code = NULL,
-            error_message = NULL
+            error_message = NULL,
+            payload_json = COALESCE(?4, payload_json)
          WHERE id = ?3",
         params![
             encode_job_state(if paused {
@@ -558,6 +589,7 @@ pub(crate) fn replay_ai_job(
             }),
             now,
             job_id,
+            payload,
         ],
     )?;
     load_ai_job(connection, job_id)
@@ -656,11 +688,11 @@ pub(crate) fn load_ai_job(connection: &Session<'_>, job_id: i64) -> Result<AiQue
         .query_one(
             "SELECT id, job_type, state, priority, attempt, max_attempts, run_id, summary,
                     created_at, available_at, started_at, finished_at, heartbeat_at,
-                    error_code, error_message
+                    error_code, error_message, payload_json
              FROM ai_jobs
              WHERE id = ?1",
             [job_id],
-            decode_ai_job_row,
+            |row| decode_ai_job_row(row, false),
         )
         .with_context(|| format!("loading AI job {job_id}"))
 }
@@ -770,8 +802,8 @@ fn mark_stale_jobs(connection: &Session<'_>, stale_after_seconds: i64) -> Result
     )? as usize)
 }
 
-fn decode_ai_job_row(row: &Row) -> vault_store::Result<AiQueueJob> {
-    Ok(AiQueueJob {
+fn decode_ai_job_row(row: &Row, with_progress: bool) -> vault_store::Result<AiQueueJob> {
+    let mut job = AiQueueJob {
         id: row.get(0)?,
         job_type: row.get(1)?,
         state: row.get(2)?,
@@ -797,23 +829,26 @@ fn decode_ai_job_row(row: &Row) -> vault_store::Result<AiQueueJob> {
         } else {
             None
         },
-        // The row-only decode (no `payload_json`) leaves progress unknown; the status path uses
-        // `decode_ai_job_row_with_progress` fills this from an index job's payload.
+        model_error: None,
         index_progress: None,
-    })
-}
-
-/// Decodes one queue row with the progress an index job keeps in `payload_json` (column 15). A
-/// payload that fails to parse leaves it `None` rather than failing the whole status read.
-pub(super) fn decode_ai_job_row_with_progress(row: &Row) -> vault_store::Result<AiQueueJob> {
-    let mut job = decode_ai_job_row(row)?;
-    let payload_json: String = row.get(15)?;
-    if let Ok(AiJobPayload::Index { progress, .. }) =
-        serde_json::from_str::<AiJobPayload>(&payload_json)
+    };
+    // A corrupt payload must not prevent reading the rest of the queue.
+    let service_pause = job.paused_by == Some(crate::IndexBuildPause::Service);
+    if (with_progress || service_pause)
+        && let Ok(AiJobPayload::Index { progress, model_error, .. }) =
+            serde_json::from_str(&row.get::<String>(15)?)
     {
-        job.index_progress = Some(progress);
+        job.index_progress = with_progress.then_some(progress);
+        if service_pause {
+            job.model_error = model_error;
+        }
     }
     Ok(job)
+}
+
+/// Include progress on status and task list reads.
+pub(super) fn decode_ai_job_row_with_progress(row: &Row) -> vault_store::Result<AiQueueJob> {
+    decode_ai_job_row(row, true)
 }
 
 fn parse_rfc3339(value: &str) -> Result<DateTime<Utc>> {

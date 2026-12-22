@@ -129,7 +129,7 @@ test('an LM Studio service is set up from its own address and model list', async
     await page.getByRole('button', { name: 'Test connection' }).click()
     await expect(
       page.getByText(
-        `Could not connect. ${wrong} reaches a server, but not its API. For LM Studio and Ollama the address usually ends in /v1, like http://localhost:1234/v1.`,
+        `${wrong} reaches a server, but not its API. For LM Studio and Ollama the address usually ends in /v1, like http://localhost:1234/v1.`,
       ),
     ).toBeVisible({ timeout: 30_000 })
 

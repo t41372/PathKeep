@@ -37,6 +37,9 @@ pub enum AiJobPayload {
         /// Freeze model identity without changing the archive schema.
         #[serde(default)]
         model: Option<String>,
+        /// Preserve the reason for an immediate service pause until replay.
+        #[serde(default, rename = "modelError", skip_serializing_if = "Option::is_none")]
+        model_error: Option<crate::EmbeddingModelError>,
         /// Where the build is, for the screens. A build started again goes on from what its index
         /// files hold, not from this. Jobs written before it start at `Planning`.
         #[serde(default)]
@@ -62,6 +65,7 @@ pub struct StoredAiJob {
 pub struct AiJobFailure {
     pub error_code: Option<String>,
     pub error_message: String,
+    pub model_error: Option<crate::EmbeddingModelError>,
     pub retryable: bool,
     pub retry_after_seconds: u64,
     pub summary: Option<String>,
