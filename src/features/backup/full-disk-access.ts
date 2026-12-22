@@ -1,19 +1,31 @@
 /**
- * Opens macOS System Settings at Full Disk Access, the one permission Safari
- * backups need. Shared by the Sources card and the run sheet so both offer the
- * same fix and report a failure the same way.
+ * Asks for the steps that give PathKeep Full Disk Access, macOS's one switch
+ * for every browser it guards. Home, Backup's sources, a run's warnings and
+ * onboarding all call this, so each offers the same fix.
+ *
+ * Not responsible for the steps themselves (`full-disk-access-guide.tsx`).
  */
-import { toast } from 'sonner'
-import { supportClient } from '@/lib/backend-client/support'
-import { describeError } from '@/lib/errors'
-import { macosFullDiskAccessSettingsUrl } from '@/lib/platform-guidance'
+import { useSyncExternalStore } from 'react'
 
-export function openFullDiskAccess(failed: string) {
-  return supportClient
-    .openExternalUrl(macosFullDiskAccessSettingsUrl)
-    .catch((error) => {
-      toast.error(failed, {
-        description: describeError(error, 'open_external_url'),
-      })
-    })
+const listeners = new Set<() => void>()
+let open = false
+
+export function setFullDiskAccessGuide(next: boolean) {
+  open = next
+  for (const listener of listeners) listener()
+}
+
+export function openFullDiskAccessGuide() {
+  setFullDiskAccessGuide(true)
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export function useFullDiskAccessGuide() {
+  return useSyncExternalStore(subscribe, () => open)
 }

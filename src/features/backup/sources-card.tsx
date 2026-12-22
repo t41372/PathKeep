@@ -52,7 +52,7 @@ import { queryKeys } from '@/lib/query'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
 import { isMacOsHost } from '@/lib/runtime'
 import type { BrowserDiscoveryIssue } from '@/lib/types'
-import { openFullDiskAccess } from './full-disk-access'
+import { openFullDiskAccessGuide } from './full-disk-access'
 import {
   refusedBrowsers,
   sourceList,
@@ -440,13 +440,7 @@ function AccessNotice({
         </span>
       </div>
       {mac && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            void openFullDiskAccess(t('backup.sources.grantFailed'))
-          }
-        >
+        <Button size="sm" variant="outline" onClick={openFullDiskAccessGuide}>
           {t('backup.sources.grant')}
         </Button>
       )}

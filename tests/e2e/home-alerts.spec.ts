@@ -388,11 +388,10 @@ test('a browser the system refuses is named on Home and in Backup, and both clea
     )
     await expect(alerts(page)).not.toContainText('Safari')
     if (mac) {
-      // The fix is in System Settings, so the alert's button opens that. A
-      // test doesn't open it on the computer it runs on: the button is
-      // there, and Backup is opened by its address.
+      // The alert's button opens the steps for System Settings; Backup is
+      // opened by its address.
       await expect(
-        refusedAlert.getByRole('button', { name: 'Open System Settings' }),
+        refusedAlert.getByRole('button', { name: 'Grant access…' }),
       ).toBeVisible()
       await page.goto('/#/browsing/backup')
     } else {
@@ -401,7 +400,9 @@ test('a browser the system refuses is named on Home and in Backup, and both clea
     await expect(page).toHaveURL(/#\/browsing\/backup$/)
     await expect(notice).toBeVisible()
     if (mac) {
-      await expect(sources.getByRole('button', { name: 'Grant' })).toBeVisible()
+      await expect(
+        sources.getByRole('button', { name: 'Grant access…' }),
+      ).toBeVisible()
     }
     // Both chosen Chrome profiles stay listed and say why; Firefox is read.
     // The browser's own row holds its profiles' rows, so it is left out.

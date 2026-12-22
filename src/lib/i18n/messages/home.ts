@@ -13,9 +13,8 @@ export const home = defineMessages({
       openSchedule: 'Open schedule settings',
       /** An automatic backup that didn't finish: opens its run. */
       openRun: 'See this backup',
-      /** A Mac's Full Disk Access pane, where macOS's refusal is lifted. */
-      openFullDiskAccess: 'Open System Settings',
-      openSettingsFailed: 'System Settings didn’t open',
+      /** Opens the steps that lift macOS's refusal. */
+      grantAccess: 'Grant access…',
       /** After the reasons an alert names, the ones its run lists too. */
       moreReasons_one: 'And {count} more.',
       moreReasons_other: 'And {count} more.',
@@ -27,7 +26,7 @@ export const home = defineMessages({
         title: 'PathKeep can’t read {browsers}',
         titleUnnamed: 'PathKeep can’t read your browsers',
         detail:
-          'macOS keeps their history from PathKeep until it has Full Disk Access, and until then it isn’t backed up. After every update of PathKeep, macOS no longer recognizes it: in the list, remove PathKeep with −, add it again with +, then reopen PathKeep.',
+          'macOS keeps their history from PathKeep until it has Full Disk Access, and until then it isn’t backed up. After every update of PathKeep, macOS no longer recognizes it, and access has to be granted again.',
       },
       /** Browsers whose folders the system won't let PathKeep open (not macOS). */
       browsersDenied: {
@@ -135,8 +134,7 @@ export const home = defineMessages({
       openSecurity: '打开安全设置',
       openSchedule: '打开排程设置',
       openRun: '查看这次备份',
-      openFullDiskAccess: '打开系统设置',
-      openSettingsFailed: '没能打开系统设置',
+      grantAccess: '授权…',
       moreReasons_one: '还有 {count} 项。',
       moreReasons_other: '还有 {count} 项。',
       reasonCount: '{count} × {reason}',
@@ -145,7 +143,7 @@ export const home = defineMessages({
         title: '读不到 {browsers} 的历史',
         titleUnnamed: '读不到浏览器的历史',
         detail:
-          'PathKeep 有完全磁盘访问权限之前，macOS 不让它读这些历史，这期间它们不会被备份。PathKeep 每次更新后，macOS 都不再认得它：在列表里先用「−」移除 PathKeep，再用「+」加回来，然后重新打开 PathKeep。',
+          'PathKeep 有完全磁盘访问权限之前，macOS 不让它读这些历史，这期间它们不会被备份。PathKeep 每次更新后，macOS 都不再认得它，要重新授权。',
       },
       browsersDenied: {
         title: '读不到 {browsers} 的历史',
@@ -250,8 +248,7 @@ export const home = defineMessages({
       openSecurity: '打開安全性設定',
       openSchedule: '打開排程設定',
       openRun: '查看這次備份',
-      openFullDiskAccess: '打開系統設定',
-      openSettingsFailed: '沒能打開系統設定',
+      grantAccess: '授權…',
       moreReasons_one: '還有 {count} 項。',
       moreReasons_other: '還有 {count} 項。',
       reasonCount: '{count} × {reason}',
@@ -260,7 +257,7 @@ export const home = defineMessages({
         title: '讀不到 {browsers} 的歷史',
         titleUnnamed: '讀不到瀏覽器的歷史',
         detail:
-          'PathKeep 有完整磁碟取用權限之前，macOS 不讓它讀這些歷史，這段期間它們不會被備份。PathKeep 每次更新後，macOS 都不再認得它：在清單裡先用「−」移除 PathKeep，再用「+」加回來，然後重新打開 PathKeep。',
+          'PathKeep 有「完全取用磁碟」權限之前，macOS 不讓它讀這些歷史，這段期間它們不會被備份。PathKeep 每次更新後，macOS 都不再認得它，要重新授權。',
       },
       browsersDenied: {
         title: '讀不到 {browsers} 的歷史',

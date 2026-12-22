@@ -479,7 +479,7 @@ export const agentTasks = defineMessages({
       empty: '空檔案：裡面還沒有對話。',
       git: '讀不到專案的 .git，這次沒記下它屬於哪個 repo。對話已經存下了。',
       gitNotPermitted:
-        '系統不讓 PathKeep 讀專案的 .git，所以沒記下它屬於哪個 repo。對話已經存下了。在 Mac 上，iCloud 雲碟和「文件」裡的資料夾要先給 PathKeep 完整磁碟取用權限；不需要這些資訊的話，關掉「備份時也讀專案資料夾的 .git」。',
+        '系統不讓 PathKeep 讀專案的 .git，所以沒記下它屬於哪個 repo。對話已經存下了。在 Mac 上，iCloud 雲碟和「文件」裡的資料夾要先給 PathKeep「完全取用磁碟」權限；不需要這些資訊的話，關掉「備份時也讀專案資料夾的 .git」。',
       damaged: '有一部分讀不了，例如壞掉或被截斷的一行；其餘的都讀了。',
       details: '工作階段的資訊缺了或壞了；讀得到的都讀了。',
       format: '格式 PathKeep 還讀不懂；更新之後就能讀。',

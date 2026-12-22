@@ -160,10 +160,10 @@
 - [ ] **WORK-AH-ANTIGRAVITY-RESUME** — 等對話能證明 CLI 產品版本，再驗證綁定原工具資料夾的接續指令。
 - [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
 - [ ] **WORK-AH-DEFERRAL-E2E** — 「檔案一直在變，留到下次」只有 Rust 測試證明。E2E 需要一個只在測試版本存在的延遲，放在 `writer.rs` 檢查檔案與複製之間（現有的測試延遲在檔案之間，測試寫入者只能和讀取賽跑）。DeepSeek 附件「存下的內容和名稱不符」同樣只有 Rust 測試：E2E 可在 wipe 之前加一個 v4 對話，附件放錯的位元組。
-- [ ] **WORK-BROWSER-REALDATA-CHECK** — 瀏覽器備份審查沒驗到這台電腦主要用的瀏覽器：macOS 擋下了 Chrome、Edge、Brave、Firefox 的資料夾與 Safari 的 `History.db`（Codex 與 Claude Code 的終端機都讀不到），真實資料只驗到 Atlas、Comet（8 個資料庫，6 個是空的）與 Takeout。要做時，用戶先給終端機完整磁碟取用權限；APFS 複製各瀏覽器的歷史資料庫，只看結構與數量，逐條驗證審查只靠原始碼推論的假設（Chrome 新分頁開啟的造訪與 opener、同一網址同一時間的造訪、編號斷號、Firefox 造訪類型、Safari 從 iCloud 同步來的造訪等）。用戶 2026-12-01：「先別管，之後再說吧」。
+- [ ] **WORK-BROWSER-REALDATA-CHECK** — 瀏覽器備份審查沒驗到這台電腦主要用的瀏覽器：macOS 擋下了 Chrome、Edge、Brave、Firefox 的資料夾與 Safari 的 `History.db`（Codex 與 Claude Code 的終端機都讀不到），真實資料只驗到 Atlas、Comet（8 個資料庫，6 個是空的）與 Takeout。要做時，用戶先給終端機「完全取用磁碟」權限；APFS 複製各瀏覽器的歷史資料庫，只看結構與數量，逐條驗證審查只靠原始碼推論的假設（Chrome 新分頁開啟的造訪與 opener、同一網址同一時間的造訪、編號斷號、Firefox 造訪類型、Safari 從 iCloud 同步來的造訪等）。用戶 2026-12-01：「先別管，之後再說吧」。
 
 - [ ] **WORK-SOURCE-ACCESS-EDGES** — 讀不到瀏覽器時的說明還沒涵蓋的兩種情況（2026-12-02，修「警告只說 Safari」時記下）
-  - macOS 上，資料夾本身的權限不對（一般的檔案權限，不是隱私權設定）也被說成要完整磁碟取用權限：後端目前分不出兩者，給權限也沒用。
+  - macOS 上，資料夾本身的權限不對（一般的檔案權限，不是隱私權設定）也被說成要「完全取用磁碟」權限：後端目前分不出兩者，給權限也沒用。
   - 已選的 Chromium 設定檔，掃描時讀得到、備份時才被拒：只出現在這次備份的警告裡，來源清單與首頁的提醒不會點名它。
 - [ ] **WORK-BROWSER-DIRECT-ARRIVAL-CORRECTION** — Browser Direct 匯入時，`ingest/mod.rs` 的 `name_openers_in` 丟掉「到達方式被更正」的旗標，只更正到達方式的匯入不會排洞察重建。
 - [ ] **WORK-AH-SQLITE-EVIDENCE-GROWTH** — 最大的對話資料庫新增一步後，重寫含 `steps` 結尾的 4 MiB 分片（壓縮後 728,428 bytes）與結尾紀錄（79 bytes），新增 728,507 bytes，約 728 KB；活躍對話每小時備份且變更量相近時，每次約增這麼多。評估縮小 SQLite 證據分片及依內容決定分片邊界（content-defined chunking）。
@@ -1395,7 +1395,7 @@
 - [ ] **WORK-BACKUP-WARNING-GAPS** — 2026-12-19 的審查裡確認是真的、這次沒有改的（只記）
   - 一種資料類型關掉之後，它先前「上次的自動備份未完成／失敗」的提醒還留在首頁，按鈕帶到的是「這種類型沒有開啟」的頁面。排程狀態照舊回報已經關掉的類型的舊問題（`schedule_attempts.rs` 的 `derive_health_issues` 不看類型的開關）。
   - 背景工作頁上 Agent 對話的那幾列沒有原因：瀏覽紀錄的列現在寫第一個原因，Agent 的列只有用戶自己停下或後端給了 `reason` 時才有（`tasks.rs`），沒存完整的那種沒有。
-  - `source-permission-denied` 的說法（`backupRuns.warnings`）在 Windows、Linux 上也寫「給完整磁碟取用權限」。首頁那一則分了平台，這一句沒有；現在它也出現在首頁的原因和背景工作頁。
+  - `source-permission-denied` 的說法（`backupRuns.warnings`）在 Windows、Linux 上也寫「給「完全取用磁碟」權限」。首頁那一則分了平台，這一句沒有；現在它也出現在首頁的原因和背景工作頁。
   - 搜尋結果把用程式送進 Claude Code 的輸入（`entrypoint: sdk-cli`）標成「你」：閱讀器標「程式」，搜尋和段落只看作者類別（`search/spans.rs`、`chats/passages.rs`）。
   - 不打算做的，記下理由：(1) 問題在別的頁面修好又壞掉、中間沒有一次完整備份時，首頁仍然記得關過它。要連續發生三件少見的事，為它加跨頁面的監看不值得。(2) 讀不到 `.git` 的資料夾超過 128 個時，備註的數字是取樣的數。備註本來就該少，不為準確的總數多記。
 - [ ] **WORK-E2E-ROLLBACK-COPY-FLAKE** — `rollback-v05.spec` 第二個測試在 PR #48 的 CI 上失敗過一次（2026-12-19，run 50491815955 第 1 次）：`withArchiveStopped` 裡用 `cpSync` 複製資料資料夾時，`derived/` 底下有個檔案在列出之後、複製之前不見了（ENOENT）。存檔那時沒打開（`browsing-group-open` 的故障擋著），所以是誰在刪 `derived/` 的檔案還沒查到；重跑通過。要先在本機重現，找出那個程序，再決定是等它做完還是改複製的方式。

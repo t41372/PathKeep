@@ -10,6 +10,25 @@ export const backup = defineMessages({
       starting: 'Getting ready…',
       label: 'Backup progress',
     },
+    /** The steps that give PathKeep Full Disk Access, macOS only. Names in System Settings as macOS writes them. */
+    fullDiskAccess: {
+      title: 'Give PathKeep Full Disk Access',
+      intro:
+        'macOS only lets you do this yourself, in System Settings. After every update of PathKeep it has to be done again.',
+      steps: {
+        open: 'Click “Open System Settings” below. If it stops at Privacy & Security, scroll down and click “Full Disk Access”.',
+        remove:
+          'If PathKeep is already in the list, select it and click −. After an update the old entry no longer works, even if it’s switched on.',
+        add: 'Click + and choose PathKeep in Applications.',
+        confirm:
+          'macOS 27.3 and later warns you first. Choose “Bypass System Protections”, not “Choose Folders”: single folders aren’t enough. Confirm each item, then click “Turn On Full Disk Access”.',
+        reopen:
+          'Quit PathKeep with ⌘Q and open it again. Closing its window isn’t enough.',
+      },
+      why: 'The warning lists everything this permission allows. PathKeep uses it to read your browsers’ history and the tool folders you approved.',
+      open: 'Open System Settings',
+      openFailed: 'Could not open System Settings',
+    },
     sources: {
       title: 'Sources',
       rescan: 'Rescan',
@@ -19,8 +38,7 @@ export const backup = defineMessages({
       lastVisit: 'Last visit {ago}',
       noVisits: 'No visits yet',
       statsFailed: 'Visit counts are not available right now',
-      grant: 'Grant',
-      grantFailed: 'Could not open System Settings',
+      grant: 'Grant access…',
       checkAgain: 'Check again',
       saveFailed: 'Could not update the sources',
       lastProfile:
@@ -66,7 +84,7 @@ export const backup = defineMessages({
         fullDiskAccess: {
           title: 'Allow Full Disk Access to back up {browsers}',
           titleUnnamed: 'Allow Full Disk Access to back up your browsers',
-          body: 'macOS keeps their history from PathKeep until you add it in System Settings → Privacy & Security → Full Disk Access. Until then it isn’t backed up. If PathKeep is already in the list, macOS no longer recognizes it since it was updated: remove it with −, add it again with +, then reopen PathKeep.',
+          body: 'macOS keeps their history from PathKeep until it has Full Disk Access, and until then it isn’t backed up. After every update of PathKeep, macOS no longer recognizes it, and access has to be granted again.',
         },
         /** Elsewhere the system refuses a browser's folder, named in the lines below. */
         denied: {
@@ -246,6 +264,23 @@ export const backup = defineMessages({
       starting: '正在准备…',
       label: '备份进度',
     },
+    fullDiskAccess: {
+      title: '给 PathKeep 完全磁盘访问权限',
+      intro:
+        'macOS 只让你自己在系统设置里打开这个权限。PathKeep 每次更新后都要重做一次。',
+      steps: {
+        open: '点下面的「打开系统设置」。如果停在「隐私与安全」（Privacy & Security），往下找到「完全磁盘访问权限」（Full Disk Access），点进去。',
+        remove:
+          '列表里已经有 PathKeep 的话，先选中它，点「−」移除。更新之后，旧的那一项就算开着也不管用。',
+        add: '点「+」，在「应用程序」（Applications）里选 PathKeep。',
+        confirm:
+          'macOS 27.3 及以后会先警告你。选「绕过系统保护」（Bypass System Protections），不要选「选取文件夹」（Choose Folders），只给几个文件夹不够。逐项确认后，点「打开完全磁盘访问」（Turn On Full Disk Access）。',
+        reopen: '按 ⌘Q 退出 PathKeep，再重新打开。只关掉窗口不算退出。',
+      },
+      why: '警告里列的是这个权限能做到的一切。PathKeep 用它来读浏览器的历史记录，还有你核准的工具文件夹。',
+      open: '打开系统设置',
+      openFailed: '无法打开系统设置',
+    },
     sources: {
       title: '来源',
       rescan: '重新扫描',
@@ -255,8 +290,7 @@ export const backup = defineMessages({
       lastVisit: '最近浏览 {ago}',
       noVisits: '还没有浏览记录',
       statsFailed: '暂时无法获取浏览次数',
-      grant: '授权',
-      grantFailed: '无法打开系统设置',
+      grant: '授权…',
       checkAgain: '重新检查',
       saveFailed: '无法更新来源',
       lastProfile:
@@ -298,7 +332,7 @@ export const backup = defineMessages({
         fullDiskAccess: {
           title: '允许完全磁盘访问权限，才能备份 {browsers}',
           titleUnnamed: '允许完全磁盘访问权限，才能备份你的浏览器',
-          body: '在系统设置 → 隐私与安全性 → 完全磁盘访问权限中加入 PathKeep 之前，macOS 不让它读取这些历史记录，它们也不会被备份。如果 PathKeep 已经在列表里，那是 PathKeep 更新后 macOS 不再认得它：先用「−」移除，再用「+」加回来，然后重新打开 PathKeep。',
+          body: 'PathKeep 有完全磁盘访问权限之前，macOS 不让它读取这些历史记录，这期间它们不会被备份。PathKeep 每次更新后，macOS 都不再认得它，要重新授权。',
         },
         denied: {
           title: 'PathKeep 读不到 {browsers}',
@@ -473,6 +507,23 @@ export const backup = defineMessages({
       starting: '正在準備…',
       label: '備份進度',
     },
+    fullDiskAccess: {
+      title: '給 PathKeep「完全取用磁碟」權限',
+      intro:
+        'macOS 只讓你自己在系統設定裡打開這個權限。PathKeep 每次更新後都要重做一次。',
+      steps: {
+        open: '按下面的「打開系統設定」。如果停在「隱私權與安全性」（Privacy & Security），往下找到「完全取用磁碟」（Full Disk Access），點進去。',
+        remove:
+          '清單裡已經有 PathKeep 的話，先選取它，按「−」移除。更新之後，舊的那一項就算開著也沒有用。',
+        add: '按「+」，在「應用程式」（Applications）裡選 PathKeep。',
+        confirm:
+          'macOS 27.3 以後會先警告你。選「繞過系統防護」（Bypass System Protections），不要選「選擇檔案夾」（Choose Folders），只給幾個資料夾不夠。逐項確認後，按「開啟『完全取用磁碟』」（Turn On Full Disk Access）。',
+        reopen: '按 ⌘Q 結束 PathKeep，再重新打開。只關掉視窗不算結束。',
+      },
+      why: '警告裡列的是這個權限能做到的一切。PathKeep 用它來讀瀏覽器的歷史紀錄，還有你核准的工具資料夾。',
+      open: '打開系統設定',
+      openFailed: '無法打開系統設定',
+    },
     sources: {
       title: '來源',
       rescan: '重新掃描',
@@ -482,8 +533,7 @@ export const backup = defineMessages({
       lastVisit: '最近瀏覽 {ago}',
       noVisits: '還沒有瀏覽記錄',
       statsFailed: '暫時無法取得瀏覽次數',
-      grant: '授權',
-      grantFailed: '無法開啟系統設定',
+      grant: '授權…',
       checkAgain: '重新檢查',
       saveFailed: '無法更新來源',
       lastProfile:
@@ -510,7 +560,7 @@ export const backup = defineMessages({
       detail: {
         notFound: '這台電腦上找不到它。已經儲存的內容仍在存檔裡。',
         fullDiskAccess:
-          '在 PathKeep 取得「完整磁碟取用權限」之前，macOS 不讓它讀取這份歷史記錄。',
+          '在 PathKeep 取得「完全取用磁碟」權限之前，macOS 不讓它讀取這份歷史記錄。',
         denied: 'PathKeep 沒有權限讀取 {folder}。',
         deniedNoFolder: 'PathKeep 沒有權限讀取它的資料夾。',
         unchecked: 'PathKeep 這次沒能檢查它。',
@@ -523,9 +573,9 @@ export const backup = defineMessages({
       },
       notice: {
         fullDiskAccess: {
-          title: '允許「完整磁碟取用權限」，才能備份 {browsers}',
-          titleUnnamed: '允許「完整磁碟取用權限」，才能備份你的瀏覽器',
-          body: '在「系統設定 → 隱私權與安全性 → 完整磁碟取用權限」加入 PathKeep 之前，macOS 不讓它讀取這些歷史記錄，它們也不會被備份。如果 PathKeep 已經在清單裡，那是 PathKeep 更新後 macOS 不再認得它：先用「−」移除，再用「+」加回來，然後重新打開 PathKeep。',
+          title: '允許「完全取用磁碟」權限，才能備份 {browsers}',
+          titleUnnamed: '允許「完全取用磁碟」權限，才能備份你的瀏覽器',
+          body: 'PathKeep 有「完全取用磁碟」權限之前，macOS 不讓它讀取這些歷史記錄，這段期間它們不會被備份。PathKeep 每次更新後，macOS 都不再認得它，要重新授權。',
         },
         denied: {
           title: 'PathKeep 讀不到 {browsers}',

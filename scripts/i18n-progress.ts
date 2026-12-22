@@ -24,7 +24,13 @@ interface Rule {
 // Internal words that must not leak into Chinese UI copy untranslated.
 // Product names (Chrome, Safari, Google Takeout, MCP, AI, API) are fine.
 const chineseRawEnglish: Rule[] = [
-  { id: 'full-disk-access', pattern: /\bFull Disk Access\b/i },
+  // Allowed only as the system's own name after its Chinese one,
+  // `「完全磁盘访问权限」（Full Disk Access）`: macOS may be in English while
+  // PathKeep is in Chinese, and the user has to find that button.
+  {
+    id: 'full-disk-access',
+    pattern: /(?<!」（(?:Turn On )?)\bFull Disk Access\b/i,
+  },
   { id: 'profile', pattern: /\bprofiles?\b/i },
   { id: 'adapter', pattern: /\badapters?\b/i },
   { id: 'append-only', pattern: /\bappend-only\b/i },

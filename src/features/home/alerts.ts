@@ -40,7 +40,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { taskReasonText, warningText } from '@/features/agent-backup/words'
-import { openFullDiskAccess } from '@/features/backup/full-disk-access'
+import { openFullDiskAccessGuide } from '@/features/backup/full-disk-access'
 import {
   unfinishedReasons,
   useRecordedEntries,
@@ -193,12 +193,11 @@ export function useHomeAlerts(
                 browsers: format.list(refused),
               }),
         detail: t(`home.alerts.${key}.detail`),
-        // The fix is in System Settings; Backup only says the same again.
+        // The steps are the fix; Backup only says the same again.
         action: mac
           ? {
-              label: t('home.alerts.openFullDiskAccess'),
-              run: () =>
-                void openFullDiskAccess(t('home.alerts.openSettingsFailed')),
+              label: t('home.alerts.grantAccess'),
+              run: openFullDiskAccessGuide,
             }
           : openBackup,
       })

@@ -22,6 +22,7 @@ import { useDataKinds } from '@/lib/queries/data-kinds'
 import { ThemeProvider } from '@/lib/theme'
 import { ImportRunnerProvider } from '@/features/backup/import-runner'
 import { BackupRunnerProvider } from './backup-runner'
+import { FullDiskAccessGuide } from '@/features/backup/full-disk-access-guide'
 import { useConfigDurabilityNotice } from './config-durability'
 import { useIndexJobEvents } from './index-job-events'
 import {
@@ -125,6 +126,7 @@ export default function App() {
                       <SessionGate />
                     </RenderErrorBoundary>
                     <QuitPrompt />
+                    <FullDiskAccessGuide />
                     <Toaster position="bottom-right" />
                   </ImportRunnerProvider>
                 </BackupRunnerProvider>
