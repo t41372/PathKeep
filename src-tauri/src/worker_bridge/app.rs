@@ -57,16 +57,17 @@ pub(crate) fn save_config_with_base_impl(
     base_config: Option<AppConfig>,
     state: &SessionState,
 ) -> Result<vault_core::AppSnapshot, CommandError> {
-    let queue_changed = base_config
-        .as_ref()
-        .is_none_or(|base| base.ai.job_queue_paused != config.ai.job_queue_paused);
+    let was_paused = vault_core::project_paths()
+        .and_then(|paths| vault_core::load_config(&paths))
+        .map(|saved| saved.ai.job_queue_paused)
+        .ok();
     let snapshot = super::data_kinds::settings_result(vault_worker::save_user_config_with_vault(
         state.current_vault().as_ref(),
         &config,
         base_config.as_ref(),
         state.get_key()?.as_deref(),
     ))?;
-    if queue_changed {
+    if was_paused != Some(snapshot.config.ai.job_queue_paused) {
         state.notify_queue_controls_changed();
     }
     Ok(snapshot)
