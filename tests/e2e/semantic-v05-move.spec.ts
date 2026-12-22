@@ -130,7 +130,9 @@ test('an index v0.5 kept is moved by Build index, and only the text it lacks is 
 
     // The first open after the upgrade moves nothing on its own.
     await killAndRestartApp()
+    // Loaded again: until then the page still shows the killed app, unlocked.
     await page.goto('/#/settings/ai')
+    await page.reload()
     await unlockIfLocked(page)
     const moveNote = page.getByText(
       'This version keeps the semantic index a different way. Choose Build index to move the old index over; the texts it already has are not sent to the embeddings service again.',
