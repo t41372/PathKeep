@@ -10,7 +10,16 @@
 //! module from remaining the canonical owner of readable-text evidence after
 //! the hard cutover.
 
+mod connection;
 mod embedding_document;
+pub(crate) mod fetch_backlog;
+pub(crate) mod fetch_queue;
+mod fetch_run;
+pub(crate) mod fetch_schedule;
+mod fetch_selection;
+mod fetch_status;
+pub(crate) mod silence;
+pub use fetch_status::{PageSummaryProgress, content_fetch_settings, page_summary_progress};
 #[allow(dead_code)]
 #[path = "enrichment_site_adapters.rs"]
 mod site_adapters;

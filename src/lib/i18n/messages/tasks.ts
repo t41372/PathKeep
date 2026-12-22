@@ -54,6 +54,7 @@ export const tasks = defineMessages({
     browsing: {
       backup: 'Back up browsing history',
       job: '{queue} · {name}',
+      pageSummaries: 'Fetch page summaries',
       other: 'Browsing history: {code}',
       state: {
         partial: 'Didn’t finish everything',
@@ -70,6 +71,22 @@ export const tasks = defineMessages({
       retryLabel: 'Try “{name}” again',
       cancel: 'Cancel',
       cancelLabel: 'Cancel “{name}”',
+      cancelAll: 'Cancel all',
+      cancelAllLabel: 'Cancel every page left in “{name}”',
+    },
+    summaries: {
+      left_one: '{count} page left',
+      left_other: '{count} pages left',
+      summarized_one: '{count} summary fetched today',
+      summarized_other: '{count} summaries fetched today',
+      unavailable_one: '{count} page couldn’t be read',
+      unavailable_other: '{count} pages couldn’t be read',
+      /** PathKeep spaces its requests to one site; some sites ask for longer. */
+      nextAttempt:
+        'Leaving time between requests to a site; next one at {time}',
+      noConnection: 'No connection; trying again at {time}',
+      cancelled: 'Cancelled the pages left. “Fetch now” queues them again.',
+      cancelFailed: 'Couldn’t cancel the pages left',
     },
     queues: {
       title: 'Queues and data',
@@ -136,6 +153,7 @@ export const tasks = defineMessages({
     browsing: {
       backup: '备份浏览记录',
       job: '{queue} · {name}',
+      pageSummaries: '抓取网页摘要',
       other: '浏览记录：{code}',
       state: {
         partial: '没有全部做完',
@@ -152,6 +170,20 @@ export const tasks = defineMessages({
       retryLabel: '再试一次「{name}」',
       cancel: '取消',
       cancelLabel: '取消「{name}」',
+      cancelAll: '全部取消',
+      cancelAllLabel: '取消「{name}」剩下的所有网页',
+    },
+    summaries: {
+      left_one: '还剩 {count} 页',
+      left_other: '还剩 {count} 页',
+      summarized_one: '今天抓到 {count} 页摘要',
+      summarized_other: '今天抓到 {count} 页摘要',
+      unavailable_one: '{count} 页抓不到',
+      unavailable_other: '{count} 页抓不到',
+      nextAttempt: '对同一个网站要隔一段时间再抓，下一次在 {time}',
+      noConnection: '没有网络，{time} 再试',
+      cancelled: '剩下的网页已取消。按“立即抓取”可以再排进来。',
+      cancelFailed: '没能取消剩下的网页',
     },
     queues: {
       title: '队列与数据',
@@ -218,6 +250,7 @@ export const tasks = defineMessages({
     browsing: {
       backup: '備份瀏覽紀錄',
       job: '{queue} · {name}',
+      pageSummaries: '抓取網頁摘要',
       other: '瀏覽紀錄：{code}',
       state: {
         partial: '沒有全部做完',
@@ -234,6 +267,20 @@ export const tasks = defineMessages({
       retryLabel: '再試一次「{name}」',
       cancel: '取消',
       cancelLabel: '取消「{name}」',
+      cancelAll: '全部取消',
+      cancelAllLabel: '取消「{name}」剩下的所有網頁',
+    },
+    summaries: {
+      left_one: '還剩 {count} 頁',
+      left_other: '還剩 {count} 頁',
+      summarized_one: '今天抓到 {count} 頁摘要',
+      summarized_other: '今天抓到 {count} 頁摘要',
+      unavailable_one: '{count} 頁抓不到',
+      unavailable_other: '{count} 頁抓不到',
+      nextAttempt: '對同一個網站要隔一段時間再抓，下一次在 {time}',
+      noConnection: '沒有網路，{time} 再試',
+      cancelled: '剩下的網頁已取消。按「立即抓取」可以再排進來。',
+      cancelFailed: '沒能取消剩下的網頁',
     },
     queues: {
       title: '佇列與資料',

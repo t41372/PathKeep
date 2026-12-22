@@ -417,17 +417,13 @@ where
                 request.profile_id.as_deref().is_some_and(|id| corrected.contains(id));
         }
         append_core_refresh_backup_result(&mut report, enqueue_refresh_scopes(vault, &scopes));
-        if config.ai.content_fetch_enabled && backup_changed_archive(report.run.as_ref()) {
-            match vault_core::reoffer_archived_candidates(vault) {
-                Ok(count) if count > 0 => {
-                    crate::intelligence::maybe_spawn_content_fetch_drain(vault, config)
-                }
-                Ok(_) => {}
-                Err(error) => report.push_warning(vault_core::BackupWarning::new(
-                    "enrichment-reoffer-failed",
-                    format!("{error:#}"),
-                )),
-            }
+        if backup_changed_archive(report.run.as_ref())
+            && let Err(error) = offer_changed_pages(vault, config)
+        {
+            report.push_warning(vault_core::BackupWarning::new(
+                "enrichment-reoffer-failed",
+                format!("{error:#}"),
+            ));
         }
     }
     // Daily og:image cache hygiene. Runs even when the user-selected
@@ -984,6 +980,9 @@ where
         report_progress,
     )?;
     if inspection.imported_items > 0 {
+        if let Err(error) = offer_changed_pages(vault, &config) {
+            inspection.notes.push(format!("Could not queue page summaries: {error:#}"));
+        }
         let profiles = vault_core::takeout::takeout_profiles(&inspection);
         append_core_refresh_import_result(
             &mut inspection.notes,
@@ -1025,6 +1024,9 @@ where
         report_progress,
     )?;
     if inspection.imported_items > 0 {
+        if let Err(error) = offer_changed_pages(vault, &config) {
+            inspection.notes.push(format!("Could not queue page summaries: {error:#}"));
+        }
         if let Some(profile_id) =
             inspection.import_batch.as_ref().map(|batch| batch.profile_id.clone())
         {
@@ -1037,6 +1039,19 @@ where
         }
     }
     Ok(inspection)
+}
+
+/// The worker catches up from the durable visit cursor. A backup never
+/// waits behind its full archive selection. While paused, only enqueue.
+fn offer_changed_pages(vault: &Vault, config: &vault_core::AppConfig) -> Result<()> {
+    if config.ai.content_fetch_enabled {
+        if config.ai.job_queue_paused {
+            vault_core::reoffer_archived_candidates(&vault.with_config(config.clone()))?;
+        } else {
+            crate::intelligence::maybe_spawn_content_fetch_drain(vault, config);
+        }
+    }
+    Ok(())
 }
 
 /// Loads the preview/read-model detail for one import batch.

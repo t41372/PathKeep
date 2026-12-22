@@ -42,11 +42,57 @@ M18 redesign（2026-10-02）換掉了整個前端。下文的後端行為不變�
 
 AI queue state and embedding metadata use the session's `Vault` in `Db::Intelligence`;
 vectors remain in their documented sidecars. Queue recovery returns abandoned claims to
-pending without repeating completed jobs. Backfill visits every captured candidate, using
-`limit` as a batch size. Working-set scoring sets priority and does not remove candidates
-through a global or per-signal pool cap.
+pending without repeating completed jobs. Semantic indexing and the other local queues
+retain full coverage. Working-set scoring determines priority and `limit` is a batch size.
 
-Settings → Background work shows each queue's whole job history (2026-10-13). Each list
+A page-summary pass works through the eligible canonical pages in ranked
+batches and ends when each has had one turn. The first open after an upgrade
+with summaries enabled takes only pages never tried. Turning summaries on or
+pressing Fetch now also takes older results whose retry time has passed or
+whose extractor version changed. A result from this pass cannot be fetched
+again in it, even if the pass lasts longer than the retry window. A committed
+result can still be published to search without another request.
+
+Backups and history imports use new visit IDs to offer pages, including
+revisits. Once the pass ends, a failed page gets another turn only when due
+and brought in by a new visit or included in a new deliberate pass. A retry
+date alone never starts work. Opening an idle archive checks the visit cursor.
+Open, unlock and resume continue unfinished work without a status poll.
+The worker ranks by stars, annotations, recency and visit frequency.
+A batch holds up to 2,000 pages. Publishing stored results locally uses no
+site slots. A missing route leaves the page untried and pauses work for
+30 seconds.
+
+- Each site gets at most 120 places, and the worker ranks again at most every 15 minutes while the queued sites must wait, or immediately when the batch empties and work remains.
+- After ten unanswered requests in a row to ten different sites, the worker keeps the results and waits ten minutes, then repeats the wait after each further unanswered request until it receives any HTTP response.
+- Only HTTPS pages enter a pass or a visit update, and existing results for other addresses stay stored.
+
+Cancel all stops the current fetch and ends the pass. It records the latest
+visit ID so only pages visited after cancellation enter automatically. Fetch
+now or switching off and on restores archive-wide selection. Switching off
+also stops work on future visits. Restore and move import bring the saved
+switch along. When it is off, earlier pending work is immediately ineligible.
+Stored summaries and finished outcomes survive cancellation and disabling.
+
+A `content-fetch` checkpoint in state `tracking` stores small continuation
+values in `intelligence_jobs.artifact_json` with the queue writes. These include
+the pass start and scope, visit cursor, cancellation cutoff, count outside the
+batch, site count and last selection time. Tasks adds the count outside the
+batch to live jobs, so one task remains active between batches. The sequence
+of sites without replies lives only in memory for the open archive. A queue
+without a checkpoint starts a pass when enabled, including on upgrade from v0.5.0.
+
+A temporary `pruning` row marks the end of a discarded queue on cancellation,
+disable or upgrade from an oversized queue. Queued and pre-archive rows below
+its ID are invisible. New offers get IDs above it. Background cleanup deletes
+up to 256 old rows per write and the marker last. It resumes after interruption
+without delaying other open work. Neither record changes the schema. Older
+readers do not know the cutoff and can still see physical jobs until cleanup
+finishes. Both records follow the queue through snapshots and encryption
+changes. Move files omit the derived queue and wipe removes it.
+
+The Background tasks page shows the Insights and AI job histories separately. Individual page
+fetches are excluded from the Insights list and counts. Each list
 shows the newest five and unfolds to every job, read 50 at a time from `list_ai_jobs` /
 `list_intelligence_jobs` as it scrolls, windowed, with its loading, end and failure states.
 While a queue works, every page read so far is read again every 2 s, so a job shows its
@@ -353,8 +399,8 @@ Insights「搜尋」的第一張摘要卡，只在目前服務中的語意索引
 - secondary grid 不能再被單一 all-or-nothing ready flag 鎖住。若某張 secondary card 的 overview cache 或 section cache 已經 warm，它應該先獨立 render；尚未有 cache 的卡片保留 skeleton。cold path 仍以 secondary overview batch 為主，不能退回多個 foreground IPC fan-out。
 - sidebar、Dashboard 與 `/intelligence` 的 runtime digest 必須共享同一份 shell-level runtime polling source；不能讓 `loadAiQueueStatus` / `loadIntelligenceRuntime` 因多個 route/surface 同時掛載而被重複輪詢。
 - long-running derived-data job 不能只顯示抽象的 `running`。deterministic rebuild 至少要持續更新 phase、heartbeat 與 coarse progress（例如目前在哪個 phase、已處理幾筆 / 總筆數），讓 Jobs 頁和 shell footer 都能分辨「仍在前進」與「疑似卡死」。
-- Jobs 頁的 primary UX contract 不是把所有 queue / plugin / module 平鋪出來，而是先讓使用者分清楚 `running now`、`queued / deferred`、`needs review` 三件事。特別是網頁內容抓取（`content-fetch`）的大量 queued work 必須先明講這是為了讓 deterministic rebuild 先完成，而不是用 layout 讓人誤以為「所有網頁內容抓取都失敗」。
-- 網頁內容抓取（`content-fetch`）的 failure surface 必須先回到人話：像 `PDF / JSON / sign-in redirect / rate-limit` 這類常見邊界，要比 raw `unsupported-content` 或抽象 status 更先被使用者看到。raw status / runtime trace 仍可保留在 support 層，但不應當是主 review copy。
+- 背景任務把 `content-fetch` 合成一項「網頁摘要」。選取下一批網頁、等候網站或網路連線時仍算執行中。等候時顯示下次嘗試時間。使用者暫停佇列時才列在等待中。剩餘頁數歸零後，今天處理過的網頁合併列在今天完成，時間取最後一頁的完成時間。
+- 「網頁摘要」分開計算有摘要與沒有摘要的頁數。任務列顯示今天的數字，設定狀態讀取整個存檔的結果。無法讀取的單頁不進「需要你看一下」。
 - built-in enrichment registry：`title-normalization`（local-only，目前不會執行，見下一條）+ network-backed content-fetch（W-ENRICH，site adapters + og:image）。content-fetch 的 master switch `content_fetch_enabled` **預設 OFF**：開啟前沒有任何網路 egress；它和只管離線 title plugin 的 `enrichment_enabled` 是兩個獨立 flag。
 - `title-normalization` 目前不會執行。它的用途是把 noisy browser title、redirect suffix 與 URL fallback 收斂成更穩定的 evidence label；設定裡預設為啟用，但正式程式沒有任何地方建立它的 job（`enqueue_enrichment_job` 只在測試中編譯，見 `intelligence_runtime/enqueue.rs`），所以它從不產生結果。Deterministic insights 不需要它也能用。
 - content-fetch（W-ENRICH）已交付：site adapters（如 YouTube / Vimeo metadata）+ og:image 預覽抓取，正文 blob 存 `sidecars/intelligence-blobs/`（content-addressed，不進 export），capped `enrichment_summary` 進 intelligence DB 供離線搜尋。egress hard-default-OFF、triple consent gate（master + per-extractor + per-domain）、SSRF-guarded、無 cookie/Referer、per-host rate-limited（見 [ai-security-posture.md](../architecture/ai-security-posture.md) §4）。

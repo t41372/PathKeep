@@ -10,16 +10,22 @@
  * `commands`), dismissing a row (`use-put-away.ts`), or conversation
  * backups (`use-task-control.ts`).
  */
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { toast } from 'sonner'
+import { contentEnrichmentClient } from '@/lib/backend-client/content-enrichment'
 import type {
   BrowsingTask,
   BrowsingTaskCommand,
 } from '@/lib/backend-client/background-tasks'
+import { describeError } from '@/lib/errors'
+import { useI18n } from '@/lib/i18n'
 import { refetchBrowsingTasks } from '@/lib/queries/background-tasks'
 import {
   useAiJobActions,
   useRuntimeJobActions,
 } from '@/features/settings/background/use-background-work'
+import { contentFetchKey } from '@/features/settings/browsing/content-fetch-key'
 
 export function browsingActionKey(
   task: Pick<BrowsingTask, 'taskId'>,
@@ -28,9 +34,27 @@ export function browsingActionKey(
   return `${task.taskId}:${command}`
 }
 
+/** "Cancel all" on the page-summaries row, with its own notices. */
+function useCancelPageSummaries() {
+  const { t } = useI18n()
+  const client = useQueryClient()
+  return async () => {
+    try {
+      await contentEnrichmentClient.cancelPageSummaries()
+      toast.success(t('tasks.summaries.cancelled'))
+    } catch (error) {
+      toast.error(t('tasks.summaries.cancelFailed'), {
+        description: describeError(error, 'cancel_page_summaries'),
+      })
+    }
+    void client.invalidateQueries({ queryKey: contentFetchKey })
+  }
+}
+
 export function useBrowsingControl() {
   const runtime = useRuntimeJobActions()
   const ai = useAiJobActions()
+  const cancelPageSummaries = useCancelPageSummaries()
   const [busy, setBusy] = useState<string | null>(null)
 
   const send = async (task: BrowsingTask, command: BrowsingTaskCommand) => {
@@ -56,6 +80,9 @@ export function useBrowsingControl() {
           break
         case 'replay_ai_job':
           await ai.replay.mutateAsync(jobId)
+          break
+        case 'cancel_page_summaries':
+          await cancelPageSummaries()
           break
       }
     } catch {

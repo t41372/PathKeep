@@ -1252,8 +1252,9 @@ export interface ContentFetchDomainRule {
  *
  * Mirrors `vault_core::models::intelligence::ContentFetchSettings` (camelCase serde). `enabled` is
  * the hard-default-OFF master consent switch — when false the whole content-fetch plane is inert and
- * NO network egress happens. The `*Jobs` / `storedRecords` counts are a small live status so the
- * consent panel can show fetch progress without a separate query.
+ * NO network egress happens. The counts are a small live status so the consent panel can show fetch
+ * progress without a separate query: `summarizedPages` have a summary, `unavailablePages` were tried
+ * and gave none.
  */
 export interface ContentFetchSettings {
   enabled: boolean
@@ -1262,7 +1263,8 @@ export interface ContentFetchSettings {
   queuedJobs: number
   runningJobs: number
   failedJobs: number
-  storedRecords: number
+  summarizedPages: number
+  unavailablePages: number
 }
 
 /**

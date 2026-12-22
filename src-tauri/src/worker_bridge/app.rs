@@ -57,12 +57,19 @@ pub(crate) fn save_config_with_base_impl(
     base_config: Option<AppConfig>,
     state: &SessionState,
 ) -> Result<vault_core::AppSnapshot, CommandError> {
-    super::data_kinds::settings_result(vault_worker::save_user_config_with_vault(
+    let queue_changed = base_config
+        .as_ref()
+        .is_none_or(|base| base.ai.job_queue_paused != config.ai.job_queue_paused);
+    let snapshot = super::data_kinds::settings_result(vault_worker::save_user_config_with_vault(
         state.current_vault().as_ref(),
         &config,
         base_config.as_ref(),
         state.get_key()?.as_deref(),
-    ))
+    ))?;
+    if queue_changed {
+        state.notify_queue_controls_changed();
+    }
+    Ok(snapshot)
 }
 
 /// Caches a session-only database key in the in-process Tauri state.
@@ -110,7 +117,9 @@ pub(crate) fn lock_app_session_impl(
 /// Unlocks the current UI session through the worker contract.
 pub(crate) fn unlock_app_session_impl(
     request: UnlockAppSessionRequest,
+    state: &SessionState,
 ) -> Result<vault_core::AppLockStatus, CommandError> {
     let status = worker_result(vault_worker::unlock_app_ui_session(&request))?;
+    state.resume_page_summaries();
     Ok(status)
 }

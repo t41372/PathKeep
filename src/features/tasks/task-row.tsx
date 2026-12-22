@@ -25,7 +25,10 @@ import type {
   TaskStreak,
 } from '@/lib/backend-client/agent-backup'
 import type { SemanticTask } from '@/lib/backend-client/agent-semantic'
-import type { BrowsingTask } from '@/lib/backend-client/background-tasks'
+import {
+  isPageSummaryTask,
+  type BrowsingTask,
+} from '@/lib/backend-client/background-tasks'
 import { cn } from '@/lib/cn'
 import { useFormat, useI18n, type MessageKey } from '@/lib/i18n'
 import { isActive } from '@/lib/queries/agent-backup'
@@ -50,6 +53,7 @@ import {
   browsingTaskName,
   type TaskEntry,
 } from './task-entry'
+import { pageSummaryDetail } from './page-summaries'
 import {
   AgentActions,
   BrowsingActions,
@@ -238,13 +242,17 @@ function useBrowsingView(
       : null
   const detail = window
     ? window.detail
-    : progress
+    : // A job that waits still carries how far its last run got.
+      progress && task.state !== 'queued'
       ? progress.total
         ? t('tasks.row.progress', {
             done: format.number(progress.done),
             total: format.number(progress.total),
           })
-        : t('tasks.row.done', { count: progress.done })
+        : // How far it is, which a finished job no longer has to say.
+          browsingEnded(task.state)
+          ? null
+          : t('tasks.row.done', { count: progress.done })
       : null
   return {
     id: task.taskId,
@@ -257,9 +265,14 @@ function useBrowsingView(
     preparing: window?.preparing ?? false,
     percent,
     still: !running,
-    bar: running || task.state === 'paused',
-    detail:
-      missed.length > 0
+    // A paused bar shows how far it got, so only where that is known.
+    bar: running || (task.state === 'paused' && percent !== null),
+    detail: isPageSummaryTask(task)
+      ? [
+          ...pageSummaryDetail(t, format, task),
+          task.state === 'paused' ? t('tasks.row.youPaused') : null,
+        ]
+      : missed.length > 0
         ? [
             missed[0],
             missed.length > 1

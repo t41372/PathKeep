@@ -18,6 +18,7 @@
  * conversations in the archive, for every project after it) → restart …
  * → repair (saved conversations damaged on disk and repaired) → wipe
  * (delete everything) → empty (a new archive with no visits,
+ * deleted again) → page-summaries (a new archive of a few dozen pages,
  * deleted again) → onboarding-agent (onboarding with both kinds of data
  * and a first backup of each, deleted again) → view-only (a moved archive's
  * conversations read without backup, deleted again) → upgrade (an archive
@@ -432,11 +433,15 @@ export default defineConfig({
     // Sets up a new archive in the empty data folder wipe leaves behind, and
     // deletes it again.
     project('empty', ['semantic-empty-archive.spec.ts'], 'wipe'),
+    // Page summaries on an archive of its own, so the only pages PathKeep
+    // could ever ask for are on names no website can have (`.test`,
+    // `.example`); in the empty data folder `empty` leaves, deleted again.
+    project('page-summaries', ['page-summaries.spec.ts'], 'empty'),
     // Onboarding with Agent conversations chosen, in the empty data folder
-    // `empty` leaves: both kinds, Agent only with the first save left to go
-    // on in the background, and a setup quit half way and resumed with its
-    // choices. Each deletes everything again at the end, so their order
-    // doesn't matter.
+    // `page-summaries` leaves: both kinds, Agent only with the first save
+    // left to go on in the background, and a setup quit half way and resumed
+    // with its choices. Each deletes everything again at the end, so their
+    // order doesn't matter.
     project(
       'onboarding-agent',
       [
@@ -444,7 +449,7 @@ export default defineConfig({
         'onboarding-agent-background.spec.ts',
         'onboarding-agent-resume.spec.ts',
       ],
-      'empty',
+      'page-summaries',
     ),
     // A browsing-only first run that opens move.spec's file: its Agent
     // conversations are readable here without backup; deletes it all again.

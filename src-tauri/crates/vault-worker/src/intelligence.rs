@@ -65,10 +65,12 @@ pub use self::ai_queue::{
     test_ai_provider_connection_report,
 };
 pub use self::chat::{ai_chat_cancel, ai_chat_context, ai_chat_send};
-pub(crate) use self::content_fetch::maybe_spawn_content_fetch_drain;
 pub use self::content_fetch::{
-    content_fetch_now, content_fetch_settings, enqueue_content_fetch_working_set,
-    list_visit_enrichment, set_content_fetch_settings,
+    cancel_page_summaries, content_fetch_now, content_fetch_settings,
+    enqueue_content_fetch_working_set, list_visit_enrichment, set_content_fetch_settings,
+};
+pub(crate) use self::content_fetch::{
+    maybe_spawn_content_fetch_drain, open_page_summaries, reconcile_content_fetch,
 };
 pub use self::route_queries::{
     delete_search_engine_rule, explain_entity, explain_refind, get_domain_trend,

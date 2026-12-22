@@ -1,31 +1,57 @@
-//! Responsibilities: page through native candidates, enqueue fetches, and read stored outcomes.
-//! Not responsible for: fetching, extraction or database ownership.
-//! Failure modes: canonical variants disappear, a pool cap omits pages, absent pages never
-//! become eligible, or a read mutates the queue. Native candidate and replay tests cover these.
+//! Resolve page provenance and drain individual summary jobs outside the writer.
+//! Batch ranking and scheduling live in fetch_queue and fetch_schedule.
 
 use super::content_fetch::{content_fetch_allowed, execute_content_fetch_job_by_id};
-use super::extractors::resolve_extractor;
+use super::fetch_queue::trim;
 use crate::Vault;
 use crate::intelligence_runtime::{
-    EnrichmentJobPayload, content_fetch_job_due, enqueue_content_fetch_job,
-    next_content_fetch_schedule_eta_secs, next_queued_content_fetch_job,
+    EnrichmentJobPayload, enqueue_content_fetch_job, next_content_fetch_schedule_eta_secs,
+    next_queued_content_fetch_job,
 };
-use crate::models::{
-    ContentFetchNowRequest, ContentFetchNowResult, ContentFetchSettings, VisitEnrichmentRecord,
-};
+use crate::models::{ContentFetchNowRequest, ContentFetchNowResult, VisitEnrichmentRecord};
 use anyhow::Result;
 use vault_store::{Db, OptionalRow, Priority, Session, params_owned as params};
 
 /// Runs one due fetch outside the database writer.
 pub fn drain_one_content_fetch_job(vault: &Vault) -> Result<bool> {
+    drain_step(vault, false)
+}
+
+/// Let the worker recheck lock, pause and consent after a potentially long selection.
+pub fn advance_content_fetch(vault: &Vault) -> Result<bool> {
+    drain_step(vault, true)
+}
+
+fn drain_step(vault: &Vault, yield_after_selection: bool) -> Result<bool> {
     if !vault.config().ai.content_fetch_enabled {
         return Ok(false);
     }
-    reoffer_archived_candidates(vault)?;
-    let Some(id) = next_queued_content_fetch_job(vault)? else {
-        return Ok(false);
+    use super::fetch_schedule::{Schedule, schedule};
+    let id = match schedule(vault)? {
+        Schedule::Ready(id) => id,
+        Schedule::Refill => {
+            super::fetch_queue::refill(vault)?;
+            if yield_after_selection {
+                return Ok(true);
+            }
+            let Some(id) = next_queued_content_fetch_job(vault)? else { return Ok(false) };
+            id
+        }
+        _ => return Ok(false),
     };
-    execute_content_fetch_job_by_id(vault, id)
+    match execute_content_fetch_job_by_id(vault, id) {
+        Ok(ran) => Ok(ran),
+        Err(error) => {
+            // A malformed payload or an execution error can already be terminal.
+            // Only continue if the failed page really left the queue.
+            let failed = vault.read(Db::Intelligence, move |s| {
+                let sql = "SELECT EXISTS(SELECT 1 FROM intelligence_jobs
+                           WHERE id=?1 AND state='failed')";
+                Ok(s.query_one(sql, [id], |r| Ok(r.get::<i64>(0)? != 0))?)
+            })?;
+            if failed { Ok(true) } else { Err(error) }
+        }
+    }
 }
 
 /// Provides the worker's next wake-up without claiming or changing a job.
@@ -34,76 +60,6 @@ pub fn content_fetch_schedule_eta_secs(vault: &Vault) -> Result<Option<u64>> {
         return Ok(None);
     }
     next_content_fetch_schedule_eta_secs(vault)
-}
-
-fn candidate_now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
-/// Enumerates every eligible page; `page_size` bounds each transaction, never total coverage.
-pub fn enqueue_content_fetch_working_set(vault: &Vault, page_size: usize) -> Result<usize> {
-    if !vault.config().ai.content_fetch_enabled {
-        return Ok(0);
-    }
-    let mut enqueued = reoffer_archived_candidates(vault)?;
-    let mut cursor = None;
-    let now = candidate_now_ms();
-    loop {
-        let page = crate::ai::select_working_set(
-            vault,
-            &crate::ai::WorkingSetConfig::default(),
-            now,
-            page_size.clamp(1, 512),
-            cursor,
-        )?;
-        cursor = page.next_cursor;
-        let allowed = page
-            .items
-            .into_iter()
-            .filter(|item| content_fetch_allowed(vault.config(), &item.canonical_url))
-            .collect::<Vec<_>>();
-        let candidates = vault.read(Db::Archive, move |s| {
-            let mut values = Vec::new();
-            for item in allowed {
-                if let Some(page) = resolve_page(s, &item.canonical_url)? {
-                    let extractor =
-                        resolve_extractor(&item.canonical_url).expect("allowed extractor");
-                    values.push((
-                        EnrichmentJobPayload {
-                            history_id: page.history_id,
-                            profile_id: page.profile_id,
-                            url: item.canonical_url,
-                            title: item.title,
-                        },
-                        extractor.id().to_owned(),
-                        extractor.version() as i64,
-                        -(item.score * 1000.0) as i64,
-                    ));
-                }
-            }
-            Ok(values)
-        })?;
-        enqueued+=vault.write(Db::Intelligence,Priority::Batch,move |s| {
-            let mut count=0;
-            for (payload,source,version,priority) in candidates {
-                let fetch=content_fetch_job_due(s,&payload.url,&source,version)?;
-                if !fetch {
-                    let (summary,metadata)=s.query_one("SELECT enrichment_summary,extraction_json FROM page_content_enrichments WHERE canonical_url=?1 AND content_source=?2",params![payload.url,source],|r|Ok((r.get::<Option<String>>(0)?,r.get::<String>(1)?)))?;
-                    let text=crate::archive::enrichment_text_for_index(summary.as_deref(),Some(&metadata));
-                    let missing=s.query_one("SELECT EXISTS(SELECT 1 FROM archive.pages p CROSS JOIN archive.search_documents d ON d.page_id=p.id WHERE p.canonical_url=?1 AND d.enrichment_text<>?2 LIMIT 1 OFFSET 0)",params![payload.url,text],|r|Ok(r.get::<i64>(0)?!=0))?;
-                    if !missing {continue;}
-                }
-                let id=enqueue_content_fetch_job(s,&payload)?;
-                s.execute("UPDATE intelligence_jobs SET priority=?2 WHERE id=?1 AND state='queued'",params![id,priority])?;
-                if !fetch {s.execute("UPDATE intelligence_jobs SET artifact_json=?2 WHERE id=?1 AND state='queued'",params![id,serde_json::json!({"contentStored":true,"contentSource":source}).to_string()])?;}
-                count+=1;
-            }Ok(count)
-        })?;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    Ok(enqueued)
 }
 
 /// Manual fetch keeps its consent result explicit and its durable claim native.
@@ -128,6 +84,7 @@ pub fn enqueue_content_fetch_now(
     };
     vault.write(Db::Intelligence, Priority::Interactive, move |s| {
         let job_id = enqueue_content_fetch_job(s, &payload)?;
+        trim(s, Some(job_id))?;
         let state =
             s.query_one("SELECT state FROM intelligence_jobs WHERE id=?1", [job_id], |r| {
                 Ok(r.get::<String>(0)?)
@@ -168,21 +125,11 @@ pub fn list_visit_enrichment(vault: &Vault, history_id: i64) -> Result<Vec<Visit
     })
 }
 
-/// Reads persisted queue totals without a legacy connection or password path.
-pub fn content_fetch_settings(vault: &Vault) -> Result<ContentFetchSettings> {
-    let config = vault.config().clone();
-    vault.read(Db::Intelligence,move |s| {
-        let count=|state:&str|->Result<usize> {Ok(s.query_one("SELECT COUNT(*) FROM intelligence_jobs WHERE job_type='content-fetch' AND state=?1",[state],|r|Ok(r.get::<i64>(0)?))? as usize)};
-        let stored=s.query_one("SELECT COUNT(*) FROM page_content_enrichments WHERE content_source IN ('github-repo','generic-readable')",(),|r|Ok(r.get::<i64>(0)?))? as usize;
-        Ok(ContentFetchSettings {enabled:config.ai.content_fetch_enabled,extractors:config.ai.content_fetch_extractors,domains:config.ai.content_fetch_domains,queued_jobs:count("queued")?,running_jobs:count("running")?,failed_jobs:count("failed")?,stored_records:stored})
-    })
+pub(super) struct PageProvenance {
+    pub(super) history_id: Option<i64>,
+    pub(super) profile_id: Option<String>,
 }
-
-struct PageProvenance {
-    history_id: Option<i64>,
-    profile_id: Option<String>,
-}
-fn resolve_page(s: &Session<'_>, key: &str) -> Result<Option<PageProvenance>> {
+pub(super) fn resolve_page(s: &Session<'_>, key: &str) -> Result<Option<PageProvenance>> {
     let mut pages=s.prepare("SELECT u.id,sp.profile_key,u.last_visit_ms FROM pages p LEFT JOIN urls u ON u.page_id=p.id LEFT JOIN source_profiles sp ON sp.id=u.source_profile_id WHERE p.canonical_url=?1")?;
     let mut visits=s.prepare("SELECT id,visit_time_ms FROM visits INDEXED BY idx_visits_visible_url_time WHERE url_id=?1 AND reverted_at IS NULL ORDER BY visit_time_ms DESC,id DESC LIMIT 1")?;
     let mut found = false;
@@ -212,12 +159,21 @@ fn resolve_page(s: &Session<'_>, key: &str) -> Result<Option<PageProvenance>> {
     }))
 }
 
-/// Reoffers parked jobs only after the canonical page exists, in bounded transactions.
+/// Offer visits since the last backup or import. Explicit pre-archive jobs
+/// also become runnable when the page arrives without a visit.
 pub fn reoffer_archived_candidates(vault: &Vault) -> Result<usize> {
-    let mut after = 0;
-    let mut count = 0;
+    let mut after = vault.read(Db::Intelligence, super::fetch_backlog::boundary)?;
+    let mut count = super::fetch_queue::arrivals(vault)?;
     loop {
-        let rows=vault.read(Db::Intelligence,move |s| Ok(s.query("SELECT id,canonical_url FROM intelligence_jobs WHERE job_type='content-fetch' AND state='awaiting_archive' AND id>?1 ORDER BY id LIMIT 256",[after],|r|Ok((r.get::<i64>(0)?,r.get::<String>(1)?)))?))?;
+        let rows = vault.read(Db::Intelligence, move |s| {
+            Ok(s.query(
+                "SELECT id,canonical_url FROM intelligence_jobs
+                 WHERE job_type='content-fetch' AND state='awaiting_archive' AND id>?1
+                 ORDER BY id LIMIT 256",
+                [after],
+                |r| Ok((r.get::<i64>(0)?, r.get::<String>(1)?)),
+            )?)
+        })?;
         if rows.is_empty() {
             break;
         }
@@ -231,15 +187,43 @@ pub fn reoffer_archived_candidates(vault: &Vault) -> Result<usize> {
             }
             Ok(ready)
         })?;
-        count+=vault.write(Db::Intelligence,Priority::Batch,move |s| {
-            let mut changed=0;
-            for (id,page) in ready {
-                let json=s.query_one("SELECT payload_json FROM intelligence_jobs WHERE id=?1",[id],|r|Ok(r.get::<String>(0)?))?;
-                let mut payload:EnrichmentJobPayload=serde_json::from_str(&json)?;
-                payload.history_id=page.history_id;payload.profile_id=page.profile_id;
-                changed+=s.execute("UPDATE intelligence_jobs SET state='queued',payload_json=?2,scheduled_at=?3,updated_at=?3,finished_at=NULL WHERE id=?1 AND state='awaiting_archive'",params![id,serde_json::to_string(&payload)?,crate::utils::now_rfc3339()])? as usize;
+        if ready.is_empty() {
+            continue;
+        }
+        count += vault.write(Db::Intelligence, Priority::Batch, move |s| {
+            let mut offered = Vec::new();
+            let cancelled = super::fetch_backlog::boundary(s)?;
+            for (id, page) in ready {
+                if id <= cancelled {
+                    continue;
+                }
+                // Cancellation may have removed the job during the archive read.
+                let json = s
+                    .query_one(
+                        "SELECT payload_json FROM intelligence_jobs
+                     WHERE id=?1 AND state='awaiting_archive'",
+                        [id],
+                        |r| Ok(r.get::<String>(0)?),
+                    )
+                    .optional()?;
+                let Some(json) = json else {
+                    continue;
+                };
+                let mut payload: EnrichmentJobPayload = serde_json::from_str(&json)?;
+                payload.history_id = page.history_id;
+                payload.profile_id = page.profile_id;
+                let changed = s.execute(
+                    "UPDATE intelligence_jobs SET state='queued',payload_json=?2,
+                        scheduled_at=?3,updated_at=?3,finished_at=NULL
+                     WHERE id=?1 AND state='awaiting_archive'",
+                    params![id, serde_json::to_string(&payload)?, crate::utils::now_rfc3339()],
+                )?;
+                if changed > 0 {
+                    offered.push(id);
+                }
             }
-            Ok(changed)
+            trim(s, None)?;
+            Ok(offered.len())
         })?;
     }
     Ok(count)

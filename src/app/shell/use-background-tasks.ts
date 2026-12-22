@@ -29,10 +29,12 @@ import {
   useTakeoutImport,
 } from '@/features/backup/import-runner'
 import { taskName, taskProgressText } from '@/features/agent-backup/words'
+import { pageSummaryDetail } from '@/features/tasks/page-summaries'
 import { browsingTaskName } from '@/features/tasks/task-entry'
 import type { KindTask } from '@/lib/backend-client/agent-backup'
 import {
   browsingTaskSource,
+  isPageSummaryTask,
   type BrowsingTask,
 } from '@/lib/backend-client/background-tasks'
 import {
@@ -182,6 +184,16 @@ function ledgerTask(
 ): BackgroundTask {
   const name = browsingTaskName(t, task)
   if (live) return { ...live, id: `ledger-${task.taskId}`, name: live.name }
+  if (isPageSummaryTask(task))
+    return {
+      id: `ledger-${task.taskId}`,
+      name,
+      percent: null,
+      preparing: false,
+      detail: pageSummaryDetail(t, format, task)
+        .filter(Boolean)
+        .join(t('agentTasks.progress.join')),
+    }
   const progress = task.progress
   return {
     id: `ledger-${task.taskId}`,

@@ -153,9 +153,11 @@ pub(crate) async fn lock_app_session(
 /// Verifies the passcode via the KDF (deliberately expensive), so it must run on the blocking pool.
 pub(crate) async fn unlock_app_session(
     request: vault_core::UnlockAppSessionRequest,
+    state: State<'_, SessionState>,
 ) -> Result<vault_core::AppLockStatus, CommandError> {
+    let session = state.inner().clone();
     run_blocking_command("unlock_app_session", move || {
-        worker_bridge::unlock_app_session_impl(request)
+        worker_bridge::unlock_app_session_impl(request, &session)
     })
     .await
 }
