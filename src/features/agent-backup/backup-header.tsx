@@ -6,16 +6,21 @@
  * details),
  * "Back up now", or while this kind backs up
  * a line of progress in real units and a bar that slides (no total is
- * known; paused in its last step, the bar holds still and says so). Under it, the states the spec asks for: paused, this computer not
- * backing up yet, on with nothing to back up (no approved folder here:
- * choose folders; or every tool switched off: switch one on), the first
- * backup not finished, the last backup's problem.
+ * known; paused in its last step, the bar holds still and says so). Where
+ * "Back up now" would be refused, the way out stands in its place: "Set up"
+ * while this computer isn't backing up yet, "Choose folders" while no
+ * approved folder is here. Under it, the states the spec asks for: paused,
+ * this computer not backing up yet, on with nothing to back up (choose
+ * folders; or every tool switched off: switch one on), the first backup not
+ * finished, the last backup's problem. Those notes can be closed, which is
+ * why none of them holds the only button for anything.
  *
  * Not responsible for: starting the backup (`use-start-backup.ts`).
  */
 import { HardDriveDownload, Info, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { PageHeader } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -26,8 +31,9 @@ import type {
   KindTask,
 } from '@/lib/backend-client/agent-backup'
 import { cn } from '@/lib/cn'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useFormat, useI18n, type MessageKey } from '@/lib/i18n'
-import { wireNumber } from '@/lib/queries/agent-backup'
+import { useArchiveRun, wireNumber } from '@/lib/queries/agent-backup'
 import { useOpenEnableAgent } from '@/features/enable-agent/links'
 import { useRunParam } from './run-param'
 import { useStartAgentBackup } from './use-start-backup'
@@ -133,10 +139,13 @@ function Note({
   tone = 'info',
   children,
   action,
+  onClose,
 }: {
   tone?: 'info' | 'warn'
   children: ReactNode
   action?: ReactNode
+  /** Puts the note away (`useClosedNotice`). */
+  onClose: () => void
 }) {
   const Icon = tone === 'warn' ? TriangleAlert : Info
   return (
@@ -156,6 +165,7 @@ function Note({
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
       {action}
+      <CloseNotice onClose={onClose} className={action ? 'mt-1' : '-my-0.5'} />
     </div>
   )
 }
@@ -185,6 +195,46 @@ export function BackupHeader({
   const { open } = useRunParam()
   const name = t('spaces.agent.name')
   const first = overview?.firstBackup
+  // Each group of notes below shows one at a time; a closed one stays away
+  // while the same note applies (`closed-notices.ts`).
+  const stateNote = useClosedNotice(
+    'agent-backup:state',
+    viewOnly
+      ? 'view-only'
+      : (review ?? (paused ? 'paused' : needsReview ? undefined : null)),
+  )
+  const firstNote = useClosedNotice(
+    'agent-backup:first',
+    first === 'running'
+      ? 'running'
+      : first === 'interrupted' || first === 'failed'
+        ? 'not-finished'
+        : overview
+          ? null
+          : undefined,
+  )
+  // As on Home: the next backup with the same problem is the one already
+  // closed; one that failed where it saved too little before, or that
+  // couldn't save something else, is new. What it couldn't save is in its
+  // record, so until that is read the note is neither shown nor forgotten.
+  const problem =
+    lastFinished?.result === 'failed' || lastFinished?.result === 'partial'
+      ? lastFinished
+      : undefined
+  const record = useArchiveRun(problem?.runRef ?? null)
+  const problemNote = useClosedNotice(
+    'agent-backup:problem',
+    lastFinished === undefined || (problem && record.isPending)
+      ? undefined
+      : problem
+        ? [
+            problem.result,
+            ...(record.data?.pages[0]?.warningGroups ?? [])
+              .map((group) => `${group.code}:${group.tool ?? ''}`)
+              .sort(),
+          ].join('\n')
+        : null,
+  )
 
   return (
     <>
@@ -210,8 +260,15 @@ export function BackupHeader({
             {overview && <LastBackup run={lastFinished} />}
             {running ? (
               <Running task={running} />
+            ) : viewOnly ? (
+              <Button className="h-9" onClick={openEnable}>
+                {t('agentBackup.viewOnly.setUp')}
+              </Button>
+            ) : review === 'choose-folders' ? (
+              <Button className="h-9" onClick={openEnable}>
+                {t('agentBackup.review.choose')}
+              </Button>
             ) : (
-              !viewOnly &&
               !needsReview && (
                 <Button
                   className="h-9"
@@ -226,35 +283,22 @@ export function BackupHeader({
           </>
         }
       />
-      {viewOnly ? (
-        <Note
-          action={
-            <Button size="sm" onClick={openEnable}>
-              {t('agentBackup.viewOnly.setUp')}
-            </Button>
-          }
-        >
+      {stateNote.closed ? null : viewOnly ? (
+        <Note onClose={stateNote.close}>
           <span className="font-medium">{t('agentBackup.viewOnly.title')}</span>
           <span className="text-muted-foreground">
             {t('agentBackup.viewOnly.body')}
           </span>
         </Note>
       ) : review === 'choose-folders' ? (
-        <Note
-          tone="warn"
-          action={
-            <Button size="sm" onClick={openEnable}>
-              {t('agentBackup.review.choose')}
-            </Button>
-          }
-        >
+        <Note tone="warn" onClose={stateNote.close}>
           <span className="font-medium">{t('agentBackup.review.title')}</span>
           <span className="text-muted-foreground">
             {t('agentBackup.review.body')}
           </span>
         </Note>
       ) : review === 'switch-on' ? (
-        <Note tone="warn">
+        <Note tone="warn" onClose={stateNote.close}>
           <span className="font-medium">{t('agentBackup.switchOn.title')}</span>
           <span className="text-muted-foreground">
             {t('agentBackup.switchOn.body')}
@@ -263,6 +307,7 @@ export function BackupHeader({
       ) : (
         paused && (
           <Note
+            onClose={stateNote.close}
             action={
               <Button size="sm" variant="outline" asChild>
                 <Link to="/settings/kinds">
@@ -278,32 +323,35 @@ export function BackupHeader({
           </Note>
         )
       )}
-      {first === 'running' && <Note>{t('agentBackup.first.running')}</Note>}
-      {(first === 'interrupted' || first === 'failed') && (
-        <Note tone="warn">{t('agentBackup.first.notFinished')}</Note>
+      {!firstNote.closed && first === 'running' && (
+        <Note onClose={firstNote.close}>{t('agentBackup.first.running')}</Note>
       )}
-      {lastFinished &&
-        (lastFinished.result === 'failed' ||
-          lastFinished.result === 'partial') && (
-          <Note
-            tone="warn"
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => open(lastFinished.runRef)}
-              >
-                {t('agentBackup.problem.see')}
-              </Button>
-            }
-          >
-            {t(
-              lastFinished.result === 'failed'
-                ? 'agentBackup.problem.failed'
-                : 'agentBackup.problem.partial',
-            )}
-          </Note>
-        )}
+      {!firstNote.closed && (first === 'interrupted' || first === 'failed') && (
+        <Note tone="warn" onClose={firstNote.close}>
+          {t('agentBackup.first.notFinished')}
+        </Note>
+      )}
+      {problem && !record.isPending && !problemNote.closed && (
+        <Note
+          tone="warn"
+          onClose={problemNote.close}
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => open(problem.runRef)}
+            >
+              {t('agentBackup.problem.see')}
+            </Button>
+          }
+        >
+          {t(
+            problem.result === 'failed'
+              ? 'agentBackup.problem.failed'
+              : 'agentBackup.problem.partial',
+          )}
+        </Note>
+      )}
     </>
   )
 }

@@ -1,11 +1,13 @@
 /**
  * The alerts under the header of a space's first page (browsing's Home,
  * Agent's Insights): one row per problem, each with the place that fixes
- * it when PathKeep has one. Renders nothing when there are none. Which
- * alerts apply is decided in `alerts.ts`.
+ * it when PathKeep has one, and an X that puts it away. Renders nothing
+ * when there are none. Which alerts apply, and which are closed, is decided
+ * in `alerts.ts`.
  */
 import { CircleAlert, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
@@ -60,6 +62,11 @@ export function HomeAlerts({
                   </Button>
                 )}
               </div>
+              <CloseNotice
+                title={alert.title}
+                onClose={alert.close}
+                className="mt-1"
+              />
             </li>
           )
         })}
