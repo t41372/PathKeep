@@ -45,7 +45,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep couldn’t read its folder: no permission, or the disk isn’t connected. That doesn’t mean its files are gone.',
       rootChanged:
-        'Its folder was replaced by a different one since it was approved, so PathKeep didn’t read it. Look at it again before backing it up.',
+        'PathKeep can’t confirm that this is still the folder you approved, so it didn’t read it. On the Backup page, open the tool under Sources and choose “Look at it again…”.',
       unknownFormat:
         'Some files are in a form PathKeep doesn’t read yet. They were saved as they are and will be sorted into conversations once it does.',
       changing:
@@ -59,7 +59,7 @@ export const agentTasks = defineMessages({
       unreadable:
         'A folder or file couldn’t be read: no permission, or the disk isn’t connected.',
       changed:
-        'The folder was replaced by a different one since it was approved, so it wasn’t read.',
+        'PathKeep can’t confirm that this is still the folder you approved, so it wasn’t read.',
       devinDatabase:
         'Devin keeps its history here in a form PathKeep can’t read yet, so nothing new from it was saved. What was saved before stays.',
       claudeUnknownStore:
@@ -249,7 +249,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep 读不到它的文件夹：没有权限，或者磁盘没有接上。读不到不代表文件不见了。',
       rootChanged:
-        '它的文件夹在同意之后被换成了另一个，所以 PathKeep 没有读。备份之前请再看一次。',
+        'PathKeep 没办法确认这还是你核准的那个文件夹，所以没有读。到「备份」页的「来源」点开这个工具，按「再看一次…」。',
       unknownFormat:
         '有些文件的格式 PathKeep 还读不懂。它们照原样存下了，等读得懂之后再整理进对话。',
       changing: '有些文件在备份时正在写入，下次再读。',
@@ -260,7 +260,7 @@ export const agentTasks = defineMessages({
     warnings: {
       missing: '文件夹不在。',
       unreadable: '有个文件夹或文件读不到：没有权限，或者磁盘没有接上。',
-      changed: '文件夹在同意之后被换成了另一个，所以没有读。',
+      changed: 'PathKeep 没办法确认这还是你核准的那个文件夹，所以没有读。',
       devinDatabase:
         'Devin 在这里保存记录的格式 PathKeep 还读不了，所以这次没有存下新内容。之前存下的都还在。',
       claudeUnknownStore:
@@ -426,7 +426,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep 讀不到它的資料夾：沒有權限，或者磁碟沒有接上。讀不到不代表檔案不見了。',
       rootChanged:
-        '它的資料夾在同意之後被換成了另一個，所以 PathKeep 沒有讀。備份之前請再看一次。',
+        'PathKeep 沒辦法確認這還是你核准的那個資料夾，所以沒有讀。到「備份」頁的「來源」點開這個工具，按「再看一次…」。',
       unknownFormat:
         '有些檔案的格式 PathKeep 還讀不懂。它們照原樣存下了，等讀得懂之後再整理進對話。',
       changing: '有些檔案在備份時正在寫入，下次再讀。',
@@ -437,7 +437,7 @@ export const agentTasks = defineMessages({
     warnings: {
       missing: '資料夾不在。',
       unreadable: '有個資料夾或檔案讀不到：沒有權限，或者磁碟沒有接上。',
-      changed: '資料夾在同意之後被換成了另一個，所以沒有讀。',
+      changed: 'PathKeep 沒辦法確認這還是你核准的那個資料夾，所以沒有讀。',
       devinDatabase:
         'Devin 在這裡保存紀錄的格式 PathKeep 還讀不了，所以這次沒有存下新內容。之前存下的都還在。',
       claudeUnknownStore:

@@ -53,7 +53,7 @@ import { unlockIfLocked } from './support/app'
 import { fixture } from './support/fixture'
 
 const REPLACED =
-  'Its folder was replaced by a different one since it was approved, so PathKeep didn’t read it. Look at it again before backing it up.'
+  'PathKeep can’t confirm that this is still the folder you approved, so it didn’t read it. On the Backup page, open the tool under Sources and choose “Look at it again…”.'
 
 const LAYOUT =
   'This folder has files, but they aren’t laid out the way Codex keeps its history, so nothing in it is backed up. Choose Codex’s own folder, or its sessions or archived_sessions folder.'
