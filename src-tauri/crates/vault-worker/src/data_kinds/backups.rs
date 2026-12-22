@@ -1,5 +1,6 @@
 //! Owner admission for a reviewed first save and subsequent manual conversation
 //! backups. The device control grants scope. The evidence role owns run history.
+mod attention;
 mod browsing_runs;
 pub(crate) use browsing_runs::origin as browsing_run_origin;
 mod browsing_tasks;

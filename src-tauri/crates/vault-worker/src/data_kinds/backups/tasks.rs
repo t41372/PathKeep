@@ -1,5 +1,6 @@
 //! Project native backup attempts into the shared Tasks contract. An action is
 //! checked against the latest task state and the current device grant.
+use super::attention::{self, Look};
 use super::runs::{Record, decode, limit, page, record};
 use super::*;
 use chrono::{Local, TimeZone};
@@ -67,14 +68,15 @@ enum Action {
     Resume,
 }
 
-pub(super) fn task_row(runtime: &Runtime, r: &Record) -> Result<Value> {
+/// `look` is the conversation backup that needs a look now (`attention.rs`), if any.
+pub(super) fn task_row(runtime: &Runtime, r: &Record, look: Option<&Look>) -> Result<Value> {
     let id = r.task.as_deref().ok_or(Refusal::Missing)?;
     let mut state = match r.status.as_str() {
         "complete" => "succeeded",
         other => other,
     };
-    let attention =
-        (matches!(state, "partial" | "failed") && !r.ack) || !r.format_notices.is_empty();
+    let look = look.filter(|look| look.run == r.id);
+    let attention = look.is_some() || !r.format_notices.is_empty();
     let mut progress = None;
     let active = runtime.active.lock().unwrap();
     if state == "running"
@@ -99,7 +101,7 @@ pub(super) fn task_row(runtime: &Runtime, r: &Record) -> Result<Value> {
         "partial" | "failed" | "interrupted" => actions.push("retry"),
         _ => (),
     }
-    if matches!(state, "partial" | "failed") && !r.ack {
+    if look.is_some() {
         actions.push("dismiss");
     }
     if phase == "index" {
@@ -133,6 +135,9 @@ pub(super) fn task_row(runtime: &Runtime, r: &Record) -> Result<Value> {
     if let Some(retry) = &r.retry_of {
         row["retryOf"] = json!(retry);
     }
+    if let Some(streak) = look.and_then(Look::streak) {
+        row["streak"] = streak;
+    }
     if let Some(reason) = r
         .stop_reason
         .as_deref()
@@ -143,6 +148,10 @@ pub(super) fn task_row(runtime: &Runtime, r: &Record) -> Result<Value> {
     }
     Ok(row)
 }
+
+/// Runs with a format notice not yet put away: each of those stands for itself.
+const NOTICE_RUNS: &str = "SELECT run_id FROM ah_format_notices WHERE dismissed=0
+    UNION SELECT run_id FROM ah_unversioned_format_notices WHERE dismissed=0";
 
 pub(super) fn local_day(date: chrono::NaiveDate) -> Result<(i64, i64)> {
     let midnight = |date: chrono::NaiveDate| -> Result<i64> {
@@ -177,7 +186,7 @@ pub fn tasks(session: &VaultSession, req: ListTasks) -> Result<Value> {
             .map(|a| a.intent.task.clone());
         let mut rows = Vec::new();
         if let Some(id) = task {
-            rows.push(task_row(&session.conversations, &record(&vault, &id)?)?);
+            rows.push(task_row(&session.conversations, &record(&vault, &id)?, None)?);
         }
         check_reply(&vault, session, false)?;
         if let Some(row) = super::super::semantic::task(&vault).filter(|r| r["state"] == "paused") {
@@ -187,10 +196,15 @@ pub fn tasks(session: &VaultSession, req: ListTasks) -> Result<Value> {
     }
     let after: Option<i64> = decode(req.cursor.as_deref())?;
     let (from, to) = local_day(Local::now().date_naive())?;
+    let look = match req.group {
+        Group::Attention | Group::Today => attention::agent(&vault)?,
+        _ => None,
+    };
+    let current = look.as_ref().map(|look| look.run);
     let predicate = match req.group {
-        Group::Running => "r.status='running'",
-        Group::Attention => "r.id IN (SELECT run_id FROM ah_pending_backup_attention)",
-        Group::Today => "r.finished_at>=?3 AND r.finished_at<?4",
+        Group::Running => "r.status='running'".into(),
+        Group::Attention => format!("(r.id IS ?3 OR r.id IN ({NOTICE_RUNS}))"),
+        Group::Today => "r.finished_at>=?3 AND r.finished_at<?4".into(),
         Group::Waiting => unreachable!(),
     };
     let ids = vault.store().read(Db::AgentHistoryEvidence, move |s| {
@@ -199,15 +213,19 @@ pub fn tasks(session: &VaultSession, req: ListTasks) -> Result<Value> {
             WHERE r.id<?1 AND {predicate} ORDER BY r.id DESC LIMIT ?2"
         );
         let read = |r: &vault_store::Row| Ok((r.get::<i64>(0)?, r.get::<String>(1)?));
-        if matches!(req.group, Group::Today) {
-            s.query(&sql, params![after.unwrap_or(i64::MAX), n + 1, from, to], read)
-        } else {
-            s.query(&sql, params![after.unwrap_or(i64::MAX), n + 1], read)
+        match req.group {
+            Group::Today => {
+                s.query(&sql, params![after.unwrap_or(i64::MAX), n + 1, from, to], read)
+            }
+            Group::Attention => {
+                s.query(&sql, params![after.unwrap_or(i64::MAX), n + 1, current], read)
+            }
+            _ => s.query(&sql, params![after.unwrap_or(i64::MAX), n + 1], read),
         }
     })?;
     let mut rows = Vec::new();
     for (_, id) in ids.iter().take(req.limit) {
-        let row = task_row(&session.conversations, &record(&vault, id)?)?;
+        let row = task_row(&session.conversations, &record(&vault, id)?, look.as_ref())?;
         if !matches!(req.group, Group::Running) || row["state"] != "paused" {
             rows.push(row);
         }
@@ -247,18 +265,20 @@ pub fn task_summary(session: &VaultSession, _: super::super::Empty) -> Result<Va
     if !Arc::ptr_eq(vault.store(), current.store()) {
         return Err(Refusal::Replaced.into());
     }
-    let count =
-        vault.store().read(Db::AgentHistoryEvidence, |s| {
-            s.query_one("SELECT COUNT(*) FROM ah_pending_backup_attention", (), |r| {
-                Ok(r.get::<i64>(0)?)
-            })
-        })?;
+    let current = attention::agent(&vault)?.map(|look| look.run);
+    let count = vault.store().read(Db::AgentHistoryEvidence, move |s| {
+        s.query_one(
+            &format!("SELECT COUNT(*) FROM (SELECT ?1 AS run_id WHERE ?1 IS NOT NULL UNION {NOTICE_RUNS})"),
+            [current],
+            |r| Ok(r.get::<i64>(0)?),
+        )
+    })?;
     let id = session.conversations.active.lock().unwrap().as_ref().map(|a| a.intent.task.clone());
 
     if let Some(id) = id {
         let r = record(&vault, &id)?;
         if r.status == "running" {
-            let row = task_row(&session.conversations, &r)?;
+            let row = task_row(&session.conversations, &r, None)?;
             if row["state"] == "paused" {
                 queued += 1;
             } else {
@@ -297,16 +317,17 @@ pub fn control(session: &VaultSession, req: Control, events: Events) -> Result<V
         return Err(Refusal::InvalidRequest.into());
     }
     let fingerprint = hash(&req)?;
+    let look = attention::agent(&vault)?;
     if let Some(intent) = ledger::receipt(&vault, &req.request_id, &fingerprint)? {
-        return Ok(
-            json!({"task":task_row(&session.conversations,&record(&vault,&intent.task)?)?,"replacementTaskId":intent.task}),
-        );
+        let row = task_row(&session.conversations, &record(&vault, &intent.task)?, look.as_ref())?;
+        return Ok(json!({"task":row,"replacementTaskId":intent.task}));
     }
     if let Some((task, _)) = ledger::delivery(&vault, &req.request_id, &fingerprint)? {
-        return Ok(json!({"task":task_row(&session.conversations,&record(&vault,&task)?)?}));
+        let row = task_row(&session.conversations, &record(&vault, &task)?, look.as_ref())?;
+        return Ok(json!({"task":row}));
     }
     let r = record(&vault, &req.task_id)?;
-    let row = task_row(&session.conversations, &r)?;
+    let row = task_row(&session.conversations, &r, look.as_ref())?;
     let action = serde_json::to_value(&req.action)?;
     if row["phase"] == "finishing" && matches!(req.action, Action::Cancel) {
         return Err(Refusal::Finishing.into());
@@ -384,7 +405,7 @@ pub fn control(session: &VaultSession, req: Control, events: Events) -> Result<V
                 retry_of: Some(req.task_id),
             };
             launch(session, &vault, intent, events)?;
-            let replacement = task_row(&session.conversations, &record(&vault, &task)?)?;
+            let replacement = task_row(&session.conversations, &record(&vault, &task)?, None)?;
             check_reply(&vault, session, false)?;
             return Ok(json!({"task":replacement,"replacementTaskId":task}));
         }
@@ -408,7 +429,8 @@ pub fn control(session: &VaultSession, req: Control, events: Events) -> Result<V
             )?;
         }
     }
-    let row = task_row(&session.conversations, &record(&vault, &req.task_id)?)?;
+    let look = attention::agent(&vault)?;
+    let row = task_row(&session.conversations, &record(&vault, &req.task_id)?, look.as_ref())?;
     check_reply(&vault, session, false)?;
     events("pathkeep://background-task-changed", event(&row));
     Ok(json!({"task":row}))

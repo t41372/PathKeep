@@ -22,6 +22,7 @@ export const tasks = defineMessages({
     schedule: 'Schedule and background work',
     groups: {
       attention: 'Needs a look',
+      hideAll: 'Hide all',
       running: 'Running',
       waiting: 'Waiting',
       today: 'Done today',
@@ -45,6 +46,10 @@ export const tasks = defineMessages({
       /** After the first thing a run missed: how many more its record lists. */
       moreMissed_one: 'and {count} more',
       moreMissed_other: 'and {count} more',
+      streak_one:
+        '{count} backup in a row hasn’t saved everything, since {time}',
+      streak_other:
+        '{count} backups in a row haven’t saved everything, since {time}',
     },
     browsing: {
       backup: 'Back up browsing history',
@@ -102,6 +107,7 @@ export const tasks = defineMessages({
     schedule: '排程与后台工作',
     groups: {
       attention: '需要你看一下',
+      hideAll: '全部收起',
       running: '正在运行',
       waiting: '等待中',
       today: '今天完成',
@@ -124,6 +130,8 @@ export const tasks = defineMessages({
       youPaused: '你暂停了',
       moreMissed_one: '还有 {count} 项',
       moreMissed_other: '还有 {count} 项',
+      streak_one: '从 {time} 起，连续 {count} 次备份都没有全部存下',
+      streak_other: '从 {time} 起，连续 {count} 次备份都没有全部存下',
     },
     browsing: {
       backup: '备份浏览记录',
@@ -181,6 +189,7 @@ export const tasks = defineMessages({
     schedule: '排程與背景工作',
     groups: {
       attention: '需要你看一下',
+      hideAll: '全部收起',
       running: '正在跑',
       waiting: '等待中',
       today: '今天完成',
@@ -203,6 +212,8 @@ export const tasks = defineMessages({
       youPaused: '你暫停了',
       moreMissed_one: '還有 {count} 項',
       moreMissed_other: '還有 {count} 項',
+      streak_one: '從 {time} 起，連續 {count} 次備份都沒有全部存下',
+      streak_other: '從 {time} 起，連續 {count} 次備份都沒有全部存下',
     },
     browsing: {
       backup: '備份瀏覽紀錄',

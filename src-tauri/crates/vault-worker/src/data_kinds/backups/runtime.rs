@@ -233,7 +233,8 @@ impl Producer {
         {
             return;
         }
-        if let Ok(task) = super::tasks::task_row(&owner, &row) {
+        let look = super::attention::agent(&vault).ok().flatten();
+        if let Ok(task) = super::tasks::task_row(&owner, &row, look.as_ref()) {
             events("pathkeep://background-task-changed", super::tasks::event(&task));
             events(
                 "pathkeep://agent-catalog-changed",
