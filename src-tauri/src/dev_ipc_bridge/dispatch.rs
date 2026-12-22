@@ -279,6 +279,12 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         "get_agent_semantic_index" => {
             worker_bridge::get_agent_semantic_index_impl(&state.session, surface_request(payload)?)
         }
+        "review_semantic_indexes" => {
+            worker_bridge::review_semantic_indexes_impl(&state.session, surface_request(payload)?)
+        }
+        "delete_semantic_indexes" => {
+            worker_bridge::delete_semantic_indexes_impl(&state.session, surface_request(payload)?)
+        }
         "preview_free_semantic_index" => worker_bridge::preview_free_semantic_index_impl(
             &state.session,
             surface_request(payload)?,
