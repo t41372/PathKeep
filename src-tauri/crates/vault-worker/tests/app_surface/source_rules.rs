@@ -3,7 +3,7 @@ use super::*;
 use serde_json::Value;
 use vault_core::AgentTool;
 
-fn walk(f: &Fixture, req: Value) -> anyhow::Result<Value> {
+pub(super) fn walk(f: &Fixture, req: Value) -> anyhow::Result<Value> {
     let mut frames = preview::start(&f.session, from_value(req)?)?;
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         while let Some(frame) = frames.next_frame().await {

@@ -21,6 +21,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+use super::DirectoryIdentity;
 use crate::{Error, Result};
 
 pub(crate) mod facts;
@@ -51,6 +52,13 @@ pub(super) struct FileMark {
 }
 
 impl FileMark {
+    /// A saved Devin database or WAL mark can predate the current mount.
+    pub(super) fn matches_saved(&self, saved: &Self) -> bool {
+        #[cfg(unix)]
+        let saved = &Self { identity: (self.identity.0, saved.identity.1), ..saved.clone() };
+        self == saved
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -179,7 +187,7 @@ impl SourceFiles {
         &self,
         path: &Path,
         root: &Path,
-        expected: Option<&str>,
+        expected: Option<&DirectoryIdentity>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<FileSnapshot> {
         self.inspect_buffered(path, root, expected, cancel, 0).map(|(snapshot, _)| snapshot)
@@ -191,7 +199,7 @@ impl SourceFiles {
         &self,
         path: &Path,
         root: &Path,
-        expected: Option<&str>,
+        expected: Option<&DirectoryIdentity>,
         cancel: &dyn Fn() -> bool,
         limit: u64,
     ) -> Result<(FileSnapshot, Option<Vec<u8>>)> {
@@ -229,7 +237,7 @@ impl SourceFiles {
         &self,
         path: &Path,
         root: &Path,
-        expected: Option<&str>,
+        expected: Option<&DirectoryIdentity>,
         inspect: impl FnOnce(&mut dyn Read, u64) -> Result<(String, T)>,
     ) -> Result<(FileSnapshot, T)> {
         let started = SystemTime::now();
@@ -261,7 +269,7 @@ impl SourceFiles {
         &self,
         path: &Path,
         root: &Path,
-        directory: Option<&str>,
+        directory: Option<&DirectoryIdentity>,
     ) -> Result<SourceReader<'_>> {
         open_source(path, root, directory).map(|(_, file)| self.reader(file))
     }
@@ -272,7 +280,7 @@ impl SourceFiles {
         path: &Path,
         root: &Path,
         snapshot: &FileSnapshot,
-        directory: Option<&str>,
+        directory: Option<&DirectoryIdentity>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<()> {
         cancelled(cancel)?;
@@ -291,7 +299,7 @@ impl SourceFiles {
         root: &Path,
         expected: &FileSnapshot,
         output: &mut dyn Write,
-        directory: Option<&str>,
+        directory: Option<&DirectoryIdentity>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<()> {
         cancelled(cancel)?;
@@ -446,25 +454,37 @@ fn same_identity(left: &Metadata, right: &Metadata) -> bool {
     }
 }
 
-pub(super) fn matches_facts(path: &Path, root: &Path, expected: Option<&str>, facts: &str) -> bool {
+pub(super) fn matches_facts(
+    path: &Path,
+    root: &Path,
+    expected: Option<&DirectoryIdentity>,
+    facts: &str,
+) -> bool {
     let Ok(authorized) = authorize(path, root) else { return false };
     if let Some(expected) = expected
         && !super::directory_handle(&authorized.root)
             .and_then(|handle| super::directory_identity(&handle))
-            .is_ok_and(|id| id == expected)
+            .is_ok_and(|id| id == *expected)
     {
         return false;
     }
-    facts::Facts::at(&authorized.path).is_ok_and(|probe| probe.encode() == facts)
+    facts::Facts::at(&authorized.path).is_ok_and(|probe| probe.matches_saved(facts))
 }
 
-fn open_source(path: &Path, root: &Path, expected: Option<&str>) -> Result<(AuthorizedPath, File)> {
+fn open_source(
+    path: &Path,
+    root: &Path,
+    expected: Option<&DirectoryIdentity>,
+) -> Result<(AuthorizedPath, File)> {
     let authorized = authorize(path, root)?;
     let input = open_authorized(&authorized, expected)?;
     Ok((authorized, input))
 }
 
-fn open_authorized(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<File> {
+fn open_authorized(
+    authorized: &AuthorizedPath,
+    expected: Option<&DirectoryIdentity>,
+) -> Result<File> {
     let input = open_regular(authorized, expected)?;
     let metadata = input.metadata()?;
     if !metadata.is_file() || FileMark::from(&metadata) != authorized.mark {
@@ -474,7 +494,7 @@ fn open_authorized(authorized: &AuthorizedPath, expected: Option<&str>) -> Resul
 }
 
 #[cfg(unix)]
-fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<File> {
+fn open_regular(authorized: &AuthorizedPath, expected: Option<&DirectoryIdentity>) -> Result<File> {
     use std::{
         ffi::CString,
         os::{
@@ -487,7 +507,7 @@ fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<F
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&authorized.root)?;
     if let Some(expected) = expected
-        && super::grant::file_identity(&directory)? != expected
+        && super::grant::file_identity(&directory)? != *expected
     {
         return Err(changed("approved directory was replaced"));
     }
@@ -524,10 +544,10 @@ fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<F
 }
 
 #[cfg(not(unix))]
-fn open_regular(authorized: &AuthorizedPath, expected: Option<&str>) -> Result<File> {
+fn open_regular(authorized: &AuthorizedPath, expected: Option<&DirectoryIdentity>) -> Result<File> {
     if let Some(expected) = expected {
         let root = super::directory_handle(&authorized.root)?;
-        if super::directory_identity(&root)? != expected {
+        if super::directory_identity(&root)? != *expected {
             return Err(changed("approved directory was replaced"));
         }
         let relative = grant_suffix(&authorized.path, &authorized.root)

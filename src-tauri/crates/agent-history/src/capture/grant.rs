@@ -2,6 +2,28 @@
 //! These probes open the directory itself and never enumerate its children.
 use std::path::Path;
 
+/// macOS and Linux assign the device number at mount, so it can change after a restart.
+/// Retries and imports compare the saved text, so keep the number there and ignore it here.
+#[derive(Clone, Debug, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct DirectoryIdentity(String);
+
+impl DirectoryIdentity {
+    /// Preview tokens and approval checks must agree about which folder this is.
+    pub fn comparison_key(&self) -> &str {
+        self.0
+            .strip_prefix("unix:")
+            .and_then(|unix| unix.split_once(':'))
+            .map_or(&self.0, |(_, identity)| identity)
+    }
+}
+
+impl PartialEq for DirectoryIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.comparison_key() == other.comparison_key()
+    }
+}
+
 /// Retain a native directory handle throughout review to detect a replacement.
 pub fn directory_handle(path: &Path) -> std::io::Result<same_file::Handle> {
     #[cfg(unix)]
@@ -28,12 +50,12 @@ pub fn directory_handle(path: &Path) -> std::io::Result<same_file::Handle> {
         same_file::Handle::from_file(file)
     }
 }
-/// Compare the volume and native file identity of a still-open directory.
-pub fn directory_identity(handle: &same_file::Handle) -> std::io::Result<String> {
+/// Bind approval to the directory held open during review.
+pub fn directory_identity(handle: &same_file::Handle) -> std::io::Result<DirectoryIdentity> {
     file_identity(handle.as_file())
 }
 
-pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<String> {
+pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<DirectoryIdentity> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -43,17 +65,17 @@ pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<String> {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_nanos());
-        Ok(format!("unix:{}:{}:{created:?}", meta.dev(), meta.ino()))
+        Ok(DirectoryIdentity(format!("unix:{}:{}:{created:?}", meta.dev(), meta.ino())))
     }
     #[cfg(windows)]
     {
         let info = winapi_util::file::information(file)?;
-        Ok(format!(
+        Ok(DirectoryIdentity(format!(
             "windows:{}:{}:{:?}",
             info.volume_serial_number(),
             info.file_index(),
             info.creation_time()
-        ))
+        )))
     }
 }
 
@@ -62,7 +84,7 @@ pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<String> {
 pub fn directory_issue(
     source: &crate::SourceRoot,
     root_id: &str,
-    expected: &str,
+    expected: &DirectoryIdentity,
     archive: &Path,
 ) -> Option<&'static str> {
     let Ok(real) = super::normalized_root(&source.root) else { return Some("root-unreadable") };
@@ -74,7 +96,7 @@ pub fn directory_issue(
         return Some("root-changed");
     }
     match directory_handle(&real).and_then(|d| directory_identity(&d)) {
-        Ok(value) if value == expected => None,
+        Ok(value) if value == *expected => None,
         Ok(_) => Some("root-changed"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("root-missing"),
         Err(_) => Some("root-unreadable"),

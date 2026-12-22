@@ -23,7 +23,7 @@ pub(super) fn inventory(source: &SourceRoot, options: &BackupOptions) -> Result<
     let is_directory = expected.is_some() || source.root.is_dir();
     let handle = is_directory.then(|| directory_handle(&source.root).ok()).flatten();
     let same_grant = expected.is_none_or(|id| {
-        handle.as_ref().is_some_and(|h| directory_identity(h).is_ok_and(|now| now == id))
+        handle.as_ref().is_some_and(|h| directory_identity(h).is_ok_and(|now| now == *id))
     });
     let pinned = handle.is_some();
     let discovery =
@@ -231,7 +231,7 @@ impl Pending {
                             // still authenticates the file or rechecks its granted path.
                             let matches = facts.as_ref().is_some_and(|expect| {
                                 files::facts::Facts::at(&file.path)
-                                    .is_ok_and(|f| f.encode() == *expect)
+                                    .is_ok_and(|f| f.matches_saved(expect))
                             });
                             if !matches {
                                 super::preparation::Work::Native(Some((*id, *len)))

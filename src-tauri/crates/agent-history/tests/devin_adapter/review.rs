@@ -284,11 +284,38 @@ fn clean_exit_then_empty_wal_allows_the_next_idle_skip() {
     let root = SourceRoot { harness: Harness::Devin, root: t.path().join("cli") };
     drop(store(&root.root));
     assert!(!root.root.join("sessions.db-wal").exists());
-    let a = Archive::create_unencrypted(&t.path().join("archive")).unwrap();
+    let path = t.path().join("archive");
+    let a = Archive::create_unencrypted(&path).unwrap();
     a.backup(std::slice::from_ref(&root), &options()).unwrap();
+    // A restart can renumber the volume without changing the database or its WAL.
+    #[cfg(unix)]
+    let a = {
+        drop(a);
+        let db = Connection::open(vault_layout::path(
+            &path,
+            vault_layout::ArtifactId::AgentHistoryReadModel,
+        ))
+        .unwrap();
+        let updated = db
+            .execute(
+                "UPDATE ah_meta SET value=json_set(value,
+             '$.marks.main.identity[0]', json_extract(value,'$.marks.main.identity[0]')+1,
+             '$.marks.wal.identity[0]', json_extract(value,'$.marks.wal.identity[0]')+1)
+             WHERE key LIKE 'devin-census/%'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        drop(db);
+        Archive::open(&path, b"").unwrap()
+    };
     let mut o = options();
     o.progress = Some(Arc::new(|p| assert_ne!(p.phase, "store_opened")));
-    assert_eq!(a.backup(&[root], &o).unwrap().unchanged, 2);
+    assert_eq!(a.backup(std::slice::from_ref(&root), &o).unwrap().unchanged, 2);
+
+    let writer = Connection::open(root.root.join("sessions.db")).unwrap();
+    writer.execute("UPDATE sessions SET title='New title' WHERE id='orchard'", []).unwrap();
+    assert_eq!(a.backup(&[root], &options()).unwrap().captured, 1);
 }
 
 #[test]

@@ -122,8 +122,8 @@ pub(super) struct Binding {
 
 /// Equality distinguishes a reviewed replacement from an unchanged grant without
 /// exposing platform file identifiers or allowing the caller to manufacture a grant.
-pub(super) fn directory_token(root_id: &str, identity: &str) -> String {
-    vault_core::utils::sha256_hex(format!("{root_id}/{identity}").as_bytes())
+pub(super) fn directory_token(root_id: &str, identity: &capture::DirectoryIdentity) -> String {
+    vault_core::utils::sha256_hex(format!("{root_id}/{}", identity.comparison_key()).as_bytes())
 }
 
 use capture::directory_handle;

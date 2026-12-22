@@ -310,6 +310,10 @@ fn publication_failure_stops_capture_and_keeps_the_committed_prefix() {
 #[path = "consent.rs"]
 mod consent;
 
+#[cfg(unix)]
+#[path = "remount.rs"]
+mod remount;
+
 #[path = "review.rs"]
 mod review_findings;
 
