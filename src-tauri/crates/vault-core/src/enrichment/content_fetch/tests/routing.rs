@@ -49,6 +49,6 @@ fn guard_final_url_blocks_a_private_redirect_landing() {
             http_status: 200,
         },
     );
-    let result = run_content_fetch_with_fetcher(&fetcher, &payload(&url, 1));
+    let result = run_content_fetch_with_fetcher(&fetcher, &payload(&url, 1), &|| false);
     assert_eq!(result.enrichment.status, "blocked");
 }

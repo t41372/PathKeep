@@ -449,6 +449,7 @@ fn run_app() -> Result<()> {
             delete_ai_conversation,
             rename_ai_conversation,
             export_ai_conversation,
+            cancel_page_summaries,
             get_content_fetch_settings,
             set_content_fetch_settings,
             list_visit_enrichment,

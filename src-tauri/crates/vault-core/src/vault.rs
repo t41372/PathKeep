@@ -43,6 +43,12 @@ pub struct Vault {
     data_key: Option<Arc<vault_crypto::DataKey>>,
     backup: Arc<std::sync::Mutex<()>>,
     intelligence: Arc<std::sync::Mutex<()>>,
+    /// Serialize selection and visit deltas, never cancellation or the network request.
+    pub(crate) fetch_selection: Arc<std::sync::Mutex<()>>,
+    /// Shared by the worker and Tasks for this open archive only.
+    pub(crate) fetch_silence: Arc<std::sync::Mutex<crate::enrichment::silence::Silence>>,
+    /// Invalidate a ranking pass when its batch is cancelled while it reads Archive.
+    pub(crate) fetch_generation: Arc<std::sync::atomic::AtomicU64>,
     site_days: Arc<crate::intelligence::SiteDayCache>,
     // Must outlive Store's threads and files.
     _temporary_root: Option<Arc<tempfile::TempDir>>,
@@ -250,6 +256,9 @@ impl Vault {
             closing: Arc::default(),
             backup,
             intelligence: Arc::default(),
+            fetch_generation: Arc::default(),
+            fetch_silence: Arc::default(),
+            fetch_selection: Arc::default(),
             site_days: Arc::default(),
             _temporary_root: None,
         };

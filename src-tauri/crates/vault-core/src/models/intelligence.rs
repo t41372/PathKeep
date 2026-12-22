@@ -2440,8 +2440,12 @@ pub struct ContentFetchSettings {
     pub running_jobs: usize,
     /// Content-fetch jobs in a failed terminal state.
     pub failed_jobs: usize,
-    /// Stored content-fetch enrichment rows (success + negative-cache markers).
-    pub stored_records: usize,
+    /// Pages with usable summary text.
+    #[serde(default)]
+    pub summarized_pages: usize,
+    /// Pages whose stored outcome has no summary text.
+    #[serde(default)]
+    pub unavailable_pages: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

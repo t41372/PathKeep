@@ -766,3 +766,6 @@ fn a_locked_app_still_ends_the_screen_search() {
         None => unsafe { std::env::remove_var(PROJECT_ROOT_OVERRIDE_ENV) },
     }
 }
+
+#[path = "page_summaries.rs"]
+mod page_summaries;

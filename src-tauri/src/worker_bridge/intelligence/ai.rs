@@ -337,6 +337,14 @@ pub(crate) fn export_ai_conversation_impl<R: tauri::Runtime>(
 
 // ── W-ENRICH-1 site content-fetch (06 §6) ────────────────────────────────────────────────────────
 
+/// The batch has no individual job ID.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn cancel_page_summaries_impl(
+    state: &crate::session::SessionState,
+) -> Result<(), CommandError> {
+    worker_result(vault_worker::cancel_page_summaries(&state.vault()?))
+}
+
 /// Reads the content-fetch consent + status surface for Settings.
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn content_fetch_settings_impl(

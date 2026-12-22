@@ -27,7 +27,7 @@ impl ListTasks {
         matches!(self.kind, Some(TaskKind::Archive))
     }
 }
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Group {
     Running,

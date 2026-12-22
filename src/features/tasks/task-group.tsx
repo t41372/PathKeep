@@ -1,7 +1,7 @@
 /**
  * One group card of the background tasks page: its title, then its rows,
  * a page at a time ("Show more" reads on, so a year of hourly backups or a
- * queue of page summaries never loads at once, and the list scrolls inside
+ * long queue never loads at once, and the list scrolls inside
  * the card), or what it says when it is empty.
  *
  * Responsibilities: the card and its states: rows still on their way (a

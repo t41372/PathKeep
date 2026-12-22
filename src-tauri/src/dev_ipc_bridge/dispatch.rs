@@ -645,7 +645,7 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
         }
         "unlock_app_session" => {
             let payload = parse_payload::<WrappedRequest<UnlockAppSessionRequest>>(payload)?;
-            json_value!(worker_bridge::unlock_app_session_impl(payload.request)?)
+            json_value!(worker_bridge::unlock_app_session_impl(payload.request, &state.session)?)
         }
         "run_backup_now" => {
             let payload = parse_payload::<RunBackupPayload>(payload)?;
@@ -1169,6 +1169,10 @@ pub(in crate::dev_ipc_bridge) async fn dispatch_command(
                 .await
                 .unwrap_or_else(|error| join_failure("export_ai_conversation", error))?
             )
+        }
+        "cancel_page_summaries" => {
+            worker_bridge::cancel_page_summaries_impl(&state.session)?;
+            Ok(Value::Null)
         }
         "get_content_fetch_settings" => {
             json_value!(worker_bridge::content_fetch_settings_impl(&state.session)?)

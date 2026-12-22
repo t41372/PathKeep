@@ -51,7 +51,13 @@ pub(crate) fn enqueue_content_fetch_job(
         )
         .optional()?;
 
-    if let Some((job_id, state)) = existing {
+    // An offer under a retiring key must get a new ID above the cutoff.
+    if let Some((job_id, ref state)) = existing
+        && state != "running"
+        && job_id <= crate::enrichment::fetch_backlog::boundary(connection)?
+    {
+        connection.execute("DELETE FROM intelligence_jobs WHERE id=?1", [job_id])?;
+    } else if let Some((job_id, state)) = existing {
         if state != "running" {
             // Refresh the payload to the freshest visit + requeue so a manual "fetch now" re-runs a
             // previously-finished URL. A running job is left alone (its claim owns the row).

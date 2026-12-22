@@ -202,6 +202,7 @@ const browsingOrder: BrowsingTaskCommand[] = [
   'pause_ai_job',
   'cancel_intelligence_job',
   'cancel_ai_job',
+  'cancel_page_summaries',
 ]
 
 export function BrowsingActions({
@@ -231,15 +232,19 @@ export function BrowsingActions({
             onClick={() => void controls.putAway([browsingEntry(task)])}
           />
         )
-      const kind = command.startsWith('cancel')
-        ? 'cancel'
-        : command === 'pause_ai_job'
-          ? 'pause'
-          : command === 'replay_ai_job' && resumes
-            ? 'resume'
-            : 'retry'
+      const kind =
+        command === 'cancel_page_summaries'
+          ? 'cancelAll'
+          : command.startsWith('cancel')
+            ? 'cancel'
+            : command === 'pause_ai_job'
+              ? 'pause'
+              : command === 'replay_ai_job' && resumes
+                ? 'resume'
+                : 'retry'
       const icon = {
         cancel: <X aria-hidden />,
+        cancelAll: <X aria-hidden />,
         pause: <Pause aria-hidden />,
         resume: <Play aria-hidden />,
         retry: <RotateCcw aria-hidden />,

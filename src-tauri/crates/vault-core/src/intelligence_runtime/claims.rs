@@ -95,6 +95,11 @@ pub(crate) fn claim_content_fetch_job_by_id(
     connection: &Session<'_>,
     job_id: i64,
 ) -> Result<Option<ClaimedEnrichmentJob>> {
+    // Cancellation can commit between scheduling and the claim. Physical
+    // deletion follows later, so a queued state alone cannot grant the claim.
+    if job_id <= crate::enrichment::fetch_backlog::boundary(connection)? {
+        return Ok(None);
+    }
     claim_typed_enrichment_job_by_id(connection, job_id, CONTENT_FETCH_JOB_TYPE)
 }
 
@@ -204,14 +209,16 @@ pub fn next_queued_intelligence_job_in_session(
     super::recovery::recover_expired_intelligence_jobs(connection)?;
     connection
         .query_one(
-            "SELECT id, job_type
-             FROM intelligence_jobs
+            &format!(
+                "SELECT id, job_type
+             FROM {INSIGHTS_JOBS}
              WHERE state = 'queued'
                AND job_type IN (?1, ?2, ?3, ?4)
              ORDER BY priority ASC,
                       scheduled_at ASC,
                       id ASC
-             LIMIT 1",
+             LIMIT 1"
+            ),
             [
                 VISIT_DERIVE_JOB_TYPE,
                 DAILY_ROLLUP_JOB_TYPE,
@@ -242,108 +249,19 @@ pub fn next_queued_enrichment_job_in_session(connection: &Session<'_>) -> Result
         .context("loading next queued enrichment job")
 }
 
-/// Returns the next due content-fetch job id, or `None` when none is ready (W-ENRICH-1).
-///
-/// A content-fetch job is "due" when it is queued AND its `scheduled_at` is in the past — the same
-/// row that the negative cache pushes into the future on a transient failure (the requeue stamps a
-/// future `scheduled_at`). Ordered by priority then schedule so the working-set selector's
-/// higher-priority enqueues drain first. LOW concurrency keeps egress polite (06 §5).
-pub fn next_queued_content_fetch_job_in_session(connection: &Session<'_>) -> Result<Option<i64>> {
-    super::recovery::recover_expired_intelligence_jobs(connection)?;
-    connection
-        .query_one(
-            "SELECT id
-             FROM intelligence_jobs
-             WHERE job_type = ?1
-               AND state = 'queued'
-               AND scheduled_at <= ?2
-             ORDER BY priority ASC, scheduled_at ASC, id ASC
-             LIMIT 1",
-            params![CONTENT_FETCH_JOB_TYPE, now_rfc3339()],
-            |row| Ok(row.get::<i64>(0)?),
-        )
-        .optional()
-        .context("loading next queued content-fetch job")
-}
-
-/// Seconds until the soonest deferred content-fetch job becomes due, or `None` when none is pending.
-///
-/// Companion to [`next_queued_content_fetch_job_in_session`] for the worker drain: when the drain reports
-/// idle but a job was REQUEUED with a future `scheduled_at` (rate-limit back-pressure), the lane should
-/// sleep until that schedule rather than exiting — otherwise the deferred work only completes on a
-/// later user action. Returns the ETA in WHOLE seconds (rounded up, floored at 1 so the lane always
-/// makes progress) to the nearest queued content-fetch row whose `scheduled_at` is in the FUTURE;
-/// `None` when there is no future-scheduled queued row (the lane can exit). The caller caps the sleep.
-pub fn next_content_fetch_schedule_eta_secs_in_session(
-    connection: &Session<'_>,
-) -> Result<Option<u64>> {
-    let now = chrono::Utc::now();
-    let soonest: Option<String> = connection
-        .query_one(
-            "SELECT MIN(scheduled_at)
-             FROM intelligence_jobs
-             WHERE job_type = ?1
-               AND state = 'queued'
-               AND scheduled_at > ?2",
-            params![CONTENT_FETCH_JOB_TYPE, now_rfc3339()],
-            |row| Ok(row.get::<Option<String>>(0)?),
-        )
-        .optional()?
-        .flatten();
-    let Some(soonest) = soonest else {
-        return Ok(None);
-    };
-    let Ok(scheduled) = chrono::DateTime::parse_from_rfc3339(&soonest) else {
-        // An unparseable stamp shouldn't wedge the lane: treat it as due-now (sleep the floor).
-        return Ok(Some(1));
-    };
-    let secs = (scheduled.with_timezone(&chrono::Utc) - now).num_seconds();
-    Ok(Some(secs.max(1) as u64))
-}
-
-/// Whether a URL's content-fetch is DUE (no stored row, OR a stored row whose `refetch_after` has
-/// passed / is absent), gating against the negative cache + extractor version (06 §3/§5).
-///
-/// PURE-ish (one read): returns `false` when a `visit_content_enrichments` row exists for the URL's
-/// resolved extractor whose `extractor_version` matches the current extractor AND whose `refetch_after`
-/// is still in the future — i.e. "fetched recently, do not refetch". Returns `true` otherwise (never
-/// fetched, the negative cache cooled down, or the extractor version bumped → bounded refetch). The
-/// `history_id` identifies the row (the dedup fans the stored row across visits separately).
+/// Check extractor version and the existing negative-cache window at one selection instant.
+/// Bad timestamps remain due. Compare instants, since the two writers use different offsets.
 pub(crate) fn content_fetch_job_due(
-    connection: &Session<'_>,
-    canonical_url: &str,
-    content_source: &str,
+    stored_version: Option<i64>,
     extractor_version: i64,
-) -> Result<bool> {
-    let row = connection
-        .query_one(
-            "SELECT extractor_version, refetch_after
-             FROM page_content_enrichments
-             WHERE canonical_url = ?1 AND content_source = ?2",
-            params![canonical_url, content_source],
-            |row| Ok((row.get::<Option<i64>>(0)?, row.get::<Option<String>>(1)?)),
-        )
-        .optional()
-        .context("loading content-fetch due state")?;
-    let Some((stored_version, refetch_after)) = row else {
-        return Ok(true); // Never fetched → due.
-    };
-    if stored_version != Some(extractor_version) {
-        return Ok(true); // Extractor bumped → bounded refetch of this source's rows.
-    }
-    match refetch_after {
-        // A future refetch_after means the negative cache is still cooling down → NOT due. Compare as
-        // INSTANTS, not lexically: `refetch_after` is `...Secs, true` (`...56Z`) while `now_rfc3339`
-        // carries fractional seconds + a numeric offset (`...56.789+00:00`), and `'Z' > '.'` would
-        // mis-rank a row as not-due at the boundary second. An unparseable stamp is treated as due
-        // (fail toward refetching rather than wedging a row forever).
-        Some(when) => match chrono::DateTime::parse_from_rfc3339(&when) {
-            Ok(dt) => Ok(dt <= chrono::Utc::now()),
-            Err(_) => Ok(true),
-        },
-        // No refetch_after on a version-matching row means a successful fetch → NOT due.
-        None => Ok(false),
-    }
+    refetch_after: Option<&str>,
+    now: i64,
+) -> bool {
+    stored_version != Some(extractor_version)
+        || refetch_after.is_some_and(|stamp| {
+            chrono::DateTime::parse_from_rfc3339(stamp)
+                .map_or(true, |t| t.timestamp_millis() <= now)
+        })
 }
 
 /// Requeues a running content-fetch job for a later drain at `scheduled_at` (W-ENRICH-1).
@@ -363,6 +281,7 @@ pub(crate) fn requeue_content_fetch_job_after(
     let updated = connection.execute(
         "UPDATE intelligence_jobs
          SET state = 'queued',
+             artifact_json = '{}',
              scheduled_at = ?1,
              started_at = NULL,
              finished_at = NULL,

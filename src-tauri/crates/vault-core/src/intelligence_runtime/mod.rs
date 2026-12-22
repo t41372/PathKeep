@@ -67,6 +67,14 @@ pub(crate) use self::job_control::{
 
 pub(crate) use self::snapshot::load_intelligence_runtime_from_connection;
 
+/// The two ranges around content-fetch cover every other job type. Turso scans
+/// the entire backlog for either <> or a list of types in an IN predicate.
+pub const INSIGHTS_JOBS: &str =
+    "(SELECT * FROM intelligence_jobs INDEXED BY idx_intelligence_jobs_state
+    WHERE job_type < 'content-fetch'
+    UNION ALL SELECT * FROM intelligence_jobs INDEXED BY idx_intelligence_jobs_state
+    WHERE job_type > 'content-fetch')";
+
 /// Queue job type identifier used for enrichment plugin jobs.
 pub(crate) const ENRICHMENT_JOB_TYPE: &str = "enrichment-plugin";
 /// Queue job type identifier used for W-ENRICH-1 site content-fetch jobs (06 §5).
@@ -315,16 +323,32 @@ pub fn next_queued_enrichment_job(vault: &Vault) -> Result<Option<i64>> {
     })
 }
 
-/// Executes `next_queued_content_fetch_job` on the current storage owner.
+/// Select a request without writing the jobs of sites that have to wait.
 pub fn next_queued_content_fetch_job(vault: &Vault) -> Result<Option<i64>> {
-    vault.write(Db::Intelligence, Priority::Interactive, move |s| {
-        claims::next_queued_content_fetch_job_in_session(s)
+    use crate::enrichment::fetch_schedule::{Schedule, schedule};
+    if !vault.config().ai.content_fetch_enabled {
+        return Ok(None);
+    }
+    Ok(match schedule(vault)? {
+        Schedule::Ready(id) => Some(id),
+        _ => None,
     })
 }
 
-/// Executes `next_content_fetch_schedule_eta_secs` on the current storage owner.
+/// A zero delay means another site is ready after a request was deferred.
 pub fn next_content_fetch_schedule_eta_secs(vault: &Vault) -> Result<Option<u64>> {
-    vault.read(Db::Intelligence, claims::next_content_fetch_schedule_eta_secs_in_session)
+    use crate::enrichment::fetch_schedule::{Schedule, schedule};
+    if !vault.config().ai.content_fetch_enabled {
+        return Ok(None);
+    }
+    Ok(match schedule(vault)? {
+        Schedule::Ready(_) | Schedule::Refill => Some(0),
+        Schedule::Waiting(at, _) => {
+            let ms = (at - Utc::now().timestamp_millis()).max(0) as u64;
+            Some(ms.div_ceil(1000))
+        }
+        Schedule::Empty => None,
+    })
 }
 
 /// Executes `enqueue_core_intelligence_job` on the current storage owner.
@@ -360,8 +384,8 @@ pub fn insights_build_needed(vault: &Vault) -> Result<Option<&'static str>> {
         ];
         let latest = s
             .query_one(
-                "SELECT state FROM intelligence_jobs WHERE job_type IN (?1,?2,?3,?4)
-                 ORDER BY id DESC LIMIT 1",
+                &format!("SELECT state FROM {INSIGHTS_JOBS} WHERE job_type IN (?1,?2,?3,?4)
+                 ORDER BY id DESC LIMIT 1"),
                 deterministic,
                 |row| Ok(row.get::<String>(0)?),
             )
@@ -492,8 +516,18 @@ pub fn load_module_runtime(vault: &Vault) -> Result<Vec<DeterministicModuleRunti
 
 /// The exclusive owner reclaims unfinished work once at open, preserving completed jobs.
 pub(crate) fn recover_owner_claims(store: &vault_store::Store) -> vault_store::Result<()> {
-    store.write(Db::Intelligence,Priority::Interactive,|s| {
-        s.execute("UPDATE intelligence_jobs SET state=CASE WHEN stop_requested=1 THEN 'cancelled' ELSE 'queued' END,scheduled_at=?1,updated_at=?1,started_at=NULL,finished_at=CASE WHEN stop_requested=1 THEN ?1 ELSE NULL END,lease_owner=NULL,lease_expires_at=NULL,heartbeat_at=NULL WHERE state='running'",[crate::utils::now_rfc3339()])?;
+    store.write(Db::Intelligence, Priority::Interactive, |s| {
+        for id in recovery::running_ids(s)? {
+            s.execute(
+                "UPDATE intelligence_jobs
+             SET state=CASE WHEN stop_requested=1 THEN 'cancelled' ELSE 'queued' END,
+                 scheduled_at=?1, updated_at=?1, started_at=NULL,
+                 finished_at=CASE WHEN stop_requested=1 THEN ?1 ELSE NULL END,
+                 lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL
+             WHERE id=?2 AND state='running'",
+                vault_store::params![crate::utils::now_rfc3339(), id],
+            )?;
+        }
         Ok(())
     })
 }

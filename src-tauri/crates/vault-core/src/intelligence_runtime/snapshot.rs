@@ -62,14 +62,16 @@ pub(super) fn load_job_state(connection: &Session<'_>, job_id: i64) -> Result<St
 pub(super) fn load_queue_status(connection: &Session<'_>) -> Result<IntelligenceQueueStatus> {
     connection
         .query_one(
-            "SELECT
+            &format!(
+                "SELECT
             SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END),
             SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END),
             SUM(CASE WHEN state = 'succeeded' THEN 1 ELSE 0 END),
             SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END),
             SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END),
             MAX(updated_at)
-         FROM intelligence_jobs",
+         FROM {INSIGHTS_JOBS}"
+            ),
             (),
             |row| {
                 Ok(IntelligenceQueueStatus {
@@ -161,7 +163,7 @@ pub(super) fn load_job_page(
         "SELECT id, job_type, plugin_id, state, attempt, payload_json, artifact_json, created_at,
                 started_at, finished_at, updated_at, heartbeat_at, last_error, stop_requested,
                 list_order
-         FROM intelligence_jobs
+         FROM {INSIGHTS_JOBS}
          {after}
          ORDER BY list_order DESC
          LIMIT {limit_at}"
@@ -284,8 +286,10 @@ pub(super) fn load_module_statuses(
     // A build publishes each browser profile as it finishes it, so until the first build of an
     // archive completes, what Insights shows covers only some profiles.
     let building = connection.query_one(
-        "SELECT EXISTS(SELECT 1 FROM intelligence_jobs
-         WHERE job_type IN (?1,?2,?3,?4) AND state IN ('queued','running'))",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM {INSIGHTS_JOBS}
+         WHERE job_type IN (?1,?2,?3,?4) AND state IN ('queued','running'))"
+        ),
         [
             VISIT_DERIVE_JOB_TYPE,
             DAILY_ROLLUP_JOB_TYPE,

@@ -356,6 +356,19 @@ pub(crate) async fn export_ai_conversation(
 
 #[cfg(not(test))]
 #[tauri::command]
+/// Cancel the current summary batch while retaining the user's online settings.
+pub(crate) async fn cancel_page_summaries(
+    state: State<'_, SessionState>,
+) -> Result<(), CommandError> {
+    let session = state.inner().clone();
+    run_blocking_command("cancel_page_summaries", move || {
+        worker_bridge::cancel_page_summaries_impl(&session)
+    })
+    .await
+}
+
+#[cfg(not(test))]
+#[tauri::command]
 /// Reads the W-ENRICH-1 content-fetch consent + status surface for Settings, off the UI thread.
 pub(crate) async fn get_content_fetch_settings(
     state: State<'_, SessionState>,

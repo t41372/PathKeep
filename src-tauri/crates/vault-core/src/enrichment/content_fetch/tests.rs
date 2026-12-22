@@ -94,7 +94,8 @@ fn network_switch_blocks_content_fetch_without_connecting() {
     for _ in 0..100 {
         let _ = rate_limit::acquire_host_token("api.github.com");
     }
-    let result = run_content_fetch_with_fetcher(&fetcher, &payload("https://github.com/o/r", 1));
+    let result =
+        run_content_fetch_with_fetcher(&fetcher, &payload("https://github.com/o/r", 1), &|| false);
     assert_eq!(result.content_source, "github-repo");
     assert_eq!(result.enrichment.status, "blocked");
     assert!(result.refetch_after.is_none());
@@ -160,3 +161,5 @@ mod transport;
 mod storage;
 
 mod routing;
+
+mod page_summaries;

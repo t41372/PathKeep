@@ -1,5 +1,7 @@
 //! Browsing contributions to Tasks. The native run ledger, intelligence queue and index queue
 //! remain authoritative. The cursor advances each producer only through rows actually delivered.
+mod page_summaries;
+mod sources;
 use super::{
     Refusal, VaultSession, admitted_config, attention, check_reply,
     runs::{decode, limit, page},
@@ -9,12 +11,13 @@ use anyhow::Result;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sources::sources;
 use vault_core::{KindState, Vault};
 use vault_store::{Db, OptionalRow, Value as Sql};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Cursor {
-    positions: [Option<(String, i64)>; 3],
+    positions: [Option<(String, i64)>; 4],
 }
 struct Row {
     table: usize,
@@ -75,6 +78,12 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
     {
         row.value["streak"] = streak;
     }
+    if with_browsing
+        && cursor.positions[page_summaries::SOURCE].is_none()
+        && let Some(row) = page_summaries::for_group(&vault, req.group)?
+    {
+        rows.push(row);
+    }
     rows.sort_by(|a, b| {
         b.at.cmp(&a.at).then_with(|| b.table.cmp(&a.table)).then_with(|| b.id.cmp(&a.id))
     });
@@ -91,36 +100,6 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
         return Err(Refusal::Off.into());
     }
     page(items, more.then(|| serde_json::to_string(&cursor)).transpose()?)
-}
-// These projections serve list, summary and dismissal with one ownership rule. Archive
-// maintenance remains visible when this installation has switched browsing off.
-fn sources(with_browsing: bool) -> Vec<(&'static str, Db, String)> {
-    use super::browsing_runs::{PRIVATE, WIDE};
-    let filter = if with_browsing {
-        format!("run_type NOT IN ({PRIVATE})")
-    } else {
-        format!("run_type IN ({WIDE})")
-    };
-    let mut sources = vec![(
-        "run",
-        Db::Archive,
-        format!(
-            "SELECT id,run_type AS operation,status AS state,started_at AS created,
-        finished_at AS ended,NULL AS artifact,0 AS stopped,run_type IN ({WIDE}) AS wide,
-        json_array(id,started_at,coalesce(finished_at,started_at)) AS stamp,
-        CASE WHEN status IN ('partial','failed') THEN warnings_json END AS missed,
-        CASE WHEN status='failed' THEN error_message END AS error FROM runs WHERE {filter}"
-        ),
-    )];
-    if with_browsing {
-        sources.extend([("intelligence",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,
-            finished_at AS ended,artifact_json AS artifact,stop_requested AS stopped,0 AS wide,
-            json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp,NULL AS missed,NULL AS error FROM intelligence_jobs".into()),
-            ("index",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,finished_at AS ended,
-            NULL AS artifact,0 AS stopped,0 AS wide,json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp,
-            NULL AS missed,NULL AS error FROM ai_jobs WHERE job_type IN ('index-build','index-clear')".into())]);
-    }
-    sources
 }
 // A row is settled once set aside, and a browsing backup also once it is not the one that needs
 // a look (`attention.rs`). Only rows set aside occupy metadata rows. Runs can seek their key in
@@ -192,6 +171,9 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
         running.extend(active);
         waiting += queued;
         failed_count += failed;
+    }
+    if with_browsing {
+        page_summaries::count(v, &mut running, &mut waiting)?;
     }
     Ok((running, waiting, failed_count))
 }
