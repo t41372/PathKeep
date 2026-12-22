@@ -12,24 +12,31 @@ export type RunAction =
 
 export interface Rule {
   action?: RunAction
+  /**
+   * A chosen browser the backup didn't save, or not all of: what makes a
+   * backup incomplete. The other warnings are about work that followed it
+   * (link previews, the semantic index) or about single rows.
+   */
+  missed?: true
   /** Raw text shown under the sentence, for codes whose detail is evidence. */
   evidence?: 'diagnostic' | 'message'
 }
 
 export const WARNINGS = {
-  'safari-full-disk-access-skip': { action: 'full-disk-access' },
-  'profile-history-unreadable-skip': { evidence: 'diagnostic' },
-  'profile-not-detected-skip': {},
+  'safari-full-disk-access-skip': { action: 'full-disk-access', missed: true },
+  'profile-history-unreadable-skip': { evidence: 'diagnostic', missed: true },
+  'profile-not-detected-skip': { missed: true },
   // A backup's per-profile outcome codes (`ProfileOutcome`); the older codes
   // above stay for runs recorded before them.
-  'source-profile-not-discovered': {},
-  'source-unreadable': { evidence: 'diagnostic' },
+  'source-profile-not-discovered': { missed: true },
+  'source-unreadable': { evidence: 'diagnostic', missed: true },
   'source-permission-denied': {
     action: 'full-disk-access',
     evidence: 'diagnostic',
+    missed: true,
   },
-  'source-read-failed': { evidence: 'diagnostic' },
-  'source-stream-failed': { evidence: 'diagnostic' },
+  'source-read-failed': { evidence: 'diagnostic', missed: true },
+  'source-stream-failed': { evidence: 'diagnostic', missed: true },
   'source-favicons-unavailable': { evidence: 'diagnostic' },
   'staging-fallback-recovered-copy': { evidence: 'diagnostic' },
   'staging-fallback-repaired-copy': { evidence: 'diagnostic' },

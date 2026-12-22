@@ -56,11 +56,20 @@ export function HomeAlerts({
                     {alert.dismiss.label}
                   </Button>
                 )}
-                {alert.action && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link to={alert.action.to}>{alert.action.label}</Link>
-                  </Button>
-                )}
+                {alert.action &&
+                  ('to' in alert.action ? (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link to={alert.action.to}>{alert.action.label}</Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={alert.action.run}
+                    >
+                      {alert.action.label}
+                    </Button>
+                  ))}
               </div>
               <CloseNotice
                 title={alert.title}

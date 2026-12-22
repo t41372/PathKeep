@@ -277,6 +277,11 @@ export function deferredText(
 /** Note codes a person reads the same way, from every code the capture emits. */
 const NOTE_GROUPS: [RegExp, MessageKey][] = [
   [/^empty_transcript$/, 'agentTasks.notes.empty'],
+  // A project's repository facts, which a backup reads on the side: the
+  // conversation is saved without them. Before `symlink`, which a git
+  // symlink also matches but reads the same as any skipped link.
+  [/^git_not_permitted$/, 'agentTasks.notes.gitNotPermitted'],
+  [/^git_(unreadable|file_too_large)$/, 'agentTasks.notes.git'],
   // A file's own details from the file system, not a session's.
   [/^source_metadata_unavailable$/, 'agentTasks.notes.other'],
   [

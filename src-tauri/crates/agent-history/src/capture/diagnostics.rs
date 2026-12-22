@@ -56,8 +56,8 @@ impl Diagnostic {
             | "claude-unknown-store"
             | "task_layout_unrecognized"
             | "task_transcript_unavailable"
-            | "git_unreadable"
-            | "git_file_too_large"
+            // Not the git codes: a project's repository facts are extra, the conversation is
+            // saved without them, and an unreadable .git is met again in every backup.
             | "sqlite_hidden_rowid_unavailable"
             | "lineage_missing"
             | "lineage_authority_unavailable"

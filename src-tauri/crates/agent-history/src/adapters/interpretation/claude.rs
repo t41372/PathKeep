@@ -80,6 +80,11 @@ pub(super) fn classify_delivery(row: &mut RecordInterpretation, v: &Value, path:
                 Attribution::Unknown => row.ambiguous_content(&a["prompt"]),
             },
             Some("task-notification") => row.cold(0),
+            // Without a mode, a meta note from another agent (a coordinator or a peer) is
+            // the tools' own; one from a person can't be paired with its delivery.
+            None if a["isMeta"] == true || matches!(origin(a), Some(Attribution::Cold)) => {
+                row.cold(0)
+            }
             _ => row.ambiguous_content(&a["prompt"]),
         }
         return false;
@@ -99,11 +104,15 @@ enum Attribution {
 fn origin(v: &Value) -> Option<Attribution> {
     let origin = v.get("origin")?;
     if let Some(kind) = origin.get("kind") {
-        return Some(match kind.as_str() {
-            Some("human") => Attribution::Human,
-            Some("task-notification" | "coordinator" | "peer") => Attribution::Cold,
-            _ => Attribution::Unknown,
-        });
+        return match kind.as_str() {
+            Some("human") => Some(Attribution::Human),
+            Some("task-notification" | "coordinator" | "peer" | "auto-continuation") => {
+                Some(Attribution::Cold)
+            }
+            // Names no producer: the older evidence decides, as for a record without an origin.
+            Some("unclassified") => None,
+            _ => Some(Attribution::Unknown),
+        };
     }
     (!origin.is_object() && !origin.is_null()).then_some(Attribution::Unknown)
 }
@@ -115,7 +124,8 @@ fn producer(v: &Value) -> Attribution {
     match v.get("promptSource") {
         None => Attribution::Human,
         Some(value) => match value.as_str() {
-            Some("typed" | "queued" | "suggestion_accepted") => Attribution::Human,
+            // `sdk`: what the person types in Claude's desktop app and editor extensions.
+            Some("typed" | "queued" | "suggestion_accepted" | "sdk") => Attribution::Human,
             Some("system") => Attribution::Cold,
             _ => Attribution::Unknown,
         },
@@ -154,7 +164,10 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
                     | "api_error"
                     | "status"
                     | "scheduled_task_fire"
-                    | "bridge_status",
+                    | "bridge_status"
+                    | "model_refusal_fallback"
+                    | "model_refusal_no_fallback"
+                    | "agents_killed",
                 ) => row.cold(0),
                 Some(_) => row.unknown(0),
             };
@@ -196,7 +209,27 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
                     | "plan_file_reference"
                     | "thinking_drop"
                     | "invoked_skills"
-                    | "plan_mode_reentry",
+                    | "plan_mode_reentry"
+                    | "batching_reminder_sent"
+                    | "bash_output_audience_note"
+                    | "critical_system_reminder"
+                    | "read_truncation_notice"
+                    | "remote_session_change"
+                    | "opened_file_in_ide"
+                    | "structured_output"
+                    | "diagnostics"
+                    | "thinking_stripped"
+                    | "session_cron_carry"
+                    | "ultra_effort_enter"
+                    | "ultra_effort_exit"
+                    | "already_read_file"
+                    | "inlined_image_paths"
+                    | "hook_system_message"
+                    | "auto_mode_exit"
+                    | "goal_status"
+                    | "fork_briefing"
+                    | "hook_cancelled"
+                    | "hook_non_blocking_error",
                 ) => row.cold(0),
                 Some(_) => row.unknown(0),
                 None => row.invalid(0),
@@ -226,7 +259,18 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
             | "saved_hook_context"
             | "mode"
             | "bridge-status"
-            | "attribution-snapshot",
+            | "attribution-snapshot"
+            | "data-flow-records"
+            | "data-flow-incomplete"
+            | "api-request-route"
+            | "relocated"
+            | "worktree-state"
+            | "call-started"
+            | "launched"
+            | "failed"
+            | "derived-from"
+            | "fork-context-ref"
+            | "continued-in",
         ) => return row.cold(0),
         Some(_) => return row.unknown(0),
         None => return row.invalid(0),
@@ -302,7 +346,9 @@ fn classify(row: &mut RecordInterpretation, v: &Value, path: &str) {
                 | "tool_removal"
                 | "server_tool_use"
                 | "advisor_tool_result"
-                | "web_search_tool_result",
+                | "web_search_tool_result"
+                // A notice that the reply switched models.
+                | "fallback",
             ) => row.cold(n),
             Some(_) => row.unknown(n),
             None => row.invalid(n),

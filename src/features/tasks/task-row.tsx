@@ -29,6 +29,11 @@ import type { LiveWork } from '@/app/shell/use-background-tasks'
 import { SpaceTile } from '@/app/shell/space-switcher'
 import { NoticeLine } from '@/features/agent-backup/notice-line'
 import {
+  unfinishedReasons,
+  useRecordedEntries,
+} from '@/features/backup/run-entries'
+import type { BackupWarning } from '@/lib/types'
+import {
   taskName,
   taskProgressText,
   taskReasonText,
@@ -184,6 +189,9 @@ function useSemanticView(task: SemanticTask, controls: Controls): RowView {
   }
 }
 
+const NO_WARNINGS: string[] = []
+const NO_DETAILS: BackupWarning[] = []
+
 function useBrowsingView(
   task: BrowsingTask,
   controls: Controls,
@@ -194,6 +202,12 @@ function useBrowsingView(
   const browsingOff = useKindState('browsing') === 'off'
   const name = browsingTaskName(t, task)
   const running = task.state === 'running'
+  // Why a run didn't finish, in the words of its record.
+  const recorded = useRecordedEntries({
+    warnings: NO_WARNINGS,
+    warningDetails: task.missed ?? NO_DETAILS,
+  }).warnings
+  const missed = unfinishedReasons(recorded, task.error)
   // This window's own backup or import knows more than the ledger's row.
   const window =
     running && task.kind === 'browsing' ? live[task.operation] : undefined
@@ -225,7 +239,15 @@ function useBrowsingView(
     percent,
     still: !running,
     bar: running || task.state === 'paused',
-    detail: [detail],
+    detail:
+      missed.length > 0
+        ? [
+            missed[0],
+            missed.length > 1
+              ? t('tasks.row.moreMissed', { count: missed.length - 1 })
+              : null,
+          ]
+        : [detail],
     // A run opens its audit details on the browsing backup page; a queue
     // job has none. Work on the whole archive shows there too, or on the
     // Agent backup page (by its reference) while browsing history is off.

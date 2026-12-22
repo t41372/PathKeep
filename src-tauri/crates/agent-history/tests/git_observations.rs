@@ -379,9 +379,16 @@ fn a_git_file_that_cannot_be_read_is_reported_not_passed_over() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|issue| issue["code"] == json!("git_unreadable"))
+        .filter(|issue| issue["code"] == json!("git_not_permitted"))
         .collect::<Vec<_>>();
-    case.equal("the run says it could not read the git facts", json!(issues.len()), json!(1));
+    case.equal(
+        "the run says the system refused the git facts, not just that they were unreadable",
+        json!(issues.len()),
+        json!(1),
+    );
+    // Repository facts are extra; the conversation itself is saved, so a refused .git
+    // never makes the backup incomplete (user 2026-12-19: one per folder, every run).
+    case.equal("and the backup is complete", report["status"].clone(), json!("complete"));
     case.equal(
         "and names the folder",
         issues[0]["path"].clone(),
