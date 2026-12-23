@@ -1,8 +1,8 @@
 //! A visible archive can arrive without its disposable index. The owner starts
-//! this work; only searches wait for it. Browsing and inventory remain available.
+//! this work. Searches and new backups wait. Browsing and inventory remain available.
 use crate::{Archive, Result};
 use std::sync::{Arc, Condvar, Mutex};
-use vault_store::CancelToken;
+use vault_store::{CancelToken, Db};
 
 #[derive(Default)]
 pub(crate) struct InitialSearch {
@@ -44,6 +44,10 @@ impl Archive {
         // retire the index and its key as soon as the last lease is dropped.
         let lease = self.jobs.enter(None)?;
         let resume = state.retry || state.active.is_some();
+        // A current commit needs neither a worker nor a waiting search.
+        if !resume && !self.needs_preparation()? {
+            return Ok(());
+        }
         let token = Arc::new(CancelToken::new());
         state.active = Some(token.clone());
         drop(state);
@@ -51,7 +55,7 @@ impl Archive {
         std::thread::Builder::new().name("retained-conversation-search".into()).spawn(
             move || {
                 let _lease = lease;
-                let result = attempt.owner.prepare_retained_index(resume, &attempt.token);
+                let result = attempt.owner.prepare_retained_index(&attempt.token);
                 attempt.complete = result.is_ok();
                 if let Err(error) = result
                     && !matches!(error, crate::Error::Cancelled)
@@ -63,9 +67,10 @@ impl Archive {
         )?;
         Ok(())
     }
-    fn prepare_retained_index(&self, resume: bool, token: &CancelToken) -> Result<()> {
-        use vault_store::Db;
-        let missing = !self.search_path.try_exists()?;
+    fn needs_preparation(&self) -> Result<bool> {
+        if !self.search_path.try_exists()? {
+            return Ok(true);
+        }
         let pending = self.store.read(Db::AgentHistoryReadModel, |s| {
             s.query_one(
                 "SELECT EXISTS(SELECT 1 FROM ah_meta WHERE key='initial_search_pending')",
@@ -73,18 +78,46 @@ impl Archive {
                 |r| Ok(r.get::<i64>(0)? != 0),
             )
         })?;
-        if !missing && !resume && !pending {
-            match super::index::open(self) {
-                Ok(index)
-                    if index.watermark < self.projection_generation()?
-                        || self.search_cards_dirty()? => {}
-                Err(crate::Error::IndexBehind)
-                    if super::index::superseded_generation(self).unwrap_or(false) => {}
-                _ => return Ok(()),
-            }
-        }
-        self.synchronize_search_with_cancel(&|| token.check().is_err())?;
         if pending {
+            return Ok(true);
+        }
+        match super::index::open(self) {
+            Ok(index) => {
+                let behind =
+                    index.watermark < self.projection_generation()? || self.search_cards_dirty()?;
+                Ok(behind && !self.last_index_update_paused()?)
+            }
+            Err(crate::Error::IndexBehind) => {
+                Ok(super::index::superseded_generation(self).unwrap_or(false))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    // A pause defers catch-up only while the previous commit can serve searches.
+    // Closing interrupts the task, but its acknowledged controls survive.
+    fn last_index_update_paused(&self) -> Result<bool> {
+        Ok(self.store.read(Db::AgentHistoryEvidence, |s| {
+            s.query_one(
+                "SELECT coalesce((SELECT decision='pause' FROM ah_backup_deliveries
+                 WHERE task_id=(SELECT task_id FROM ah_desktop_backups ORDER BY run_id DESC LIMIT 1)
+                 AND decision IN ('pause','resume','cancel') ORDER BY rowid DESC LIMIT 1),0)",
+                (),
+                |row| Ok(row.get::<i64>(0)? != 0),
+            )
+        })?)
+    }
+
+    fn prepare_retained_index(&self, token: &CancelToken) -> Result<()> {
+        // The index writer serializes commits, but a backup can also change
+        // the projection generation before it reaches that writer.
+        let _publication = self
+            .publication_gate
+            .lock()
+            .map_err(|_| crate::Error::Integrity("publication lock".into()))?;
+        let report = self.synchronize_search_with_cancel(&|| token.check().is_err())?;
+        // A previous attempt could have committed before clearing its intent.
+        if !report.rebuilt {
             self.clear_search_intent()?;
         }
         Ok(())
@@ -127,18 +160,19 @@ impl Archive {
         Ok(())
     }
 
-    /// Reader repair binds both database files. Initial search publishes its selectors
-    /// into the same read model, so its last write must precede the reviewed checkpoint.
+    /// Reader repair needs a settled checkpoint. A new backup needs the publication
+    /// lock. Either caller can stop waiting without cancelling the shared rebuild.
     pub fn wait_for_search_preparation(&self, cancel: &CancelToken) -> Result<()> {
         let pending = &self.initial_search;
         let mut state = pending.state.lock().unwrap();
-        while state.active.is_some() {
-            cancel.check()?;
+        loop {
+            cancel.check().map_err(|_| crate::Error::Cancelled)?;
+            if state.active.is_none() {
+                return Ok(());
+            }
             state =
                 pending.ready.wait_timeout(state, std::time::Duration::from_millis(100)).unwrap().0;
         }
-        cancel.check()?;
-        Ok(())
     }
     /// Revoking visibility stops the owner-started build at a bounded batch.
     pub fn cancel_visible_search(&self) {

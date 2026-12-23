@@ -561,3 +561,6 @@ fn files_the_backup_could_not_read_are_counted_by_reason() {
     );
     assert_eq!(run["noteGroups"], json!([]));
 }
+
+#[path = "search_open.rs"]
+mod search_open;

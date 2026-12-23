@@ -430,7 +430,6 @@ pub fn validate_config_input(config: &AppConfig) -> Result<()> {
 pub(crate) fn prepare_view(vault: &vault_core::Vault, policy: &CapturePolicy) -> Result<()> {
     if vault.conversation_availability().is_ok()
         && policy.agent_state_if_present(true) != KindState::Off
-        && !backups::has_grant(vault, policy)?
         && vault.has_saved_transcripts()?
     {
         vault.set_view_search_preparation(true)?;
