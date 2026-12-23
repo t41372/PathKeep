@@ -113,8 +113,8 @@ export const ChatRowView = memo(function ChatRowView({
           </span>
         </span>
         <span className="flex w-full min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-          <ToolIcon id={chat.harness} />
-          <span className="sr-only">{t(toolName(chat.harness))}</span>
+          <ToolIcon id={chat.tool} />
+          <span className="sr-only">{t(toolName(chat.tool))}</span>
           {showProject && chat.project && (
             <span className="flex min-w-0 items-center gap-1">
               <FolderClosed className="size-3 shrink-0" aria-hidden />

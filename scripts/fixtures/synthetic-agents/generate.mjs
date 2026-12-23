@@ -48,6 +48,7 @@ import { coworkScene } from './scenes/cowork.mjs'
 import { branchScene, failedEditScene, piUsageScene } from './scenes/pi.mjs'
 import { pricingScene } from './scenes/pricing.mjs'
 import { formatChangeScene, searchScopeScene } from './scenes/search-scope.mjs'
+import { searchWordsScene } from './scenes/search-words.mjs'
 import { subagentTimeScene } from './scenes/subagent-time.mjs'
 import { turnsAndPresenceScene } from './scenes/turns-and-presence.mjs'
 import {
@@ -55,7 +56,7 @@ import {
   claudeDesktopWakesScene,
 } from './scenes/work-stretches.mjs'
 
-/** Background conversations per tool; with the scenes, 85 in all. */
+/** Background conversations per tool; with the scenes, 88 in all. */
 const BACKGROUND = { 'claude-code': 11, codex: 9, pi: 9, deepseek: 7 }
 
 export const WRITERS = {
@@ -251,6 +252,7 @@ export function writeSyntheticAgents(
   scenes.cowork = coworkScene(ctx, workspace)
   scenes.subagentTime = subagentTimeScene(ctx)
   scenes.failedEdit = failedEditScene(ctx)
+  if (!presentable) scenes.searchWords = searchWordsScene(ctx)
   ctx.conversations.sort(
     (a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key),
   )

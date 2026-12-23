@@ -7,8 +7,9 @@
  * subagent's line; the raw records when it is on no line), with its fold
  * opened and its words lit.
  *
- * Opened from a search (`find`, `at`), it finds the search's words and
- * goes to the occurrence at that record as soon as it arrives. Opened at a
+ * Opened from a search (`find`, `near`, `at`), it finds the search's words
+ * (in the spellings the search went by) and goes to the match the snippet
+ * showed as soon as it arrives. Opened at a
  * record with no words (`at` alone: a semantic search result, an Ask
  * citation), it goes to that record once the header is read and marks it.
  *
@@ -33,7 +34,10 @@ import {
   type ChatChildCard,
   type ChatHeader,
 } from '@/lib/backend-client/agent-chats'
-import type { MatchAddress } from '@/lib/backend-client/agent-search'
+import type {
+  MatchAddress,
+  SpellingChange,
+} from '@/lib/backend-client/agent-search'
 import { toast } from 'sonner'
 import { describeError } from '@/lib/errors'
 import { useI18n } from '@/lib/i18n'
@@ -197,6 +201,7 @@ export function useReaderFind({
   rootCards,
   inSession,
   find,
+  near,
   at,
   onStale,
   onFind,
@@ -215,6 +220,8 @@ export function useReaderFind({
   inSession: InSessionSubagent[] | null
   /** From a search: find these words… */
   find: string | null
+  /** …spelled this way where nothing has them as typed… */
+  near: SpellingChange[]
   /** …and go to the occurrence at this record. */
   at: RecordAt | null
   onStale: () => void
@@ -231,6 +238,8 @@ export function useReaderFind({
   const [open, setOpen] = useState(find !== null)
   const [draft, setDraft] = useState(find ?? '')
   const [query, setQuery] = useState<string | null>(find)
+  // Only for the words they came with: typing others in the bar drops them.
+  const [spellings, setSpellings] = useState(near)
   // The current occurrence itself, not its number: what was said arrives
   // first, so occurrences found later by the scan can come before it.
   const [currentMatch, setCurrent] = useState<SearchMatch | null>(null)
@@ -261,12 +270,13 @@ export function useReaderFind({
       setOpen(true)
       setDraft(find)
       setQuery(find)
+      setSpellings(near)
       setCurrent(null)
       setWanted(at ? { kind: 'at', at } : { kind: 'first' })
     } else if (find === null && at !== null) setRecord(at)
   }
 
-  const state = useFind(id, header ? query : null, leaf, onStale)
+  const state = useFind(id, header ? query : null, leaf, spellings, onStale)
   const items = state.matches.items
   const current = useMemo(() => {
     if (!currentMatch) return null
@@ -280,6 +290,7 @@ export function useReaderFind({
     (text: string) => {
       const next = text.trim() ? text : null
       setQuery(next)
+      setSpellings([])
       setCurrent(null)
       setTarget(null)
       setWanted(next === null ? null : { kind: 'first' })
@@ -430,14 +441,16 @@ export function useReaderFind({
     if (!wanted || items.length === 0) return
     let index = 0
     if (wanted.kind === 'at') {
+      const { sourceId, ordinal, match = 0 } = wanted.at
+      const there = (item: SearchMatch) =>
+        item.address?.sourceId === sourceId && item.address.ordinal === ordinal
       index = items.findIndex(
-        (match) =>
-          match.address?.sourceId === wanted.at.sourceId &&
-          match.address.ordinal === wanted.at.ordinal,
+        (item) => there(item) && (item.recordOccurrence ?? 0) === match,
       )
       if (index < 0) {
         if (state.phase !== 'done') return
-        index = 0
+        // The conversation has changed since: the record, or its start.
+        index = Math.max(0, items.findIndex(there))
       }
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- moving there once the occurrence exists

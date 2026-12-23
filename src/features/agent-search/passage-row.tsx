@@ -64,8 +64,8 @@ export const PassageRow = memo(function PassageRow({
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <ToolIcon id={passage.harness} />
-        <span className="sr-only">{t(toolName(passage.harness))}</span>
+        <ToolIcon id={passage.tool} />
+        <span className="sr-only">{t(toolName(passage.tool))}</span>
         {/* Its ::after covers the row, so the whole row opens it with one tab stop. */}
         <button
           type="button"

@@ -124,7 +124,7 @@ function RecordChip({
         summary && passage
           ? t('ask.turn.recordTitle', {
               title,
-              tool: t(toolName(summary.harness)),
+              tool: t(toolName(summary.tool)),
               passage,
             })
           : title
@@ -132,7 +132,7 @@ function RecordChip({
       className={chip}
     >
       {summary ? (
-        <ToolIcon id={summary.harness} />
+        <ToolIcon id={summary.tool} />
       ) : (
         // The tool icon's 16 px box, so the title does not move when it arrives.
         <span

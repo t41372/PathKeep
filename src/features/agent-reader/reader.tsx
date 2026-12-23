@@ -27,6 +27,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChatMarks } from '@/features/agent-chats/chat-marks'
 import type { RecordAt } from '@/features/agent-chats/chats-params'
+import type { SpellingChange } from '@/lib/backend-client/agent-search'
 import { useInsightsFormat } from '@/features/insights/zone'
 import type { ChatChildCard } from '@/lib/backend-client/agent-chats'
 import { useI18n } from '@/lib/i18n'
@@ -124,10 +125,14 @@ function isTyping(target: EventTarget | null) {
   )
 }
 
+/** One array, so opening without a search never looks like a new one. */
+const NO_SPELLINGS: SpellingChange[] = []
+
 export function Reader({
   id,
   beside,
   find = null,
+  near = NO_SPELLINGS,
   at = null,
   onFind,
   onClose,
@@ -139,6 +144,8 @@ export function Reader({
   beside: boolean
   /** Opened from a search: find these words, at this record. */
   find?: string | null
+  /** The spellings that search looked for instead of the words' own. */
+  near?: SpellingChange[]
   at?: RecordAt | null
   /** The words find looks for changed (`null`: find closed). */
   onFind?: (find: string | null) => void
@@ -222,6 +229,7 @@ export function Reader({
         ? inSession
         : null,
     find,
+    near,
     at,
     onStale: refreshHeader,
     onFind,

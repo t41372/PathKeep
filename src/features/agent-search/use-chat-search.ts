@@ -20,7 +20,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   SearchCard,
   SearchFrame,
+  SearchPhase as SearchStage,
   SearchRequest,
+  SpellingChange,
+  UnderstoodQuery,
 } from '@/lib/backend-client/agent-search'
 import {
   openConversationSearch,
@@ -46,6 +49,14 @@ export type SearchPhase =
 
 export interface SearchState {
   phase: SearchPhase
+  /** What the running search is doing: making the index, or looking for words or near ones. */
+  stage: SearchStage | null
+  /** While it makes the index: how far that is, when the total is known. */
+  indexing: number | null
+  /** What the words were read as, once it started. */
+  understood: UnderstoodQuery | null
+  /** Nothing has the words as typed: what it looked for instead. */
+  spellings: SpellingChange[]
   /** Conversations the search looks through (after filters). */
   total: number | null
   /** Conversations the index has not caught up with (a backup is running). */
@@ -75,6 +86,10 @@ export interface SearchState {
 
 const initial: SearchState = {
   phase: 'starting',
+  stage: null,
+  indexing: null,
+  understood: null,
+  spellings: [],
   total: null,
   indexLag: 0,
   complete: null,
@@ -183,7 +198,11 @@ export function useChatSearch(request: SearchRequest | null, rerun = 0) {
             total: event.payload.total,
             indexLag: event.payload.indexLag,
             filtered: event.payload.filtered,
+            understood: event.payload.understood,
           })
+          break
+        case 'spellings':
+          schedule({ spellings: event.payload.changes })
           break
         case 'groups': {
           const { order, byId } = local
@@ -194,8 +213,14 @@ export function useChatSearch(request: SearchRequest | null, rerun = 0) {
           schedule({})
           break
         }
-        case 'progress':
+        case 'progress': {
+          const { phase: stage = null, indexed, indexTotal } = event.payload
           schedule({
+            stage,
+            indexing:
+              stage === 'preparingIndex' && indexed !== undefined && indexTotal
+                ? Math.min(1, indexed / indexTotal)
+                : null,
             scanned: event.payload.scanned,
             // Unknown until the pool is: keep what `started` said.
             ...(event.payload.total === null
@@ -205,6 +230,7 @@ export function useChatSearch(request: SearchRequest | null, rerun = 0) {
             hits: event.payload.hits,
           })
           break
+        }
         case 'finished':
           schedule({
             phase: 'done',

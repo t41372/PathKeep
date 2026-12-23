@@ -1,11 +1,12 @@
 /**
  * One conversation in the search results (`agent-history.md` §3.4): the
  * tool, the title and how many matches; where and when; up to three
- * snippets, each with whose words it is and the match lit; how many more
+ * snippets, each with whose words it is and its matches lit, as they are in
+ * the title; how many more
  * there are, or that only the title matched. The title opens the
  * conversation at the first snippet, a snippet at its own record.
  */
-import { memo } from 'react'
+import { Fragment, memo } from 'react'
 import {
   OnlyInPathKeepMark,
   PutAwayMark,
@@ -27,22 +28,32 @@ const roleKey: Record<SearchMatch['role'], MessageKey> = {
   title: 'agentSearch.role.title',
 }
 
-/** `text` with the byte range `range` lit. */
-export function Lit({
+/** `text` with these byte ranges lit; matches that overlap are lit as one. */
+function Lit({
   text,
-  range,
+  ranges,
 }: {
   text: string
-  range: readonly [number, number]
+  ranges: readonly (readonly [number, number])[]
 }) {
-  const [from, to] = utf8RangeToIndexes(text, range)
+  const lit: [number, number][] = []
+  for (const range of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const [from, to] = utf8RangeToIndexes(text, range)
+    const last = lit.at(-1)
+    if (last && from < last[1]) last[1] = Math.max(last[1], to)
+    else if (to > from) lit.push([from, to])
+  }
   return (
     <>
-      {text.slice(0, from)}
-      <mark className="rounded-[3px] bg-brand-soft px-0.5 text-foreground">
-        {text.slice(from, to)}
-      </mark>
-      {text.slice(to)}
+      {lit.map(([from, to], index) => (
+        <Fragment key={from}>
+          {text.slice(index === 0 ? 0 : lit[index - 1][1], from)}
+          <mark className="rounded-[3px] bg-brand-soft px-0.5 text-foreground">
+            {text.slice(from, to)}
+          </mark>
+        </Fragment>
+      ))}
+      {text.slice(lit.at(-1)?.[1] ?? 0)}
     </>
   )
 }
@@ -63,10 +74,7 @@ export const ResultCard = memo(function ResultCard({
 }) {
   const { t } = useI18n()
   const title = card.title?.trim() || t('agentChats.row.untitled')
-  const more = Math.max(
-    0,
-    card.hits - card.snippets.length - (card.titleHit ? 1 : 0),
-  )
+  const more = Math.max(0, card.hits - card.shownHits)
   return (
     <article
       data-result-id={card.id}
@@ -77,15 +85,21 @@ export const ResultCard = memo(function ResultCard({
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <ToolIcon id={card.harness} />
-        <span className="sr-only">{t(toolName(card.harness))}</span>
+        <span className="flex shrink-0" title={t(toolName(card.tool))}>
+          <ToolIcon id={card.tool} />
+          <span className="sr-only">{t(toolName(card.tool))}</span>
+        </span>
         <button
           type="button"
           onClick={() => onOpen(card, card.snippets[0] ?? null)}
           className="min-w-0 flex-1 truncate text-left text-[13.5px] font-medium hover:underline"
           title={title}
         >
-          {title}
+          {card.title?.trim() ? (
+            <Lit text={card.title} ranges={card.titleHighlights} />
+          ) : (
+            title
+          )}
         </button>
         <span className="shrink-0 text-[12px] text-muted-foreground tabular">
           {t('agentSearch.card.matches', {
@@ -130,7 +144,10 @@ export const ResultCard = memo(function ResultCard({
                   </span>
                 </span>
                 <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
-                  <Lit text={snippet.text} range={snippet.highlight} />
+                  <Lit
+                    text={snippet.text}
+                    ranges={snippet.highlights ?? [snippet.highlight]}
+                  />
                 </span>
               </button>
             </li>

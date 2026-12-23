@@ -149,7 +149,7 @@ export function ReaderHeader({
         </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-muted-foreground">
-        <ToolBadge id={summary.harness} className="text-[12.5px]" />
+        <ToolBadge id={summary.tool} className="text-[12.5px]" />
         <span aria-hidden>·</span>
         {summary.project ? (
           <Tooltip>

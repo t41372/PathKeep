@@ -2,7 +2,8 @@
  * The list's state in the URL (`agent-history.md` §3.1): the search, how
  * it matches (words or meaning) and what it searches, project, tools,
  * range or day, "only" flags, sort,
- * group, the open conversation, and the reader's find and record.
+ * group, the open conversation, and the reader's find, its corrected
+ * spellings and its record.
  * Defaults are left out of the URL, so a plain `#/agent/chats` is the
  * default list, and a link from anywhere (Insights' calendar, ⌘K) opens
  * exactly what it names.
@@ -19,19 +20,22 @@
  */
 import { useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { AGENT_TOOLS, type AgentToolId } from '@/lib/backend-client/data-kinds'
-import type {
-  ChatFlag,
-  ChatGroup,
-  ChatListQuery,
-  ChatRange,
-  ChatSort,
+import {
+  CHAT_TOOLS,
+  type ChatFlag,
+  type ChatGroup,
+  type ChatListQuery,
+  type ChatRange,
+  type ChatSort,
+  type ChatToolId,
 } from '@/lib/backend-client/agent-chats'
 import {
   SEARCH_ROLES,
+  type SearchOrder,
   type SearchRequest,
   type SearchRole,
   type SemanticSearchRequest,
+  type SpellingChange,
 } from '@/lib/backend-client/agent-search'
 import { isDateKey } from '@/lib/time-zone'
 
@@ -71,6 +75,15 @@ export const GROUPS: readonly ChatGroup[] = ['day', 'project', 'none']
  */
 export type ChatSearchMode = 'text' | 'semantic'
 export const SEARCH_MODES: readonly ChatSearchMode[] = ['text', 'semantic']
+export const SEARCH_ORDERS: readonly SearchOrder[] = [
+  'lastActivity',
+  'relevance',
+]
+
+/** Slashes around the whole search: one regular expression. */
+export function isRegexSearch(q: string) {
+  return /^\/.+\/$/s.test(q.trim())
+}
 
 /** Sorts that put a number on each row, and cannot be grouped by date. */
 export function isMetricSort(sort: ChatSort) {
@@ -81,6 +94,8 @@ export function isMetricSort(sort: ChatSort) {
 export interface RecordAt {
   sourceId: string
   ordinal: number
+  /** Which match in it, from 0, when opened from a search's snippet. */
+  match?: number
 }
 
 export interface ChatsParams {
@@ -90,10 +105,12 @@ export interface ChatsParams {
   mode: ChatSearchMode
   /** What a search reads besides titles; all four by default. */
   roles: SearchRole[]
+  /** How the results are ordered; kept through a regular expression, which has only one. */
+  order: SearchOrder
   project: string | null
   /** The project is the page's own and cannot be changed here. */
   fixedProject: boolean
-  harnesses: AgentToolId[]
+  harnesses: ChatToolId[]
   range: ChatRange
   /** `YYYY-MM-DD`; set only when `range` is `all`. */
   day: string | null
@@ -104,23 +121,42 @@ export interface ChatsParams {
   chat: string | null
   /** What the reader's find bar finds, opened from a search. */
   find: string | null
+  /** Spellings the search looked for instead; find looks for them too. */
+  near: SpellingChange[]
   /** The record the reader opens at. */
   at: RecordAt | null
 }
 
-/** `at` in the URL: the ordinal first, so the source id can hold anything. */
+/**
+ * `at` in the URL: the ordinal (and `.` which match in it) first, so the
+ * source id can hold anything.
+ */
 export function writeAt(at: RecordAt) {
-  return `${at.ordinal}:${at.sourceId}`
+  return `${at.ordinal}${at.match ? `.${at.match}` : ''}:${at.sourceId}`
 }
 
 export function readAt(value: string | null): RecordAt | null {
-  const colon = value?.indexOf(':') ?? -1
-  if (!value || colon < 1) return null
-  const ordinal = Number(value.slice(0, colon))
-  const sourceId = value.slice(colon + 1)
-  return Number.isInteger(ordinal) && ordinal >= 0 && sourceId
-    ? { sourceId, ordinal }
-    : null
+  const [, ordinal, match, sourceId] =
+    /^(\d+)(?:\.(\d+))?:(.+)$/s.exec(value ?? '') ?? []
+  if (!sourceId) return null
+  return {
+    sourceId,
+    ordinal: Number(ordinal),
+    ...(match ? { match: Number(match) } : {}),
+  }
+}
+
+/** `near` in the URL: `from:to,to;from:to`. Only single words are corrected. */
+function writeNear(near: SpellingChange[]) {
+  return near.map(({ from, to }) => `${from}:${to.join(',')}`).join(';')
+}
+
+function readNear(value: string | null): SpellingChange[] {
+  return (value ?? '').split(';').flatMap((change) => {
+    const [from, to = ''] = change.split(':')
+    const words = to.split(',').filter(Boolean)
+    return from && words.length > 0 ? [{ from, to: words }] : []
+  })
 }
 
 const listOf = <T extends string>(
@@ -155,9 +191,10 @@ export function parseChatsParams(
     q: params.get('q')?.trim() ? params.get('q') : null,
     mode: oneOf(params.get('mode'), SEARCH_MODES, 'text'),
     roles: roles.length > 0 ? roles : [...SEARCH_ROLES],
+    order: oneOf(params.get('order'), SEARCH_ORDERS, 'lastActivity'),
     project: fixedProject ?? (params.get('project') || null),
     fixedProject: fixedProject !== null,
-    harnesses: listOf(params.get('h'), AGENT_TOOLS),
+    harnesses: listOf(params.get('h'), CHAT_TOOLS),
     range,
     day: range === 'all' && isDateKey(day) ? day : null,
     flags: listOf(params.get('flags'), FLAGS),
@@ -165,6 +202,7 @@ export function parseChatsParams(
     group: group === 'day' && isMetricSort(sort) ? 'none' : group,
     chat: params.get('chat') || null,
     find: params.get('find')?.trim() ? params.get('find') : null,
+    near: readNear(params.get('near')),
     at: readAt(params.get('at')),
   }
 }
@@ -182,6 +220,7 @@ function write(params: URLSearchParams, next: ChatsParams) {
       ? null
       : SEARCH_ROLES.filter((role) => next.roles.includes(role)).join(','),
   )
+  set('order', next.order, 'lastActivity')
   if (!next.fixedProject) set('project', next.project)
   set('h', next.harnesses.join(','))
   set('range', next.range, 'all')
@@ -191,6 +230,7 @@ function write(params: URLSearchParams, next: ChatsParams) {
   set('group', next.group, 'day')
   set('chat', next.chat)
   set('find', next.find)
+  set('near', next.find ? writeNear(next.near) : null)
   set('at', next.at ? writeAt(next.at) : null)
   return params
 }
@@ -235,6 +275,8 @@ export function applyChange(
   change: ChatsChange,
 ): ChatsParams {
   const next = { ...now, ...change }
+  // Corrected spellings belong to the words they came with.
+  if (change.find !== undefined && !change.near) next.near = []
   if (change.project)
     next.flags = next.flags.filter((flag) => flag !== 'noFolder')
   else if (change.flags?.includes('noFolder')) next.project = null
@@ -301,7 +343,7 @@ export function listQuery(
 
 /**
  * The search for these parameters: the list's filters, never its sort or
- * groups (results come in last-activity order).
+ * groups; a search has its own order.
  */
 export function searchRequest(
   params: ChatsParams,
@@ -311,6 +353,9 @@ export function searchRequest(
   return {
     query: params.q,
     roles: params.roles,
+    ...(params.order !== 'lastActivity' && !isRegexSearch(params.q)
+      ? { order: params.order }
+      : {}),
     filters: {
       harnesses: params.harnesses,
       ...(params.project ? { projectId: params.project } : {}),
@@ -329,7 +374,8 @@ export function semanticRequest(
   params: ChatsParams,
   timeZone: string | undefined,
 ): SemanticSearchRequest | null {
-  const words = searchRequest(params, timeZone)
+  // Closest first; it has no other order.
+  const words = searchRequest({ ...params, order: 'lastActivity' }, timeZone)
   return words && { mode: 'semantic', ...words }
 }
 

@@ -100,7 +100,7 @@ export default function AgentPaletteResults({
                 </span>
               )}
               <CommandShortcut className="flex shrink-0 items-center gap-2 tracking-normal">
-                <ToolBadge id={chat.harness} className="text-xs" />
+                <ToolBadge id={chat.tool} className="text-xs" />
                 <span className="tabular">
                   {rowWhen(t, format, zone, chat.lastActivityAt, false)}
                 </span>

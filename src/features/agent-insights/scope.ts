@@ -77,10 +77,17 @@ export function useScope() {
   }
 }
 
+/**
+ * Insights counts Cowork as Claude Code; History has them apart, so a link
+ * asks for both and shows what was counted.
+ */
 function filters(scope: Pick<Scope, 'harnesses' | 'projectId'>) {
   const params = new URLSearchParams()
   if (scope.projectId) params.set('project', scope.projectId)
-  if (scope.harnesses.length) params.set('h', scope.harnesses.join(','))
+  const tools = scope.harnesses.flatMap((tool) =>
+    tool === 'claude-code' ? [tool, 'cowork'] : [tool],
+  )
+  if (tools.length) params.set('h', tools.join(','))
   return params
 }
 
