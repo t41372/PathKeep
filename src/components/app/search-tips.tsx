@@ -29,6 +29,7 @@ export function SearchTips({
   intro,
   footer,
   tips,
+  align = 'end',
   onPick,
 }: {
   label: string
@@ -36,6 +37,8 @@ export function SearchTips({
   intro: string
   footer: string
   tips: readonly SearchTip[]
+  /** The side of the button the sheet lines up with. */
+  align?: 'start' | 'end'
   onPick: (query: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -75,7 +78,7 @@ export function SearchTips({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        align={align}
         sideOffset={10}
         onPointerEnter={() => clearTimeout(timer.current)}
         onPointerLeave={hoverClose}

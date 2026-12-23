@@ -145,6 +145,8 @@ export function SearchBox({
             intro={t('agentSearch.tips.intro')}
             footer={t('agentSearch.tips.footer')}
             tips={tips.map(({ query, help }) => ({ query, help: t(help) }))}
+            // Over the empty reader: the other way it covers the nav rail.
+            align="start"
             onPick={onSearch}
           />
         )}
