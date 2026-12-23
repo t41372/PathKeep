@@ -20,32 +20,36 @@ pub enum Quotes {
 pub fn tokenize_query(raw: &str, quotes: Quotes) -> Vec<QueryToken> {
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut quoted = false;
+    let mut closing = None;
     let mut quote_start = None;
     let mut characters = raw.chars().peekable();
 
     while let Some(character) = characters.next() {
         match character {
-            ch if matches!(ch, '"' | '“' | '”')
-                || matches!(quotes, Quotes::Agent) && matches!(ch, '「' | '」' | '『' | '』') =>
+            ch if closing == Some(ch) || (closing == Some('"') && matches!(ch, '“' | '”')) => {
+                closing = None;
+            }
+            ch if closing.is_none()
+                && (matches!(ch, '"' | '“' | '”')
+                    || matches!(quotes, Quotes::Agent) && matches!(ch, '「' | '『')) =>
             {
-                if quoted {
-                    quoted = false;
-                    continue;
-                }
                 if current.is_empty() || current == "-" || current.ends_with(':') {
                     quote_start.get_or_insert(current.len());
-                    quoted = true;
-                    continue;
+                    closing = Some(match ch {
+                        '「' => '」',
+                        '『' => '』',
+                        _ => '"',
+                    });
+                } else {
+                    current.push(ch);
                 }
-                current.push(character);
             }
-            '\\' if quoted => {
+            '\\' if closing.is_some() => {
                 if let Some(next) = characters.next() {
                     current.push(next);
                 }
             }
-            character if character.is_whitespace() && !quoted => {
+            character if character.is_whitespace() && closing.is_none() => {
                 push_token(&mut tokens, &mut current, quote_start);
                 quote_start = None;
             }

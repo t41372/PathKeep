@@ -41,6 +41,8 @@ pub struct Evidence {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidencePage {
+    /// Explain the actual substitutions on every page, including MCP continuations.
+    pub notes: Vec<String>,
     pub items: Vec<Evidence>,
     pub total: u64,
     pub next_offset: Option<usize>,
@@ -100,7 +102,15 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
         });
     }
     consent(vault, cap)?;
+    let notes = page
+        .spellings
+        .iter()
+        .map(|change| {
+            format!("Similar spellings for {:?} matched {}.", change.from, change.to.join(", "))
+        })
+        .collect();
     Ok(EvidencePage {
+        notes,
         items,
         total: page.total,
         next_offset: (((offset + limit) as u64) < page.total).then_some(offset + limit),
@@ -144,11 +154,12 @@ impl AgentTool for ConversationSearchTool {
             });
             passages.push(json!({"citation":e.url,"passage":e.passage}));
         }
-        Ok(ToolOutcome {
-            model_text: serde_json::to_string(&passages)?,
-            citations,
-            ..Default::default()
-        })
+        let mut model_text = serde_json::to_string(&passages)?;
+        for note in page.notes {
+            model_text.push_str("\nNote: ");
+            model_text.push_str(&note);
+        }
+        Ok(ToolOutcome { model_text, citations, ..Default::default() })
     }
 }
 

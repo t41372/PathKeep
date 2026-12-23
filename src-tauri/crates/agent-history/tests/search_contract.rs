@@ -209,7 +209,6 @@ fn elected_tool_in_all_four_surfaces() {
 }
 
 #[test]
-#[ignore = "Next round: relevance order"]
 fn relevance() {
     let f = Fixture::new();
     f.write("backup plan", &["backup"]);

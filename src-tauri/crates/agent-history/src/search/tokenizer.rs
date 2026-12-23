@@ -17,11 +17,6 @@ pub(super) fn key(kind: char, word: &str) -> String {
         end -= 1;
     }
     let head = &word[..end];
-    // An ending is never consulted by an exact-only lookup. Beyond the
-    // inline length its literal spelling is checked against the source.
-    if kind == 'p' {
-        return format!("p:{head}:");
-    }
     format!("{kind}:{head}:{}", hex::encode(Sha256::digest(word.as_bytes())))
 }
 
@@ -79,7 +74,7 @@ pub(super) fn words(text: &str) -> impl Iterator<Item = Word> + '_ {
             }
             let normalized = nfkc(raw);
             let clean = fold_latin_marks(&normalized);
-            let endings = endings(&clean);
+            let endings = if clean.len() <= INLINE { endings(&clean) } else { Endings::default() };
             let whole = clean.chars().flat_map(char::to_lowercase).collect();
             return Some(Word { bytes: start..end, whole, endings });
         }

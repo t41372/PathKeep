@@ -2,6 +2,7 @@
 use super::{
     evaluator::{Evaluator, Position},
     plan::{self, Plan, Spelling, Understood},
+    rank::Proof,
     stream::Role,
     tokenizer::words,
 };
@@ -121,8 +122,15 @@ impl Matcher {
         self.is_regex() || self.plan.required.len() > 1 || !self.plan.excluded.is_empty()
     }
     pub fn matches(&self, parts: &[(usize, &str)], cancel: &CancelToken) -> Result<Vec<Match>> {
+        Ok(self.evaluate(parts, cancel)?.0)
+    }
+    pub fn evaluate(
+        &self,
+        parts: &[(usize, &str)],
+        cancel: &CancelToken,
+    ) -> Result<(Vec<Match>, Proof)> {
         if self.empty() {
-            return Ok(vec![]);
+            return Ok(Default::default());
         }
         let check = || cancel.check().map_err(|_| Error::Cancelled);
         let mut result = vec![];
@@ -134,7 +142,7 @@ impl Matcher {
                     result.push(Match { part, range: m.range(), exact: true });
                 }
             }
-            return Ok(result);
+            return Ok((result, Proof { exact: true, ..Default::default() }));
         }
         let mut eval = Evaluator::new(&self.plan);
         let mut offsets = Vec::with_capacity(parts.len());
@@ -181,6 +189,6 @@ impl Matcher {
             let end = offsets[field][hit.last as u32 as usize].end;
             result.push(Match { part: parts[field].0, range: start..end, exact: hit.exact });
         }
-        Ok(result)
+        Ok((result, eval.proof))
     }
 }

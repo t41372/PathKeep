@@ -36,6 +36,7 @@ pub(super) struct Batch {
     pub children: HashMap<String, Vec<(String, Option<String>)>>,
     pub sources: HashMap<String, Vec<EventSource>>,
 }
+#[derive(Clone)]
 pub(super) struct Catalog {
     epoch: i64,
     /// The conversations the search covers: its filters at its epoch. The total, the lag and
@@ -52,6 +53,11 @@ pub(super) struct Catalog {
 }
 fn selected(alias: &str, epoch: i64) -> String {
     format!("{alias}.born<={epoch} AND ({alias}.retired IS NULL OR {alias}.retired>{epoch})")
+}
+fn card_fields() -> String {
+    format!(
+        "SELECT h.id,coalesce(u.title,s.title),s.harness,(SELECT json_object('id',p.project,'label',p.label,'kind',p.kind) FROM ah_project_folder p WHERE p.path=s.folder),s.last_activity,s.missing,coalesce(u.put_away,0),h.recent_key,{TOOL}"
+    )
 }
 const ROOTS: &str = "FROM ah_search_card h JOIN ah_chat_summary s ON s.publication=h.publication
     LEFT JOIN ah_user_state u ON u.conversation_id=h.id";
@@ -171,6 +177,33 @@ impl Catalog {
         }
         Ok(())
     }
+    /// Hydrate a page of already eligible IDs in final order. The ranking
+    /// pass stores no previews or source text, even for a universal word.
+    pub fn page(&self, archive: &Archive, ids: &[String]) -> Result<Batch> {
+        let epoch = self.epoch;
+        let include_trashed = self.include_trashed;
+        let epoch_filter = selected("h", epoch);
+        let ids = ids.to_owned();
+        archive
+            .store
+            .read(DB, move |tx| {
+                let sql = format!(
+                    "{} {ROOTS} WHERE {epoch_filter} AND h.id IN ({})",
+                    card_fields(),
+                    slots(ids.len())
+                );
+                let mut roots = tx.query(&sql, ids.clone(), card_row)?;
+                let order =
+                    ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect::<HashMap<_, _>>();
+                roots.sort_by_key(|root| order[&root.id]);
+                let mut batch = Batch { roots, ..Default::default() };
+                if !batch.roots.is_empty() {
+                    load_members(tx, &mut batch, epoch, include_trashed)?;
+                }
+                Ok(batch)
+            })
+            .map_err(Into::into)
+    }
     pub fn next(&mut self, archive: &Archive) -> Result<Option<Batch>> {
         if self.done {
             return Ok(None);
@@ -189,8 +222,9 @@ impl Catalog {
         let include_trashed = self.include_trashed;
         let batch = archive.store.read(DB, move |tx| {
             let sql = format!(
-                "SELECT h.id,coalesce(u.title,s.title),s.harness,(SELECT json_object('id',p.project,'label',p.label,'kind',p.kind) FROM ah_project_folder p WHERE p.path=s.folder),s.last_activity,s.missing,coalesce(u.put_away,0),h.recent_key,{TOOL}
-                {ROOTS} WHERE {predicate} ORDER BY h.recent_key DESC LIMIT 96"
+                "{}
+                {ROOTS} WHERE {predicate} ORDER BY h.recent_key DESC LIMIT 96",
+                card_fields()
             );
             let roots = tx.query(&sql, args, card_row)?;
             let mut batch = Batch { roots, ..Default::default() };

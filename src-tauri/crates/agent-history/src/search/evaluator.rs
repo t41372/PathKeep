@@ -1,6 +1,7 @@
 //! Both postings and original text supply sorted positions for each query term.
 //! Only this module decides whether those positions satisfy a record.
 use super::plan::{Path, Plan, Unit};
+use super::rank::Proof;
 
 /// The high bits identify a role field or a source part. Tantivy leaves a
 /// position gap between parts of the same field.
@@ -25,11 +26,12 @@ pub(super) struct Hit {
 pub(super) struct Evaluator {
     pub lists: Vec<Vec<Position>>,
     hits: Vec<Hit>,
+    pub proof: Proof,
 }
 
 impl Evaluator {
     pub fn new(plan: &Plan) -> Self {
-        Self { lists: vec![vec![]; plan.terms.len()], hits: vec![] }
+        Self { lists: vec![vec![]; plan.terms.len()], hits: vec![], proof: Proof::default() }
     }
     pub fn clear(&mut self) {
         for list in &mut self.lists {
@@ -38,6 +40,8 @@ impl Evaluator {
     }
     pub fn evaluate(&mut self, plan: &Plan) -> &[Hit] {
         self.hits.clear();
+        self.proof.exact = true;
+        self.proof.used.clear();
         for list in &mut self.lists {
             if !list.is_sorted_by_key(|p| p.at) {
                 list.sort_unstable_by_key(|p| p.at);
@@ -55,6 +59,7 @@ impl Evaluator {
             for unit in group {
                 self.collect(unit);
             }
+            self.proof.exact &= self.hits[before..].iter().any(|hit| hit.exact);
             if before == self.hits.len() {
                 return &[];
             }
@@ -82,36 +87,47 @@ impl Evaluator {
                 };
                 if unit.steps.len() == 1 {
                     self.hits.push(hit);
+                    if let Some(change) = &path.replacement {
+                        self.proof.used.insert(change.clone());
+                    }
                     continue;
                 }
                 // A spelling can be a prefix of another (虚拟机 / 虚拟机器).
                 // Retain each possible end until the next step resolves it.
                 active.clear();
-                active.push(hit);
+                active.push((hit, path.replacement.iter().cloned().collect::<Vec<_>>()));
                 for step in &unit.steps[1..] {
                     following.clear();
-                    for prior in &active {
+                    for (prior, changes) in &active {
                         for path in &step.choices {
                             let Some(first) = at(&self.lists[path.terms[0]], prior.last + 1) else {
                                 continue;
                             };
                             if let Some(next) = follow(&self.lists, path, first) {
-                                following.push(Hit {
-                                    start: prior.start,
-                                    last: next.last,
-                                    exact: prior.exact && next.exact,
-                                });
+                                let mut used = changes.clone();
+                                used.extend(path.replacement.iter().cloned());
+                                following.push((
+                                    Hit {
+                                        start: prior.start,
+                                        last: next.last,
+                                        exact: prior.exact && next.exact,
+                                    },
+                                    used,
+                                ));
                             }
                         }
                     }
-                    following.sort_unstable_by_key(|h| (h.last, !h.exact));
-                    following.dedup_by_key(|h| h.last);
+                    following.sort_unstable_by_key(|(h, used)| (h.last, used.len(), !h.exact));
+                    following.dedup_by_key(|(h, _)| h.last);
                     std::mem::swap(&mut active, &mut following);
                     if active.is_empty() {
                         break;
                     }
                 }
-                self.hits.extend_from_slice(&active);
+                for (hit, used) in active.drain(..) {
+                    self.hits.push(hit);
+                    self.proof.used.extend(used);
+                }
             }
         }
     }

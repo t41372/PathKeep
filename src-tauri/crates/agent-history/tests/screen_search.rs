@@ -850,9 +850,20 @@ fn one_word_counts_from_the_index_equal_reading_every_record() {
             [all.clone(), json!(["user"]), json!(["agent", "thinking"]), json!(["thinking"])]
         {
             for filters in [json!({}), json!({"harnesses":["codex"]}), json!({"flags":["trash"]})] {
-                let one = run(json!({"query":word,"roles":roles,"filters":filters}));
-                let phrase =
+                let mut one = run(json!({"query":word,"roles":roles,"filters":filters}));
+                let mut phrase =
                     run(json!({"query":format!("\"{word}\""),"roles":roles,"filters":filters}));
+                // Only an unquoted dictionary word can start a spelling retry.
+                // On this corpus it finds no neighbours. Counts and cards still agree.
+                let retried = one.0.is_empty() && word != long;
+                assert_eq!(
+                    one.2.as_object_mut().unwrap().remove("similarSpellings"),
+                    Some(json!(retried))
+                );
+                assert_eq!(
+                    phrase.2.as_object_mut().unwrap().remove("similarSpellings"),
+                    Some(json!(false))
+                );
                 assert_eq!(one, phrase, "{word} {roles} {filters}");
             }
         }

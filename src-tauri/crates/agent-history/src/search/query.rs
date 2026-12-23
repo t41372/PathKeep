@@ -8,12 +8,15 @@ use super::{
     ScreenQuery, SearchHit, SearchPage, SearchQuery, candidates,
     expression::{Expression, Match},
     index,
+    rank::{Proof, Rank},
     schema::EventDocument,
+    spelling::Retries,
 };
 use crate::{Archive, Error, Result, chats::passages::PASSAGE_CHARS};
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{BinaryHeap, HashMap},
+    sync::Arc,
 };
 use vault_store::Db;
 
@@ -22,28 +25,51 @@ struct Source {
     conversation: String,
     version: String,
     put_away: bool,
+    activity: Option<i64>,
+    constraint: Option<Arc<Proof>>,
+    title: Option<String>,
 }
 struct Scope {
     sources: HashMap<i64, Source>,
-    titles: HashMap<String, String>,
+    titles: HashMap<String, (String, Proof)>,
 }
 
-/// Keep only the requested score prefix, but count the full eligible universe.
+/// Total order, independent of segment order and the number of repetitions.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    rank: Rank,
+    activity: Option<i64>,
+    ordinal: i64,
+    projection: i64,
+}
+
+/// Only the page prefix needs storage. Spelling evidence covers the whole
+/// eligible result, including records on later pages.
 #[derive(Default)]
 struct Page {
-    top: BinaryHeap<Reverse<(u64, i64, i64)>>,
+    top: BinaryHeap<Reverse<Place>>,
     total: u64,
     keep: usize,
+    proof: Proof,
 }
 impl Page {
-    fn note(&mut self, projection: i64, ordinal: i64, hits: u64) {
+    fn note(&mut self, projection: i64, source: &Source, ordinal: i64, proof: &Proof, title: bool) {
         self.total += 1;
-        self.top.push(Reverse((hits, projection, ordinal)));
+        self.proof.include(proof);
+        if let Some(condition) = &source.constraint {
+            self.proof.used.extend(condition.used.iter().cloned());
+        }
+        let rank = Rank {
+            exact: proof.exact && source.constraint.as_ref().is_none_or(|c| c.exact),
+            title,
+        };
+        self.top.push(Reverse(Place { rank, activity: source.activity, ordinal, projection }));
         if self.top.len() > self.keep {
             self.top.pop();
         }
     }
 }
+
 impl Archive {
     /// A bounded page never truncates the searched corpus.
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage> {
@@ -91,14 +117,66 @@ impl Archive {
         if opened.watermark != target {
             return Err(Error::IndexBehind);
         }
+        let reader: tantivy::IndexReader = index::checked(
+            opened.index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into(),
+            &opened.directory,
+        )?;
+        let searcher = reader.searcher();
+        let attempt =
+            |expr: &Expression| self.record_page(query, offset, expr, q, &opened, &searcher);
+        let (mut page, mut title_matched) = attempt(expr)?;
+        if page.total == 0
+            && !title_matched
+            && let Some(mut retries) = Retries::new(self, expr)?
+        {
+            for distance in 1..=2 {
+                let Some(changes) =
+                    retries.expand(&opened, &searcher, &q.roles, distance, || Ok(()))?
+                else {
+                    continue;
+                };
+                let retry = Expression::parse(&query.text, changes)?;
+                (page, title_matched) = attempt(&retry)?;
+                if page.total > 0 || title_matched {
+                    break;
+                }
+            }
+        }
+        if self.projection_generation()? != target {
+            return Err(Error::IndexBehind);
+        }
+        Ok(page)
+    }
+
+    /// A title can prevent a spelling retry without adding a duplicate
+    /// passage. Only explicit title-only searches count titles as results.
+    fn record_page(
+        &self,
+        query: &SearchQuery,
+        offset: usize,
+        expr: &Expression,
+        q: &ScreenQuery,
+        opened: &index::Opened,
+        searcher: &tantivy::Searcher,
+    ) -> Result<(SearchPage, bool)> {
         let cancel = Default::default();
+        let Scope { sources, mut titles } = self.record_scope(query, q, opened.watermark, expr)?;
         let title_only = expr.body.empty();
-        let Scope { sources, titles } = self.record_scope(query, q, target, expr)?;
+        if !title_only {
+            for source in sources.values() {
+                if let Some(text) = source.title.as_deref() {
+                    let (matches, proof) = expr.body.evaluate(&[(0, text)], &cancel)?;
+                    if let Some(hit) = matches.first() {
+                        titles.insert(source.conversation.clone(), (excerpt(text, hit).0, proof));
+                    }
+                }
+            }
+        }
         #[cfg(test)]
         state_tests::after_filter();
         let mut page = Page { keep: offset.saturating_add(query.limit), ..Default::default() };
         let read = |record: &EventDocument| {
-            expr.body.matches(
+            expr.body.evaluate(
                 &record
                     .parts
                     .iter()
@@ -108,49 +186,58 @@ impl Archive {
                 &cancel,
             )
         };
+        if !title_only {
+            let mut note = |projection: i64, ordinal: i64, proof: &Proof| {
+                if let Some(source) = sources.get(&projection) {
+                    let title = titles.get(&source.conversation);
+                    page.note(projection, source, ordinal, proof, title.is_some());
+                    if let Some((_, matched)) = title {
+                        page.proof.used.extend(matched.used.iter().cloned());
+                    }
+                }
+            };
+            if expr.body.is_regex() || expr.body.plan.needs_source() {
+                for (&projection, source) in &sources {
+                    self.visit_search_records(
+                        &source.version,
+                        None,
+                        &Default::default(),
+                        |record| {
+                            let (hits, proof) = read(&record)?;
+                            if !hits.is_empty() {
+                                note(projection, record.ordinal, &proof);
+                            }
+                            Ok(())
+                        },
+                    )?;
+                }
+            } else {
+                candidates::records(
+                    opened,
+                    searcher,
+                    &expr.body,
+                    &q.roles,
+                    &cancel,
+                    || Ok(()),
+                    |projection, p, proof| {
+                        note(projection, p.ordinal, proof);
+                        Ok(())
+                    },
+                )?;
+            }
+        }
         if title_only {
             for (&projection, source) in &sources {
-                if titles.contains_key(&source.conversation) {
-                    page.note(projection, 0, 1);
+                if source.title.is_some()
+                    && let Some((_, proof)) = titles.get(&source.conversation)
+                {
+                    page.note(projection, source, 0, proof, true);
                 }
             }
-        } else if expr.body.is_regex() || expr.body.plan.needs_source() {
-            for (&projection, source) in &sources {
-                self.visit_search_records(&source.version, None, &Default::default(), |record| {
-                    let hits = read(&record)?;
-                    if !hits.is_empty() {
-                        page.note(projection, record.ordinal, hits.len() as u64);
-                    }
-                    Ok(())
-                })?;
-            }
-        } else {
-            let reader: tantivy::IndexReader = index::checked(
-                opened
-                    .index
-                    .reader_builder()
-                    .reload_policy(tantivy::ReloadPolicy::Manual)
-                    .try_into(),
-                &opened.directory,
-            )?;
-            candidates::records(
-                &opened,
-                &reader.searcher(),
-                &expr.body,
-                &q.roles,
-                &cancel,
-                || Ok(()),
-                |projection, p| {
-                    if sources.contains_key(&projection) {
-                        page.note(projection, p.ordinal, p.hits);
-                    }
-                    Ok(())
-                },
-            )?;
         }
         let _pin = self.jobs.pin_publication()?;
         let mut items = vec![];
-        for Reverse((hits, projection, ordinal)) in
+        for Reverse(Place { rank, projection, ordinal, .. }) in
             page.top.into_sorted_vec().into_iter().skip(offset)
         {
             let source = &sources[&projection];
@@ -163,12 +250,12 @@ impl Archive {
                     put_away: source.put_away,
                     text,
                     chunk,
-                    score: hits as f32,
+                    score: rank.score(),
                     title_hit: title_only,
                 })
             };
             if title_only {
-                push(titles[&source.conversation].clone(), 0);
+                push(titles[&source.conversation].0.clone(), 0);
                 continue;
             }
             self.visit_search_records(
@@ -176,8 +263,11 @@ impl Archive {
                 Some(&[ordinal]),
                 &Default::default(),
                 |record| {
-                    let matches = read(&record)?;
-                    debug_assert_eq!(matches.len() as u64, hits);
+                    let (matches, proof) = read(&record)?;
+                    debug_assert_eq!(
+                        proof.exact && source.constraint.as_ref().is_none_or(|c| c.exact),
+                        rank.exact
+                    );
                     if let Some(hit) = matches.iter().find(|h| h.exact).or_else(|| matches.first())
                     {
                         let preceding = record.parts[..hit.part]
@@ -192,10 +282,16 @@ impl Archive {
             )?;
         }
         let complete = self.search_coverage()?;
-        if self.projection_generation()? != target {
-            return Err(Error::IndexBehind);
-        }
-        Ok(SearchPage { items, next_cursor: None, total: page.total, complete })
+        Ok((
+            SearchPage {
+                items,
+                next_cursor: None,
+                total: page.total,
+                complete,
+                spellings: page.proof.changes(),
+            },
+            !titles.is_empty(),
+        ))
     }
 
     /// Apply the same root constraints before resolving record-level hits.
@@ -210,7 +306,7 @@ impl Archive {
         let root_filter = !expr.title.empty()
             || expr.understood.after.is_some()
             || expr.understood.before.is_some();
-        let mut eligible = HashSet::new();
+        let mut eligible = HashMap::new();
         let mut titles = HashMap::new();
         let cancel = Default::default();
         if root_filter {
@@ -218,16 +314,23 @@ impl Archive {
             while let Some(batch) = catalog.next(self)? {
                 for root in batch.roots {
                     let text = root.title.as_deref().unwrap_or_default();
-                    let hits = expr.title.matches(&[(0, text)], &cancel)?;
+                    let (hits, proof) = expr.title.evaluate(&[(0, text)], &cancel)?;
                     if !expr.title.empty() && hits.is_empty() {
                         continue;
                     }
-                    if let Some(hit) = hits.first() {
-                        titles.insert(root.id.clone(), excerpt(text, hit).0);
-                    }
+                    let condition = if expr.body.empty()
+                        && let Some(hit) = hits.first()
+                    {
+                        titles.insert(root.id.clone(), (excerpt(text, hit).0, proof));
+                        None
+                    } else if !hits.is_empty() {
+                        Some(Arc::new(proof))
+                    } else {
+                        None
+                    };
                     let mut family = vec![root.id.as_str()];
                     while let Some(id) = family.pop() {
-                        eligible.insert(id.to_string());
+                        eligible.insert(id.to_string(), condition.clone());
                         if let Some(children) = batch.children.get(id) {
                             family.extend(children.iter().map(|(child, _)| child.as_str()));
                         }
@@ -240,9 +343,11 @@ impl Archive {
         let project = query.project_path.clone();
         let hidden = crate::query::parents::hidden_query();
         let sql = format!(
-            "SELECT m.projection_id,m.id,m.conversation_id,v.token,coalesce(u.put_away,0)
+            "SELECT m.projection_id,m.id,m.conversation_id,v.token,coalesce(u.put_away,0),s.last_activity,
+                CASE WHEN m.conversation_current=1 THEN coalesce(u.title,s.title) END
             FROM ah_sessions m JOIN ah_reader_version v ON v.attempt=m.projection_id
                 AND v.source=m.id AND v.state='published'
+            LEFT JOIN ah_chat_summary s ON s.id=m.conversation_id AND s.live=1
             LEFT JOIN ah_user_state u ON u.conversation_id=m.conversation_id
             WHERE (m.current_only=0 OR m.conversation_current=1) AND (?1 IS NULL OR m.harness=?1)
             AND (?2 IS NULL OR m.project_path=?2) AND (?3=0 OR m.conversation_current=1)
@@ -253,12 +358,15 @@ impl Archive {
             let args = vault_store::params![harness, project, i64::from(title_only)];
             s.for_each(&sql, args, |r| {
                 let conversation = r.get::<String>(2)?;
-                if !root_filter || eligible.contains(&conversation) {
+                if !root_filter || eligible.contains_key(&conversation) {
                     let source = Source {
                         id: r.get(1)?,
+                        constraint: eligible.get(&conversation).cloned().flatten(),
                         conversation,
                         version: r.get(3)?,
                         put_away: r.get::<i64>(4)? != 0,
+                        activity: r.get(5)?,
+                        title: r.get(6)?,
                     };
                     sources.insert(r.get::<i64>(0)?, source);
                 }

@@ -4,6 +4,7 @@ use super::{
     delivery::{AFTER, BEFORE, Delivery, Group},
     evidence::FindLine,
     expression::display_part,
+    occurrences::Region,
     schema::EventSource,
     stream::Scan,
 };
@@ -38,11 +39,6 @@ impl Scan<'_> {
     ) -> Result<()> {
         let (a, expr, roles, cancel) = (self.archive, self.expr, self.roles, self.cancel);
         let job = JobControl { cancel: cancel.clone(), ..Default::default() };
-        // Tool evidence can invalidate a negative clause. Do not emit a hit
-        // which the final pass might have to retract.
-        if !expr.body.plan.excluded.is_empty() {
-            return Ok(());
-        }
         let mut line = FindLine::new(a, source, leaf)?;
         let mut addresses = FindAddress::default();
         let mut locations = Vec::new();
@@ -50,6 +46,16 @@ impl Scan<'_> {
         let mut consume = |n: u64, spans: &mut Vec<Mapped>| -> Result<()> {
             cancel.check()?;
             spans.sort_unstable_by_key(|p| (p.location.part, p.location.offset));
+            out.occurrences.remember(
+                source.projection_id,
+                n as i64,
+                spans.iter().map(|s| Region { location: s.location, length: s.text.len() }),
+            );
+            // Tool evidence can invalidate a negative clause.
+            if !expr.body.plan.excluded.is_empty() {
+                spans.clear();
+                return Ok(());
+            }
             for span in spans.drain(..) {
                 let loc = span.location;
                 let whole = loc.offset == 0 && loc.bytes == span.text.len();
@@ -96,6 +102,8 @@ impl Scan<'_> {
                             offset: loc.offset,
                             range,
                             occurrence,
+                            record_occurrence: occurrence,
+                            exact: m.exact,
                             matches: &matches,
                         },
                     )?;

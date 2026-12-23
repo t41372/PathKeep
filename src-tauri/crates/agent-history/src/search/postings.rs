@@ -4,7 +4,8 @@ use super::{
     evaluator::{Evaluator, Position},
     index::{self, Opened},
     plan::Plan,
-    tokenizer::key,
+    prune,
+    rank::Proof,
 };
 use crate::{Error, Result};
 use tantivy::{
@@ -61,28 +62,33 @@ fn inputs(
     plan: &Plan,
     pulse: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<Input>> {
+    let Some(selected) = prune::select(segment, opened, fields, plan, &mut *pulse)? else {
+        return Ok(vec![]);
+    };
     let mut inputs = vec![];
     let mut buffer = vec![];
     for (field, &f) in fields.iter().enumerate() {
         let inv = index::checked(segment.inverted_index(f), &opened.directory)?;
-        for (slot, term) in plan.terms.iter().enumerate() {
-            let mut keys = vec![];
-            term.keys(|kind, word, prefix| {
-                keys.push((key(kind, word), prefix, kind == 'r' && word == term.word))
-            });
+        for (slot, keys) in selected.keys.iter().enumerate() {
+            if !selected.needed[field][slot] {
+                continue;
+            }
             let mut extra = vec![];
-            for (spelling, prefix, exact) in keys {
-                let t = Term::from_field_text(f, &spelling);
+            for lookup in keys {
+                let exact = lookup.exact;
+                let t = Term::from_field_text(f, &lookup.spelling);
                 if let Some(p) = inv.read_postings(&t, POSITIONS)? {
                     inputs.push(Input { cursor: Cursor::Word(Box::new(p)), field, slot, exact });
                 }
-                if !prefix {
+                if !lookup.prefix {
                     continue;
                 }
-                let mut end = spelling.as_bytes().to_vec();
-                end.push(255);
-                let mut stream =
-                    inv.terms().range().gt(spelling.as_bytes()).lt(&end).into_stream()?;
+                let mut stream = inv
+                    .terms()
+                    .range()
+                    .gt(lookup.spelling.as_bytes())
+                    .lt(lookup.end())
+                    .into_stream()?;
                 while stream.advance() {
                     pulse()?;
                     let mut list = inv.read_postings_from_terminfo(stream.value(), POSITIONS)?;
@@ -119,7 +125,7 @@ pub(super) fn walk(
     plan: &Plan,
     cancel: &CancelToken,
     mut progress: impl FnMut() -> Result<()>,
-    mut found: impl FnMut(DocId, u64, bool) -> Result<()>,
+    mut found: impl FnMut(DocId, u64, bool, &Proof) -> Result<()>,
 ) -> Result<()> {
     let mut pulse = || {
         cancel.check().map_err(|_| Error::Cancelled)?;
@@ -147,7 +153,9 @@ pub(super) fn walk(
         if !segment.is_deleted(doc) {
             let hits = eval.evaluate(plan);
             if !hits.is_empty() {
-                found(doc, hits.len() as u64, hits.iter().any(|h| h.exact))?;
+                let count = hits.len() as u64;
+                let exact = hits.iter().any(|h| h.exact);
+                found(doc, count, exact, &eval.proof)?;
             }
         }
     }

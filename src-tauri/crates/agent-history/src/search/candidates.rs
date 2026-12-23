@@ -1,5 +1,6 @@
 //! Count every matching record, retaining only the records needed to build
 //! previews. A selective query can also narrow the catalog by indexed titles.
+use super::rank::Proof;
 use super::{delivery::SNIPPETS, expression::Matcher, index, postings, stream::Role};
 use crate::{Error, Result};
 use std::collections::HashMap;
@@ -9,6 +10,7 @@ use vault_store::CancelToken;
 #[derive(Default)]
 pub(super) struct Counted {
     pub first: Vec<Preview>,
+    pub proof: Proof,
     pub hits: u64,
 }
 pub(super) struct Preview {
@@ -18,7 +20,8 @@ pub(super) struct Preview {
     pub exact: bool,
 }
 impl Counted {
-    fn note(&mut self, mut entry: Preview) {
+    fn note(&mut self, mut entry: Preview, proof: &Proof) {
+        self.proof.include(proof);
         entry.before = self.hits;
         self.hits += entry.hits;
         let at =
@@ -49,7 +52,7 @@ pub(super) fn records(
     roles: &[Role],
     cancel: &CancelToken,
     mut progress: impl FnMut() -> Result<()>,
-    mut found: impl FnMut(i64, Preview) -> Result<()>,
+    mut found: impl FnMut(i64, Preview, &Proof) -> Result<()>,
 ) -> Result<()> {
     let fields = roles.iter().map(|r| opened.fields.readable[*r as usize]).collect::<Vec<_>>();
     for segment in searcher.segment_readers() {
@@ -63,10 +66,10 @@ pub(super) fn records(
             &matcher.plan,
             cancel,
             &mut progress,
-            |doc, hits, exact| {
+            |doc, hits, exact, proof| {
                 let id = projections.first(doc).ok_or(Error::IndexBehind)? as i64;
                 let ordinal = ordinals.first(doc).ok_or(Error::IndexBehind)? as i64;
-                found(id, Preview { ordinal, hits, exact, before: 0 })
+                found(id, Preview { ordinal, hits, exact, before: 0 }, proof)
             },
         )?;
     }
@@ -86,8 +89,8 @@ pub(super) fn select(
     }
     let mut counts = HashMap::<i64, Counted>::new();
     if !matcher.empty() {
-        records(opened, searcher, matcher, roles, cancel, progress, |id, entry| {
-            counts.entry(id).or_default().note(entry);
+        records(opened, searcher, matcher, roles, cancel, progress, |id, entry, proof| {
+            counts.entry(id).or_default().note(entry, proof);
             Ok(())
         })?;
     }
@@ -116,7 +119,7 @@ pub(super) fn titles(
             &matcher.plan,
             cancel,
             || Ok(()),
-            |doc, _, _| {
+            |doc, _, _, _| {
                 if ids.len() <= 128 {
                     let address = DocAddress::new(i as u32, doc);
                     let doc: TantivyDocument =

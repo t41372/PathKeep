@@ -397,7 +397,7 @@ impl Archive {
             let (saved,space,missing)=tx.query_one(&format!("SELECT count(*),count(CASE WHEN u.trashed_at IS NULL THEN 1 END),count(CASE WHEN u.trashed_at IS NULL AND s.missing=1 THEN 1 END){JOIN} WHERE s.live=1 AND s.root=1"),(),|r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?,r.get::<i64>(2)?)))?;
             let (saved_children,only_in_archive,projects)=tx.query_one("SELECT count(CASE WHEN root=0 THEN 1 END),count(CASE WHEN root=1 AND missing=1 THEN 1 END),count(DISTINCT CASE WHEN s.root=1 AND u.trashed_at IS NULL THEN s.folder END) FROM ah_chat_summary s LEFT JOIN ah_user_state u ON u.conversation_id=s.id WHERE s.live=1",(),|r|Ok((r.get::<i64>(0)?,r.get::<i64>(1)?,r.get::<i64>(2)?)))?;
             let generation=view(tx)?;
-            Ok(json!({"viewToken":format!("{}:{}",generation.0,generation.1),"savedChildren":saved_children,"savedOnlyInPathKeep":only_in_archive,"folderCount":projects,"matchingRoots":matching,"matchingChildren":children,"savedRoots":saved,"spaceRoots":space,"spaceOnlyInPathKeep":missing}))
+            Ok(json!({"viewToken":format!("{}:{}",generation.0,generation.1),"tools":super::tool::available(tx)?,"savedChildren":saved_children,"savedOnlyInPathKeep":only_in_archive,"folderCount":projects,"matchingRoots":matching,"matchingChildren":children,"savedRoots":saved,"spaceRoots":space,"spaceOnlyInPathKeep":missing}))
         })?)
     }
 }
