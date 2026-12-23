@@ -197,7 +197,7 @@ export function DetailPanel({
               onClick={() => onSelectMate(item)}
               className="flex items-center gap-2 rounded py-1 text-left text-[13px] outline-none hover:text-brand focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <span className="font-mono text-[11px] text-muted-foreground">
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                 {format.time(item.visitTime)}
               </span>
               <span className="truncate">{item.title?.trim() || item.url}</span>
