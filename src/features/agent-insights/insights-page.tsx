@@ -3,7 +3,9 @@
  * a report to look at, so everything is open at once. Under the title the
  * five numbers, then the year (which the range does not change), then a
  * wall of cards in order of use: time and projects, tokens, when, what
- * was done, cost, and how it is all counted.
+ * was done, cost, and how it is all counted. The space opens on this page,
+ * so its header also says when the conversations were last backed up and
+ * has "Back up now", as Home does for browsing history.
  *
  * Responsibilities: the header, the choices, which state the page is in,
  * and putting the cards in order. Not responsible for: reading the report
@@ -12,12 +14,14 @@
 import { useState } from 'react'
 import { FluidPage } from '@/components/app/fluid-page'
 import { PageHeader } from '@/components/app/section-card'
+import { AgentBackupButton } from '@/features/agent-backup/backup-button'
+import { AgentBackupStatusLine } from '@/features/agent-backup/backup-status-line'
+import { useAgentBackupState } from '@/features/agent-backup/use-backup-state'
 import { NoConversations } from '@/features/agent-chats/list-states'
 import { useInsightsZone } from '@/features/insights/zone'
 import type { EquivalentReading } from '@/lib/backend-client/agent-insights'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
-import { useAgentKind } from '@/lib/queries/agent-backup'
 import { useProjectList } from '@/lib/queries/agent-projects'
 import { CostCard, MethodNote } from './cost-card'
 import { KpiRow } from './kpi-row'
@@ -59,7 +63,8 @@ const IDLE = {
 export default function AgentInsightsPage() {
   const { t } = useI18n()
   const zone = useInsightsZone().shown
-  const { readable } = useAgentKind()
+  const backup = useAgentBackupState()
+  const { readable } = backup
   const { scope, preferences, setRange, toggleTool, setProject, clearFilters } =
     useScope()
   const save = useSavePreferences()
@@ -97,22 +102,28 @@ export default function AgentInsightsPage() {
           </>
         }
         subtitle={
-          scope?.projectId ? (
-            <ProjectLine project={project} onClear={() => setProject(null)} />
-          ) : undefined
+          <span className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
+            {scope?.projectId && (
+              <ProjectLine project={project} onClear={() => setProject(null)} />
+            )}
+            {readable && <AgentBackupStatusLine {...backup} />}
+          </span>
         }
         actions={
-          scope && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <RangeToggle range={scope.range} onRange={setRange} />
-              <FilterButton
-                scope={scope}
-                project={project}
-                onTool={toggleTool}
-                onProject={setProject}
-              />
-            </div>
-          )
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {scope && (
+              <>
+                <RangeToggle range={scope.range} onRange={setRange} />
+                <FilterButton
+                  scope={scope}
+                  project={project}
+                  onTool={toggleTool}
+                  onProject={setProject}
+                />
+              </>
+            )}
+            {readable && <AgentBackupButton {...backup} />}
+          </div>
         }
       />
       <HomeAlerts space="agent" />

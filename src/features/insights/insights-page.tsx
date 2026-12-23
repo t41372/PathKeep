@@ -11,7 +11,8 @@
  * snapshots.
  */
 import type { ReactNode } from 'react'
-import { PageHeader, PageScroll } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { PageHeader } from '@/components/app/section-card'
 import { useI18n } from '@/lib/i18n'
 import { BandsProvider } from './bands'
 import {
@@ -45,13 +46,26 @@ import {
   SearchWordsCard,
 } from './search-cards'
 
-function Row({ children }: { children: ReactNode }) {
+/** Two cards side by side, the first one wider. */
+function Pair({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 max-[900px]:grid-cols-1">
+    <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4">
       {children}
     </div>
   )
 }
+
+/** Four cards: two by two, or in one row where the page is wide enough. */
+function Four({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 @min-[1720px]/page:grid-cols-4">
+      {children}
+    </div>
+  )
+}
+
+/** Cards that share one column, and get a column each on a very wide page. */
+const STACK = 'flex min-w-0 flex-col gap-4 @min-[1720px]/page:contents'
 
 function Heading({ children }: { children: ReactNode }) {
   return <h2 className="mt-3 text-[15px] font-semibold">{children}</h2>
@@ -65,7 +79,7 @@ export default function InsightsPage() {
 
   return (
     <BandsProvider value={bands}>
-      <PageScroll wide>
+      <FluidPage>
         <PageHeader
           title={t('insights.title')}
           subtitle={t('insights.subtitle')}
@@ -73,61 +87,55 @@ export default function InsightsPage() {
         />
         <ZoneNotice />
         <KpiRow scope={scope} />
-        <Row>
-          <div className="flex min-w-0 flex-col gap-4">
+        <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 @min-[1720px]/page:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className={STACK}>
             <DailyActivityCard scope={scope} />
             <ActivityMixCard scope={scope} />
           </div>
           <TopSitesCard scope={scope} />
-        </Row>
+        </div>
         <Heading>{t('insights.sections.time')}</Heading>
-        <Row>
+        {/* The rhythm grid has a width of its own; the bars take the rest. */}
+        <div className="grid grid-cols-[560px_minmax(0,1fr)] gap-4 @min-[1720px]/page:grid-cols-2">
           <RhythmCard scope={scope} />
           <NewSitesCard scope={scope} />
-        </Row>
+        </div>
         <Heading>{t('insights.sections.searching')}</Heading>
-        <Row>
-          {searchGroups.visible ? (
+        {searchGroups.visible ? (
+          <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 @min-[1720px]/page:grid-cols-3">
             <SearchGroupsCard scope={scope} query={searchGroups.query} />
-          ) : (
             <SearchesAndRefindCard scope={scope} />
-          )}
-          {searchGroups.visible ? (
-            <SearchesAndRefindCard scope={scope} />
-          ) : (
-            <div className="flex min-w-0 flex-col gap-4">
+            <div className="col-span-2 grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 @min-[1720px]/page:col-span-1 @min-[1720px]/page:flex @min-[1720px]/page:flex-col @min-[1720px]/page:*:last:flex-1">
               <SearchEnginesCard scope={scope} />
               <SearchWordsCard scope={scope} />
             </div>
-          )}
-        </Row>
-        {searchGroups.visible && (
-          <Row>
-            <SearchEnginesCard scope={scope} />
-            <SearchWordsCard scope={scope} />
-          </Row>
+          </div>
+        ) : (
+          <Pair>
+            <SearchesAndRefindCard scope={scope} />
+            <div className="flex min-w-0 flex-col gap-4 *:last:flex-1">
+              <SearchEnginesCard scope={scope} />
+              <SearchWordsCard scope={scope} />
+            </div>
+          </Pair>
         )}
-        <Row>
+        <Four>
           <SearchOutcomesCard scope={scope} />
           <SearchTriesCard scope={scope} />
-        </Row>
-        <Row>
           <SearchLandingsCard scope={scope} />
           <ComparedPagesCard scope={scope} />
-        </Row>
+        </Four>
         <Heading>{t('insights.patterns')}</Heading>
-        <Row>
+        <Four>
           <ThreadsCard scope={scope} />
           <HabitsCard scope={scope} />
-        </Row>
-        <Row>
           <PathsCard scope={scope} />
           <div className="flex min-w-0 flex-col gap-4">
             <BreadthCard scope={scope} />
             <BrowsersCard scope={scope} />
           </div>
-        </Row>
-      </PageScroll>
+        </Four>
+      </FluidPage>
     </BandsProvider>
   )
 }

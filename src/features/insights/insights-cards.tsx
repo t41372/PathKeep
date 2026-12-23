@@ -341,21 +341,27 @@ export function RhythmCard({ scope }: { scope: Scope }) {
       ) : rhythm.data === undefined ? (
         <Skeleton className="h-[150px]" />
       ) : (
-        <>
-          <div className="overflow-x-auto">
-            <Heatmap
-              columns={columns}
-              label={t('insights.rhythm.subtitle')}
-              cellSize={16}
-              gap={3}
-              rowLabels={weekdays}
-              columnLabels={Array.from({ length: 24 }, (_, hour) =>
-                hour % 6 === 0 || hour === 23 ? format.hour(hour) : null,
-              )}
-            />
+        <div className="@container">
+          {/* The grid keeps its width, so a wide card has the summary beside it. */}
+          <div className="flex flex-col gap-3.5 @min-[800px]:flex-row @min-[800px]:items-center @min-[800px]:gap-4">
+            {/* The room on the right is for the last hour's name, wider than its cell. */}
+            <div className="shrink-0 overflow-x-auto @min-[800px]:pr-8">
+              <Heatmap
+                columns={columns}
+                label={t('insights.rhythm.subtitle')}
+                cellSize={16}
+                gap={3}
+                rowLabels={weekdays}
+                columnLabels={Array.from({ length: 24 }, (_, hour) =>
+                  hour % 6 === 0 || hour === 23 ? format.hour(hour) : null,
+                )}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <RhythmSummary scope={scope} rhythm={rhythm.data.data} />
+            </div>
           </div>
-          <RhythmSummary scope={scope} rhythm={rhythm.data.data} />
-        </>
+        </div>
       )}
     </SectionCard>
   )

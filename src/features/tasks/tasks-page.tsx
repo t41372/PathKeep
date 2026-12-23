@@ -17,15 +17,11 @@
  * (`features/settings/background/`).
  */
 import { useQuery } from '@tanstack/react-query'
-import {
-  CircleAlert,
-  CircleCheck,
-  Clock,
-  HardDriveDownload,
-} from 'lucide-react'
+import { CircleAlert, CircleCheck, Clock, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { CloseNotice } from '@/components/app/close-notice'
-import { PageHeader, PageScroll } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { PageHeader } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { desktopClient } from '@/lib/backend-client/desktop'
@@ -131,7 +127,7 @@ export default function TasksPage() {
   )
 
   return (
-    <PageScroll>
+    <FluidPage>
       <PageHeader
         title={t('tasks.title')}
         subtitle={
@@ -149,7 +145,7 @@ export default function TasksPage() {
               disabled={everything.browsingRunning}
               onClick={() => everything.run()}
             >
-              <HardDriveDownload />
+              <RefreshCw />
               {t('spaces.tasks.backupAll')}
             </Button>
           </>
@@ -213,6 +209,6 @@ export default function TasksPage() {
         live={live}
       />
       <QueuesSection />
-    </PageScroll>
+    </FluidPage>
   )
 }
