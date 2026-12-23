@@ -1,0 +1,1 @@
+import{t as e}from"./workbench-8RqKZjiD.js";import{L as t}from"./index-CT4-7FfC.js";var n=t();function r(){return(0,n.jsx)(e,{fixedProject:null})}export{r as default};

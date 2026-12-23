@@ -1,1 +1,0 @@
-import{U as e}from"./index-DPAz5Pvp.js";var t=`pathkeep://agent-viewer-preferences-changed`,n={preferences:()=>e(`get_agent_viewer_preferences`,{request:{}}),setPreferences:t=>e(`set_agent_viewer_preferences`,{request:t})};export{n,t};

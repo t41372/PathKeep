@@ -1,1 +1,0 @@
-import{t as e}from"./workbench-r5BUHsMN.js";import{L as t}from"./index-DPAz5Pvp.js";var n=t();function r(){return(0,n.jsx)(e,{fixedProject:null})}export{r as default};

@@ -1,1 +1,0 @@
-import{U as e}from"./index-DPAz5Pvp.js";var t={getRunDetail:t=>e(`load_audit_run_detail`,{runId:t}),getHealthReport:()=>e(`doctor_report`),repairHealth:()=>e(`repair_health`)};export{t};
