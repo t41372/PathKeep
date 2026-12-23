@@ -22,7 +22,7 @@ use report::{append_diagnostics, issue, notify_phase, progress, record_diagnosti
 pub(crate) mod discovery;
 pub use discovery::Discovery;
 mod grant;
-pub use grant::{directory_handle, directory_identity, directory_issue};
+pub use grant::{DirectoryIdentity, directory_handle, directory_identity, directory_issue};
 mod inventory;
 pub use inventory::{
     InventoryCounts, InventoryObserver, RootInventory, inventory_root, inventory_root_bound,
@@ -115,7 +115,8 @@ pub struct BackupOptions {
     pub read_git: bool,
     /// Desktop grants bind native directory identity across discovery and file opens.
     /// Standalone callers declare their source paths afresh on each invocation.
-    pub approved_directories: Option<std::collections::BTreeMap<std::path::PathBuf, String>>,
+    pub approved_directories:
+        Option<std::collections::BTreeMap<std::path::PathBuf, DirectoryIdentity>>,
     pub max_decoded_bytes: u64,
     pub cancel: CancelToken,
     pub progress: Option<Arc<dyn Fn(BackupProgress) + Send + Sync>>,
@@ -1022,20 +1023,19 @@ impl BackupOptions {
         }
         Ok(())
     }
-    fn directory(&self, root: &std::path::Path) -> Result<Option<&str>> {
+    fn directory(&self, root: &std::path::Path) -> Result<Option<&DirectoryIdentity>> {
         self.approved_directories
             .as_ref()
             .map(|grants| {
                 grants
                     .get(root)
-                    .map(String::as_str)
                     .ok_or_else(|| Error::InvalidInput("source has no reviewed directory".into()))
             })
             .transpose()
     }
     fn validate_root(&self, path: &std::path::Path) -> Result<()> {
         if let Some(expected) = self.directory(path)?
-            && directory_identity(&directory_handle(path)?)? != expected
+            && directory_identity(&directory_handle(path)?)? != *expected
         {
             return Err(Error::SourceChanged("approved directory was replaced".into()));
         }

@@ -75,8 +75,8 @@ service added or changed while the archive is open is seen. Explicit run-now use
 lock attempt and returns status when another build owns it. Build status excludes clear-only jobs
 and prefers a running build over other matching work.
 
-Only progress that saved a piece renews retry attempts. Typed embedding-service errors survive anyhow contexts;
-exhausted retries pause with the complete error chain. A drain stays alive while a queued retry
+Only progress that saved a piece renews retry attempts. Typed embedding-service errors survive
+added context. Exhausted retries pause the build. A drain stays alive while a queued retry
 waits for its `available_at`, without depending on UI polling: it sleeps until the earliest due
 time, capped at 30 seconds, and exits when paused or no queued index job remains. Local database,
 configuration and consistency errors remain failures.
@@ -86,7 +86,56 @@ feed moved past what the build read (`feeds::moved_on`). With automatic indexing
 still-chosen pair, a change committed while the build ran gets an update of its own; a stopped
 job or a clear creates none. At the start of every index job and after each one that succeeds,
 the index of every model other than the chosen one and the one searches read is removed, ledger
-row and files; so once the chosen model's index is complete, every other model's goes.
+row and files. Saving a model choice alone leaves the old files in place. Once the chosen
+model's index is complete, cleanup removes the previous one. A person who never builds the
+new index can remove the old one in Settings at any time.
+
+### Service pauses
+
+The [provider check](desktop-command-surface.md#ai-provider-checks) and a refused batch use the
+same LM Studio model diagnosis. A batch with `bad-model` or `not-embedding-model` from the model
+list pauses the build on that attempt, with no backoff or automatic retry. A refusal without a
+model diagnosis keeps the existing retry budget. A regular build makes up to three attempts,
+waiting 30 seconds before the second and 60 seconds before the third.
+
+When the build pauses, `semanticIndex.build` and the corresponding `AiQueueJob` in `recentJobs` and `list_ai_jobs`
+both carry `pausedBy: "service"`. The job keeps its queue `errorCode: "service-unavailable"`.
+The service's own text appears in `pauseMessage` on the build and `errorMessage` on the job.
+A transport failure retains its diagnostic chain.
+
+```json
+{
+  "jobId": 1,
+  "state": "paused",
+  "pausedBy": "service",
+  "pauseMessage": "No models loaded. Please load a model in the developer page or use the 'lms load' command.",
+  "modelError": {
+    "errorCode": "not-embedding-model",
+    "model": "qwen3-embedding-0.6b-dwq",
+    "modelKind": "chat"
+  },
+  "progress": { "phase": "pages", "done": 0, "total": 1, "made": 0 },
+  "done": 0,
+  "total": 1
+}
+```
+
+Both objects use the same optional `modelError`. For an absent ID its value is
+`{"errorCode":"bad-model","model":"text-embedding-qwen3-embedding-0.6b"}`. Omit the field
+without a list diagnosis and on all other states, including a queued retry.
+
+The queue saves `modelError` in `ai_jobs.payload_json` in the same transaction as the pause and
+message. Each later service failure replaces it with its own answer, or removes it. Reads return
+it only while the build is paused by the service, and new readers must keep that rule: a build
+cancelled while paused keeps the old diagnosis in its payload, through a replay. Only its next
+service failure replaces it. Replay resets the attempt count and, for a build paused by the
+service, clears the diagnosis. If the model is still missing or still listed as chat, the first
+attempt after replay pauses again.
+Older jobs default to no diagnosis. The v0.5 reader ignores the extra member after handoff.
+The field follows the Intelligence database through open, snapshot, restore, encryption changes
+and wipe. Move exports omit that database. No index files or schema change. The worker test
+`service_pause_keeps_the_model_verdict_in_settings_and_tasks_until_replay` checks the stored
+reason through both reads and replay.
 
 ## Files on disk
 
@@ -243,7 +292,7 @@ updates after backups on, opening the archive asks for one update at once (`resu
 it is a first build that copies, for each url row's text, the vector v0.5 kept under the key v0.5
 gave the same text (`page_vectors::visits`), so those texts are not sent to the embedding service
 again. Vectors of another model or text format, a file whose header does not parse, a vector of
-zeros or not finite are not copied. The v0.5 files are removed only once the new index is
+zeros or not finite are not copied. A usable v0.5 index is removed only once the new index is
 complete, so a move that stops keeps them for the next one. While it moves, searches read what was
 moved, like any first build. With updates after backups off, nothing moves until the person builds
 the index, and Settings says that this version keeps the index a different way and that Build
@@ -256,7 +305,12 @@ An index v0.5 made from an older version of the page text can't be moved, nor on
 gone, nor a row handed to 0.5.0, which names no file until 0.5.0 builds again (below). It reads as
 an index still to build: Settings says the model has no index yet and how many pages building one
 reads. Like any first build that sends every page to the embedding service, so only the person
-starts it; neither opening the archive nor a backup does (`semantic_index::unmovable`).
+starts it. Neither opening the archive nor a backup does (`semantic_index::unmovable`).
+At every build start, `visits::remove_others` keeps the visit folder of a retained model only
+if `page_vectors::copies_visits` can read a compatible header through its lineage pointer.
+Starting a build changes the ledger to the page version but keeps the pointer. The same check
+therefore protects a usable source after a stopped move and discards an incompatible one even
+if a previous build created the page folder.
 
 Intelligence version 6 drops `ai_embeddings` and `ai_embedding_totals`, v0.5's per-visit rows; the
 move reads v0.5's files, not them.
@@ -272,6 +326,55 @@ the preparation finishes the removal. 0.5.0 then takes a `ready` row for a compl
 updates it after its next backup, which builds its index from the beginning, as the trade-off's
 §8 accepted. Back in this version, a `ready` row of that version is treated as after an upgrade:
 moved, or left for the person to build when 0.5.0 never built its index.
+
+## Reviewing and removing individual indexes
+
+Settings can [review and delete selected indexes](desktop-command-surface.md#review-and-delete-semantic-indexes)
+with semantic search on or off. A model can have two entries, one for its page folder and one
+for `derived/vectors/<stem>/`, where v0.5 kept its visit index. Even an empty model folder
+appears. Any files left under `sidecars/semantic-index/` count together as one unused
+`legacy` entry. It has no model or ledger row.
+The ledger version identifies which folder owns the pair's single row. A page manifest or
+v0.5 header can identify a model without that row. The folder name alone can identify a known
+provider and model. An unreadable identity leaves the entry available for removal.
+
+The review uses the same choice of serving index as search. An incomplete chosen page index is
+labelled `building` even between builds. It also serves if no complete index is available. An
+older complete index can be removed while a new one is being built. The next search makes the
+usual selection from the remaining rows, falling back to the chosen model's partial index.
+
+A changed ledger row expires the review for that entry. For a selection that stops a build,
+the ledger stamp still detects a start or finish, but the build can keep writing batches between
+review and confirmation. Other selected entries must also match their reviewed file names,
+lengths and modification times. Unselected indexes can change. The review reads manifest counts
+and bounded v0.5 headers without scanning vectors. Linked index folders are refused. Links inside
+them are never followed.
+
+A browsing deletion excludes backups. The first Intelligence transaction checks every selected
+row and requests cancellation of the chosen model's work when its pages or a reusable move
+source are selected. A running writer may still save a last batch. A writer claimed just before
+deletion can even restore a ready row when it starts. An automatic request from a backup that
+already released its guard can then queue a late update.
+
+Deletion waits for the running writer's execution permit without a database session or the
+publication lock. With that permit held, a second Intelligence transaction cancels any late
+update for the pair and repeats the page ledger change if the page folder was selected. A
+subsequent automatic request finds no complete row. Only a manual build can start again.
+Under the publication lock, deletion measures the regular files just before removing the
+selected folders. The returned size includes batches written while the writer was stopping.
+
+A reusable v0.5 source is labelled `older-to-move` both before and after the move starts.
+Removing it stops a queued, running or paused move so resuming it cannot send the remaining
+pages to the service. If the person keeps the partial pages, their files and page ledger stay.
+If the person deletes only the pages, the retained visit lineage stays in an incomplete
+`semantic-sidecar-v1` row for manual reuse. Deleting both removes the row.
+
+Agent conversations have [their own publication and removal rules](desktop-command-surface.md#agent-conversation-ai-access).
+Review reads the Agent files without starting recovery. An unavailable conversation store leaves
+the browsing entries visible. For a mixed selection, deletion checks Agent permission and the
+reviewed generation before touching browsing data. It releases the settings gate during browsing
+deletion, then checks again under the gate before removing Agent files. If the second check fails,
+the browsing deletion stands and the Agent files stay.
 
 ## Freeing the index while semantic search is off
 

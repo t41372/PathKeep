@@ -30,15 +30,12 @@ import { explorerClient } from '@/lib/backend-client/explorer'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useSnapshot } from '@/lib/queries/app'
+import { contentFetchKey } from '../browsing/content-fetch-key'
 import { keepChoiceOf } from '../browsing/link-preview-keep'
 
-/** Shared with the Page summaries switch in Settings › Browsing history. */
-const contentFetchKey = ['content-fetch-settings'] as const
 const coverageKey = ['og-image-coverage'] as const
 const storageKey = ['og-image-storage'] as const
 
-/** How many working-set pages one "Fetch now" queues. */
-const FETCH_NOW_LIMIT = 500
 const POLL_MS = 2000
 
 export function PageSummariesRow() {
@@ -58,8 +55,7 @@ export function PageSummariesRow() {
     },
   })
   const fetchNow = useMutation({
-    mutationFn: () =>
-      contentEnrichmentClient.enqueueContentFetchWorkingSet(FETCH_NOW_LIMIT),
+    mutationFn: () => contentEnrichmentClient.enqueueContentFetchWorkingSet(),
     onSuccess: (count) => {
       if (count > 0)
         toast.success(t('settingsBackground.summaries.queued', { count }))
@@ -100,8 +96,12 @@ export function PageSummariesRow() {
           <span className="flex flex-col" aria-live="polite">
             <span>
               {t('settingsBackground.summaries.stored', {
-                count: data!.storedRecords,
+                count: data!.summarizedPages,
               })}
+              {data!.unavailablePages > 0 &&
+                ` ${t('settingsBackground.summaries.unavailable', {
+                  count: data!.unavailablePages,
+                })}`}
               {counts.length > 0 && ` ${counts.join(' · ')}`}
             </span>
             <span>{t('settingsBackground.summaries.fetchHint')}</span>

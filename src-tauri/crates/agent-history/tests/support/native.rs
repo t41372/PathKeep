@@ -18,6 +18,32 @@ pub const EPOCH: i64 = 1_794_312_000_000;
 /// Claude's encoded project folder under `projects/`; the name is not a reversible path.
 pub const CLAUDE_PROJECT: &str = "projects/--synthetic-contract-project--";
 
+/// Reproduce the observations of 90bbbf24e before a restart changed the device number.
+#[cfg(unix)]
+pub fn previous_mount_facts(tx: &vault_store::Session<'_>) -> vault_store::Result<usize> {
+    use std::os::unix::fs::MetadataExt;
+    let files = tx.query(
+        "SELECT s.id,s.root,s.relative_path FROM ah_sources s JOIN ah_file_facts f ON f.source_id=s.id",
+        (),
+        |r| Ok((r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?)),
+    )?;
+    for (id, root, relative) in &files {
+        let m = fs::metadata(Path::new(root).join(relative)).unwrap();
+        let facts = format!(
+            r#"{{"device":{},"file":{},"size":{},"modified":[{},{}],"changed":[{},{}]}}"#,
+            m.dev() + 1,
+            m.ino(),
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec()
+        );
+        tx.execute("UPDATE ah_file_facts SET facts=?1 WHERE source_id=?2", [facts.as_str(), id])?;
+    }
+    Ok(files.len())
+}
+
 pub fn claude_user(
     session: &str,
     uuid: &str,

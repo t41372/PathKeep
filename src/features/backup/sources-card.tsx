@@ -33,6 +33,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -42,6 +43,7 @@ import { appClient } from '@/lib/backend-client/app'
 import type { SourceStats } from '@/lib/backend-client/sources'
 import { BrowserIcon } from '@/lib/browser-icons'
 import { cn } from '@/lib/cn'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { dataKindsErrorCode } from '@/lib/backend-client/data-kinds'
 import { describeError } from '@/lib/errors'
 import { useFormat, useI18n, type Translator } from '@/lib/i18n'
@@ -50,7 +52,7 @@ import { queryKeys } from '@/lib/query'
 import { useSaveConfig, useSnapshot } from '@/lib/queries/app'
 import { isMacOsHost } from '@/lib/runtime'
 import type { BrowserDiscoveryIssue } from '@/lib/types'
-import { openFullDiskAccess } from './full-disk-access'
+import { openFullDiskAccessGuide } from './full-disk-access'
 import {
   refusedBrowsers,
   sourceList,
@@ -410,35 +412,35 @@ function UnreadBrowser({ browser }: { browser: BrowserSources }) {
  * the lines under each browser. With no names (macOS refused the scan itself),
  * it speaks of the browsers in general.
  */
-function AccessNotice({ browsers }: { browsers: string[] }) {
+function AccessNotice({
+  browsers,
+  onClose,
+}: {
+  browsers: string[]
+  onClose: () => void
+}) {
   const { t } = useI18n()
   const format = useFormat()
   const rescan = useRescan()
   const mac = isMacOsHost()
   const key = mac ? 'fullDiskAccess' : 'denied'
+  const title =
+    mac && browsers.length === 0
+      ? t('backup.sources.notice.fullDiskAccess.titleUnnamed')
+      : t(`backup.sources.notice.${key}.title`, {
+          browsers: format.list(browsers),
+        })
   return (
     <div className="flex items-start gap-3 border-t px-5 py-4 first:border-t-0">
       <ShieldAlert className="mt-0.5 size-4 shrink-0 text-brand" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium">
-          {mac && browsers.length === 0
-            ? t('backup.sources.notice.fullDiskAccess.titleUnnamed')
-            : t(`backup.sources.notice.${key}.title`, {
-                browsers: format.list(browsers),
-              })}
-        </span>
+        <span className="text-sm font-medium">{title}</span>
         <span className="text-[13px] text-muted-foreground">
           {t(`backup.sources.notice.${key}.body`)}
         </span>
       </div>
       {mac && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            void openFullDiskAccess(t('backup.sources.grantFailed'))
-          }
-        >
+        <Button size="sm" variant="outline" onClick={openFullDiskAccessGuide}>
           {t('backup.sources.grant')}
         </Button>
       )}
@@ -450,11 +452,19 @@ function AccessNotice({ browsers }: { browsers: string[] }) {
       >
         {mac ? t('backup.sources.checkAgain') : t('backup.sources.rescan')}
       </Button>
+      <CloseNotice title={title} onClose={onClose} className="mt-1" />
     </div>
   )
 }
 
-function DiscoveryNotice({ kind }: { kind: 'discovery-error' | 'empty' }) {
+function DiscoveryNotice({
+  kind,
+  onClose,
+}: {
+  kind: 'discovery-error' | 'empty'
+  /** The failed scan's notice can be put away; the empty list can't. */
+  onClose?: () => void
+}) {
   const { t } = useI18n()
   const rescan = useRescan()
   const key = kind === 'empty' ? 'empty' : 'error'
@@ -483,6 +493,13 @@ function DiscoveryNotice({ kind }: { kind: 'discovery-error' | 'empty' }) {
       >
         {t('backup.sources.rescan')}
       </Button>
+      {onClose && (
+        <CloseNotice
+          title={t(`backup.sources.notice.${key}.title`)}
+          onClose={onClose}
+          className="mt-1"
+        />
+      )}
     </div>
   )
 }
@@ -512,6 +529,17 @@ export function SourcesCard() {
   )
   const { browsers, withoutHistory } = list
   const refused = useMemo(() => refusedBrowsers(list), [list])
+  const showAccess = discovery === 'full-disk-access' || refused.length > 0
+  // Closed, each stays away while it names the same browsers or the same
+  // failure; the snapshot is always loaded here, so "gone" is known.
+  const access = useClosedNotice(
+    'backup:access',
+    showAccess ? [...refused].sort().join('\n') : null,
+  )
+  const scanFailed = useClosedNotice(
+    'backup:discovery-error',
+    discovery === 'discovery-error' ? '' : null,
+  )
   const rows: RowProps = {
     statById,
     statsState,
@@ -554,11 +582,11 @@ export function SourcesCard() {
         </Button>
       </header>
       <ul className="border-t">
-        {(discovery === 'full-disk-access' || refused.length > 0) && (
-          <AccessNotice browsers={refused} />
+        {showAccess && !access.closed && (
+          <AccessNotice browsers={refused} onClose={access.close} />
         )}
-        {discovery === 'discovery-error' && (
-          <DiscoveryNotice kind="discovery-error" />
+        {discovery === 'discovery-error' && !scanFailed.closed && (
+          <DiscoveryNotice kind="discovery-error" onClose={scanFailed.close} />
         )}
         {discovery === 'empty' && refused.length === 0 && (
           <DiscoveryNotice kind="empty" />

@@ -22,6 +22,7 @@ export const tasks = defineMessages({
     schedule: 'Schedule and background work',
     groups: {
       attention: 'Needs a look',
+      hideAll: 'Hide all',
       running: 'Running',
       waiting: 'Waiting',
       today: 'Done today',
@@ -42,10 +43,18 @@ export const tasks = defineMessages({
       done_one: '{count} done so far',
       done_other: '{count} done so far',
       youPaused: 'You paused it',
+      /** After the first thing a run missed: how many more its record lists. */
+      moreMissed_one: 'and {count} more',
+      moreMissed_other: 'and {count} more',
+      streak_one:
+        '{count} backup in a row hasn’t saved everything, since {time}',
+      streak_other:
+        '{count} backups in a row haven’t saved everything, since {time}',
     },
     browsing: {
       backup: 'Back up browsing history',
       job: '{queue} · {name}',
+      pageSummaries: 'Fetch page summaries',
       other: 'Browsing history: {code}',
       state: {
         partial: 'Didn’t finish everything',
@@ -62,6 +71,22 @@ export const tasks = defineMessages({
       retryLabel: 'Try “{name}” again',
       cancel: 'Cancel',
       cancelLabel: 'Cancel “{name}”',
+      cancelAll: 'Cancel all',
+      cancelAllLabel: 'Cancel every page left in “{name}”',
+    },
+    summaries: {
+      left_one: '{count} page left',
+      left_other: '{count} pages left',
+      summarized_one: '{count} summary fetched today',
+      summarized_other: '{count} summaries fetched today',
+      unavailable_one: '{count} page couldn’t be read',
+      unavailable_other: '{count} pages couldn’t be read',
+      /** PathKeep spaces its requests to one site; some sites ask for longer. */
+      nextAttempt:
+        'Leaving time between requests to a site; next one at {time}',
+      noConnection: 'No connection; trying again at {time}',
+      cancelled: 'Cancelled the pages left. “Fetch now” queues them again.',
+      cancelFailed: 'Couldn’t cancel the pages left',
     },
     queues: {
       title: 'Queues and data',
@@ -99,6 +124,7 @@ export const tasks = defineMessages({
     schedule: '排程与后台工作',
     groups: {
       attention: '需要你看一下',
+      hideAll: '全部收起',
       running: '正在运行',
       waiting: '等待中',
       today: '今天完成',
@@ -119,10 +145,15 @@ export const tasks = defineMessages({
       done_one: '已完成 {count} 项',
       done_other: '已完成 {count} 项',
       youPaused: '你暂停了',
+      moreMissed_one: '还有 {count} 项',
+      moreMissed_other: '还有 {count} 项',
+      streak_one: '从 {time} 起，连续 {count} 次备份都没有全部存下',
+      streak_other: '从 {time} 起，连续 {count} 次备份都没有全部存下',
     },
     browsing: {
       backup: '备份浏览记录',
       job: '{queue} · {name}',
+      pageSummaries: '抓取网页摘要',
       other: '浏览记录：{code}',
       state: {
         partial: '没有全部做完',
@@ -139,6 +170,20 @@ export const tasks = defineMessages({
       retryLabel: '再试一次「{name}」',
       cancel: '取消',
       cancelLabel: '取消「{name}」',
+      cancelAll: '全部取消',
+      cancelAllLabel: '取消「{name}」剩下的所有网页',
+    },
+    summaries: {
+      left_one: '还剩 {count} 页',
+      left_other: '还剩 {count} 页',
+      summarized_one: '今天抓到 {count} 页摘要',
+      summarized_other: '今天抓到 {count} 页摘要',
+      unavailable_one: '{count} 页抓不到',
+      unavailable_other: '{count} 页抓不到',
+      nextAttempt: '对同一个网站要隔一段时间再抓，下一次在 {time}',
+      noConnection: '没有网络，{time} 再试',
+      cancelled: '剩下的网页已取消。按“立即抓取”可以再排进来。',
+      cancelFailed: '没能取消剩下的网页',
     },
     queues: {
       title: '队列与数据',
@@ -176,6 +221,7 @@ export const tasks = defineMessages({
     schedule: '排程與背景工作',
     groups: {
       attention: '需要你看一下',
+      hideAll: '全部收起',
       running: '正在跑',
       waiting: '等待中',
       today: '今天完成',
@@ -196,10 +242,15 @@ export const tasks = defineMessages({
       done_one: '已做完 {count} 項',
       done_other: '已做完 {count} 項',
       youPaused: '你暫停了',
+      moreMissed_one: '還有 {count} 項',
+      moreMissed_other: '還有 {count} 項',
+      streak_one: '從 {time} 起，連續 {count} 次備份都沒有全部存下',
+      streak_other: '從 {time} 起，連續 {count} 次備份都沒有全部存下',
     },
     browsing: {
       backup: '備份瀏覽紀錄',
       job: '{queue} · {name}',
+      pageSummaries: '抓取網頁摘要',
       other: '瀏覽紀錄：{code}',
       state: {
         partial: '沒有全部做完',
@@ -216,6 +267,20 @@ export const tasks = defineMessages({
       retryLabel: '再試一次「{name}」',
       cancel: '取消',
       cancelLabel: '取消「{name}」',
+      cancelAll: '全部取消',
+      cancelAllLabel: '取消「{name}」剩下的所有網頁',
+    },
+    summaries: {
+      left_one: '還剩 {count} 頁',
+      left_other: '還剩 {count} 頁',
+      summarized_one: '今天抓到 {count} 頁摘要',
+      summarized_other: '今天抓到 {count} 頁摘要',
+      unavailable_one: '{count} 頁抓不到',
+      unavailable_other: '{count} 頁抓不到',
+      nextAttempt: '對同一個網站要隔一段時間再抓，下一次在 {time}',
+      noConnection: '沒有網路，{time} 再試',
+      cancelled: '剩下的網頁已取消。按「立即抓取」可以再排進來。',
+      cancelFailed: '沒能取消剩下的網頁',
     },
     queues: {
       title: '佇列與資料',

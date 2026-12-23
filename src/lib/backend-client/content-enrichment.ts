@@ -56,7 +56,8 @@ const PREVIEW_CONTENT_FETCH_SETTINGS: ContentFetchSettings = {
   queuedJobs: 0,
   runningJobs: 0,
   failedJobs: 0,
-  storedRecords: 0,
+  summarizedPages: 0,
+  unavailablePages: 0,
 }
 
 export const contentEnrichmentClient = {
@@ -124,4 +125,10 @@ export const contentEnrichmentClient = {
       limit: limit ?? null,
     })
   },
+
+  /**
+   * Empties the queue: every page left, and the one being fetched. The switch
+   * stays on, and summaries already stored stay.
+   */
+  cancelPageSummaries: () => call<void>('cancel_page_summaries', {}),
 }

@@ -27,10 +27,12 @@ import type { BrowserProfile, ScheduleStatus } from './types'
 export type SupportedPlatform = 'macos' | 'windows' | 'linux'
 
 /**
- * Provides the single native settings URL PathKeep may open for Safari access recovery.
+ * The one System Settings address PathKeep may open: Full Disk Access.
  *
- * This constant stays in the shared platform-policy module so Import, onboarding,
- * and future permission callouts use the same tightly scoped launcher target.
+ * Apple stopped supporting it in macOS 27.3 and named no other (release notes,
+ * 194595765): from there it opens Privacy & Security, one level up, and
+ * earlier versions still open the page itself. So it is only opened from
+ * steps that say where to go from there (`full-disk-access-guide.tsx`).
  */
 export const macosFullDiskAccessSettingsUrl =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'

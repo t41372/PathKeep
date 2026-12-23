@@ -188,7 +188,7 @@ export const agentBackup = defineMessages({
     },
     renew: {
       title: 'Look at {name}’s folder again',
-      body: 'The folder at {path} isn’t the one you approved: it was deleted and made again, or another disk is there now. PathKeep looks at it and only counts files; it backs it up only once you approve it again.',
+      body: 'PathKeep can’t confirm that {path} is still the folder you approved. It looks at it now and only counts files. If it’s a different folder, it is backed up only once you approve it again.',
       replaced_one:
         'This is a different folder from the one you approved. Approve it to back it up from now on.',
       replaced_other:
@@ -472,7 +472,7 @@ export const agentBackup = defineMessages({
     },
     renew: {
       title: '再看一次 {name} 的文件夹',
-      body: '{path} 这个文件夹已经不是你核准的那一个：它被删掉又重建了，或者现在接的是另一个磁盘。PathKeep 会看一下，只数文件；要等你再核准一次才会备份它。',
+      body: 'PathKeep 没办法确认 {path} 还是你核准的那个文件夹。它会看一下，只数文件；如果是另一个文件夹，要等你再核准一次才会备份它。',
       replaced_one:
         '这是另一个文件夹，不是你核准的那一个。核准之后，往后就备份它。',
       replaced_other:
@@ -753,7 +753,7 @@ export const agentBackup = defineMessages({
     },
     renew: {
       title: '再看一次 {name} 的資料夾',
-      body: '{path} 這個資料夾已經不是你核准的那一個：它被刪掉又重建了，或現在接的是另一個磁碟。PathKeep 會看一下，只數檔案；要等你再核准一次才會備份它。',
+      body: 'PathKeep 沒辦法確認 {path} 還是你核准的那個資料夾。它會看一下，只數檔案；如果是另一個資料夾，要等你再核准一次才會備份它。',
       replaced_one:
         '這是另一個資料夾，不是你核准的那一個。核准之後，往後就備份它。',
       replaced_other:

@@ -23,6 +23,15 @@ struct StoreMarks {
     wal: Option<FileMark>,
 }
 impl StoreMarks {
+    fn matches_saved(&self, saved: &Self) -> bool {
+        self.main.matches_saved(&saved.main)
+            && match (&self.wal, &saved.wal) {
+                (Some(now), Some(old)) => now.matches_saved(old),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     fn matches_after_read(&self, after: &Self) -> bool {
         self.main == after.main
             && (self.wal == after.wal
@@ -268,7 +277,7 @@ impl<'a> RootCapture<'a> {
         };
         let key = format!("devin-census/{}", self.root_id);
         if repair.is_none()
-            && let Some(receipt) = cached(archive, &key)?.filter(|r| r.marks == before)
+            && let Some(receipt) = cached(archive, &key)?.filter(|r| before.matches_saved(&r.marks))
             && let Some(members) = self.replay_devin(file, &receipt)?
         {
             notify_phase(options, "store_census_finished", Some(root.harness));

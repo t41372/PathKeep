@@ -10,8 +10,11 @@ import { expect, type Page } from '@playwright/test'
 /** The heading setup opens with. */
 export const WELCOME = 'Keep what gets deleted automatically'
 
-/** A first run that keeps browsing history only, the quickest way through. */
-export async function browsingOnlyFirstRun(page: Page) {
+/**
+ * A first run that keeps browsing history only, the quickest way through:
+ * every browser profile found, or only the one whose name matches `profile`.
+ */
+export async function browsingOnlyFirstRun(page: Page, profile?: RegExp) {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: WELCOME })).toBeVisible({
     timeout: 60_000,
@@ -31,6 +34,14 @@ export async function browsingOnlyFirstRun(page: Page) {
   await expect(
     page.getByRole('heading', { name: 'Here’s what PathKeep found' }),
   ).toBeVisible()
+  if (profile) {
+    const chosen = page.getByRole('checkbox', { name: profile })
+    await expect(chosen).toHaveCount(1)
+    for (const checkbox of await page.getByRole('checkbox').all()) {
+      const wanted = (await checkbox.and(chosen).count()) > 0
+      if ((await checkbox.isChecked()) !== wanted) await checkbox.click()
+    }
+  }
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(
     page.getByRole('heading', { name: 'Where the archive lives' }),

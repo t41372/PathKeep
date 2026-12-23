@@ -39,7 +39,7 @@ const BATCH: usize = 64;
 static SWITCH: RwLock<()> = RwLock::new(());
 
 /// The published index as status and searches see it.
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Generation {
     #[serde(default)]
@@ -137,23 +137,48 @@ pub fn current(a: &Archive) -> Result<Option<Generation>> {
 /// published pieces, retired ones not yet removed, and what a stopped build left.
 #[derive(PartialEq, Eq)]
 pub struct KeptIndex {
-    generation: Option<String>,
+    /// The manifest can name a model that no longer serves after a switch.
+    pub generation: Option<Generation>,
     pub bytes: u64,
+    stamp: u64,
 }
-fn kept(files: &SemanticFiles) -> Result<KeptIndex> {
+fn kept(files: &impl piece_files::PieceFiles) -> Result<KeptIndex> {
+    let mut dirs = piece_files::directories(files.path())?;
+    dirs.sort_unstable();
+    let paths = std::iter::once(files.path().join("current"))
+        .chain(dirs.into_iter().map(|name| files.path().join(name)));
+    let (bytes, stamp) = piece_files::inventory(paths)?;
     // An unreadable manifest is still on disk, and freeing must reach it.
-    let generation = stored(files).ok().flatten().map(|m| m.generation.generation);
-    let current = files.path().join("current");
-    let mut bytes = if current.try_exists()? { fs::metadata(current)?.len() } else { 0 };
-    for name in piece_files::directories(files.path())? {
-        bytes += piece_files::bytes(&files.path().join(name))?;
-    }
-    Ok(KeptIndex { generation, bytes })
+    let generation = if files.path().join("current").try_exists()? {
+        files.read(None, "current").ok().as_deref().and_then(parse).map(|m| m.generation)
+    } else {
+        None
+    };
+    Ok(KeptIndex { generation, bytes, stamp })
 }
 pub fn kept_index(a: &Archive) -> Result<KeptIndex> {
     let _lock = SWITCH.read().unwrap();
     kept(&a.semantic_files(&Default::default())?)
 }
+
+/// Read just the publication for Settings. A conversation store awaiting repair must not
+/// hide browsing indexes, and opening this list must not recover or start conversation work.
+pub fn review_index(v: &crate::Vault) -> Option<KeptIndex> {
+    v.conversation_availability().ok()?;
+    let resources = v.agent_history_resources();
+    let root = resources.search_path;
+    let semantic = root.join("semantic");
+    for dir in [root.parent()?, root.as_path(), semantic.as_path()] {
+        if !fs::symlink_metadata(dir).ok()?.is_dir() {
+            return None;
+        }
+    }
+    let files =
+        vault_crypto::SealedFiles::new(semantic, resources.search_key.map(std::sync::Arc::new));
+    let _lock = SWITCH.read().unwrap();
+    kept(&files).ok().filter(|k| k.bytes > 0)
+}
+
 /// Remove only the index whose size the user confirmed, under the publication lock.
 pub fn free_kept_index(a: &Archive, expected: &KeptIndex) -> Result<bool> {
     let _lock = SWITCH.write().unwrap();

@@ -82,7 +82,7 @@ export const settingsBrowsing = defineMessages({
       title: '联网',
       note: '只有这两项会访问网站，其他一切都留在这台电脑上。',
       elsewhere:
-        '只有浏览记录设置里的链接预览和页面摘要会访问网站，其他一切都留在这台电脑上。',
+        '只有浏览记录设置里的链接预览和网页摘要会访问网站，其他一切都留在这台电脑上。',
     },
     previews: {
       title: '链接预览',
@@ -90,7 +90,7 @@ export const settingsBrowsing = defineMessages({
       options: '链接预览的选项',
     },
     summaries: {
-      title: '页面摘要',
+      title: '网页摘要',
       description:
         '抓取你看过的页面的简短摘要，让搜索能按内容找到它们。网站不会拿到你的 Cookie 或账号。',
       loadFailed: '无法加载这项设置。',
@@ -146,7 +146,7 @@ export const settingsBrowsing = defineMessages({
       title: '連網',
       note: '只有這兩項會連線到網站，其他一切都留在這台電腦上。',
       elsewhere:
-        '只有瀏覽紀錄設定裡的連結預覽和頁面摘要會連線到網站，其他一切都留在這台電腦上。',
+        '只有瀏覽紀錄設定裡的連結預覽和網頁摘要會連線到網站，其他一切都留在這台電腦上。',
     },
     previews: {
       title: '連結預覽',
@@ -154,7 +154,7 @@ export const settingsBrowsing = defineMessages({
       options: '連結預覽的選項',
     },
     summaries: {
-      title: '頁面摘要',
+      title: '網頁摘要',
       description:
         '抓取你看過的頁面的簡短摘要，讓搜尋能依內容找到它們。網站不會拿到你的 Cookie 或帳號。',
       loadFailed: '無法載入這項設定。',

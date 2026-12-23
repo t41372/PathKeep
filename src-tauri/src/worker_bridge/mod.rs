@@ -320,20 +320,20 @@ mod tests {
         assert!(dashboard_error.message.contains("currently locked"));
         assert_eq!(dashboard_error.code.as_deref(), Some(ERROR_CODE_LOCK_REQUIRED));
 
-        let unlock_error = unlock_app_session_impl(UnlockAppSessionRequest {
-            passcode: Some("9999".to_string()),
-            use_biometric: false,
-        })
+        let unlock_error = unlock_app_session_impl(
+            UnlockAppSessionRequest { passcode: Some("9999".to_string()), use_biometric: false },
+            &session,
+        )
         .expect_err("wrong passcode should fail");
         assert!(unlock_error.message.contains("did not match"));
         // A wrong passcode is a user input error, not an "unlock first" refusal:
         // classifying it as lock-required would loop the unlock gate on itself.
         assert_eq!(unlock_error.code, None);
 
-        let unlocked = unlock_app_session_impl(UnlockAppSessionRequest {
-            passcode: Some("2468".to_string()),
-            use_biometric: false,
-        })
+        let unlocked = unlock_app_session_impl(
+            UnlockAppSessionRequest { passcode: Some("2468".to_string()), use_biometric: false },
+            &session,
+        )
         .expect("unlock app session");
         assert!(!unlocked.locked);
 

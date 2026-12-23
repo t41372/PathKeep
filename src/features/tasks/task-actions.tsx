@@ -3,7 +3,8 @@
  * gives them (Try again, Dismiss; Pause, Continue, Cancel), whichever order
  * the backend listed them in. A conversation backup's buttons keep every
  * name the Settings list gave them. One press at a time on the whole page:
- * while anything is on its way, every button waits.
+ * while anything is on its way, every button waits, except "Got it", which
+ * hides its row at once and holds nothing (`use-put-away.ts`).
  *
  * Not responsible for: what a button does (`use-task-control.ts`,
  * `use-browsing-control.ts`, `useSemanticIndexControl`) or which a task
@@ -27,6 +28,7 @@ import {
   type useTaskControl,
 } from '@/features/agent-backup/use-task-control'
 import { taskName } from '@/features/agent-backup/words'
+import { agentEntry, browsingEntry, type TaskEntry } from './task-entry'
 import {
   browsingActionKey,
   type useBrowsingControl,
@@ -36,6 +38,8 @@ export interface Controls {
   agent: ReturnType<typeof useTaskControl>
   browsing: ReturnType<typeof useBrowsingControl>
   semantic: ReturnType<typeof useSemanticIndexControl>
+  /** Takes rows out of "Needs a look" (`use-put-away.ts`). */
+  putAway: (entries: readonly TaskEntry[]) => Promise<void>
   /** Something is on its way: every other button waits (`data-spaces.md` §5.2). */
   busy: boolean
 }
@@ -120,18 +124,30 @@ export function AgentActions({
       icon: <X aria-hidden />,
     },
   }
+  // "Got it" takes the row away, unless its format notices keep it listed.
+  const leaves = !task.formatNotices?.length
   return agentOrder
     .filter((action) => task.actions.includes(action))
-    .map((action) => (
-      <ActionButton
-        key={action}
-        {...words[action]!}
-        outline={action === 'retry'}
-        disabled={controls.busy}
-        pressing={control.busy === actionKey(task, action)}
-        onClick={() => void control.send(task, action)}
-      />
-    ))
+    .map((action) =>
+      action === 'dismiss' && leaves ? (
+        <ActionButton
+          key={action}
+          {...words[action]!}
+          disabled={false}
+          pressing={false}
+          onClick={() => void controls.putAway([agentEntry(task, 'attention')])}
+        />
+      ) : (
+        <ActionButton
+          key={action}
+          {...words[action]!}
+          outline={action === 'retry'}
+          disabled={controls.busy}
+          pressing={control.busy === actionKey(task, action)}
+          onClick={() => void control.send(task, action)}
+        />
+      ),
+    )
 }
 
 const semanticOrder: SemanticTask['actions'] = ['pause', 'resume', 'cancel']
@@ -186,6 +202,7 @@ const browsingOrder: BrowsingTaskCommand[] = [
   'pause_ai_job',
   'cancel_intelligence_job',
   'cancel_ai_job',
+  'cancel_page_summaries',
 ]
 
 export function BrowsingActions({
@@ -210,22 +227,24 @@ export function BrowsingActions({
             key={command}
             label={t('agentTasks.actions.dismiss')}
             aria={t('agentTasks.actions.dismissLabel', { name })}
-            disabled={controls.busy}
-            pressing={
-              controls.browsing.busy === browsingActionKey(task, command)
-            }
-            onClick={() => void controls.browsing.send(task, command)}
+            disabled={false}
+            pressing={false}
+            onClick={() => void controls.putAway([browsingEntry(task)])}
           />
         )
-      const kind = command.startsWith('cancel')
-        ? 'cancel'
-        : command === 'pause_ai_job'
-          ? 'pause'
-          : command === 'replay_ai_job' && resumes
-            ? 'resume'
-            : 'retry'
+      const kind =
+        command === 'cancel_page_summaries'
+          ? 'cancelAll'
+          : command.startsWith('cancel')
+            ? 'cancel'
+            : command === 'pause_ai_job'
+              ? 'pause'
+              : command === 'replay_ai_job' && resumes
+                ? 'resume'
+                : 'retry'
       const icon = {
         cancel: <X aria-hidden />,
+        cancelAll: <X aria-hidden />,
         pause: <Pause aria-hidden />,
         resume: <Play aria-hidden />,
         retry: <RotateCcw aria-hidden />,

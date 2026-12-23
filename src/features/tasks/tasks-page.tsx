@@ -7,8 +7,9 @@
  * Responsibilities: the header (how many run, and whether closing the
  * window stops them: only while the menu bar icon is off does closing the
  * window quit PathKeep; the way to the schedule; "Back up everything
- * now"), the four groups in the spec's order, and one button press at a
- * time on the whole page. Every row stays current from the backend's
+ * now"), the four groups in the spec's order, one button press at a time
+ * on the whole page ("Got it" and "Hide all" hold nothing: their rows leave
+ * at once, see `use-put-away.ts`). Every row stays current from the backend's
  * events (the ledger's, conversation backups', the semantic build's), kept
  * by the frame; nothing here polls.
  * Not responsible for: a row (`task-row.tsx`), a group's rows
@@ -23,10 +24,12 @@ import {
   HardDriveDownload,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { PageHeader, PageScroll } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { desktopClient } from '@/lib/backend-client/desktop'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useNow } from '@/lib/hooks/use-now'
 import { useFormat, useI18n } from '@/lib/i18n'
 import { useAgentKind } from '@/lib/queries/agent-backup'
@@ -44,6 +47,7 @@ import { needsLook } from './task-entry'
 import { TaskGroupCard } from './task-group'
 import type { Controls } from './task-row'
 import { useBrowsingControl } from './use-browsing-control'
+import { canPutAway, useLeaving, usePutAway } from './use-put-away'
 import { useTaskGroup } from './use-task-group'
 
 /** Shared with Settings › General, which changes it. */
@@ -92,10 +96,13 @@ export default function TasksPage() {
   const agentControl = useTaskControl()
   const browsingControl = useBrowsingControl()
   const semanticControl = useSemanticIndexControl()
+  const putAway = usePutAway()
+  const leaving = useLeaving()
   const controls: Controls = {
     agent: agentControl,
     browsing: browsingControl,
     semantic: semanticControl,
+    putAway,
     busy:
       agentControl.busy !== null ||
       browsingControl.busy !== null ||
@@ -107,11 +114,21 @@ export default function TasksPage() {
   const attention = useTaskGroup('attention')
   const waiting = useTaskGroup('waiting')
   const today = useTaskGroup('today')
+  // A row put away leaves at once; one the backend answered for as settled
+  // leaves before the lists are read again.
+  const looks = attention.entries.filter(
+    (entry) => needsLook(entry) && !leaving.has(entry.key),
+  )
+  const awayable = looks.filter(canPutAway)
 
   const unavailable =
     agentKind.row !== undefined &&
     agentKind.row.state !== 'off' &&
     agentKind.row.availability === 'unavailable'
+  const unavailableNote = useClosedNotice(
+    'tasks:agent-unavailable',
+    agentKind.row === undefined ? undefined : unavailable ? '' : null,
+  )
 
   return (
     <PageScroll>
@@ -138,19 +155,33 @@ export default function TasksPage() {
           </>
         }
       />
-      {unavailable && (
-        <p
+      {unavailable && !unavailableNote.closed && (
+        <div
           role="status"
-          className="rounded-xl border bg-card px-4 py-3 text-[13px] text-muted-foreground"
+          className="flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-[13px] text-muted-foreground"
         >
-          {t('tasks.groups.agentUnavailable')}
-        </p>
+          <p className="min-w-0 flex-1">{t('tasks.groups.agentUnavailable')}</p>
+          <CloseNotice onClose={unavailableNote.close} className="-my-0.5" />
+        </div>
       )}
       <TaskGroupCard
         group="attention"
         title={t('tasks.groups.attention')}
         icon={<CircleAlert aria-hidden className="size-4 text-brand" />}
         rows={attention}
+        entries={looks}
+        action={
+          awayable.length > 1 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-my-1 h-7"
+              onClick={() => void putAway(awayable)}
+            >
+              {t('tasks.groups.hideAll')}
+            </Button>
+          )
+        }
         controls={controls}
         live={live}
       />

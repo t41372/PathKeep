@@ -301,12 +301,15 @@ pub(crate) fn provider_config_for_request(
 /// must stop and surface as manual-review work.
 pub(crate) fn queue_failure_from_error(error: &anyhow::Error) -> ai_queue::AiJobFailure {
     let message = format!("{error:#}");
-    if error.downcast_ref::<vault_core::EmbeddingServiceError>().is_some() {
+    if let Some(service) = error.downcast_ref::<vault_core::EmbeddingServiceError>() {
+        // Waiting can help a model load, but cannot change its kind or restore a missing ID.
+        let retryable = service.model_error.is_none();
         return ai_queue::AiJobFailure {
             error_code: Some("service-unavailable".into()),
-            error_message: message,
-            retryable: true,
-            retry_after_seconds: 30,
+            error_message: service.message.clone().unwrap_or(message),
+            model_error: service.model_error.clone(),
+            retryable,
+            retry_after_seconds: if retryable { 30 } else { 0 },
             summary: None,
         };
     }
@@ -325,6 +328,7 @@ pub(crate) fn queue_failure_from_error(error: &anyhow::Error) -> ai_queue::AiJob
     ai_queue::AiJobFailure {
         error_code,
         error_message: message,
+        model_error: None,
         retryable: false,
         retry_after_seconds: 0,
         summary: Some("This AI job needs manual review before it can be replayed.".to_string()),

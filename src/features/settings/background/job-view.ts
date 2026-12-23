@@ -89,6 +89,30 @@ export function jobTypeName(t: Translator, jobType: string) {
     : t('settingsBackground.job.unknown')
 }
 
+/**
+ * Who paused a job, and for the service, why: when its model list says the
+ * model is missing or isn't an embedding model, where to choose another one,
+ * since waiting won't change it; otherwise the service's own words.
+ */
+function pauseNote(
+  t: Translator,
+  pausedBy: NonNullable<AiQueueJob['pausedBy']>,
+  job: AiQueueJob,
+) {
+  const reason = pausedBy === 'service' ? job.modelError : null
+  if (reason?.errorCode === 'not-embedding-model')
+    return t('settingsBackground.ai.pausedBy.serviceNotEmbedding', {
+      model: reason.model,
+    })
+  if (reason?.errorCode === 'bad-model')
+    return t('settingsBackground.ai.pausedBy.serviceNoModel', {
+      model: reason.model,
+    })
+  return t(`settingsBackground.ai.pausedBy.${pausedBy}`, {
+    message: job.errorMessage ?? '',
+  })
+}
+
 function percentOf(current?: number | null, total?: number | null) {
   if (current == null || !total) return null
   return Math.min(100, Math.max(0, (current / total) * 100))
@@ -181,9 +205,7 @@ export function useJobViews() {
               : null,
         note: pausedBy
           ? {
-              text: t(`settingsBackground.ai.pausedBy.${pausedBy}`, {
-                message: job.errorMessage ?? '',
-              }),
+              text: pauseNote(t, pausedBy, job),
               problem: pausedBy === 'service',
             }
           : null,

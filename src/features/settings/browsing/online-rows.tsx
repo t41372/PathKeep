@@ -17,6 +17,7 @@ import { useI18n } from '@/lib/i18n'
 import { queryKeys } from '@/lib/query'
 import { useSnapshot } from '@/lib/queries/app'
 import { useSaveSetting } from '../use-save-setting'
+import { contentFetchKey } from './content-fetch-key'
 import { LinkPreviewOptions } from './link-preview-options'
 
 export function LinkPreviewsSwitchRow() {
@@ -76,8 +77,6 @@ export function LinkPreviewsSwitchRow() {
     </SettingRow>
   )
 }
-
-const contentFetchKey = ['content-fetch-settings'] as const
 
 export function PageSummariesSwitchRow() {
   const { t } = useI18n()

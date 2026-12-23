@@ -568,7 +568,7 @@ export const shell = defineMessages({
       warnings_other: '{count} 則警告：有內容被略過或沒有完成。',
       viewDetails: '詳情',
       refreshFailed: '備份已儲存，但視窗沒有更新',
-      fullDiskAccess: 'Safari 已略過：PathKeep 沒有「完整磁碟取用權限」。',
+      fullDiskAccess: 'Safari 已略過：PathKeep 沒有「完全取用磁碟」權限。',
       errors: {
         'backup-no-profiles':
           'PathKeep 在這台電腦上找不到可以備份的瀏覽器設定檔。',

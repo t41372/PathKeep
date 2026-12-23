@@ -165,6 +165,123 @@ After a matching `done`, built-in setup submits this `build_ai_index` command pa
 
 The response is the usual `AiIndexReport` with `jobId`. Both transports share the owner's completion record. Only a successful transfer for this archive can authorize this form of the request. The saved selection is checked again at enqueue. A repeated request returns the first job ID even after completion. Ordinary builds omit `transferId`. Wipe clears the archive's records and process exit clears all records.
 
+### Review and delete semantic indexes
+
+Both commands run on the unlocked owner. Browsing semantic search can be on or off.
+`review_semantic_indexes` takes `{"request":{}}` and returns a one-use `previewId` (UUID) and
+`entries` (an array in no particular order, empty when there are no indexes). If the Agent
+store or its files cannot be read, the review omits that entry and still returns browsing
+indexes. Each entry has the following fields.
+
+| Field                          | Meaning                                                                                                                                                                                                                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                           | Stable opaque string for this folder. Pass it back unchanged.                                                                                                                                                                                                                          |
+| `kind`                         | `pages` for browsing pages, `visits` for a v0.5 model folder, `legacy` for all files under `sidecars/semantic-index/`, `agent` for the Agent publication and its pieces.                                                                                                               |
+| `providerId`, `model`          | Saved provider ID and model name. Both are null for an unidentified folder.                                                                                                                                                                                                            |
+| `configured`                   | Whether the provider ID is still in embedding settings, or null if unknown. Look up its service name there.                                                                                                                                                                            |
+| `bytes`                        | Regular file bytes as a decimal string, including encryption overhead. Empty folders have `"0"`.                                                                                                                                                                                       |
+| `pages`, `urlRows`, `passages` | Numeric counts from the page manifest or Agent publication. Null when unavailable or inapplicable.                                                                                                                                                                                     |
+| `role`                         | `serving` for the selected complete index, `building` for incomplete chosen pages, `older-to-move` for a reusable v0.5 source, `unused` otherwise.                                                                                                                                     |
+| `serving`                      | Whether search selects this index when enabled. A partial `building` index can also serve. While off no semantic search runs.                                                                                                                                                          |
+| `chosen`                       | True when deleting the entry stops the chosen browsing model's work, if any. This covers its page folder and any v0.5 source it can still copy, including a started move. False for an uncopyable v0.5 folder even if the model matches, for other models, for `legacy` and for Agent. |
+| `buildState`                   | For a chosen entry, `queued`, `running` or `paused` if a build exists. Null otherwise.                                                                                                                                                                                                 |
+| `deleteBlockedBy`              | Null when deletion is available. Agent can report `task-action-unavailable` or `archive-busy` under its Free rules.                                                                                                                                                                    |
+
+An entry with `role: "building"`, `buildState: null` and `pages: null` is a folder with nothing
+built in it. A `legacy` entry is always `unused`, with null provider, model, configuration and counts.
+
+After confirmation, call `delete_semantic_indexes` with
+`{"request":{"previewId":"<uuid>","entryIds":["<id>","<id>"],"confirm":true}}`.
+The reply `{"freedBytes":"16384"}` reports the regular-file bytes removed as a decimal string.
+The owner measures browsing files under the publication lock immediately before removal.
+The size can change after review, including while a running build stops.
+Only reviewed IDs are accepted. A selected build stops automatically. Other models' builds
+can continue. See [individual removal](semantic-index-control.md#reviewing-and-removing-individual-indexes)
+for migration and automatic update behavior.
+
+- A replaced, consumed or five-minute-old receipt, a different owner or chosen model, an unknown
+  entry ID, a missing selected folder or a changed selected ledger row gives `preview-expired`.
+  File changes also expire a selected entry unless `chosen` is true. Batch writes to a chosen
+  entry are allowed. Read a fresh review and ask for confirmation again after expiry.
+  The two Free dialogs have independent receipts.
+- Missing or malformed fields, extra fields, duplicate IDs, an empty selection or `confirm:false`
+  give `invalid-request`. Archive operations or a backup blocking browsing deletion give
+  `archive-busy`. Agent deletion requires effective Agent indexing off (`task-action-unavailable`
+  while enabled) and its job stopped (`archive-busy` otherwise). Mixed deletion checks Agent
+  twice. If permission or the publication changes during browsing deletion, the final Agent
+  check can refuse after browsing files have gone. Refresh sizes and the review on that refusal.
+- The same unlock, initialization, compatibility and filesystem refusals as browsing Free apply.
+  A linked browsing index folder gives `kind-unavailable`. Inventory skips links inside it.
+
+On success re-read `app_snapshot` (especially `aiStatus.semanticSidecarBytes` and serving counts),
+`load_ai_queue_status`, the review and any open Storage or dashboard sizes. Refresh
+`get_agent_semantic_index` and the Agent storage totals after Agent removal. As with Free, use
+the command reply to trigger these reads. No new event is emitted.
+
+### AI provider checks
+
+`list_ai_provider_models` returns an array. With `purpose: "embedding"`, `requestFormat: "lm-studio"`
+and `apiRootOnly: true`, the saved-service check first requires a readable `GET {root}/models`
+at the exact API root used for embeddings. A wrong path still fails. Only those IDs are returned.
+A second read of `/api/v0/models` at the same origin supplies `kind` by exact ID. A missing match,
+unrecognized type or unavailable native list leaves `kind` as `"unknown"`, even for an ID containing
+“embed”. The saved-service check leaves the three load and context fields null.
+
+```json
+{
+  "id": "qwen3-embedding-0.6b-dwq",
+  "kind": "chat",
+  "loaded": null,
+  "loadedContextLength": null,
+  "maxContextLength": null
+}
+```
+
+`test_ai_provider_connection` runs one probe. After an LM Studio embedding refusal, the native
+list determines the model diagnosis before any text classification. Successful embeddings and
+transport failures skip this lookup. The same rule applies to [index service pauses](semantic-index-control.md#service-pauses).
+
+| Native list entry for the exact ID     | Saved check for a root ID | Probe after refusal                            |
+| -------------------------------------- | ------------------------- | ---------------------------------------------- |
+| Absent                                 | `kind: "unknown"`         | `bad-model`                                    |
+| `llm` or `vlm`                         | `kind: "chat"`            | `not-embedding-model` with `modelKind: "chat"` |
+| `embeddings`, loaded or unloaded       | `kind: "embedding"`       | Usual error classification                     |
+| Unknown type or unreadable native list | `kind: "unknown"`         | Usual error classification                     |
+
+The report always names the configured `model`. Only `not-embedding-model` adds `modelKind`.
+A successful report has `errorCode: null`. The complete error vocabulary is `provider-disabled`,
+`secret-missing`, `rate-limited`, `unsupported-capability`, `bad-model`, `not-embedding-model`,
+`bad-endpoint`, `network-error` and `provider-error`.
+
+```json
+{
+  "providerId": "embed",
+  "purpose": "embedding",
+  "model": "qwen3-embedding-0.6b-dwq",
+  "modelKind": "chat",
+  "ok": false,
+  "latencyMs": 12,
+  "capabilities": {
+    "supportsChat": false,
+    "supportsEmbeddings": true,
+    "supportsStreaming": false,
+    "supportsToolUse": false,
+    "supportsStructuredOutput": false
+  },
+  "llmCapabilities": null,
+  "errorCode": "not-embedding-model",
+  "actionHint": null,
+  "retryHint": null,
+  "warnings": [],
+  "message": "No models loaded. Please load a model in the developer page or use the 'lms load' command."
+}
+```
+
+For any service, a transport failure uses `network-error`. An unclassified service reply uses
+`provider-error`, even if its text mentions a refused connection. The service text in `message`
+is the trimmed string at `error` or `error.message`, otherwise the trimmed response body.
+Use the codes for localized advice. `message` is diagnostic text.
+
 ### Free the browsing semantic index
 
 | Command                       | Request                                             | Response                                     |
@@ -172,7 +289,7 @@ The response is the usual `AiIndexReport` with `jobId`. Both transports share th
 | `preview_free_semantic_index` | `{"request":{}}`                                    | `{"previewId":"<uuid>","keptBytes":"16384"}` |
 | `free_semantic_index`         | `{"request":{"previewId":"<uuid>","confirm":true}}` | `{"freedBytes":"16384","keptBytes":"0"}`     |
 
-Settings reads the existing numeric `AiIndexStatus.semanticSidecarBytes` for both the retained size and the model-switch prompt. Storage counts the same regular-file lengths under `derived/vectors/` and `sidecars/semantic-index/`, including every provider, model, lineage, generation and GC leftover. The command receipts encode byte counts as decimal strings. `semanticMetadataBytes` estimates row payload in the shared Intelligence database. Removing provenance and ledger rows releases pages for database reuse, so the receipts exclude those estimates. Directory allocation and the filesystem's free-block count are outside this measure.
+Settings reads the existing numeric `AiIndexStatus.semanticSidecarBytes` for both the retained size and the model-switch prompt. Storage counts the same regular-file lengths under `derived/semantic-index/`, `derived/vectors/` and `sidecars/semantic-index/`, including every provider, model, lineage, generation and GC leftover. The command receipts encode byte counts as decimal strings. `semanticMetadataBytes` estimates row payload in the shared Intelligence database. Removing provenance and ledger rows releases pages for database reuse, so the receipts exclude those estimates. Directory allocation and the filesystem's free-block count are outside this measure.
 
 Preview and free require an initialized, unlocked archive and effective browsing semantic search off. Both return `task-action-unavailable` while the AI master and semantic search switches are on, or `archive-busy` while an archive operation, backup, index worker, or queued/running browsing build or clear owns the work. App Lock returns `lock-required`, a missing archive unlock can return `archive-password-required`, and an uninitialized archive returns `archive-uninitialized`. The normal root compatibility and recovery refusals apply. An unclassified storage or filesystem failure uses the shared surface error code `kind-unavailable`. Malformed requests, unknown request fields and `confirm:false` return `invalid-request`.
 
@@ -241,7 +358,16 @@ Added for the shadcn frontend. Each is a Tauri command (off the UI thread) and a
 
 `list_intelligence_jobs` and `list_ai_jobs` take `{ request: { cursor, limit } }` and answer `{ items, nextCursor }`, newest first; pass `nextCursor` back for the next page. Since 2026-10-13 the Insights cursor is a number, the last job's `list_order` (it was `{ updatedAt, id }`, which moved while jobs ran), and `IntelligenceRuntimeSnapshot.recentJobsNextCursor` with it. Settings → Background work reads both.
 
-`get_content_fetch_settings` now also restarts the content-fetch drain when jobs are queued, like `load_ai_queue_status` and `load_intelligence_runtime` do: the lane exits while the queue is paused and resuming only saves the config.
+**Page summary commands**
+
+- `get_content_fetch_settings` is read-only. It returns `enabled`, `extractors`, `domains`, `queuedJobs`, `runningJobs`, `failedJobs`, `summarizedPages` and `unavailablePages`. The last two replace `storedRecords`. They count stored page results with and without usable summary text across the archive. `queuedJobs` counts every page still to be fetched, in this batch and after it. `runningJobs` and `failedJobs` count individual fetches.
+- `set_content_fetch_settings` takes `{ settings }` and returns an app snapshot. Enabling starts a ranked pass over all eligible pages. Disabling clears pending work and stops the active fetch. Stored results survive either change.
+- `enqueue_content_fetch_working_set` takes `{ limit? }` and returns how many pages are left to fetch, in this batch and after it. The argument controls the scan batch size. A deliberate pass takes untried HTTPS pages and due results older than its start. The worker continues in ranked batches of up to 2,000 pages with at most 120 pages requiring requests to any one site, then stops.
+- `cancel_page_summaries` takes no arguments and returns `null`. It cancels the current fetch and all later batches while preserving consent and stored results. A blocking request already on the wire can finish. Its response is discarded and the job issues no follow-up request. The cancellation survives a restart. Fetch now or switching off and on includes older pages again.
+
+Backups and history imports automatically offer pages with new visits while summaries are enabled. This includes a new visit to a previously cancelled page. Restore and move import use the switch in the installed archive. Disabling and cancelling exclude pending work immediately. Stored summaries and today's outcomes remain available.
+
+The first open after an upgrade starts a pass over untried pages if enabled. Retry dates alone never start a pass. An oversized queue is discarded and reselected from the archive. The first selection establishes the archive-wide total. Subsequent selections keep the remaining count visible while they run. Deletion runs in small background writes alongside other open work. The worker resumes on App Lock unlock and queue resume. While queued sites must wait, automatic reselection is limited to once every 15 minutes. An empty batch refills immediately if needed. A missing route leaves the page untried. Ten consecutive unanswered requests to different sites pause the lane for ten minutes and preserve the outcomes. No status poll is required.
 
 Changed for Backup (2026-10-04), all additive:
 
@@ -396,7 +522,7 @@ native run and its public receipt commit together before pending state clears.
 | `update_agent_sources`    | Source controls             | `expectedToken,previewId?,selectedRootIds?,toolChanges?,readGit?` | Updated device policy and token. A supplied root list replaces the selected set. Every addition requires a still-valid preview.                                                                                    |
 | `list_archive_runs`       | Backup ledger               | `space?,includeArchiveWide,limit,cursor?`                         | A keyset page merging the eligible indexed ledgers. The archive doctor and retention runs appear in both spaces.                                                                                                   |
 | `get_archive_run`         | Run detail                  | `runRef,detailCursor?`                                            | Conversation row, ordered root results, counters, Git choice, coverage and a bounded warning page. Numeric browsing links keep their existing audit detail and gain the same public run header as the merged list. |
-| `list_background_tasks`   | Tasks                       | `group,kind?,limit,cursor?`                                       | Groups are `running,waiting,attention,today`. Each row provides its current actions and `snapshotToken`.                                                                                                           |
+| `list_background_tasks`   | Tasks                       | `group,kind?,limit,cursor?`                                       | Groups are `running,waiting,attention,today`. Each row provides its current actions and `snapshotToken`. See "Which backups need a look" below for `attention` on backup rows and `streak`.                        |
 | `get_task_summary`        | Rail                        | Empty request                                                     | Aggregate running, queued and attention counts plus running rows from the visible kinds and whole-archive work. The mean fraction is absent while the total is unknown.                                            |
 | `control_background_task` | Tasks and first-save banner | `taskId,action,expectedToken,requestId,confirmation?`             | For an Agent task, pass its `snapshotToken`. Returns the task, a replacement task ID on retry, or `previewRequired:true` when the grant no longer covers the original scope.                                       |
 | `set_data_kind_state`     | Manage Kinds                | Existing request                                                  | The transitioned snapshot and IDs of active tasks signalled to stop.                                                                                                                                               |
@@ -411,6 +537,21 @@ top-level conversation and a revised conversation are distinct units.
 The owner emits `pathkeep://data-kinds-changed` on policy publication,
 `pathkeep://agent-settings-changed` for active source settings,
 `pathkeep://kind-backup-progress` for coalesced progress,
+Which backups need a look: for each kind, only the newest backup that finished (complete,
+partial or failed; not skipped, cancelled, interrupted or running) can be in `attention`, and only
+while it is partial or failed and not covered. It is covered when it was dismissed, or when a
+backup dismissed earlier in the same streak missed at least everything it missed. A streak is the
+partial and failed backups since the last complete one, so a complete backup clears every earlier
+one. What a backup missed is a set: a browsing backup's profiles that weren't complete, each with
+its outcome code; a conversation backup's warning groups (tool, code, detail); for a failed backup,
+or one with none of those, its status and error. Older backups keep their history with
+`attention:false` and no `dismiss`. Imports, whole-archive runs, queue jobs and format notices keep
+the row-by-row rule. The row that needs a look carries `streak: {"count":3,"since":1797701122804}`
+when two or more backups in a row didn't save everything (`since` is the first one's start, in
+milliseconds); `get_task_summary` counts the same rows. A row that a newer backup settles changes
+its `snapshotToken`, so a control sent with the old one is refused with `policy-changed`. Nothing
+new is stored: dismissing writes the marks it always wrote (user 2026-12-19).
+
 `pathkeep://background-task-changed` for task state,
 `pathkeep://kind-backup-finished` at completion and
 `pathkeep://agent-catalog-changed` for overview invalidation. Refetch after
@@ -892,7 +1033,17 @@ During the Agent backup's `index` phase the task additionally offers `pause`. So
 
 Manage Data Types can request `list_data_kinds({"request":{"includeStorageItems":true}})`. In addition to the total, each available kind returns `storageItems:[{"role":"AgentHistoryEvidence","path":"/archive/archive/agent-history.db","bytes":"368640"}]`, with one row per accounted role. Database bytes include native companion files. The Agent row also returns `onlyInPathKeepCount` as a decimal string counting roots including trash whose native source was observed missing. Physical accounting happens only on request.
 
-For the browsing section, `list_background_tasks({"request":{"kind":"browsing","group":"today","limit":50}})` pages the browsing run ledger and the intelligence and semantic-index queues. It is available with Agent off. The groups are `running`, `waiting`, `attention` and `today` (local calendar day). Use the returned opaque cursor. Browsing rows include `taskId`, native `jobId`, `operation`, `state`, Unix-millisecond `at` and nullable `endedAt`, nullable `progress`, `attention`, a nullable audit `runRef` and `commands`. For `dismiss`, call `control_background_task` with the issued task ID and action. Other queue commands take `{"jobId":123}`. Agent rows keep their existing snapshot-token controls. Omitting `kind` preserves the Agent contribution used by existing windows.
+For the browsing section, `list_background_tasks({"request":{"kind":"browsing","group":"today","limit":50}})` pages the browsing run ledger and the intelligence and semantic-index queues. It is available with Agent off. The groups are `running`, `waiting`, `attention` and `today` (local calendar day). Use the returned opaque cursor. Browsing rows include `taskId`, native `jobId`, `operation`, `state`, Unix-millisecond `at` and nullable `endedAt`, nullable `progress`, `attention`, a nullable audit `runRef` and `commands`. For `dismiss`, call `control_background_task` with the issued task ID and action. Individual queue commands take `{"jobId":123}`. Agent rows keep their existing snapshot-token controls. Omitting `kind` preserves the Agent contribution used by existing windows.
+
+Page summary jobs are excluded from the Insights queue counts, recent jobs, `list_intelligence_jobs` and the individual task rows. The browsing list and `get_task_summary` share a single task with `taskId: "browsing:page-summaries"`, `operation: "content-fetch"`, `jobId: 0`, `kind: "browsing"`, `attention: false` and null `progress` and `runRef`. Use its task ID for identity. No page titles or URLs are included.
+
+| Condition                                                   | Group and state      | Commands                |
+| ----------------------------------------------------------- | -------------------- | ----------------------- |
+| Work left, including selection and site or connection waits | `running`, `running` | `cancel_page_summaries` |
+| Work left, queue paused                                     | `waiting`, `paused`  | `cancel_page_summaries` |
+| Nothing left and pages handled today                        | `today`, `succeeded` | None                    |
+
+In all other cases there is no row. The rail counts an active task once. `pages.left` includes the claimed page and all due pages counted outside the current batch. `queuedJobs` is the same number without the claimed page. `pages.summarized` and `pages.unavailable` count today's finished pages with and without summary text in the computer's local day. While waiting, `nextAttemptAt` is the earliest retry time in Unix milliseconds and `waitingFor` is `"site"` or `"connection"`. Both fields are `null` otherwise, including while paused. An active row uses the earliest outstanding creation time or the pass start between batches for `at` and null `endedAt`. A completed row uses the last finish for both times.
 
 `export_agent_conversation` accepts optional `locale:"en"|"zh-CN"|"zh-TW"`. A window following the system language should pass its resolved locale. Without this argument the worker uses the saved language preference, with English as the system fallback. HTML includes retained images and downloads, structural dividers, notices and turn footers. Cost fields follow the archive's viewer preferences. Archived HTML is escaped and external image URLs stay offline.
 
@@ -929,6 +1080,14 @@ When the Agent index preference is on and the global AI master or semantic capab
 
 `keptBytes` is a decimal byte count for what the index's folder holds on disk, including encryption overhead: the manifest, the published pieces, retired pieces not yet removed, what a stopped build left, and while a build runs, the files it has written so far. It is zero when nothing is there: before the first build and after removal. Show this size while indexing is off, when no build runs. Preview is read-only. Confirm the displayed size before submitting the one-use receipt. A new preview replaces the previous one. Receipts expire after five minutes or a change of archive owner or generation. Both commands require an unlocked archive, indexing disabled and the build stopped. A running or cancelling job gives `archive-busy`, enabled indexing gives `task-action-unavailable`, an invalid receipt gives `preview-expired`, and missing confirmation (`confirm:false`) gives `invalid-request`. Refresh status after freeing. The source transcripts, lexical index and browsing embeddings remain available.
 
+The [shared index review](#review-and-delete-semantic-indexes) includes one `agent` entry for
+the bytes under `derived/agent-history-search/semantic/`. Changing the model immediately makes a
+mismatched publication unavailable for search. The old manifest still identifies the stored
+model until a successful build replaces `current` and retires its pieces. Deleting this entry
+uses the same disabled-and-stopped check, generation check, publication lock and ranking
+invalidation as `free_agent_semantic_index`. The Agent preference, transcripts and lexical
+index stay intact.
+
 A running, paused or cancelling Agent build is foreground work. `get_quit_request` and `pathkeep://quit-request` include `"agent-semantic-index"` in `work` until the build finishes or cancellation completes.
 
 Admission failures use the command error's `code`. A running search uses `{"type":"error","payload":{"code":"embedding-provider-changed"}}` in its stream envelope. Failed jobs carry the reason in `job.error`.
@@ -963,15 +1122,15 @@ An update reads only the conversation versions the index does not hold yet and a
 
 ## Tasks, first-run choices and export control
 
-| Window operation                      | Request or event JSON                                                         | Reply and meaning                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pathkeep://background-tasks-changed` | `{"kind":"browsing","taskId":null}`                                           | A committed write affected the browsing task collection. Refresh the open groups and rail summary. Null invalidates the collection, including whole-archive runs. A bulk update costs one notification per transaction.                                                                                                                                        |
-| `list_background_tasks`               | `{"request":{"kind":"browsing","group":"attention","limit":50}}`              | The existing page now includes `kind:"archive"` for doctor, rekey, restore, retention_prune and archive_restore. Its IDs have the form `archive:run/42`; its existing `runRef` opens the audit detail. Use `kind:"archive"` to request only these rows. They remain available with browsing off.                                                               |
-| `control_background_task`             | `{"request":{"taskId":"browsing:intelligence/17","action":"dismiss"}}`        | `{"taskId":"browsing:intelligence/17","dismissed":true}`. Failed and partial runs and jobs offer `dismiss` in `commands`. The acknowledged attempt leaves attention and remains in its history with `attention:false`. A later failed job attempt can need attention again. The same request accepts `browsing:run/…`, `browsing:index/…` and `archive:run/…`. |
-| `get_task_summary`                    | `{"request":{}}`                                                              | `{"runningCount":0,"queuedCount":1,"attentionCount":"2","running":[]}`. Counts include visible browsing and Agent tasks plus whole-archive maintenance. Waiting includes paused jobs. The rail can use the totals directly. If the Agent store is damaged, the reply includes `unavailableKinds:["agent-history"]` and reports the available counts.           |
-| `save_onboarding_choices`             | `{"request":{"kinds":["agent-history"],"agentTools":["pi"],"readGit":false}}` | Returns the saved selection, also available as `app_snapshot.config.onboardingChoices`. Absent means no draft. An empty `kinds` array retains an unfinished checklist. Initialization requires at least one kind, consumes the latest saved selection and clears the field. Saving a draft after setup returns `archive-already-initialized`.                  |
-| `pathkeep://agent-export-progress`    | `{"exportId":"<uuid>","bytesWritten":"65536"}`                                | Decimal bytes of staged output. The initial event has zero bytes. After publication the last event also carries `totalBytes`, equal to `bytesWritten`. Formatting and optional attachments determine the encoded size.                                                                                                                                         |
-| `cancel_agent_export`                 | `{"request":{"exportId":"<uuid>"}}`                                           | `{"exportId":"<uuid>","cancelled":true}` means the export ends with `cancelled` and discards its staged file. An existing destination keeps its previous contents. False means the ID is inactive or publication has already begun.                                                                                                                            |
+| Window operation                      | Request or event JSON                                                         | Reply and meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pathkeep://background-tasks-changed` | `{"kind":"browsing","taskId":null}`                                           | A committed write affected the browsing task collection. Refresh the open groups and rail summary. Null invalidates the collection, including whole-archive runs. A bulk update costs one notification per transaction.                                                                                                                                                                                                                                                              |
+| `list_background_tasks`               | `{"request":{"kind":"browsing","group":"attention","limit":50}}`              | The existing page now includes `kind:"archive"` for doctor, rekey, restore, retention_prune and archive_restore. Its IDs have the form `archive:run/42`; its existing `runRef` opens the audit detail. Use `kind:"archive"` to request only these rows. They remain available with browsing off.                                                                                                                                                                                     |
+| `control_background_task`             | `{"request":{"taskId":"browsing:intelligence/17","action":"dismiss"}}`        | `{"taskId":"browsing:intelligence/17","dismissed":true}`. Failed and partial runs and jobs offer `dismiss` in `commands` while they need a look (for backups, only the newest; see above). The acknowledged attempt leaves attention and remains in its history with `attention:false`. A later failed job attempt can need attention again, and so can a later backup that misses something new. The same request accepts `browsing:run/…`, `browsing:index/…` and `archive:run/…`. |
+| `get_task_summary`                    | `{"request":{}}`                                                              | `{"runningCount":0,"queuedCount":1,"attentionCount":"2","running":[]}`. Counts include visible browsing and Agent tasks plus whole-archive maintenance. Waiting includes paused jobs. The rail can use the totals directly. If the Agent store is damaged, the reply includes `unavailableKinds:["agent-history"]` and reports the available counts.                                                                                                                                 |
+| `save_onboarding_choices`             | `{"request":{"kinds":["agent-history"],"agentTools":["pi"],"readGit":false}}` | Returns the saved selection, also available as `app_snapshot.config.onboardingChoices`. Absent means no draft. An empty `kinds` array retains an unfinished checklist. Initialization requires at least one kind, consumes the latest saved selection and clears the field. Saving a draft after setup returns `archive-already-initialized`.                                                                                                                                        |
+| `pathkeep://agent-export-progress`    | `{"exportId":"<uuid>","bytesWritten":"65536"}`                                | Decimal bytes of staged output. The initial event has zero bytes. After publication the last event also carries `totalBytes`, equal to `bytesWritten`. Formatting and optional attachments determine the encoded size.                                                                                                                                                                                                                                                               |
+| `cancel_agent_export`                 | `{"request":{"exportId":"<uuid>"}}`                                           | `{"exportId":"<uuid>","cancelled":true}` means the export ends with `cancelled` and discards its staged file. An existing destination keeps its previous contents. False means the ID is inactive or publication has already begun.                                                                                                                                                                                                                                                  |
 
 Archive initialization applies tool and Git preferences from the draft. Agent stays off until `enable_agent_history` accepts reviewed roots and publishes its first-save intent. Before that, `list_data_kinds` reports Agent off for the new archive and the Agent backup overview returns `kind-off`. In Agent-only setup, browsing remains the initially active kind with zero selected profiles. After enable, the onboarding screen uses `set_data_kind_state` to turn browsing off. A browsing-only draft leaves the Agent tool checklist unchosen.
 

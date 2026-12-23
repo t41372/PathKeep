@@ -1,7 +1,7 @@
 //! Owner-scoped conversation embedding work. The current vector generation remains available
 //! during a rebuild. Provider resolution and all provider calls require live device consent.
 mod pages;
-mod removal;
+pub(super) mod removal;
 use super::{
     Empty, Refusal,
     backups::{self, Events},

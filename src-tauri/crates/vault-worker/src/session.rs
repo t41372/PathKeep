@@ -242,6 +242,23 @@ impl VaultSession {
         Ok(state.vault.clone().filter(|v| v.store().is_open()))
     }
 
+    /// App Lock keeps the archive open. Unlock therefore has to resume the
+    /// network queue even when there will be no new archive-open notification.
+    pub fn resume_page_summaries(&self) {
+        if let Some(vault) = self.current_vault()
+            && let Ok(config) = vault_core::load_config(vault.paths())
+        {
+            crate::intelligence::maybe_spawn_content_fetch_drain(&vault, &config);
+        }
+    }
+
+    /// A pause changes the batch's group without writing individual queue rows.
+    pub fn notify_queue_controls_changed(&self) {
+        if let Some(vault) = self.current_vault() {
+            crate::data_kinds::backups::notify_browsing_tasks(&self.conversations, vault.paths());
+        }
+    }
+
     /// Status reads inspect an existing handle without opening storage or the keychain.
     pub fn current_vault(&self) -> Option<Vault> {
         let state = self.inner.0.lock().expect("session state");
@@ -510,6 +527,14 @@ impl VaultSession {
     fn start_open_work(&self, opened: Vault, warm_browsing: bool) {
         let started =
             std::thread::Builder::new().name("pathkeep-on-open".into()).spawn(move || {
+                // A backlog sweep must not stand in front of the other open work.
+                let summaries = opened.clone();
+                let summaries = std::thread::Builder::new()
+                    .name("page-summaries-open".into())
+                    .spawn(move || crate::intelligence::open_page_summaries(&summaries));
+                if !opened.store().is_open() {
+                    return;
+                }
                 if warm_browsing
                     && let Err(error) = vault_core::archive::sites::resplit_if_list_changed(&opened)
                 {
@@ -533,6 +558,12 @@ impl VaultSession {
                     && !matches!(error, agent_history::Error::Cancelled)
                 {
                     log::warn!("Retained conversation maintenance: {error}");
+                }
+                match summaries {
+                    Ok(thread) => {
+                        let _ = thread.join();
+                    }
+                    Err(error) => eprintln!("Could not start page summaries: {error}"),
                 }
             });
         match started {

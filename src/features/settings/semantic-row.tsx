@@ -2,8 +2,8 @@
  * Semantic search: the switch, which model makes the index (the in-app one,
  * downloaded once, or an embeddings service the user adds), and the in-app
  * model's download, or what it waits for. The chosen model's index under them is
- * `semantic-index-state.tsx`; while semantic search is off, the index kept on
- * disk and its Free… are `kept-browsing-index.tsx`. Behavior comes from
+ * `semantic-index-state.tsx`; every index on disk, with search on or off, and
+ * deleting them, are `semantic-indexes.tsx`. Behavior comes from
  * `useSemanticIndex` and `useAiProviders`; this file only renders it.
  */
 import { useState } from 'react'
@@ -28,8 +28,8 @@ import { MODEL_DOWNLOAD_IDLE_TIMEOUT_MS } from '@/lib/ipc/model-download'
 import { BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID } from '@/lib/types'
 import { ProviderDetails } from './provider-details'
 import { AutoUpdate, IndexState, ProgressLine } from './semantic-index-state'
-import { KeptBrowsingIndex } from './kept-browsing-index'
 import { RowSelect } from './row-select'
+import { SemanticIndexes } from './semantic-indexes'
 
 export type SemanticIndex = ReturnType<typeof useSemanticIndex>
 
@@ -66,6 +66,11 @@ export function SemanticRow({ index }: { index: SemanticIndex }) {
     >
       <ModelPicker index={index} />
       <SemanticStatus index={index} />
+      {/* On or off, what the indexes on disk take and deleting them; not
+          while semantic search is being turned on. */}
+      <SemanticIndexes
+        bytes={index.setupRunning ? 0 : index.status.semanticSidecarBytes}
+      />
     </SettingRow>
   )
 }
@@ -146,6 +151,7 @@ function ModelPicker({ index }: { index: SemanticIndex }) {
           // The new model needs its own index; the row offers to build it.
           onModelChanged={() => void index.chooseModel(index.modelId)}
           hasIndex={index.status.indexedItems > 0}
+          pausedFor={index.build?.modelError ?? null}
         />
       ) : (
         <InAppModel index={index} />
@@ -235,19 +241,13 @@ function SemanticStatus({ index }: { index: SemanticIndex }) {
   }
 
   if (!index.enabled) {
-    // Off keeps the index on disk, unused, until it is freed here.
-    return (
-      <>
-        {!index.service && index.modelDownloaded && (
-          <p className="text-[13px] text-muted-foreground">
-            {t('settingsAi.semantic.offNote')}
-          </p>
-        )}
-        <KeptBrowsingIndex
-          bytes={index.setupRunning ? 0 : index.status.semanticSidecarBytes}
-        />
-      </>
-    )
+    // Off keeps the indexes on disk, unused, until they are deleted
+    // (`SemanticIndexes`, below this).
+    return !index.service && index.modelDownloaded ? (
+      <p className="text-[13px] text-muted-foreground">
+        {t('settingsAi.semantic.offNote')}
+      </p>
+    ) : null
   }
 
   if (download.phase === 'failed') {

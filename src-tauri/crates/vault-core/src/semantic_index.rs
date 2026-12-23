@@ -103,6 +103,7 @@ pub(crate) fn load_state_from(s: &Session<'_>, config: &AppConfig) -> Result<Sem
             state: if job.state == "stale" { "queued".into() } else { job.state },
             paused_by: job.paused_by,
             pause_message: job.error_message,
+            model_error: job.model_error,
             progress,
             done: progress.done,
             total: progress.total,

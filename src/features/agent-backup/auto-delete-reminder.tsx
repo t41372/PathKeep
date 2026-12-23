@@ -5,12 +5,13 @@
  * from it; and says how many of its conversations are now only in PathKeep.
  *
  * Responsibilities: the card, its link to Claude Code's own documentation,
- * and "Got it", which puts it away on this computer for good
- * (`use-agent-hint.ts`). Shown only while Claude Code is a source here or
+ * and "Got it" or the X, either of which puts it away on this computer for
+ * good (`use-agent-hint.ts`). Shown only while Claude Code is a source here or
  * has conversations in the archive.
  */
 import { ExternalLink, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Button } from '@/components/ui/button'
 import { supportClient } from '@/lib/backend-client/support'
 import { describeError } from '@/lib/errors'
@@ -68,6 +69,11 @@ export function AutoDeleteReminder({
       >
         {t('agentBackup.reminder.dismiss')}
       </Button>
+      <CloseNotice
+        title={t('agentBackup.reminder.title')}
+        onClose={dismiss}
+        className="mt-1"
+      />
     </section>
   )
 }

@@ -337,6 +337,14 @@ pub(crate) fn export_ai_conversation_impl<R: tauri::Runtime>(
 
 // ── W-ENRICH-1 site content-fetch (06 §6) ────────────────────────────────────────────────────────
 
+/// The batch has no individual job ID.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn cancel_page_summaries_impl(
+    state: &crate::session::SessionState,
+) -> Result<(), CommandError> {
+    worker_result(vault_worker::cancel_page_summaries(&state.vault()?))
+}
+
 /// Reads the content-fetch consent + status surface for Settings.
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn content_fetch_settings_impl(
@@ -383,6 +391,24 @@ pub(crate) fn enqueue_content_fetch_working_set_impl(
 ) -> Result<usize, CommandError> {
     let limit = limit.map(|value| value as usize).unwrap_or(2_000);
     worker_result(vault_worker::enqueue_content_fetch_working_set(&state.vault()?, limit))
+}
+
+pub(crate) fn review_semantic_indexes_impl(
+    session: &crate::session::SessionState,
+    request: vault_worker::data_kinds::Empty,
+) -> Result<serde_json::Value, CommandError> {
+    super::super::data_kinds::surface_result(vault_worker::data_kinds::browsing_semantic::review(
+        session, request,
+    ))
+}
+
+pub(crate) fn delete_semantic_indexes_impl(
+    session: &crate::session::SessionState,
+    request: vault_worker::data_kinds::browsing_semantic::DeleteIndexes,
+) -> Result<serde_json::Value, CommandError> {
+    super::super::data_kinds::surface_result(vault_worker::data_kinds::browsing_semantic::delete(
+        session, request,
+    ))
 }
 
 pub(crate) fn preview_free_semantic_index_impl(

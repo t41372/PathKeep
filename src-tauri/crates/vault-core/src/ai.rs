@@ -101,6 +101,7 @@ mod work_gate;
 mod work_gate_tests;
 mod working_set;
 pub use work_gate::SemanticWorkGate;
+pub(crate) use working_set::changed_candidate;
 
 use crate::{
     ai_queue::{self},

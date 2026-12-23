@@ -113,19 +113,25 @@ export const settingsBackground = defineMessages({
         user: 'Paused by you.',
         service:
           'Paused because the service could not run the model: {message}',
+        serviceNotEmbedding:
+          'Paused because the service treats {model} as a chat model. Choose an embedding model in Settings › AI.',
+        serviceNoModel:
+          'Paused because the service has no model called {model}. Choose another model in Settings › AI.',
         queue: 'Paused with all background work.',
       },
     },
     summaries: {
       title: 'Page summaries',
       off: 'Off. Turn on “Page summaries” in the settings of Browsing history to fetch short summaries of pages you visited.',
-      stored_one: '{count} page summarized.',
-      stored_other: '{count} pages summarized.',
+      stored_one: '{count} page has a summary.',
+      stored_other: '{count} pages have a summary.',
+      unavailable_one: '{count} page couldn’t be read.',
+      unavailable_other: '{count} pages couldn’t be read.',
       fetch: 'Fetch now',
       fetchHint:
-        'Queues your starred, recent and most-visited pages that have no summary yet, or one an older version of PathKeep made.',
-      queued_one: '{count} page queued.',
-      queued_other: '{count} pages queued.',
+        'Fetches every https page that has no summary yet: starred pages and those with notes or tags first, then recent and most-visited ones. Pages tried recently are left out. New pages join after each backup.',
+      queued_one: '{count} page left to fetch.',
+      queued_other: '{count} pages left to fetch.',
       nothingToFetch:
         'Nothing to fetch: those pages already have a summary or were tried recently.',
       fetchFailed: 'Could not queue pages',
@@ -336,19 +342,25 @@ export const settingsBackground = defineMessages({
       pausedBy: {
         user: '你暂停了它。',
         service: '服务没能运行模型，已暂停：{message}',
+        serviceNotEmbedding:
+          '服务把 {model} 当成聊天模型，已暂停。请在“设置 › AI”里选一个嵌入模型。',
+        serviceNoModel:
+          '服务上没有叫 {model} 的模型，已暂停。请在“设置 › AI”里换一个模型。',
         queue: '随所有后台工作一起暂停。',
       },
     },
     summaries: {
       title: '网页摘要',
       off: '已关闭。在“浏览记录”的设置中开启“网页摘要”，即可抓取你访问过网页的简短摘要。',
-      stored_one: '已为 {count} 个网页生成摘要。',
-      stored_other: '已为 {count} 个网页生成摘要。',
+      stored_one: '{count} 个网页有摘要。',
+      stored_other: '{count} 个网页有摘要。',
+      unavailable_one: '{count} 个网页抓不到。',
+      unavailable_other: '{count} 个网页抓不到。',
       fetch: '立即抓取',
       fetchHint:
-        '把还没有摘要、或摘要由旧版 PathKeep 生成的加星、最近访问和最常访问的网页加入队列。',
-      queued_one: '已将 {count} 个网页加入队列。',
-      queued_other: '已将 {count} 个网页加入队列。',
+        '抓取所有还没有摘要的 https 网页：先抓加星和有备注或标签的，再抓最近和最常访问的。最近试过的不会再抓。每次备份后，新访问的网页会自动排进来。',
+      queued_one: '开始抓取，还剩 {count} 页。',
+      queued_other: '开始抓取，还剩 {count} 页。',
       nothingToFetch: '没有需要抓取的网页：它们已有摘要，或最近已经尝试过。',
       fetchFailed: '无法将网页加入队列',
       loadFailed: '无法读取网页摘要状态。',
@@ -555,19 +567,25 @@ export const settingsBackground = defineMessages({
       pausedBy: {
         user: '你暫停了它。',
         service: '服務沒能執行模型，已暫停：{message}',
+        serviceNotEmbedding:
+          '服務把 {model} 當成聊天模型，已暫停。請在「設定 › AI」裡選一個嵌入模型。',
+        serviceNoModel:
+          '服務上沒有叫 {model} 的模型，已暫停。請在「設定 › AI」裡換一個模型。',
         queue: '隨所有背景工作一起暫停。',
       },
     },
     summaries: {
       title: '網頁摘要',
       off: '已關閉。在「瀏覽紀錄」的設定中開啟「網頁摘要」，即可抓取你造訪過網頁的簡短摘要。',
-      stored_one: '已為 {count} 個網頁產生摘要。',
-      stored_other: '已為 {count} 個網頁產生摘要。',
+      stored_one: '{count} 個網頁有摘要。',
+      stored_other: '{count} 個網頁有摘要。',
+      unavailable_one: '{count} 個網頁抓不到。',
+      unavailable_other: '{count} 個網頁抓不到。',
       fetch: '立即抓取',
       fetchHint:
-        '把還沒有摘要、或摘要由舊版 PathKeep 產生的加星、最近造訪和最常造訪的網頁加入佇列。',
-      queued_one: '已將 {count} 個網頁加入佇列。',
-      queued_other: '已將 {count} 個網頁加入佇列。',
+        '抓取所有還沒有摘要的 https 網頁：先抓加星和有備註或標籤的，再抓最近和最常造訪的。最近試過的不會再抓。每次備份後，新造訪的網頁會自動排進來。',
+      queued_one: '開始抓取，還剩 {count} 頁。',
+      queued_other: '開始抓取，還剩 {count} 頁。',
       nothingToFetch: '沒有需要抓取的網頁：它們已有摘要，或最近已經嘗試過。',
       fetchFailed: '無法將網頁加入佇列',
       loadFailed: '無法讀取網頁摘要狀態。',

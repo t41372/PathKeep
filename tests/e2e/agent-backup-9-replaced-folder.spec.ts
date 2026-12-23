@@ -15,9 +15,7 @@
  *   on the backup page (`?renew=`) instead of a dead end;
  * - the look says it is a different folder; "Approve and back up" approves
  *   it (its `directoryToken` changes) and starts a backup that reads it
- *   and ends as the baseline did;
- * - the old backup still needs a look (it cannot be retried as it was), and
- *   Dismiss puts it away.
+ *   and ends as the baseline did.
  *
  * And, looking at a folder with "Add another folder…" before adding it
  * (`agent-history.md` §6; nothing is added, so the specs after see the
@@ -44,7 +42,6 @@ import type { AgentTool } from '../../scripts/fixtures/synthetic-agents.mjs'
 import {
   agentRunWhole,
   agentSources,
-  agentTasks,
   newestRunRef,
   openBackupPage,
   sourceRow,
@@ -56,7 +53,7 @@ import { unlockIfLocked } from './support/app'
 import { fixture } from './support/fixture'
 
 const REPLACED =
-  'Its folder was replaced by a different one since it was approved, so PathKeep didn’t read it. Look at it again before backing it up.'
+  'PathKeep can’t confirm that this is still the folder you approved, so it didn’t read it. On the Backup page, open the tool under Sources and choose “Look at it again…”.'
 
 const LAYOUT =
   'This folder has files, but they aren’t laid out the way Codex keeps its history, so nothing in it is backed up. Choose Codex’s own folder, or its sessions or archived_sessions folder.'
@@ -100,7 +97,6 @@ test('a folder made again at the same path is approved again, and backed up', as
   test.setTimeout(240_000)
   const root = fixture().agents.roots.codex
   const aside = `${root}.before-replace`
-  const attentionBefore = (await agentTasks('attention')).length
   const tokenBefore = await codexToken()
   expect(tokenBefore, 'the approved Codex folder has a token').toBeDefined()
 
@@ -175,18 +171,6 @@ test('a folder made again at the same path is approved again, and backed up', as
       'root-changed',
     )
     await expect(sourceRow(page, 'codex')).not.toContainText('Needs a look')
-
-    // The old attempt still needs a look; Dismiss puts it away.
-    await page.goto('/#/tasks')
-    await unlockIfLocked(page)
-    await expect(task).toBeVisible()
-    await task
-      .getByRole('button', {
-        name: 'Dismiss “Back up Agent conversations” from Needs a look',
-      })
-      .click()
-    await expect(task).toHaveCount(0)
-    expect(await agentTasks('attention')).toHaveLength(attentionBefore)
   } finally {
     if (approved) {
       rmSync(aside, { recursive: true, force: true })

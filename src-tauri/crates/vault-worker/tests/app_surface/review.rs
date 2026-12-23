@@ -58,6 +58,9 @@ fn replacement_requires_a_new_review_and_cannot_expand_a_retry() {
     kinds::update_sources(&f.session,from_value(json!({"previewId":new["previewId"],"selectedRootIds":[new["rows"][0]["rootId"]],"expectedToken":kinds::settings().unwrap().policy_token})).unwrap(),|_|{}).unwrap();
     assert_eq!(overview(&f)["sources"][0]["directoryToken"], replacement);
     assert_eq!(start(&f).0["state"], "succeeded");
+    // The backup that saved everything settled this one, so its row (and token) changed: read it
+    // again, as the app does when told so.
+    let failed = detail(&f, &failed)["task"].clone();
     assert_eq!(
         backups::control(&f.session, control(&failed, "retry"), Arc::new(|_, _| {})).unwrap()["previewRequired"],
         true
@@ -126,6 +129,8 @@ fn retrying_original_resolves_first_save_and_sibling_failure() {
     let (b, _) = finished(&f, |e| backups::control(&f.session, control(&a, "retry"), e));
     assert_eq!(b["state"], "partial");
     native::claude_main(&root, "ok", &[native::claude_user("ok", "u", None, "/p", "saved")]);
+    // Only the newest unfinished backup needs a look now, so the first one's row changed.
+    let a = detail(&f, &a)["task"].clone();
     let (success, _) = finished(&f, |e| backups::control(&f.session, control(&a, "retry"), e));
     assert_eq!(success["state"], "succeeded");
     f.session.close_vault().unwrap();

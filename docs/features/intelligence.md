@@ -42,11 +42,57 @@ M18 redesign（2026-10-02）換掉了整個前端。下文的後端行為不變�
 
 AI queue state and embedding metadata use the session's `Vault` in `Db::Intelligence`;
 vectors remain in their documented sidecars. Queue recovery returns abandoned claims to
-pending without repeating completed jobs. Backfill visits every captured candidate, using
-`limit` as a batch size. Working-set scoring sets priority and does not remove candidates
-through a global or per-signal pool cap.
+pending without repeating completed jobs. Semantic indexing and the other local queues
+retain full coverage. Working-set scoring determines priority and `limit` is a batch size.
 
-Settings → Background work shows each queue's whole job history (2026-10-13). Each list
+A page-summary pass works through the eligible canonical pages in ranked
+batches and ends when each has had one turn. The first open after an upgrade
+with summaries enabled takes only pages never tried. Turning summaries on or
+pressing Fetch now also takes older results whose retry time has passed or
+whose extractor version changed. A result from this pass cannot be fetched
+again in it, even if the pass lasts longer than the retry window. A committed
+result can still be published to search without another request.
+
+Backups and history imports use new visit IDs to offer pages, including
+revisits. Once the pass ends, a failed page gets another turn only when due
+and brought in by a new visit or included in a new deliberate pass. A retry
+date alone never starts work. Opening an idle archive checks the visit cursor.
+Open, unlock and resume continue unfinished work without a status poll.
+The worker ranks by stars, annotations, recency and visit frequency.
+A batch holds up to 2,000 pages. Publishing stored results locally uses no
+site slots. A missing route leaves the page untried and pauses work for
+30 seconds.
+
+- Each site gets at most 120 places, and the worker ranks again at most every 15 minutes while the queued sites must wait, or immediately when the batch empties and work remains.
+- After ten unanswered requests in a row to ten different sites, the worker keeps the results and waits ten minutes, then repeats the wait after each further unanswered request until it receives any HTTP response.
+- Only HTTPS pages enter a pass or a visit update, and existing results for other addresses stay stored.
+
+Cancel all stops the current fetch and ends the pass. It records the latest
+visit ID so only pages visited after cancellation enter automatically. Fetch
+now or switching off and on restores archive-wide selection. Switching off
+also stops work on future visits. Restore and move import bring the saved
+switch along. When it is off, earlier pending work is immediately ineligible.
+Stored summaries and finished outcomes survive cancellation and disabling.
+
+A `content-fetch` checkpoint in state `tracking` stores small continuation
+values in `intelligence_jobs.artifact_json` with the queue writes. These include
+the pass start and scope, visit cursor, cancellation cutoff, count outside the
+batch, site count and last selection time. Tasks adds the count outside the
+batch to live jobs, so one task remains active between batches. The sequence
+of sites without replies lives only in memory for the open archive. A queue
+without a checkpoint starts a pass when enabled, including on upgrade from v0.5.0.
+
+A temporary `pruning` row marks the end of a discarded queue on cancellation,
+disable or upgrade from an oversized queue. Queued and pre-archive rows below
+its ID are invisible. New offers get IDs above it. Background cleanup deletes
+up to 256 old rows per write and the marker last. It resumes after interruption
+without delaying other open work. Neither record changes the schema. Older
+readers do not know the cutoff and can still see physical jobs until cleanup
+finishes. Both records follow the queue through snapshots and encryption
+changes. Move files omit the derived queue and wipe removes it.
+
+The Background tasks page shows the Insights and AI job histories separately. Individual page
+fetches are excluded from the Insights list and counts. Each list
 shows the newest five and unfolds to every job, read 50 at a time from `list_ai_jobs` /
 `list_intelligence_jobs` as it scrolls, windowed, with its loading, end and failure states.
 While a queue works, every page read so far is read again every 2 s, so a job shows its
@@ -70,11 +116,11 @@ continuation fields are listed in the [area-4 contract report](../architecture/r
 
 ## 1. 語義搜尋（Semantic Search）
 
-關閉語意搜尋後，瀏覽紀錄的語意索引仍留在磁碟上（14.4M 造訪時 4–59 GB）。大小一律是 AI 狀態的 `semanticSidecarBytes`（所有模型、所有世代的檔案），釋放走 `preview_free_semantic_index` → 確認 → `free_semantic_index`（[命令與拒絕原因](../architecture/desktop-command-surface.md#free-the-browsing-semantic-index)）。三個地方：
+語意索引的檔案不會因為關掉語意搜尋或換模型就馬上消失：關掉時整份留在磁碟上（14.4M 造訪時 4–59 GB）；換模型時，舊模型的完整索引要等新模型的索引建好才刪掉；從 PathKeep 0.5 升級上來的，還有 0.5 留下的索引。大小一律是 AI 狀態的 `semanticSidecarBytes`（所有模型、所有世代的檔案）。逐個查看、勾選刪除走 `review_semantic_indexes` → 確認 → `delete_semantic_indexes`（[命令與拒絕原因](../architecture/desktop-command-surface.md#review-and-delete-semantic-indexes)），語意搜尋開著也能用；一次釋放每個模型的索引只在語意搜尋關著時，走 `preview_free_semantic_index` → 確認 → `free_semantic_index`（[命令與拒絕原因](../architecture/desktop-command-surface.md#free-the-browsing-semantic-index)）。三個地方：
 
-- **Settings › AI**：語意搜尋關著、而且大小大於 0 時，語意搜尋那一列下面多一行「索引還留在這台電腦上，沒有被用到：{size}。」和「釋放…」。按下先讀預覽，確認視窗寫「這會從這台電腦刪除語意搜尋索引，包括用每個模型建立的：{size}。之後再打開語意搜尋，索引會從頭建立，存檔大時可能要很久。你的造訪記錄、全文搜尋和儲存的網頁內文都會保留。」按「釋放 {size}」後通知「已釋放 {size}」，這一行滑走。讀過大小之後索引有變（`preview-expired`）時不自己釋放：重讀大小，寫「讀取大小之後索引有了變化。這是它現在的大小。」再問一次。`archive-busy` 寫「有索引工作或其他存檔工作正在進行。等它結束再試。」；語意搜尋又被打開（`task-action-unavailable`）寫「語意搜尋又打開了，索引正在使用，不能釋放。」大小是 0 時沒有這一行。這一行和確認視窗與 Agent 對話的「釋放…」共用同一個元件（`kept-index.tsx`）。
-- **Settings › 儲存 › 釋放空間**：多一列「語意搜尋索引」和它的大小，跟快照一樣預設不勾。語意搜尋開著時，大小取自 AI 狀態，這一列不能勾，說明「先到「設定 › AI」關掉語意搜尋。」；關著時，打開對話框就讀一次預覽，大小和確認時用的都是這一份，讀不到時這一列不能勾，說明照 Settings › AI 的拒絕說明。大小是 0 時沒有這一列。勾了索引再按刪除，**先釋放索引，再刪其他勾選的項目**：刪除會把這次執行記進存檔，存檔一變，打開時讀的預覽就過期，所以反過來的順序每次都會被拒絕。索引被拒絕時什麼都還沒刪，寫「沒有刪除任何內容：語意搜尋索引無法釋放。」加上拒絕說明；索引有變時重讀大小，寫「沒有刪除任何內容：讀取大小之後語意搜尋索引有了變化。清單上是它現在的大小，再刪除一次就會釋放。」索引已釋放、其他項目刪除失敗時寫「語意搜尋索引已釋放（{size}），但其他項目都沒有刪除。」並附原因，索引那一列消失。成功的通知「已釋放 {size}。」是兩部分的合計。
-- **換模型或服務**（模型選單、新增嵌入服務、改服務的模型都走同一份說明 `SwitchConsequences`；移除目前用的嵌入服務會換回內建模型，走移除的確認）：確認內容本來就說新模型要有自己的索引、按「建立索引」才開始、建好之前語意搜尋繼續用哪個、建好之後刪掉舊的。有索引在磁碟上（大小大於 0）時多一行大小：語意搜尋關著時寫「語意搜尋關著，所以不會建立新索引，現在的索引會留在這台電腦上：{size}。要拿回這些空間，可以用「設定 › AI」裡的「釋放…」，或「設定 › 儲存」裡的「釋放空間」。」；開著、要建新索引而現在有完整索引時寫「建立期間，兩份索引都在這台電腦上；現在這份佔用 {size}。」（排在「完成之前，語意搜尋繼續用 {model}。」與「新索引完成後，用 {old} 建立的索引會被刪除。」之間）；開著的其他情況（還沒有完整索引、換回一個已經完整的索引、移除服務）寫「這台電腦上的索引現在佔用 {size}。」語意搜尋關著時移除服務不再說索引「會被刪除」：沒有索引工作會開始，所以它留著，換成上面那一行。沒有索引時不加這一行；確認視窗本身照舊出現（它還說服務會收到什麼、內建模型要下載多少）。取消保留原本的選擇；換模型或服務本身的行為不變。
+- **Settings › AI**：大小大於 0 時，語意搜尋那一列下面有一行「這台電腦上的語意搜尋索引：{size}。」和「查看…」，語意搜尋開著或關著都有（使用者 2026-12-19：換了模型之後，不知道舊模型的索引有沒有刪掉，也沒有按鈕可以刪）。「查看…」打開清單，每列一份索引：模型名稱（看不出是哪個模型時寫「PathKeep 認不出的模型」；更舊的 PathKeep 在 `sidecars/semantic-index` 留下的檔案合成一列「舊版 PathKeep 留下的索引檔」，一律「沒有在用」）和大小；下面一行是服務（內建模型、設定裡的服務名稱，或「已經從設定裡移除的服務」）· 種類（網頁／PathKeep 0.5 留下的／Agent 對話）· 網頁數或段落數 · 現在的用途：「語意搜尋正在用」（語意搜尋關著時是「打開語意搜尋時會用它」）、「正在建立」、「建立到一半，已暫停」、「排隊等著建立」、「建立到一半」、「下次建立時從這裡複製，不用重新讀每個網頁」、「沒有在用」。網頁的索引排在前面，再依用途和大小排；沒有任何檔案、也沒有建立工作的空資料夾不列（沒有東西可刪、可停）。Agent 對話的索引在它的語意搜尋開著時不能勾，說明要先到「設定 › Agent 對話」關掉。勾選之後，清單下面列出刪除會改變什麼：正在建立的停下（要重新建立，按「建立索引」）；正在從 0.5 版複製的停下（要建完，按「繼續」，剩下的網頁會重新讀取）；語意搜尋改用正在建立的那份已經建好的部分，或在重新建立之前沒有索引可用；下次建立要重新讀每個網頁，不能從 0.5 版複製；Agent 對話的索引在打開它的語意搜尋時重新建立。按鈕「刪除 {size}」，成功時通知「已刪除 {count} 個索引，釋放了 {size}」，清單關掉。讀取清單之後索引有變（`preview-expired`）時什麼都不刪：清掉勾選、重讀清單，寫「讀取清單之後索引有了變化。這是它們現在的樣子，請再選一次。」任何失敗之後都重讀大小和清單，因為同時勾了瀏覽紀錄和 Agent 對話的索引時，可能已經刪掉一部分。`archive-busy` 寫「有備份或其他存檔工作正在進行。等它結束再試。」這一行和清單在 `semantic-indexes.tsx`；Agent 對話自己的「釋放…」照舊在「設定 › Agent 對話」（`kept-index.tsx`）。
+- **Settings › 儲存 › 釋放空間**：多一列「語意搜尋索引」和它的大小，跟快照一樣預設不勾。語意搜尋開著時，大小取自 AI 狀態，這一列不能勾，說明「先到「設定 › AI」關掉語意搜尋。」；關著時，打開對話框就讀一次預覽，大小和確認時用的都是這一份，讀不到時這一列不能勾，說明照拒絕原因寫（`semantic-index-free.ts`）。大小是 0 時沒有這一列。勾了索引再按刪除，**先釋放索引，再刪其他勾選的項目**：刪除會把這次執行記進存檔，存檔一變，打開時讀的預覽就過期，所以反過來的順序每次都會被拒絕。索引被拒絕時什麼都還沒刪，寫「沒有刪除任何內容：語意搜尋索引無法釋放。」加上拒絕說明；索引有變時重讀大小，寫「沒有刪除任何內容：讀取大小之後語意搜尋索引有了變化。清單上是它現在的大小，再刪除一次就會釋放。」索引已釋放、其他項目刪除失敗時寫「語意搜尋索引已釋放（{size}），但其他項目都沒有刪除。」並附原因，索引那一列消失。成功的通知「已釋放 {size}。」是兩部分的合計。
+- **換模型或服務**（模型選單、新增嵌入服務、改服務的模型都走同一份說明 `SwitchConsequences`；移除目前用的嵌入服務會換回內建模型，走移除的確認）：確認內容本來就說新模型要有自己的索引、按「建立索引」才開始、建好之前語意搜尋繼續用哪個、建好之後刪掉舊的。有索引在磁碟上（大小大於 0）時多一行大小：語意搜尋關著時寫「語意搜尋關著，所以不會建立新索引，現在的索引會留在這台電腦上：{size}。要拿回這些空間，可以在「設定 › AI」的「查看…」裡刪除它，或用「設定 › 儲存」裡的「釋放空間」。」；開著、要建新索引而現在有完整索引時寫「建立期間，兩份索引都在這台電腦上；現在這份佔用 {size}。」（排在「完成之前，語意搜尋繼續用 {model}。」與「新索引完成後，用 {old} 建立的索引會被刪除。」之間）；開著的其他情況（還沒有完整索引、換回一個已經完整的索引、移除服務）寫「這台電腦上的索引現在佔用 {size}。」語意搜尋關著時移除服務不再說索引「會被刪除」：沒有索引工作會開始，所以它留著，換成上面那一行。沒有索引時不加這一行；確認視窗本身照舊出現（它還說服務會收到什麼、內建模型要下載多少）。取消保留原本的選擇；換模型或服務本身的行為不變。
 
 2026-11-14 已修復「644 / 94」的進度與續跑範圍，設計及驗證見 [第一輪方案](../architecture/research/2026-11-semantic-progress-round1.md)。畫面區分準備、讀取來源、核對造訪、搜尋詞、建立搜尋資料與發布；比例與速度只表示當前固定範圍的核對進度。新增／更新數量獨立計算，暫停繼續不加入較晚的造訪。這不是完整資料庫的內容快照。
 
@@ -353,8 +399,8 @@ Insights「搜尋」的第一張摘要卡，只在目前服務中的語意索引
 - secondary grid 不能再被單一 all-or-nothing ready flag 鎖住。若某張 secondary card 的 overview cache 或 section cache 已經 warm，它應該先獨立 render；尚未有 cache 的卡片保留 skeleton。cold path 仍以 secondary overview batch 為主，不能退回多個 foreground IPC fan-out。
 - sidebar、Dashboard 與 `/intelligence` 的 runtime digest 必須共享同一份 shell-level runtime polling source；不能讓 `loadAiQueueStatus` / `loadIntelligenceRuntime` 因多個 route/surface 同時掛載而被重複輪詢。
 - long-running derived-data job 不能只顯示抽象的 `running`。deterministic rebuild 至少要持續更新 phase、heartbeat 與 coarse progress（例如目前在哪個 phase、已處理幾筆 / 總筆數），讓 Jobs 頁和 shell footer 都能分辨「仍在前進」與「疑似卡死」。
-- Jobs 頁的 primary UX contract 不是把所有 queue / plugin / module 平鋪出來，而是先讓使用者分清楚 `running now`、`queued / deferred`、`needs review` 三件事。特別是網頁內容抓取（`content-fetch`）的大量 queued work 必須先明講這是為了讓 deterministic rebuild 先完成，而不是用 layout 讓人誤以為「所有網頁內容抓取都失敗」。
-- 網頁內容抓取（`content-fetch`）的 failure surface 必須先回到人話：像 `PDF / JSON / sign-in redirect / rate-limit` 這類常見邊界，要比 raw `unsupported-content` 或抽象 status 更先被使用者看到。raw status / runtime trace 仍可保留在 support 層，但不應當是主 review copy。
+- 背景任務把 `content-fetch` 合成一項「網頁摘要」。選取下一批網頁、等候網站或網路連線時仍算執行中。等候時顯示下次嘗試時間。使用者暫停佇列時才列在等待中。剩餘頁數歸零後，今天處理過的網頁合併列在今天完成，時間取最後一頁的完成時間。
+- 「網頁摘要」分開計算有摘要與沒有摘要的頁數。任務列顯示今天的數字，設定狀態讀取整個存檔的結果。無法讀取的單頁不進「需要你看一下」。
 - built-in enrichment registry：`title-normalization`（local-only，目前不會執行，見下一條）+ network-backed content-fetch（W-ENRICH，site adapters + og:image）。content-fetch 的 master switch `content_fetch_enabled` **預設 OFF**：開啟前沒有任何網路 egress；它和只管離線 title plugin 的 `enrichment_enabled` 是兩個獨立 flag。
 - `title-normalization` 目前不會執行。它的用途是把 noisy browser title、redirect suffix 與 URL fallback 收斂成更穩定的 evidence label；設定裡預設為啟用，但正式程式沒有任何地方建立它的 job（`enqueue_enrichment_job` 只在測試中編譯，見 `intelligence_runtime/enqueue.rs`），所以它從不產生結果。Deterministic insights 不需要它也能用。
 - content-fetch（W-ENRICH）已交付：site adapters（如 YouTube / Vimeo metadata）+ og:image 預覽抓取，正文 blob 存 `sidecars/intelligence-blobs/`（content-addressed，不進 export），capped `enrichment_summary` 進 intelligence DB 供離線搜尋。egress hard-default-OFF、triple consent gate（master + per-extractor + per-domain）、SSRF-guarded、無 cookie/Referer、per-host rate-limited（見 [ai-security-posture.md](../architecture/ai-security-posture.md) §4）。
@@ -440,7 +486,10 @@ Insights「搜尋」的第一張摘要卡，只在目前服務中的語意索引
 - provider connection test 必須回傳 latency、capability report、error code、action hint、retry hint，而不是只有 pass / fail。 2026-10-09 起 Settings → AI 失敗時依 error code 用使用者的語言寫原因（金鑰不被接受、連不上那個位址、被限流、沒有那個模型、這個服務不能用在這裡、服務已關閉），不認得的 code 才引用後端的訊息；`ask.spec` 驗錯的金鑰與沒有東西在聽的位址。
 - 2026-10-12（`WORK-AI-SERVICES-2026-10`）：
   - **位址**：LM Studio、Ollama 自己的視窗顯示的位址不帶 `/v1`（`http://127.0.0.1:1234`、`http://localhost:11434`），也有人貼上整個端點（`…/v1/embeddings`）。OpenAI 相容的呼叫一律經 `openai_api_root`：LM Studio、Ollama 的位址沒有路徑就補 `/v1`，結尾的 `/embeddings`、`/chat/completions` 去掉，`localhost` 照舊固定成 IPv4。其他格式的路徑不動（雲端服務可能放在任何路徑下）。
-  - **錯誤照原話**：LM Studio 對它不服務的路徑回 HTTP 200 加 `{"error": …}`，不是 404。2xx 但有 `error`、沒有 `data` 的回覆算失敗，顯示服務的原話；讀不懂的回覆附前 300 個字。錯誤碼多一個 `bad-endpoint`（LM Studio 的「Unexpected endpoint」與一般的 404）：寫成「這個位址有服務在跑，但不是它的 API」，並說 LM Studio、Ollama 的位址通常以 `/v1` 結尾。連線測試的訊息是整條錯誤鏈，服務的話常在我們的說明下面。
+  - **錯誤照原話**：LM Studio 對它不服務的路徑回 HTTP 200 加 `{"error": …}`，不是 404。2xx 但有 `error`、沒有 `data` 的回覆算失敗，顯示服務的原話；讀不懂的回覆附前 300 個字。錯誤碼多一個 `bad-endpoint`（LM Studio 的「Unexpected endpoint」與一般的 404）：寫成「這個位址有服務在跑，但不是它的 API」，並說 LM Studio、Ollama 的位址通常以 `/v1` 結尾。連線測試只在沒有回覆時報 `network-error`。服務回了無法分類的錯誤時，`provider-error` 的訊息只帶服務的 `error` 字串、`error.message` 或回覆本文，去掉頭尾空白。
+  - **LM Studio 語意搜尋模型**：儲存或選用服務後，先向設定的 API 路徑讀取模型 ID，再從同一台服務的 `/api/v0/models` 補上種類。測試連線或建索引時，收到拒絕才讀這份清單。找不到完全相同的 ID 是 `bad-model`，列為 `llm` 或 `vlm` 是 `not-embedding-model`，即使名稱裡有 embed 或已載入也一樣。列為 `embeddings` 的模型可以按需載入。種類不明時不猜。[欄位與錯誤碼](../architecture/desktop-command-surface.md#ai-provider-checks)。
+    - **畫面怎麼說**（2026-12-19）：LM Studio 對找不到的模型和當成聊天模型載入的模型回同一句「No models loaded」，畫面原本寫成「無法連線。服務回傳了錯誤：embedding service unavailable: …」。現在 Settings → AI 在三個地方說同一件事：儲存後的檢查、「測試連線」的結果、建立索引暫停時。是聊天模型時寫「{服務} 把 {模型} 當成聊天模型，不能用它建立索引。按『編輯』，從清單裡選一個嵌入模型。」；找不到時沿用「服務上沒有叫 {模型} 的模型」。建立索引遇到這兩種情況會立刻暫停，不重試，因為等多久都不會變；其他拒絕照舊重試三次。建立索引因為同一個原因暫停時，儲存後的檢查那句就不再顯示，免得同一句紅字出現兩次；暫停那句重開 app 後還在，所以留它。按「測試連線」得到的結果照樣顯示。背景工作頁那筆暫停的工作也寫原因，並指到 設定 › AI。
+    - **「無法連線」只用在真的連不上**：測試失敗時只顯示原因那一句，不再每句前面都加「無法連線」；連不上時用 `network-error` 那句（「連不上 {位址}…」）。測試本身沒能跑（指令出錯）才寫「沒能完成測試。」。服務回了認不得的錯誤時，引用的是服務自己的話，不帶 PathKeep 內部的英文前綴。
   - **模型清單**：`list_ai_provider_models` 依格式問服務有哪些模型——LM Studio `/api/v0/models`（有種類 llm / vlm / embeddings、是否已載入、載入的與最大的 context 長度；舊版退回 `/v1/models`）、Ollama `/api/tags` + `/api/show`（capabilities、`<arch>.context_length`）+ `/api/ps`（載入中的 context）、Anthropic `/v1/models`、Google `/v1beta/models`（`supportedGenerationMethods`、`inputTokenLimit`；金鑰放 header，不放網址）、其他 OpenAI 相容 `/models`（只有 id；id 裡有 embed 才當 embedding 模型，其餘標「不知道」，不猜）。表單填好位址（雲端服務再加金鑰）就讀，只列跟用途相符的模型（聊天：chat 與不知道；embedding：embedding 與不知道），每個標出是否已載入、能讀多少；仍可直接打名稱。讀不到時說原因，照樣可以手打。還沒存的服務也能讀：請求帶表單的格式、位址與打的金鑰，沒打金鑰時用已存服務的金鑰。
   - **內建模型**：Settings 寫出它是 `potion-multilingual-128M`（model2vec 靜態模型，256 維），隨 PathKeep 提供、在這台電腦上跑；2026-10-16 起標籤寫「App 內建靜態模型」，說明寫明它是靜態嵌入（static embedding）模型：同一個字詞到哪裡意思都一樣，所以非常快，但找意思相近的頁面不如一般的上下文嵌入（contextual embedding）模型；想用後者就新增嵌入服務（LM Studio、Ollama 等）。引導的「本機語意搜尋」與 History 的語意搜尋狀態也寫「靜態」。PathKeep 不內建推理引擎（2026-10-16 用戶決定，[inapp-transformer-embedding-tradeoff.md](../architecture/inapp-transformer-embedding-tradeoff.md)）。只有這一個：模型檔的驗證照它的雜湊，換別的 repo 不支援（`DEFAULT_STATIC_MODEL_FILES`）。
   - **換模型不自動重建**（2026-10-15 改，`WORK-AI-INDEX-CONTROL`；之前存檔就重建、下一個工作一開始就刪舊索引，搜尋變差好幾個小時）：索引屬於「服務 + 模型」。編輯對話框換模型時，存檔前說新模型需要自己的索引、幾次造訪（`estimate_reembed`），存檔什麼都不跑。Settings → AI 在語意搜尋下說這個模型還沒有索引、建好之前搜尋繼續用哪個，按「建立索引」才開始；建好之前搜尋讀上一個完整的索引，建好才換過去並刪掉舊的（規則見 §1、§6）。
@@ -464,7 +513,7 @@ Insights「搜尋」的第一張摘要卡，只在目前服務中的語意索引
 - **任務排隊**：任務加入隊列，按優先級和產生時間排序。
 - **執行**：在背景異步執行，不阻塞 UI。
 - **成功**：結果寫入對應的表，標記任務完成。
-- **服務不可用**：HTTP 錯誤、2xx 中的服務錯誤、連不上、逾時或模型未載入，按工作嘗試預算退避重試；畫面關閉後也照常重試。預算用完進入 `paused`，不寫成 `failed`，保留整條錯誤鏈與服務原話。資料庫、程式或無效設定的錯誤才是 `failed`。
+- 建立索引遇到**服務不可用**時，若 LM Studio 的清單顯示找不到模型（`bad-model`）或模型用於聊天（`not-embedding-model`），立即暫停，不自動重試。設定與工作清單都會帶 [`modelError`](../architecture/semantic-index-control.md#service-pauses)。手動繼續會清除原因，若模型仍有同樣的問題，第一次嘗試就會再次暫停。沒有這兩種判定時，服務拒絕、連不上或逾時仍按原本的間隔重試，關閉畫面也一樣。一般建立索引最多嘗試三次，分別等 30 秒和 60 秒再試。用完次數後進入 `paused`，有回覆時保留服務原話，連線失敗時保留錯誤鏈。資料庫、程式或無效設定的錯誤才是 `failed`。
 - **暫停**：單獨暫停與暫停整個佇列都停在最後已寫入磁碟的一批。瀏覽紀錄的語意索引不等服務正在算的那一批回來（最多 250 毫秒就停），停下前先發布已經讀完的頁。執行中用 `stop_requested = 2` 請求暫停，1 仍是取消；等待中與 stale 工作立即變成 `paused`。重開 app 保持暫停，繼續沿用 payload 與游標。
 - queue persistence 現在存在 `derived/intelligence.db` 的 `ai_jobs` / `intelligence_jobs`；sidecar 只保存可重建的 embedding / vector 資產，不承擔 job state。
 - queue state 精確包含 `queued`、`running`、`succeeded`、`failed`、`paused`、`cancelled`、`stale`。

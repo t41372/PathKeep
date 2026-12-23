@@ -160,10 +160,10 @@
 - [ ] **WORK-AH-ANTIGRAVITY-RESUME** — 等對話能證明 CLI 產品版本，再驗證綁定原工具資料夾的接續指令。
 - [ ] **WORK-AH-ANTIGRAVITY-INVOCATION-ONLY-CHILDREN** — 只有父對話的 `INVOKE_SUBAGENT` 點名、自己沒有父紀錄的子對話會列在頂層；目前沒有已知實例。
 - [ ] **WORK-AH-DEFERRAL-E2E** — 「檔案一直在變，留到下次」只有 Rust 測試證明。E2E 需要一個只在測試版本存在的延遲，放在 `writer.rs` 檢查檔案與複製之間（現有的測試延遲在檔案之間，測試寫入者只能和讀取賽跑）。DeepSeek 附件「存下的內容和名稱不符」同樣只有 Rust 測試：E2E 可在 wipe 之前加一個 v4 對話，附件放錯的位元組。
-- [ ] **WORK-BROWSER-REALDATA-CHECK** — 瀏覽器備份審查沒驗到這台電腦主要用的瀏覽器：macOS 擋下了 Chrome、Edge、Brave、Firefox 的資料夾與 Safari 的 `History.db`（Codex 與 Claude Code 的終端機都讀不到），真實資料只驗到 Atlas、Comet（8 個資料庫，6 個是空的）與 Takeout。要做時，用戶先給終端機完整磁碟取用權限；APFS 複製各瀏覽器的歷史資料庫，只看結構與數量，逐條驗證審查只靠原始碼推論的假設（Chrome 新分頁開啟的造訪與 opener、同一網址同一時間的造訪、編號斷號、Firefox 造訪類型、Safari 從 iCloud 同步來的造訪等）。用戶 2026-12-01：「先別管，之後再說吧」。
+- [ ] **WORK-BROWSER-REALDATA-CHECK** — 瀏覽器備份審查沒驗到這台電腦主要用的瀏覽器：macOS 擋下了 Chrome、Edge、Brave、Firefox 的資料夾與 Safari 的 `History.db`（Codex 與 Claude Code 的終端機都讀不到），真實資料只驗到 Atlas、Comet（8 個資料庫，6 個是空的）與 Takeout。要做時，用戶先給終端機「完全取用磁碟」權限；APFS 複製各瀏覽器的歷史資料庫，只看結構與數量，逐條驗證審查只靠原始碼推論的假設（Chrome 新分頁開啟的造訪與 opener、同一網址同一時間的造訪、編號斷號、Firefox 造訪類型、Safari 從 iCloud 同步來的造訪等）。用戶 2026-12-01：「先別管，之後再說吧」。
 
 - [ ] **WORK-SOURCE-ACCESS-EDGES** — 讀不到瀏覽器時的說明還沒涵蓋的兩種情況（2026-12-02，修「警告只說 Safari」時記下）
-  - macOS 上，資料夾本身的權限不對（一般的檔案權限，不是隱私權設定）也被說成要完整磁碟取用權限：後端目前分不出兩者，給權限也沒用。
+  - macOS 上，資料夾本身的權限不對（一般的檔案權限，不是隱私權設定）也被說成要「完全取用磁碟」權限：後端目前分不出兩者，給權限也沒用。
   - 已選的 Chromium 設定檔，掃描時讀得到、備份時才被拒：只出現在這次備份的警告裡，來源清單與首頁的提醒不會點名它。
 - [ ] **WORK-BROWSER-DIRECT-ARRIVAL-CORRECTION** — Browser Direct 匯入時，`ingest/mod.rs` 的 `name_openers_in` 丟掉「到達方式被更正」的旗標，只更正到達方式的匯入不會排洞察重建。
 - [ ] **WORK-AH-SQLITE-EVIDENCE-GROWTH** — 最大的對話資料庫新增一步後，重寫含 `steps` 結尾的 4 MiB 分片（壓縮後 728,428 bytes）與結尾紀錄（79 bytes），新增 728,507 bytes，約 728 KB；活躍對話每小時備份且變更量相近時，每次約增這麼多。評估縮小 SQLite 證據分片及依內容決定分片邊界（content-defined chunking）。
@@ -649,6 +649,14 @@
 - [ ] **WORK-SEMANTIC-PARTIAL-RESET** — 第一次建到一半時按「重建」，已經建好的部分整個丟掉（2026-12-14，Claude 讀程式時發現）
   - 沒有完整的索引時，重建直接在 `current` 從頭填：搜尋立刻用不到已經建好的那部分，那些文字也不搬、全部再送一次給模型。完整的索引重建時則在 `building` 填，舊的照樣服務。
   - 要做的：建到一半的重建也在 `building` 填、把建好的部分當成可以搬的舊向量，或至少在按「重建」前說清楚會丟掉多少。
+
+- [ ] **WORK-SEMANTIC-DELETE-HOLDS-SEARCH** — 刪掉一份很大的語意索引時，按意思搜尋要等刪完（2026-12-19 審查 `delete_semantic_indexes` 時記下；「釋放…」本來就這樣，只記錄）
+  - 刪檔案時一直拿著發布鎖（`SWITCH`），讓搜尋不會讀到刪到一半的檔案；幾 GB 的索引要刪好幾秒，這段時間的語意搜尋就等著。
+  - 方向：先把資料夾改名移開（瞬間完成），放掉鎖之後再刪。
+
+- [ ] **WORK-AH-FREE-PREVIEW-RECOVERY** — 打開 Agent 對話的「釋放…」可能順手開始等著的第一次保存（2026-12-19 審查時發現；只記錄）
+  - 預覽走 `backups::admitted`，第一次保存還等著時會先 `recover()`。設定頁的語意索引清單已經改成不走這條路（`delete_semantic_indexes` 那一輪）。
+  - 方向：預覽只讀，不做恢復。
 
 - [ ] **WORK-ENRICHMENT-BLOB-WRITE-ORDER** — 存下的網頁文字檔在資料列的交易之外寫，壞了不會修（2026-12-14，Opus 子代理盤點寫入路徑時發現，Claude 核對過程式）
   - `intelligence_blobs.rs` 先把文字寫成檔案（暫存檔改名，沒有 fsync），再在交易裡寫指向它的列。斷電時列可能已經寫進磁碟、檔案卻是空的或不在。之後別的頁面存了同樣的文字（同一個雜湊），這一頁的文字就「變了」，但內文變動的序號沒有前進，語意索引不會重讀這一頁。檔案在但內容不完整時，同樣的文字也不會再寫一次。
@@ -1383,3 +1391,11 @@
 - [ ] **WORK-REACT-DEV-WARNINGS** — 開發版的主控台有兩個 React 警告（2026-12-16，走查時看到；畫面沒有受影響，只記）
   - 第一次打開 Agent 對話、從預覽走到開始保存時：「Cannot update a component (`SpaceSwitcher`) while rendering a different component (`SaveFlow`)」。`src/features/enable-agent/enable-agent-dialog.tsx` 的 `SaveFlow` 在渲染途中動到空間切換器讀的狀態。
   - Agent 的「備份」頁還在載入時：`PageHeader` 的副標題是 `<p>`，裡面放了骨架的 `<div>`（`src/features/agent-backup/backup-header.tsx`）。
+
+- [ ] **WORK-BACKUP-WARNING-GAPS** — 2026-12-19 的審查裡確認是真的、這次沒有改的（只記）
+  - 一種資料類型關掉之後，它先前「上次的自動備份未完成／失敗」的提醒還留在首頁，按鈕帶到的是「這種類型沒有開啟」的頁面。排程狀態照舊回報已經關掉的類型的舊問題（`schedule_attempts.rs` 的 `derive_health_issues` 不看類型的開關）。
+  - 背景工作頁上 Agent 對話的那幾列沒有原因：瀏覽紀錄的列現在寫第一個原因，Agent 的列只有用戶自己停下或後端給了 `reason` 時才有（`tasks.rs`），沒存完整的那種沒有。
+  - `source-permission-denied` 的說法（`backupRuns.warnings`）在 Windows、Linux 上也寫「給「完全取用磁碟」權限」。首頁那一則分了平台，這一句沒有；現在它也出現在首頁的原因和背景工作頁。
+  - 搜尋結果把用程式送進 Claude Code 的輸入（`entrypoint: sdk-cli`）標成「你」：閱讀器標「程式」，搜尋和段落只看作者類別（`search/spans.rs`、`chats/passages.rs`）。
+  - 不打算做的，記下理由：(1) 問題在別的頁面修好又壞掉、中間沒有一次完整備份時，首頁仍然記得關過它。要連續發生三件少見的事，為它加跨頁面的監看不值得。(2) 讀不到 `.git` 的資料夾超過 128 個時，備註的數字是取樣的數。備註本來就該少，不為準確的總數多記。
+- [ ] **WORK-E2E-ROLLBACK-COPY-FLAKE** — `rollback-v05.spec` 第二個測試在 PR #48 的 CI 上失敗過一次（2026-12-19，run 50491815955 第 1 次）：`withArchiveStopped` 裡用 `cpSync` 複製資料資料夾時，`derived/` 底下有個檔案在列出之後、複製之前不見了（ENOENT）。存檔那時沒打開（`browsing-group-open` 的故障擋著），所以是誰在刪 `derived/` 的檔案還沒查到；重跑通過。要先在本機重現，找出那個程序，再決定是等它做完還是改複製的方式。

@@ -151,6 +151,19 @@ impl Fixture {
         }
     }
 
+    #[cfg(unix)]
+    fn renumber_volume(&self) {
+        let observed = self
+            .store
+            .write(
+                Db::AgentHistoryEvidence,
+                vault_store::Priority::Interactive,
+                support::native::previous_mount_facts,
+            )
+            .unwrap();
+        assert_eq!(observed as u64, self.files, "each file must have a previous observation");
+    }
+
     /// Pages the stores use, free pages left out, both databases together.
     fn live_pages(&self) -> i64 {
         ROLES
@@ -168,6 +181,8 @@ fn unchanged_backup(claude: usize, codex: usize) -> Backup {
     let fixture = Fixture::new(claude, codex);
     let first = fixture.backup();
     assert_eq!(first.report.captured, fixture.files);
+    #[cfg(unix)]
+    fixture.renumber_volume();
     let second = fixture.backup();
     println!(
         "files={} first: read={} jobs={}; nothing changed: read={} jobs={} grew={}",
@@ -216,8 +231,20 @@ fn a_backup_with_nothing_changed_reads_next_to_nothing_and_sends_few_jobs() {
 /// record that the file was written (its change time) or which file it is.
 #[test]
 fn a_file_rewritten_with_its_old_size_and_time_is_saved_again() {
+    use std::io::Write;
     let fixture = Fixture::new(40, 10);
     fixture.backup();
+    #[cfg(unix)]
+    fixture.renumber_volume();
+    let rollout = fixture.roots[1].root.join(format!(
+        "sessions/2026/11/10/rollout-{TIME}-10000000-0000-4000-8000-000000000000.jsonl"
+    ));
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&rollout).unwrap(),
+        "{}",
+        codex_user("a follow-up")
+    )
+    .unwrap();
     let file = fixture.roots[0]
         .root
         .join(format!("{CLAUDE_PROJECT}/00000000-0000-4000-8000-000000000007.jsonl"));
@@ -232,7 +259,15 @@ fn a_file_rewritten_with_its_old_size_and_time_is_saved_again() {
     // nobody can put back, tells this file from the one saved.
     std::thread::sleep(std::time::Duration::from_millis(2_100));
     let second = fixture.backup();
-    assert_eq!(second.report.captured, 1, "the rewritten file is saved again");
+    assert_eq!(second.report.captured, 2);
+    let sources = fixture.archive.list_sources(&Default::default()).unwrap().items;
+    for path in [rollout, file] {
+        let saved =
+            sources.iter().find(|s| Path::new(&s.root).join(&s.relative_path) == path).unwrap();
+        let mut raw = Vec::new();
+        fixture.archive.write_raw(saved.latest_revision_id.unwrap(), &mut raw).unwrap();
+        assert_eq!(raw, fs::read(path).unwrap());
+    }
 }
 
 /// A database is exported again at every backup, and an export equal to the saved one is a

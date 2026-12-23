@@ -277,7 +277,7 @@ export const backupRuns = defineMessages({
     dueOnly: '因為到了備份時間而執行',
     warnings: {
       'safari-full-disk-access-skip':
-        '已略過 {profile}：沒有完整磁碟取用權限，PathKeep 讀不到 Safari 的歷史記錄。授權後，下次備份就會包含 Safari。',
+        '已略過 {profile}：沒有「完全取用磁碟」權限，PathKeep 讀不到 Safari 的歷史記錄。授權後，下次備份就會包含 Safari。',
       'profile-history-unreadable-skip':
         '已略過 {profile}：它的歷史檔案不存在或無法讀取。',
       'profile-not-detected-skip':
@@ -286,7 +286,7 @@ export const backupRuns = defineMessages({
         '已略過 {profile}：這台電腦上已經找不到它。之前備份的內容仍在存檔中。',
       'source-unreadable': '已略過 {profile}：它的歷史檔案不存在或無法讀取。',
       'source-permission-denied':
-        '已略過 {profile}：PathKeep 沒有讀取它歷史紀錄的權限。給予「完整磁碟取用權限」後，下次備份就會包含它。',
+        '已略過 {profile}：PathKeep 沒有讀取它歷史紀錄的權限。給予「完全取用磁碟」權限後，下次備份就會包含它。',
       'source-read-failed':
         '無法讀取 {profile} 的歷史檔案，這次沒有從它加入任何內容。',
       'source-stream-failed':

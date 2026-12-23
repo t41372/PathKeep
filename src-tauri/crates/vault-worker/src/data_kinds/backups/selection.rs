@@ -14,7 +14,7 @@ pub(in crate::data_kinds) struct Root {
     pub id: String,
     pub tool: AgentTool,
     pub path: PathBuf,
-    pub(in crate::data_kinds) directory: String,
+    pub(in crate::data_kinds) directory: capture::DirectoryIdentity,
 }
 
 impl Root {

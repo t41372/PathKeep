@@ -39,7 +39,10 @@ pub(crate) use map::UrlMap;
 /// Names the keyword searches Insights holds now: readers cache what they read of them until it
 /// changes.
 pub(crate) use queries::stamp as searches_stamp;
-pub use removal::{KeptIndex, RemovalRefusal, free_browsing_index, kept_browsing_index};
+pub use removal::{
+    KeptIndex, RemovalRefusal, ReviewedIndex, delete_indexes, free_browsing_index,
+    kept_browsing_index, review_indexes,
+};
 pub(crate) use removal::{bytes_for_older_version, remove_for_older_version};
 pub use score::{Opened, Serving, Stale, Unservable};
 pub(crate) use visits::remove_others as remove_other_visit_indexes;
@@ -147,10 +150,14 @@ pub(crate) fn root(vault: &crate::Vault) -> PathBuf {
 }
 /// The files of one model's index, sealed when the archive is encrypted.
 pub(crate) fn files(vault: &crate::Vault, provider: &str, model: &str) -> SealedFiles {
+    files_at(vault, root(vault).join(crate::ai_sidecar::provider_table_name(provider, model)))
+}
+
+fn files_at(vault: &crate::Vault, dir: PathBuf) -> SealedFiles {
     let key = vault.data_key().map(|key| {
         std::sync::Arc::new(key.derive(vault_crypto::KeyPurpose::BrowsingSemanticIndex))
     });
-    SealedFiles::new(root(vault).join(crate::ai_sidecar::provider_table_name(provider, model)), key)
+    SealedFiles::new(dir, key)
 }
 
 /// The bytes of a manifest, or none. One that cannot be decoded counts as none, so the index

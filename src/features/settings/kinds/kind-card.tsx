@@ -10,6 +10,8 @@
  * Agent conversations that open, except some that can't be read until their
  * lists are rebuilt, say that calmly and offer the repair
  * (`parked-notice.tsx`).
+ * Either notice can be closed; what it offered (try again, the repair)
+ * then stays on the card as plain buttons.
  * Agent conversations held from another computer, with nothing here
  * backed up, say so and offer to set backup up. A kind that is on with
  * nothing it can back up (browsing with no browser chosen; conversations
@@ -29,6 +31,7 @@ import {
   type DataKindRow,
   type KindState,
 } from '@/lib/backend-client/data-kinds'
+import { useClosedNotice } from '@/lib/closed-notices'
 import {
   useFormat,
   useI18n,
@@ -36,8 +39,11 @@ import {
   type Translator,
 } from '@/lib/i18n'
 import type { DataSpace } from '@/lib/spaces'
+import { useOpenAgentRepair } from '@/features/agent-repair/links'
 import { ParkedNotice } from '@/features/agent-repair/parked-notice'
+import { useParkedNotice } from '@/features/agent-repair/use-parked-notice'
 import { StoreDamage } from '@/features/data-kinds/store-damage'
+import { canRepair } from './kind-damage'
 
 const STATES: readonly KindState[] = ['on', 'paused', 'off']
 
@@ -140,6 +146,21 @@ export function KindCard({
   const name = t(space.name)
   const count = holding(t, row)
   const hint = t(stateHint[shownState])
+  const parked = useParkedNotice(row)
+  const openRepair = useOpenAgentRepair()
+  // Closed, the damage stays away while the store fails the same way.
+  const damage = useClosedNotice(
+    `kinds:damage:${row.kind}`,
+    row.availability === 'unavailable'
+      ? JSON.stringify(row.failure ?? null)
+      : null,
+  )
+  // A notice put away keeps what it offered on the card: closing it says
+  // "I've read this", not "I'll never repair it".
+  const damageClosed = row.availability === 'unavailable' && damage.closed
+  const repairStays =
+    (parked.applies && parked.closed) ||
+    (damageClosed && row.kind === 'agent-history' && canRepair(row.failure))
   const notReady = row.availability === 'not-initialized'
   const held = !lastOn && heldBy !== undefined
   const reviewing = needsSourceReview(row)
@@ -246,12 +267,32 @@ export function KindCard({
           </div>
         )}
         <ParkedNotice row={row} />
-        {row.availability === 'unavailable' && (
+        {(damageClosed || repairStays) && (
+          <div className="flex flex-wrap gap-2">
+            {damageClosed && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={retrying}
+                onClick={onRetry}
+              >
+                {t('dataKinds.damage.retry')}
+              </Button>
+            )}
+            {repairStays && (
+              <Button size="sm" variant="outline" onClick={openRepair}>
+                {t('agentRepair.open')}
+              </Button>
+            )}
+          </div>
+        )}
+        {row.availability === 'unavailable' && !damage.closed && (
           <StoreDamage
             space={space}
             row={row}
             busy={retrying}
             onRetry={onRetry}
+            onClose={damage.close}
           />
         )}
       </div>

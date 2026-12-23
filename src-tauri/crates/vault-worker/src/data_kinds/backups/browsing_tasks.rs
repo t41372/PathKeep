@@ -1,7 +1,9 @@
 //! Browsing contributions to Tasks. The native run ledger, intelligence queue and index queue
 //! remain authoritative. The cursor advances each producer only through rows actually delivered.
+mod page_summaries;
+mod sources;
 use super::{
-    Refusal, VaultSession, admitted_config, check_reply,
+    Refusal, VaultSession, admitted_config, attention, check_reply,
     runs::{decode, limit, page},
     tasks::{Group, ListTasks},
 };
@@ -9,12 +11,13 @@ use anyhow::Result;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sources::sources;
 use vault_core::{KindState, Vault};
 use vault_store::{Db, OptionalRow, Value as Sql};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Cursor {
-    positions: [Option<(String, i64)>; 3],
+    positions: [Option<(String, i64)>; 4],
 }
 struct Row {
     table: usize,
@@ -33,6 +36,8 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
     let mut rows = Vec::new();
     let today = Local::now().date_naive();
     let (lo, hi) = super::tasks::local_day(today)?;
+    let settles = matches!(req.group, Group::Attention | Group::Today);
+    let look = if with_browsing && settles { attention::browsing(&vault)? } else { None };
     for (table, (native, db, source)) in sources(with_browsing).into_iter().enumerate() {
         let (before, id) =
             cursor.positions[table].clone().unwrap_or_else(|| ("9999".into(), i64::MAX));
@@ -40,7 +45,7 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
             Group::Running => ("state IN ('running','started')", "created"),
             Group::Waiting => ("state IN ('queued','paused','stale')", "created"),
             Group::Attention => {
-                ("state IN ('failed','partial') AND NOT dismissed", "coalesce(ended,created)")
+                ("state IN ('failed','partial') AND NOT settled", "coalesce(ended,created)")
             }
             Group::Today => ("ended IS NOT NULL AND ended>=?4 AND ended<?5", "ended"),
         };
@@ -54,18 +59,30 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
                 ));
             }
         }
-        let (source, marker) = if matches!(req.group, Group::Attention | Group::Today) {
-            (with_dismissals(&vault, native, &source, &mut args)?, "dismissed")
+        let (source, marker) = if settles {
+            (settled(&vault, native, &source, look.as_ref(), &mut args)?, "settled")
         } else {
             (source, "0")
         };
-        let sql=format!("SELECT id,operation,state,{time},ended,artifact,stopped,wide,{marker} FROM ({source}) WHERE {predicate}
+        let sql=format!("SELECT id,operation,state,{time},ended,artifact,stopped,wide,{marker},missed,error FROM ({source}) WHERE {predicate}
             AND ({time},id)<(?1,?2) ORDER BY {time} DESC,id DESC LIMIT ?3");
         rows.extend(vault.store().read(db, move |s| {
             let origin =
                 if native == "run" { Some(super::browsing_runs::origin(s)?) } else { None };
             s.query(&sql, args, |r| read_row(r, table, native, origin.as_deref()))
         })?);
+    }
+    if let Some(look) = &look
+        && let Some(row) = rows.iter_mut().find(|r| r.table == 0 && r.id == look.run)
+        && let Some(streak) = look.streak()
+    {
+        row.value["streak"] = streak;
+    }
+    if with_browsing
+        && cursor.positions[page_summaries::SOURCE].is_none()
+        && let Some(row) = page_summaries::for_group(&vault, req.group)?
+    {
+        rows.push(row);
     }
     rows.sort_by(|a, b| {
         b.at.cmp(&a.at).then_with(|| b.table.cmp(&a.table)).then_with(|| b.id.cmp(&a.id))
@@ -84,40 +101,24 @@ pub(super) fn list(session: &VaultSession, req: ListTasks) -> Result<Value> {
     }
     page(items, more.then(|| serde_json::to_string(&cursor)).transpose()?)
 }
-// These projections serve list, summary and dismissal with one ownership rule. Archive
-// maintenance remains visible when this installation has switched browsing off.
-fn sources(with_browsing: bool) -> Vec<(&'static str, Db, String)> {
-    use super::browsing_runs::{PRIVATE, WIDE};
-    let filter = if with_browsing {
-        format!("run_type NOT IN ({PRIVATE})")
-    } else {
-        format!("run_type IN ({WIDE})")
-    };
-    let mut sources = vec![(
-        "run",
-        Db::Archive,
-        format!(
-            "SELECT id,run_type AS operation,status AS state,started_at AS created,
-        finished_at AS ended,NULL AS artifact,0 AS stopped,run_type IN ({WIDE}) AS wide,
-        json_array(id,started_at,coalesce(finished_at,started_at)) AS stamp FROM runs WHERE {filter}"
-        ),
-    )];
-    if with_browsing {
-        sources.extend([("intelligence",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,
-            finished_at AS ended,artifact_json AS artifact,stop_requested AS stopped,0 AS wide,
-            json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp FROM intelligence_jobs".into()),
-            ("index",Db::Intelligence,"SELECT id,job_type AS operation,state,created_at AS created,finished_at AS ended,
-            NULL AS artifact,0 AS stopped,0 AS wide,json_array(id,created_at,attempt,coalesce(finished_at,updated_at)) AS stamp
-            FROM ai_jobs WHERE job_type IN ('index-build','index-clear')".into())]);
-    }
-    sources
-}
-// Only explicit dismissals occupy metadata rows. Runs can seek their key in the same
-// database. The queues receive just their family's acknowledgement keys as a bound set.
-fn with_dismissals(v: &Vault, native: &str, source: &str, args: &mut Vec<Sql>) -> Result<String> {
+// A row is settled once set aside, and a browsing backup also once it is not the one that needs
+// a look (`attention.rs`). Only rows set aside occupy metadata rows. Runs can seek their key in
+// the same database. The queues receive just their family's acknowledgement keys as a bound set.
+fn settled(
+    v: &Vault,
+    native: &str,
+    source: &str,
+    look: Option<&attention::Look>,
+    args: &mut Vec<Sql>,
+) -> Result<String> {
     let prefix = dismissal_prefix(native);
     let predicate = if native == "run" {
-        format!("EXISTS(SELECT 1 FROM archive_meta WHERE name='{prefix}' || task.stamp)")
+        args.push(look.map_or(Sql::Null, |look| Sql::Integer(look.run)));
+        format!(
+            "(EXISTS(SELECT 1 FROM archive_meta WHERE name='{prefix}' || task.stamp)
+             OR (task.operation='backup' AND task.id IS NOT ?{}))",
+            args.len()
+        )
     } else {
         let keys = v.store().read(Db::Archive, move |s| {
             s.query_one("SELECT json_group_array(substr(name,length(?1)+1)) FROM archive_meta WHERE name GLOB ?2",
@@ -126,12 +127,12 @@ fn with_dismissals(v: &Vault, native: &str, source: &str, args: &mut Vec<Sql>) -
         args.push(Sql::Text(keys));
         format!("task.stamp IN (SELECT value FROM json_each(?{}))", args.len())
     };
-    Ok(format!("SELECT task.*, {predicate} AS dismissed FROM ({source}) task"))
+    Ok(format!("SELECT task.*, {predicate} AS settled FROM ({source}) task"))
 }
 
 fn dismissal_prefix(native: &str) -> String {
     if native == "run" {
-        "taskDismissal/run/".into()
+        attention::RUN_SET_ASIDE.into()
     } else {
         format!("taskDismissal/job/{native}/")
     }
@@ -140,17 +141,18 @@ fn dismissal_prefix(native: &str) -> String {
 pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64, i64)> {
     let mut running = Vec::new();
     let mut waiting = 0;
-    let mut attention = 0;
+    let mut failed_count = 0;
+    let look = if with_browsing { attention::browsing(v)? } else { None };
     for (table, (native, db, source)) in sources(with_browsing).into_iter().enumerate() {
         let mut args = Vec::new();
-        let counted = with_dismissals(v, native, &source, &mut args)?;
+        let counted = settled(v, native, &source, look.as_ref(), &mut args)?;
         let (active, queued, failed) = v.store().read(db, move |s| {
             let origin =
                 if native == "run" { Some(super::browsing_runs::origin(s)?) } else { None };
             let active = s.query(
                 &format!(
                     "SELECT id,operation,state,created,ended,artifact,stopped,wide,
-                0 FROM ({source}) WHERE state IN ('started','running') ORDER BY created,id"
+                0,missed,error FROM ({source}) WHERE state IN ('started','running') ORDER BY created,id"
                 ),
                 (),
                 |r| Ok(read_row(r, table, native, origin.as_deref())?.value),
@@ -158,7 +160,7 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
             let counts = s.query_one(
                 &format!(
                     "SELECT count(CASE WHEN state IN ('queued','paused','stale') THEN 1 END),
-                count(CASE WHEN state IN ('failed','partial') AND NOT dismissed THEN 1 END)
+                count(CASE WHEN state IN ('failed','partial') AND NOT settled THEN 1 END)
                 FROM ({counted}) WHERE state IN ('queued','paused','stale','failed','partial')"
                 ),
                 args,
@@ -168,9 +170,12 @@ pub(super) fn summary(v: &Vault, with_browsing: bool) -> Result<(Vec<Value>, i64
         })?;
         running.extend(active);
         waiting += queued;
-        attention += failed;
+        failed_count += failed;
     }
-    Ok((running, waiting, attention))
+    if with_browsing {
+        page_summaries::count(v, &mut running, &mut waiting)?;
+    }
+    Ok((running, waiting, failed_count))
 }
 
 pub(super) fn dismiss(session: &VaultSession, task: &str) -> Result<Value> {
@@ -231,6 +236,12 @@ fn read_row(
     if attention {
         commands.push("dismiss");
     }
+    // What a run that didn't finish recorded, so its row can say who and why (user 2026-12-19:
+    // a column of "didn't finish everything" with no reason told nothing). All of it: a run
+    // records a few entries per browser, its notes first, and a plain sentence from a
+    // maintenance run or an older archive is an entry without a code, as in the run's record.
+    let missed = r.get::<Option<String>>(9)?.map(|s| vault_core::decode_run_warnings(Some(&s)));
+    let error = r.get::<Option<String>>(10)?;
     let millis = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|t| t.timestamp_millis());
     let display_state = match state.as_str() {
         "success" | "complete" => "succeeded",
@@ -241,7 +252,8 @@ fn read_row(
         "taskId":format!("{kind}:{native}/{id}"),"jobId":id,"kind":kind,
         "operation":operation,"state":display_state,"at":millis(&at),"endedAt":ended.as_deref().and_then(millis),
         "progress":progress,"attention":attention,
-        "runRef":origin.map(|o|format!("browsing:{o}/{id}")),"commands":commands
+        "runRef":origin.map(|o|format!("browsing:{o}/{id}")),"commands":commands,
+        "missed":missed,"error":error
     });
     Ok(Row { table, at, id, value })
 }

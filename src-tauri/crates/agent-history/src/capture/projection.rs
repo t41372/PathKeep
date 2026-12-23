@@ -311,7 +311,11 @@ pub(super) fn parser_version(
         // 10: a subagent's input steps leave the search index and the semantic passages too.
         // Reading the saved sessions again in the background replaces what an index holds.
         crate::Harness::Antigravity => 10,
-        crate::Harness::ClaudeCode => 8,
+        // 9: record kinds Claude Code added (data flow, request routes, reminders and notices,
+        // model fallbacks), prompts typed in its desktop app and editor extensions, and other
+        // agents' notes queued without a mode are read, not noted as unrecognized (user
+        // 2026-12-19: 1,290 files noted). The saved sessions are read again in the background.
+        crate::Harness::ClaudeCode => 9,
         // 8: the edits Devin files under a tool's result count. 9: a worker kept inside a
         // session is one more agent at work, and a rewritten node no longer ends a turn early.
         // Each time the saved sessions are read again in the background after the archive opens.

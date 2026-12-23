@@ -70,8 +70,9 @@ test('Ask answers from a search of the archive, with the pages it found', async 
       .join('\n')
     expect(results).toContain(ISSUE_URL)
 
-    // From an Insights card: its question waits in a new chat.
-    const sentBefore = model.requests.length
+    // From an Insights card: its question waits in a new chat. Opening Ask may read the model
+    // list again for the context length, so only questions count.
+    const sentBefore = chatRequests(model).length
     await page.goto('/#/browsing/insights?range=d30')
     await page
       .getByRole('heading', { name: 'Top sites', exact: true })
@@ -86,7 +87,7 @@ test('Ask answers from a search of the archive, with the pages it found', async 
     await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
       /^What stands out in “Top sites” in my browsing from .+ to .+\?$/,
     )
-    expect(model.requests.length, 'nothing is sent before Send').toBe(
+    expect(chatRequests(model).length, 'nothing is sent before Send').toBe(
       sentBefore,
     )
   } finally {
@@ -107,7 +108,7 @@ test('the connection test says why it could not connect, and an edited key fixes
     await page.getByRole('button', { name: 'Test connection' }).click()
     await expect(
       page.getByText(
-        'Could not connect. The service did not accept the API key. Check the key and test again.',
+        'The service did not accept the API key. Check the key and test again.',
       ),
     ).toBeVisible({ timeout: 30_000 })
 
@@ -135,7 +136,7 @@ test('the connection test says why it could not connect, and an edited key fixes
     await page.getByRole('button', { name: 'Test connection' }).click()
     await expect(
       page.getByText(
-        `Could not connect. Could not reach ${nowhere}. Check the address and that the service is running.`,
+        `Could not reach ${nowhere}. Check the address and that the service is running.`,
       ),
     ).toBeVisible({ timeout: 30_000 })
   } finally {

@@ -80,6 +80,16 @@ export type TaskAction =
  * A conversation backup as a background task. `snapshotToken` changes with
  * every state and phase; an action sent with an older one is refused.
  */
+/**
+ * On the row of the backup that needs a look: how many backups of its kind
+ * in a row haven't saved everything, and when the first of them started.
+ * Absent while it is the only one.
+ */
+export interface TaskStreak {
+  count: number
+  since: number
+}
+
 export interface KindTask {
   taskId: string
   kind: DataKindId
@@ -90,10 +100,13 @@ export interface KindTask {
   runRef: string
   startedAt: number
   /**
-   * Ended partial or failed, or met a format version not read yet, and
-   * nobody has dismissed it. Notes alone never set it.
+   * The newest conversation backup, ended partial or failed and not put
+   * away (nor one before it that missed as much, since the last backup that
+   * saved everything); or it met a format version not read yet. Notes
+   * alone never set it.
    */
   attention: boolean
+  streak?: TaskStreak
   actions: TaskAction[]
   /** Quitting PathKeep asks first while this runs. */
   holdsQuit: boolean
@@ -112,8 +125,9 @@ export interface KindTask {
 /**
  * What the rail counts, for every kind at once: Agent conversations,
  * browsing history and work on the whole archive. The counts are the
- * backend's own totals (waiting includes paused work; needing a look
- * includes failed and partial ledger rows nobody dismissed).
+ * backend's own totals (waiting includes paused work; needing a look counts
+ * the newest unfinished backup of each kind, and the other failed and
+ * partial rows nobody put away).
  */
 export interface TaskSummary {
   runningCount: number

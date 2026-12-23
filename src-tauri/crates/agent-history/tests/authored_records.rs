@@ -312,6 +312,10 @@ fn extend_the_claude_and_codex_format_catalogues_when_adding_native_kinds() {
         (45, 0, User, "<custom-tag>literal prompt</custom-tag>"),
         (50, 0, User, "typed despite system fallback"),
         (51, 0, User, "typed without origin"),
+        // Claude's desktop app and editor extensions send what the person types through the SDK.
+        (90, 0, User, "typed in the desktop app"),
+        // An origin that names no producer leaves it to the older evidence.
+        (92, 0, User, "typed, origin unclassified"),
     ];
     let expected_codex =
         [(13, 0, User, "inspect the catalogue picture"), (15, 0, Agent, "catalogue reply")];

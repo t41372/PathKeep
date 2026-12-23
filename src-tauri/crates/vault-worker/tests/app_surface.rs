@@ -467,6 +467,8 @@ mod conversations;
 #[path = "app_surface/source_rules.rs"]
 mod source_rules;
 
+#[path = "app_surface/needs_a_look.rs"]
+mod needs_a_look;
 #[path = "app_surface/screen_gaps.rs"]
 mod screen_gaps;
 

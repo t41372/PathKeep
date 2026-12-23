@@ -163,7 +163,7 @@ If any one of these is missing, the browser stays in `implemented, not yet publi
   - local validation records schema coverage, aggregate counts, and time ranges only; private URLs and titles must not be copied into docs or chat
 - `Safari`
   - profile remains visible when `History.db` is unreadable
-  - needs-access guidance points to macOS Full Disk Access and exposes a direct System Settings action
+  - needs-access guidance points to macOS Full Disk Access and offers the steps to grant it, with a button that opens System Settings (from macOS 27.3 one level above the permission's own page: Apple stopped supporting the direct link and named no other)
   - baseline history backup succeeds once access is available
   - Browser Direct local `History.db` preview / import / re-import / revert / restore succeeds once access is available
   - local validation records aggregate counts and time ranges only; private URLs must not be copied into docs or chat

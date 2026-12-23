@@ -99,7 +99,7 @@ pub struct PreviewRequest {
 }
 pub(super) struct Candidate {
     pub source: SourceRoot,
-    pub directory: Option<String>,
+    pub directory: Option<capture::DirectoryIdentity>,
 }
 
 pub(super) fn resolve(

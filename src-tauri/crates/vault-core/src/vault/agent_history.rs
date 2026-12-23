@@ -285,14 +285,20 @@ impl Vault {
         Ok(())
     }
 
-    fn attach_conversations(&self, cancel: &CancelToken) -> agent_history::Result<Arc<Archive>> {
+    /// The index review needs the same directory and key without attaching the service
+    /// and running its recovery work.
+    pub(crate) fn agent_history_resources(&self) -> AgentHistoryResources {
         let index = ArtifactId::AgentHistorySearch;
-        let resources = AgentHistoryResources {
+        AgentHistoryResources {
             search_path: self.paths.artifact_path(index),
             search_key: self
                 .data_key()
                 .map(|key| key.derive(vault_layout::spec(index).file_key.expect("search purpose"))),
-        };
+        }
+    }
+
+    fn attach_conversations(&self, cancel: &CancelToken) -> agent_history::Result<Arc<Archive>> {
+        let resources = self.agent_history_resources();
         let archive =
             Arc::new(Archive::from_store_controlled(self.store.clone(), resources, cancel)?);
         archive.enable_idle_reader_collection();

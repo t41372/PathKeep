@@ -63,7 +63,7 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
   - **未被選中的 profile 不會被備份**，無論是手動備份還是排程自動備份。
   - 排程自動備份只會處理用戶明確勾選過的 profiles。
   - 用戶可以隨時調整選擇，新增或移除要備份的 profiles。
-  - Backup → 來源列出這次找到的設定檔，加上每個已選、這次沒找到的設定檔（`source-list.ts`）。已選的設定檔依後端的 `selectedBrowserSources` 顯示：可讀是「正常」；這台電腦上沒有了，就用最後知道的名稱留在它的瀏覽器下，寫「這台電腦上找不到它，已經存下的仍在存檔裡」，開關可以關、不能開；PathKeep 沒有權限讀取時，macOS 上不分瀏覽器都寫要完整磁碟取用權限，其他系統寫出讀不了的資料夾。清單上方一則說明寫出每個被擋住的瀏覽器，包括整個資料夾都讀不到、列不出設定檔的；macOS 附「授權」與「再檢查一次」，其他系統附「重新掃描」。macOS 沒有完整磁碟取用權限時擋的不只 Safari，Chrome、Edge、Firefox 的資料夾一樣讀不到（`refusedBrowsers`）。首頁的提醒同樣寫出是哪些瀏覽器，只算已選的設定檔和整個讀不到的資料夾；這次判斷不了寫「這次沒能檢查它」。沒選、找到了卻沒有歷史檔的設定檔照舊收在最後的「沒有瀏覽紀錄」一組，開關不能開。
+  - Backup → 來源列出這次找到的設定檔，加上每個已選、這次沒找到的設定檔（`source-list.ts`）。已選的設定檔依後端的 `selectedBrowserSources` 顯示：可讀是「正常」；這台電腦上沒有了，就用最後知道的名稱留在它的瀏覽器下，寫「這台電腦上找不到它，已經存下的仍在存檔裡」，開關可以關、不能開；PathKeep 沒有權限讀取時，macOS 上不分瀏覽器都寫要「完全取用磁碟」權限，其他系統寫出讀不了的資料夾。清單上方一則說明寫出每個被擋住的瀏覽器，包括整個資料夾都讀不到、列不出設定檔的；macOS 附「授權…」與「再檢查一次」，其他系統附「重新掃描」。「授權…」打開授權步驟（`full-disk-access-guide.tsx`，首次設定、首頁、備份細節也用同一個）：macOS 27.3 起 Apple 不再支援直接打開「完全取用磁碟」那一頁的連結，只會停在上一層，加入 App 時又多了一道警告，建議使用者改選幾個檔案夾，那樣不夠。步驟寫明在哪裡、選哪個按鈕；中文介面同時寫系統的英文名稱，因為 macOS 的語言可能和 PathKeep 不同。點回 PathKeep 不會關掉它。macOS 沒有「完全取用磁碟」權限時擋的不只 Safari，Chrome、Edge、Firefox 的資料夾一樣讀不到（`refusedBrowsers`）。首頁的提醒同樣寫出是哪些瀏覽器，只算已選的設定檔和整個讀不到的資料夾；這次判斷不了寫「這次沒能檢查它」。沒選、找到了卻沒有歷史檔的設定檔照舊收在最後的「沒有瀏覽紀錄」一組，開關不能開。
   - 掃描讀不了某個瀏覽器的資料夾、又沒有哪一列能說明時，在那個瀏覽器下面多一行灰字寫出資料夾（裡面的設定檔可能沒列出來）；不另外發 app 層級的提醒，首頁也不提。探索結果和介面都不改動已存的選擇，只有使用者按開關才會改。
 - 備份流程：
   1. 對瀏覽器的 History / Favicons SQLite 做一致性 snapshot，寫到 staging 區；優先使用 SQLite Backup API。Chrome 與桌面版 Firefox 執行時一直鎖著自己的歷史檔，Backup API 拿不到鎖，所以瀏覽器開著時讀的是直接複製的檔案（連同 journal / WAL）：複製前後比對主檔、WAL、journal 的大小與修改時間，複製期間瀏覽器寫過就重新複製，一直在寫就這次不讀這個 profile（`partial`），下次再試。
@@ -102,7 +102,7 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - 每個選定的 profile 都有結果：完成、讀不到（找不到或沒有權限，`unavailable`）、讀到一半停了（`failed`，停之前讀到的都已保存）。全部完成是 `success`；備份有跑完但有 profile 沒完成是 `partial`；只有備份本身出錯（存檔、磁碟、鎖）才是 `failed`，保留原本的錯誤。選定範圍裡一個 profile 都沒有是 `backup-no-profiles` 錯誤，不是讀了零筆的成功。
 - 瀏覽器自己也顯示不了的列（頁面那一列已經不在、沒有網址）沒有東西可存：在備註裡按 profile 算出筆數，run 仍然是 `success`。
 - 瀏覽器重新編號時，那次備份整個重讀並在備註說明（`source-ids-reset`）。
-- 至少一個 profile 讀完的 `partial` 會推進排程的 due 時鐘（不會每次檢查都重讀）；所有 profile 都失敗或打不開、什麼都沒存的 `partial` 不推進，下一次排程照樣再試；健康狀態與「上次成功備份」只看 `success`。首次備份遇到 `partial` 照樣完成、顯示說明，Safari 的完整磁碟取用提示讀 profile 的結果碼，不比對英文句子。
+- 至少一個 profile 讀完的 `partial` 會推進排程的 due 時鐘（不會每次檢查都重讀）；所有 profile 都失敗或打不開、什麼都沒存的 `partial` 不推進，下一次排程照樣再試；健康狀態與「上次成功備份」只看 `success`。首次備份遇到 `partial` 照樣完成、顯示說明，Safari 的「完全取用磁碟」提示讀 profile 的結果碼，不比對英文句子。
 - v1 存檔已經造成的錯綁（被重用的列號改掉網址的 URL 列、v1 忽略掉而瀏覽器已經不在的造訪）不修：沒有紀錄能說哪個才對。
 - 需要考慮的邊緣案例：
   - 同一 URL 在不同 profiles 下的 visit 是獨立的。
@@ -150,7 +150,7 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - Schedule health 只能以 scheduled attempt / scheduled success 判斷；手動 backup success 不得冒充排程成功或清除排程 failure/overdue warning。Native artifact 已安裝只代表「排程存在」，不代表 worker 已健康完成。
 - 未完成、失敗與中斷的警告取最新一次備份結果（`success` / `partial` / `failed` / `interrupted`），略過尚無備份結果的喚醒（`running` / `skipped-not-due` / `deferred-lock`）；真正的排程成功才清除警告，更早的部分完成不會再出現。「排程已經停了」仍看每次喚醒，因為「還沒到時間」也證明排程器有啟動 worker。
 - 除 AppImage 版外，native scheduler 直接執行隨 app bundle 發佈的 `pathkeep-worker` sidecar，避免 GUI lifecycle / Dock activation，並讓 native host 取得真正的 worker exit code。Durable attempt outcome 仍是產品內健康狀態的 source of truth；任何 launcher / host 的 `0` 都不能單獨充當 backup success。
-- Settings、Onboarding 與 Schedule 都必須把 browser discovery 的 permission / discovery failure 視為 blocked 或 degraded state；不得把它渲染成空白 profile 清單。Full Disk Access case 必須說明影響、提供直達 System Settings、重新偵測，以及任何 launcher failure 的可見 diagnostic。
+- Settings、Onboarding 與 Schedule 都必須把 browser discovery 的 permission / discovery failure 視為 blocked 或 degraded state；不得把它渲染成空白 profile 清單。Full Disk Access case 必須說明影響、提供授權步驟與打開 System Settings 的按鈕、重新偵測，以及任何 launcher failure 的可見 diagnostic。
 - Reinstall / update schedule 是以**執行當下**的 current build + current config 重新產生 plan 的 reconciliation，不得重播 route cache 的舊 plan。若無法卸載仍 loaded 的既有 LaunchAgent，apply 必須失敗並回傳 `launchctl` evidence，不得宣稱已修復。
 - **預設每小時備份**（onboarding 預先選好，新安裝的 config 也是）。快捷是每小時 / 每 6 小時 / 每天；自訂以分鐘、小時或天輸入整數，1 分鐘到 30 天。（2026-10-10 用戶決定照 v0.4，取代原本的「預設 12 小時、6 / 12 / 24 / 72 小時快捷、沒有上限」，見 [backup-interval-tradeoff.md](../design/backup-interval-tradeoff.md)。）
 - 「沒有一直開機也能補跑」：開機/登入後，如果距離上次備份已超時，自動補跑。
@@ -171,7 +171,7 @@ M18 redesign（2026-10-02）換掉了整個前端。下面各節的後端行為�
 - 每次排程都等它啟動的兩種備份結束，詳情保留各自的結果與收據。有資料存好或確認過，也有沒存到的資料時，這次排程記為部分完成。
 - 畫面上：「詳情」的最近的自動執行，每一次下面各列一行 `{類型}：{結果}`（`kindResults`）。結果照那一種類型自己的：已備份、備份未完成、失敗、中途停止、還沒到時間、等待另一個備份；`already-running` 寫 `另一個備份已經在備份它`（另一個請求在備份這種類型，不是失敗），關著的寫 `關著`、暫停中的寫 `暫停中`，其他略過的寫 `略過了`。舊版留下、沒有分類型的紀錄只有那一行總結果。
 - 上次自動備份的問題屬於某一種類型時（`issues[].kind`），詳情的「問題」和每個空間第一頁的提醒都寫出是哪一種：`瀏覽紀錄上次的自動備份未完成`、`Agent 對話上次的自動備份失敗`、`…中途停止`。Agent 對話未完成時說明改成 `有些 Agent 對話沒有存下來。已經存下的都還在。`，失敗時後果改成 `修好之前，新的對話不會被儲存。記錄檔裡有原因。`；其餘沿用後端的說明。兩種類型可以同時有同一個問題，各算一則。沒有類型的問題照後端的 key 寫，跟以前一樣。
-- 兩種類型都開著時，自動備份卡的 `上次自動備份` 分成 `瀏覽紀錄上次自動備份` 和 `Agent 對話上次自動備份` 兩行，各寫 `lastScheduledSuccessByKind` 裡自己的時間（沒有就寫 `還沒有`）；只開一種時仍是一行，寫那一種的時間，紀錄裡還沒有分類型時寫 `lastScheduledSuccessAt`。
+- 自動備份卡的 `上次自動備份` 寫的是最近一次真的備份了這種類型的自動備份（`recentAttempts` 裡第一個有它結果、不是沒到時間或還在跑的那次），不是最後一次成功的時間：沒有全部做完、失敗或中途停止時，時間後面寫 `沒有全部做完`／`失敗`／`中途停止`，旁邊 `查看` 打開那次備份（存檔裡還有那次備份才有這個按鈕），下一行 `上次完整的自動備份` 寫 `lastScheduledSuccessByKind` 裡的時間（沒有就寫 `還沒有`）。原本只寫最後一次成功的時間，首頁說沒做完、按鈕帶到這裡卻像一切正常（使用者 2026-12-19）。兩種類型都開著時分成兩種類型各自的幾行；紀錄裡還沒有分類型時寫 `lastScheduledSuccessAt`。
 - 選單列的狀態行（`desktop_integration/copy.rs` 的 `status_text`：`Backup incomplete` / `Backup failed` 等）在 Rust 那邊寫，不跟前端的文案走，現在不寫是哪一種類型。
 - Agent 備份會另列兩次讀取時都在變動的檔案。只存在這類延後項目時，排程仍可成功完成。
 - 來源消失時，已存的對話仍可閱讀。只有在原目錄中確認找不到該檔案，才把它標為已移除。
@@ -269,7 +269,7 @@ Settings → General 的兩個開關。
 - Perplexity Comet Browser Direct 導入範圍只包含 `<profile>/History` 與 Chromium sidecars such as `<profile>/Favicons`；不讀 Comet AI memory、Perplexity account / workspace data、chat、tab、bookmark、suggestion 或其他 app-state 資料。
 - Safari local `History.db` 導入必須包含 staging snapshot、`PRAGMA quick_check`、schema detection、preview rows、canonical URL / visit 寫入、import batch、source evidence / capability snapshot、bounded search projection refresh、re-import dedupe，以及 import batch revert / restore；source evidence 必須隨 parser batch 流式交給 spool builder，不得把三個月或更大的 typed/native evidence 全部留在 parser return payload。
 - Safari 只承諾 `History.db` 能提供的 history baseline 與 source-native evidence。不得偽造 Chrome 才有的 Favicons sidecar、downloads、或 keyword-search sidecar。
-- Safari 缺少 Full Disk Access 時，detected profile 必須保留在 Import / Onboarding UI 中並顯示 needs-access guidance，且提供直達 macOS Full Disk Access 設定的 action；discovery payload 要區分 `historyExists` 與 `historyReadable`，不能把「檔案存在」誤當成「可備份」。手動選取不可讀 `History.db` 時，錯誤訊息也必須指出 Full Disk Access 並提供同一個設定 action，而不是 generic parse failure；manual backup / onboarding backup 若只有 Safari staging 失敗，必須讓其他可讀 profile 成功 commit，並以本地化 warning/notice 說明 Safari 本次被略過，不能把 raw backend error 直接顯示在中文 UI。
+- Safari 缺少 Full Disk Access 時，detected profile 必須保留在 Import / Onboarding UI 中並顯示 needs-access guidance，且提供打開授權步驟的 action；discovery payload 要區分 `historyExists` 與 `historyReadable`，不能把「檔案存在」誤當成「可備份」。手動選取不可讀 `History.db` 時，錯誤訊息也必須指出 Full Disk Access 並提供同一個設定 action，而不是 generic parse failure；manual backup / onboarding backup 若只有 Safari staging 失敗，必須讓其他可讀 profile 成功 commit，並以本地化 warning/notice 說明 Safari 本次被略過，不能把 raw backend error 直接顯示在中文 UI。
 - Step-by-step UI：
   - 每個步驟都說明我們在做什麼、為什麼要做這件事。
   - 自動化模式下：逐步展示進度，且 phase/log/progress 需要在整個執行期間持續更新。
@@ -399,7 +399,7 @@ Settings → Storage 的「刪除所有資料」走 PME：`preview_wipe_all_data
 - 主 archive、raw 快照、cache 和 staging 不進 git。
 - Audit run detail 應直接暴露 manifest / artifact 路徑，並提供 open / copy path 動作，避免使用者自行猜測資料夾位置。
 - Audit run detail 可以用 `Summary / Artifacts / Warnings` 分頁降低資訊牆密度，但 open / copy path 動作與 warning honesty 不能被藏起來或延後載入。
-- Run 記錄的每一條 warning 都帶 code，run sheet 依 code 用使用者的語言寫成一句話（`src/features/backup/run-entries.ts`）：略過或失敗的進「警告」分頁，分頁上的數字就是清單長度；順利完成的附帶工作（搜尋詞、連結預覽、等背景工作恢復的索引）是 note，放在摘要下方，不算警告。有修法的附上動作（Safari 的完整磁碟取用權限、AI 設定、背景工作）。錯誤鏈這類證據保留原文顯示在句子下方；不認得的 code 與 code 化之前的舊記錄，顯示翻譯過的引言加原文，不會被丟掉。
+- Run 記錄的每一條 warning 都帶 code，run sheet 依 code 用使用者的語言寫成一句話（`src/features/backup/run-entries.ts`）：略過或失敗的進「警告」分頁，分頁上的數字就是清單長度；順利完成的附帶工作（搜尋詞、連結預覽、等背景工作恢復的索引）是 note，放在摘要下方，不算警告。有修法的附上動作（Safari 的「完全取用磁碟」權限、AI 設定、背景工作）。錯誤鏈這類證據保留原文顯示在句子下方；不認得的 code 與 code 化之前的舊記錄，顯示翻譯過的引言加原文，不會被丟掉。
 - Backup 結束後的附帶工作（Insights 更新、語意搜尋索引、連結預覽、內容抓取）產生的 warning 也寫回同一筆 run（`append_run_warnings`），不能只出現在當次回傳的 report 裡。
 - Doctor / 健康檢查命令：驗證四個 Turso 檔的完整性與 schema 版本、重新驗證 manifest 內容 hash，並把 outbox、快取統計與 canonical facts 比對。缺少引擎 `foreign_key_check` 時以明確關聯查詢檢查；不得把未檢查的項目宣稱為健康。
 - Audit runs 以 ID 游標續讀；最近 12 筆是第一頁，不是完整歷史的上限。

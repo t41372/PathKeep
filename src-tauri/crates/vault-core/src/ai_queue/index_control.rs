@@ -37,6 +37,25 @@ pub(crate) fn payload_pair(
     Some(EmbeddingIndexRef { provider_id: id.clone(), model })
 }
 
+/// Stop only the writer of the index being removed. A running writer still owns its lease
+/// until it sees the request and finishes saving its last batch.
+pub(crate) fn stop_for_removal(
+    s: &Session<'_>,
+    config: &AppConfig,
+    pair: &EmbeddingIndexRef,
+) -> Result<Option<i64>> {
+    let mut running = None;
+    for (job, payload) in all_active_index_jobs(s)? {
+        if payload_pair(&payload, config).as_ref() == Some(pair) {
+            store::cancel_ai_job(s, job.id)?;
+            if job.state == "running" {
+                running = Some(job.id);
+            }
+        }
+    }
+    Ok(running)
+}
+
 pub(super) fn requested_pair(
     config: &AppConfig,
     request: &AiIndexRequest,

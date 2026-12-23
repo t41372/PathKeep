@@ -21,6 +21,11 @@ pub struct Provider {
 }
 impl Provider {
     pub fn new() -> Self {
+        Self::with_replies(&[])
+    }
+
+    /// Override individual routes while leaving successful embeddings on the normal fixture.
+    pub fn with_replies(replies: &'static [(&str, u16, &str)]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
@@ -33,7 +38,7 @@ impl Provider {
         let thread = thread::spawn(move || {
             while !stopped.load(Ordering::Acquire) {
                 if let Ok((socket, _)) = listener.accept() {
-                    serve(socket, &log, &hook);
+                    serve(socket, &log, &hook, replies);
                 } else {
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -66,7 +71,12 @@ fn vector(text: &str) -> [f64; 3] {
         [0., 1., 0.]
     }
 }
-fn serve(mut socket: TcpStream, log: &Mutex<Vec<(String, Value)>>, hook: &Hook) {
+fn serve(
+    mut socket: TcpStream,
+    log: &Mutex<Vec<(String, Value)>>,
+    hook: &Hook,
+    replies: &[(&str, u16, &str)],
+) {
     // The listener polls for shutdown. Read an accepted HTTP request in blocking mode.
     socket.set_nonblocking(false).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -90,6 +100,14 @@ fn serve(mut socket: TcpStream, log: &Mutex<Vec<(String, Value)>>, hook: &Hook) 
     input.read_exact(&mut bytes).unwrap();
     let q: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     log.lock().unwrap().push((path.clone(), q.clone()));
+    if let Some((_, status, body)) = replies.iter().find(|(route, _, _)| *route == path) {
+        let _ = write!(
+            socket,
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        return;
+    }
     let (mime, body) = if path.ends_with("/embeddings") {
         if let Some(call) = hook.lock().unwrap().take() {
             call();

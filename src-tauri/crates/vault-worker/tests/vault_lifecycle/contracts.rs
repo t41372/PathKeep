@@ -399,16 +399,26 @@ fn a_run_dismissal_follows_its_ledger_through_reopen_restore_and_move() {
     use serde_json::{from_value, json};
     use vault_worker::data_kinds::backups;
     let f = Fixture::new(false);
-    f.vault().store().write(Db::Archive, vault_store::Priority::Interactive, |s| {
-        for id in [971, 972] {
-            s.execute(
-                "INSERT INTO runs(id,run_type,trigger,started_at,finished_at,status)
-                 VALUES(?1,'backup','manual','2026-11-09T10:00:00Z','2026-11-09T10:01:00Z','partial')",
-                [id],
-            )?;
-        }
-        Ok(())
-    }).unwrap();
+    // Only the newest unfinished backup needs a look, and one that misses only what a set-aside
+    // backup before it missed does not (`data-spaces.md` §5.2), so each step adds a backup that
+    // misses something new and looks at it.
+    let add_run = |id: i64, profile: &str| {
+        let stats = json!({"profiles":[{"profileId":profile,
+            "outcome":{"status":"unavailable","code":"source-permission-denied"}}]})
+        .to_string();
+        f.vault()
+            .store()
+            .write(Db::Archive, vault_store::Priority::Interactive, move |s| {
+                s.execute(
+                    "INSERT INTO runs(id,run_type,trigger,started_at,finished_at,status,stats_json)
+                     VALUES(?1,'backup','manual','2026-11-09T10:00:00Z','2026-11-09T10:01:00Z',
+                            'partial',?2)",
+                    (id, stats.as_str()),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    };
     let seed_queue_job = || {
         f.vault().store().write(Db::Intelligence, vault_store::Priority::Interactive, |s| {
             s.execute(
@@ -419,6 +429,7 @@ fn a_run_dismissal_follows_its_ledger_through_reopen_restore_and_move() {
             Ok(())
         }).unwrap();
     };
+    add_run(971, "chrome:Default");
     seed_queue_job();
     let dismiss = |task: &str| {
         backups::control(
@@ -428,7 +439,7 @@ fn a_run_dismissal_follows_its_ledger_through_reopen_restore_and_move() {
         )
         .unwrap();
     };
-    let assert_saved = |queue_needs_attention: bool| {
+    let assert_saved = |queue_needs_attention: bool, run: Option<&str>| {
         let rows = backups::tasks(
             &f.session,
             from_value(json!({"kind":"browsing","group":"attention","limit":100})).unwrap(),
@@ -436,37 +447,45 @@ fn a_run_dismissal_follows_its_ledger_through_reopen_restore_and_move() {
         .unwrap();
         let rows = rows["items"].as_array().unwrap();
         assert_eq!(rows.iter().any(|r| r["taskId"] == "browsing:index/973"), queue_needs_attention);
-        assert!(!rows.iter().any(|r| r["taskId"] == "browsing:run/971"), "{rows:?}");
-        assert!(rows.iter().any(|r| r["taskId"] == "browsing:run/972"), "{rows:?}");
-        let count = f
+        let runs: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r["taskId"].as_str().filter(|id| id.starts_with("browsing:run/")))
+            .collect();
+        assert_eq!(runs, run.into_iter().collect::<Vec<_>>(), "{rows:?}");
+        // Setting a backup aside keeps what it recorded.
+        let changed = f
             .vault()
             .store()
             .read(Db::Archive, |s| {
                 s.query_one(
-                    "SELECT count(*) FROM runs WHERE id IN (971,972) AND status='partial'",
+                    "SELECT count(*) FROM runs WHERE id IN (971,972) AND status<>'partial'",
                     (),
                     |r| Ok(r.get::<i64>(0)?),
                 )
             })
             .unwrap();
-        assert_eq!(count, 2);
+        assert_eq!(changed, 0);
     };
     dismiss("browsing:run/971");
     dismiss("browsing:index/973");
     f.session.close_vault().unwrap();
     f.reopen(false);
-    assert_saved(false);
+    assert_saved(false, None);
+    add_run(972, "safari:Default");
+    assert_saved(false, Some("browsing:run/972"));
     let snapshot = f.root.join("raw-snapshots/maintenance/manual-dismissal");
     vault_core::maintenance::snapshot(&f.vault(), &snapshot).unwrap();
     dismiss("browsing:run/972");
+    assert_saved(false, None);
     let restore = vault_core::SnapshotRestoreRequest {
         snapshot_path: snapshot.to_string_lossy().into_owned(),
     };
     vault_worker::run_full_archive_restore(&f.session, None, &restore).unwrap();
-    assert_saved(false);
+    assert_saved(false, Some("browsing:run/972"));
     let bundle = f.sandbox.path().join("acknowledged.pathkeep");
     vault_worker::export_app_data(&f.vault(), bundle.clone(), EXPORT_PASSWORD).unwrap();
     dismiss("browsing:run/972");
+    assert_saved(false, None);
     let live = f.vault();
     let lease = f.session.begin_maintenance().unwrap();
     let (_, installed) = vault_worker::apply_import(
@@ -489,5 +508,5 @@ fn a_run_dismissal_follows_its_ledger_through_reopen_restore_and_move() {
         .unwrap();
     drop(lease);
     seed_queue_job();
-    assert_saved(true);
+    assert_saved(true, Some("browsing:run/972"));
 }

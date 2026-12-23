@@ -66,7 +66,7 @@ impl Discovery<'_> {
             Some(
                 self.metadata(path)
                     .and_then(|m| super::files::facts::Facts::from_pinned(&m))
-                    .is_ok_and(|f| f.encode() == expected),
+                    .is_ok_and(|f| f.matches_saved(expected)),
             )
         }
         #[cfg(not(unix))]

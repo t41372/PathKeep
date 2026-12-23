@@ -3,8 +3,10 @@
  * space the task serves (its tile; work on the whole archive says so), its
  * name, and how it stands: a percentage while a total is known, or the
  * time; a bar while it runs or is paused; one line of what it is doing and
- * why it stopped; a conversation backup's format notices, each with its own
- * Dismiss; and the buttons its state allows (`task-actions.tsx`).
+ * why it stopped, and on the backup that needs a look, how many in a row
+ * haven't saved everything; a conversation backup's format notices, each
+ * with its own Dismiss; and the buttons its state allows
+ * (`task-actions.tsx`).
  *
  * Responsibilities: drawing a row of any kind. A conversation backup's
  * row keeps every word the Settings list had, since the same backups were
@@ -17,9 +19,16 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
-import type { KindTask, TaskGroup } from '@/lib/backend-client/agent-backup'
+import type {
+  KindTask,
+  TaskGroup,
+  TaskStreak,
+} from '@/lib/backend-client/agent-backup'
 import type { SemanticTask } from '@/lib/backend-client/agent-semantic'
-import type { BrowsingTask } from '@/lib/backend-client/background-tasks'
+import {
+  isPageSummaryTask,
+  type BrowsingTask,
+} from '@/lib/backend-client/background-tasks'
 import { cn } from '@/lib/cn'
 import { useFormat, useI18n, type MessageKey } from '@/lib/i18n'
 import { isActive } from '@/lib/queries/agent-backup'
@@ -28,6 +37,11 @@ import { spaceBackupPath, spaceOfKind } from '@/lib/spaces'
 import type { LiveWork } from '@/app/shell/use-background-tasks'
 import { SpaceTile } from '@/app/shell/space-switcher'
 import { NoticeLine } from '@/features/agent-backup/notice-line'
+import {
+  unfinishedReasons,
+  useRecordedEntries,
+} from '@/features/backup/run-entries'
+import type { BackupWarning } from '@/lib/types'
 import {
   taskName,
   taskProgressText,
@@ -39,6 +53,7 @@ import {
   browsingTaskName,
   type TaskEntry,
 } from './task-entry'
+import { pageSummaryDetail } from './page-summaries'
 import {
   AgentActions,
   BrowsingActions,
@@ -90,6 +105,17 @@ function Owner({ kind }: { kind: string }) {
 
 export type { Controls, LiveWork }
 
+/** How long backups of the row's kind haven't saved everything. */
+function useStreakText(streak: TaskStreak | undefined) {
+  const { t } = useI18n()
+  const format = useFormat()
+  if (!streak) return null
+  return t('tasks.row.streak', {
+    count: streak.count,
+    time: format.dayAndTime(streak.since),
+  })
+}
+
 /** What a row shows, whichever kind its task is. */
 interface RowView {
   id: string
@@ -115,6 +141,7 @@ interface RowView {
 function useAgentView(task: KindTask, controls: Controls): RowView {
   const { t } = useI18n()
   const format = useFormat()
+  const streak = useStreakText(task.streak)
   const paused = task.state === 'paused'
   const working = isActive(task) || paused
   return {
@@ -135,7 +162,7 @@ function useAgentView(task: KindTask, controls: Controls): RowView {
           taskProgressText(t, format.bytes, task),
           paused ? t('tasks.row.youPaused') : null,
         ]
-      : [taskReasonText(t, task.reason)],
+      : [taskReasonText(t, task.reason), streak],
     link: spaceBackupPath('agent', `?run=${encodeURIComponent(task.runRef)}`),
     actions: <AgentActions task={task} controls={controls} />,
     notices: task.formatNotices?.map((notice) => (
@@ -184,6 +211,9 @@ function useSemanticView(task: SemanticTask, controls: Controls): RowView {
   }
 }
 
+const NO_WARNINGS: string[] = []
+const NO_DETAILS: BackupWarning[] = []
+
 function useBrowsingView(
   task: BrowsingTask,
   controls: Controls,
@@ -192,8 +222,15 @@ function useBrowsingView(
   const { t } = useI18n()
   const format = useFormat()
   const browsingOff = useKindState('browsing') === 'off'
+  const streak = useStreakText(task.streak)
   const name = browsingTaskName(t, task)
   const running = task.state === 'running'
+  // Why a run didn't finish, in the words of its record.
+  const recorded = useRecordedEntries({
+    warnings: NO_WARNINGS,
+    warningDetails: task.missed ?? NO_DETAILS,
+  }).warnings
+  const missed = unfinishedReasons(recorded, task.error)
   // This window's own backup or import knows more than the ledger's row.
   const window =
     running && task.kind === 'browsing' ? live[task.operation] : undefined
@@ -205,13 +242,17 @@ function useBrowsingView(
       : null
   const detail = window
     ? window.detail
-    : progress
+    : // A job that waits still carries how far its last run got.
+      progress && task.state !== 'queued'
       ? progress.total
         ? t('tasks.row.progress', {
             done: format.number(progress.done),
             total: format.number(progress.total),
           })
-        : t('tasks.row.done', { count: progress.done })
+        : // How far it is, which a finished job no longer has to say.
+          browsingEnded(task.state)
+          ? null
+          : t('tasks.row.done', { count: progress.done })
       : null
   return {
     id: task.taskId,
@@ -224,8 +265,22 @@ function useBrowsingView(
     preparing: window?.preparing ?? false,
     percent,
     still: !running,
-    bar: running || task.state === 'paused',
-    detail: [detail],
+    // A paused bar shows how far it got, so only where that is known.
+    bar: running || (task.state === 'paused' && percent !== null),
+    detail: isPageSummaryTask(task)
+      ? [
+          ...pageSummaryDetail(t, format, task),
+          task.state === 'paused' ? t('tasks.row.youPaused') : null,
+        ]
+      : missed.length > 0
+        ? [
+            missed[0],
+            missed.length > 1
+              ? t('tasks.row.moreMissed', { count: missed.length - 1 })
+              : null,
+            streak,
+          ]
+        : [detail, streak],
     // A run opens its audit details on the browsing backup page; a queue
     // job has none. Work on the whole archive shows there too, or on the
     // Agent backup page (by its reference) while browsing history is off.

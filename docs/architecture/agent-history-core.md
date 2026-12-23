@@ -105,6 +105,11 @@ Codex accepts a tool home with only config.toml, auth.json or its log directory,
   record names in its structured working-directory field. Only `.git`, `HEAD`,
   `commondir`, `gitdir` and `config` are read, each capped, no link below `.git`
   is followed, `git` is never run, and `backup --no-git` reads nothing.
+  The facts are extra: a `.git` that can't be read is a note on the folder
+  (`git_not_permitted` when the system refused it, which on a Mac means iCloud
+  Drive or Documents without Full Disk Access; `git_unreadable` otherwise),
+  never something the backup didn't save. It is met again in every backup, one
+  per folder, and once made dozens of runs "incomplete" (user 2026-12-19).
 - A capture is a validated file snapshot, not a claim that all harness processes
   stopped at the same instant. SQLite needs an actual consistent read/snapshot;
   copying its database/WAL files independently is not a consistency proof.
@@ -181,7 +186,9 @@ encoded payload before retrying.
 
 A native file can skip its content read when its filesystem identity, size,
 modification time and change time match the evidence for its latest saved revision.
-Unix supplies the device, inode and timestamps with nanosecond fields. Windows
+Unix supplies the device, inode and timestamps with nanosecond fields. The
+device number is recorded but not compared with a later backup, because a restart
+can change it. The same goes for the marks kept with Devin's last census. Windows
 supplies the volume serial number, file index and timestamps in 100-nanosecond
 ticks. The evidence database keeps one local observation per source in
 `ah_file_facts`. An older archive starts with an empty table. A safety copy keeps

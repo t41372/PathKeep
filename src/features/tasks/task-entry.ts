@@ -129,6 +129,7 @@ const runNames: Record<string, MessageKey> = {
 /** A browsing row's name: what kind of run, or which queue's job. */
 export function browsingTaskName(t: Translator, task: BrowsingTask) {
   const source = browsingTaskSource(task)
+  if (source === 'page-summaries') return t('tasks.browsing.pageSummaries')
   if (source === 'run') {
     const key = runNames[task.operation]
     return key ? t(key) : t('tasks.browsing.other', { code: task.operation })

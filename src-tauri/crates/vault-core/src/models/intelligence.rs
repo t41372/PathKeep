@@ -906,9 +906,8 @@ pub struct AiProviderModelsRequest {
     pub provider_id: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
-    /// Read only the OpenAI-compatible list under the API root the service's requests go to, not
-    /// LM Studio's or Ollama's own richer endpoints beside it: saving a service checks it this way,
-    /// so a wrong address fails the way a request would, and no model is loaded.
+    /// Require the exact API root to supply the IDs so a wrong saved address fails the check.
+    /// LM Studio's native list may supply kinds for those IDs on an embedding check.
     #[serde(default)]
     pub api_root_only: bool,
 }
@@ -958,6 +957,9 @@ pub struct AiProviderConnectionTestReport {
     pub provider_id: String,
     pub purpose: String,
     pub model: String,
+    /// Report the service's kind when it explains why this model cannot embed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_kind: Option<AiModelKind>,
     pub ok: bool,
     pub latency_ms: u64,
     pub capabilities: AiProviderCapabilityReport,
@@ -1017,6 +1019,9 @@ pub struct AiQueueJob {
     /// A queue resume must preserve individual user and service pauses.
     #[serde(default)]
     pub paused_by: Option<crate::models::IndexBuildPause>,
+    /// Same service pause detail as the selected build, including on paged task reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_error: Option<super::EmbeddingModelError>,
     /// Where an index build is; index jobs only.
     pub index_progress: Option<crate::IndexBuildProgress>,
 }
@@ -2435,8 +2440,12 @@ pub struct ContentFetchSettings {
     pub running_jobs: usize,
     /// Content-fetch jobs in a failed terminal state.
     pub failed_jobs: usize,
-    /// Stored content-fetch enrichment rows (success + negative-cache markers).
-    pub stored_records: usize,
+    /// Pages with usable summary text.
+    #[serde(default)]
+    pub summarized_pages: usize,
+    /// Pages whose stored outcome has no summary text.
+    #[serde(default)]
+    pub unavailable_pages: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

@@ -192,12 +192,26 @@ pub(crate) fn next_token_eta_secs(host: &str) -> u64 {
     if host_key.is_empty() {
         return 0;
     }
-    let budget = budget_for_host(&host_key);
-    let now = Instant::now();
-    let registry = HOST_BUCKETS.get_or_init(|| Mutex::new(HashMap::new()));
+    let Some(registry) = HOST_BUCKETS.get() else {
+        return 0;
+    };
     let mut buckets = registry.lock().expect("host rate-limit registry lock");
-    let bucket = buckets.entry(host_key).or_insert_with(|| TokenBucket::new(budget, now));
-    bucket.next_token_eta_secs(now)
+    buckets.get_mut(&host_key).map_or(0, |bucket| bucket.next_token_eta_secs(Instant::now()))
+}
+
+/// Freeze eligibility for a full selection. Otherwise a large site that
+/// refills midway through a long scan could win every slot again.
+pub(super) fn site_delays() -> HashMap<String, u64> {
+    let Some(registry) = HOST_BUCKETS.get() else { return HashMap::new() };
+    let buckets = registry.lock().expect("host rate-limit registry lock");
+    let now = Instant::now();
+    buckets
+        .iter()
+        .filter_map(|(host, bucket)| {
+            let delay = bucket.clone().next_token_eta_secs(now);
+            (delay > 0).then(|| (host.clone(), delay))
+        })
+        .collect()
 }
 
 /// Sends no request to `host` for `wait` (clamped to a minute .. a day): it answered HTTP 429.

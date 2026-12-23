@@ -36,13 +36,15 @@ use super::{
 use crate::archive::net_guard::url_target_is_blocked;
 use crate::intelligence_runtime::{
     ClaimedEnrichmentJob, EnrichmentJobPayload, claim_content_fetch_job_by_id,
-    intelligence_job_stop_requested, mark_intelligence_job_failed,
-    mark_running_intelligence_job_cancelled, requeue_content_fetch_job_after,
+    intelligence_job_stop_requested_in_session, mark_intelligence_job_failed,
+    mark_running_intelligence_job_cancelled, mark_running_intelligence_job_cancelled_in_session,
+    requeue_content_fetch_job_after,
 };
 use crate::models::{AppConfig, content_extractor_enabled, content_fetch_domain_blocked};
 use crate::utils::url_domain;
 use anyhow::Result;
 use serde_json::json;
+use std::sync::atomic::Ordering;
 use vault_store::{Db, Priority, Session, params_owned as params};
 
 /// Hard cap on the HTML body the runner will read (matches og:image: 1 MiB, 06 §2b).
@@ -105,18 +107,12 @@ pub(crate) struct ContentFetchResult {
     pub egress_host: String,
 }
 
-/// What one `execute_content_fetch_job_*` call did, so the drain knows whether MORE work is due now.
-///
-/// `Ran` (a row was stored / the job was terminally cancelled) means the drain should loop for the
-/// next due job. `Deferred` means the job was REQUEUED for a future `scheduled_at` (rate-limit
-/// back-pressure) — there is nothing more due *right now*, so the drain reports idle and the
-/// worker lane sleeps until the deferred row's schedule. `NotClaimable` means the id was not a queued
-/// content-fetch row (idle). Both `Deferred` and `NotClaimable` map to "drain returned false".
+/// A deferred attempt yields to the selector, which can immediately pick another host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentFetchJobOutcome {
     /// A row was stored or the job was terminally cancelled — loop for the next due job.
     Ran,
-    /// The job was requeued for a later drain (rate-limited) — nothing more is due now.
+    /// Only this request was deferred. Other sites can be ready.
     Deferred,
     /// The id was not a claimable queued content-fetch row.
     NotClaimable,
@@ -133,6 +129,7 @@ pub(crate) enum ContentFetchJobOutcome {
 pub(crate) fn run_content_fetch_with_fetcher(
     fetcher: &dyn Fetcher,
     payload: &EnrichmentJobPayload,
+    cancelled: &dyn Fn() -> bool,
 ) -> ContentFetchResult {
     // `resolve_extractor` cannot return `None` (generic-readable matches every http(s) URL); fall back
     // defensively to generic-readable rather than panicking if the registry ever drops its fallback.
@@ -153,7 +150,8 @@ pub(crate) fn run_content_fetch_with_fetcher(
             egress_host: url_domain(&payload.url),
         };
     }
-    let (enrichment, egress_host) = fetch_and_extract(fetcher, extractor.as_ref(), &payload.url);
+    let (enrichment, egress_host) =
+        fetch_and_extract(fetcher, extractor.as_ref(), &payload.url, cancelled);
     let refetch_after = default_enrichment_refetch_after_for_status(&enrichment.status);
     ContentFetchResult {
         content_source: extractor.id().to_string(),
@@ -172,6 +170,7 @@ fn fetch_and_extract(
     fetcher: &dyn Fetcher,
     extractor: &dyn Extractor,
     url: &str,
+    cancelled: &dyn Fn() -> bool,
 ) -> (EnrichmentResult, String) {
     match extractor.fetch_kind() {
         ExtractKind::Html => {
@@ -202,7 +201,7 @@ fn fetch_and_extract(
             };
             (enrichment, egress_host)
         }
-        ExtractKind::JsonApi => fetch_json_api(fetcher, extractor, url),
+        ExtractKind::JsonApi => fetch_json_api(fetcher, extractor, url, cancelled),
     }
 }
 
@@ -243,6 +242,7 @@ fn fetch_json_api(
     fetcher: &dyn Fetcher,
     extractor: &dyn Extractor,
     url: &str,
+    cancelled: &dyn Fn() -> bool,
 ) -> (EnrichmentResult, String) {
     let Some(primary) = extractor.api_request(url) else {
         return (
@@ -264,14 +264,20 @@ fn fetch_json_api(
         }
     };
 
-    // Optional follow-up resource (e.g. the GitHub README). A failed secondary is NOT fatal — the
-    // primary metadata is still worth storing — so we just omit the secondary body on failure.
+    // The README is optional. A lost connection pauses the lane even
+    // when it happens between the two requests.
     let secondary_body = match extractor.secondary_api_request(url) {
-        Some(secondary) => match guard_then_fetch_json(fetcher, &secondary) {
+        Some(secondary) if !cancelled() => match guard_then_fetch_json(fetcher, &secondary) {
             FetchOutcome::Body { bytes, .. } => Some(bytes),
+            FetchOutcome::Failed { status, http_status, detail } if status == "connection" => {
+                return (
+                    failure_enrichment(extractor, url, &status, http_status, &detail),
+                    egress_host,
+                );
+            }
             FetchOutcome::Failed { .. } => None,
         },
-        None => None,
+        _ => None,
     };
 
     let ctx = ExtractContext {
@@ -345,16 +351,17 @@ fn failure_enrichment(
 /// per-extractor toggle must be enabled AND the URL's domain must not be on the per-domain blocklist.
 /// Centralized so the enqueue path and the runner share ONE consent decision.
 pub(crate) fn content_fetch_allowed(config: &AppConfig, url: &str) -> bool {
+    allowed_extractor(config, url).is_some()
+}
+
+pub(super) fn allowed_extractor(config: &AppConfig, url: &str) -> Option<Box<dyn Extractor>> {
     if !config.ai.content_fetch_enabled {
-        return false;
+        return None;
     }
-    let Some(extractor) = resolve_extractor(url) else {
-        return false;
-    };
-    if !content_extractor_enabled(config, extractor.id()) {
-        return false;
-    }
-    !content_fetch_domain_blocked(config, &url_domain(url))
+    let extractor = resolve_extractor(url)?;
+    (content_extractor_enabled(config, extractor.id())
+        && !content_fetch_domain_blocked(config, &url_domain(url)))
+    .then_some(extractor)
 }
 
 /// Executes one claimed content-fetch job end-to-end (claim → gates → fetch → store → cache).
@@ -427,13 +434,22 @@ pub(crate) fn execute_content_fetch_job_with_fetcher(
     job_id: i64,
     fetcher: &dyn Fetcher,
 ) -> Result<ContentFetchJobOutcome> {
+    let generation = vault.fetch_generation.load(Ordering::Acquire);
+    let cancelled = || vault.fetch_generation.load(Ordering::Acquire) != generation;
+    // A page counted as live during selection must not finish and be
+    // offered again before the batch commits. Release before any request.
+    let selection = vault.fetch_selection.lock().unwrap();
     let Some(job) = vault.write(Db::Intelligence, Priority::Interactive, move |s| {
         crate::intelligence_runtime::claim_result(claim_content_fetch_job_by_id(s, job_id))
     })??
     else {
         return Ok(ContentFetchJobOutcome::NotClaimable);
     };
+    drop(selection);
 
+    if cancelled() {
+        return Ok(ContentFetchJobOutcome::Ran);
+    }
     let outcome = (|| -> Result<ContentFetchJobOutcome> {
         let artifact = vault.read(Db::Intelligence, move |s| {
             Ok(s.query_one(
@@ -468,6 +484,15 @@ pub(crate) fn execute_content_fetch_job_with_fetcher(
             return Ok(ContentFetchJobOutcome::AwaitingArchive);
         }
 
+        let offline = || {
+            fetcher.networked()
+                && !crate::test_support::network_is_blocked()
+                && super::connection::disconnected()
+        };
+        if offline() {
+            return wait_for_connection(vault, job.id);
+        }
+
         // Page-URL SSRF guard + https-only (06 §2b), BEFORE any rate-limit acquire: a blocked /
         // non-https job must not burn a token, and the stored row must carry the RESOLVED extractor's
         // `content_source` + `extractor_version` so `content_fetch_job_due` matches it and the working set
@@ -492,29 +517,35 @@ pub(crate) fn execute_content_fetch_job_with_fetcher(
             return Ok(ContentFetchJobOutcome::Ran);
         }
 
-        let result = run_content_fetch_with_fetcher(fetcher, &job.payload);
+        if cancelled() {
+            return Ok(ContentFetchJobOutcome::Ran);
+        }
+        let observed = super::silence::Observe(fetcher, &vault.fetch_silence);
+        let result = run_content_fetch_with_fetcher(&observed, &job.payload, &cancelled);
+        if cancelled() {
+            return Ok(ContentFetchJobOutcome::Ran);
+        }
 
-        // A throttled egress is BACK-PRESSURE, not a failure: requeue the job for the host's
-        // token-refill ETA instead of cancelling it (which the queued-only drain would never re-pick). The
-        // deferred row is invisible to `next_queued_content_fetch_job` until its `scheduled_at` passes, so
-        // the drain reports idle and the worker lane sleeps until then.
+        if result.enrichment.status == "connection"
+            || (result.enrichment.status == "decode-error" && offline())
+        {
+            return wait_for_connection(vault, job.id);
+        }
+
+        // Only a refusal received during the request needs a durable requeue.
+        // Other pages on this site stay untouched while its bucket is held.
         if result.enrichment.status == "rate-limited" {
-            // A UI cancel (`cancel_intelligence_job`, no job-type filter) can land on this STILL-`running`
-            // row during the throttled fetch. The requeue below clears `stop_requested` and re-queues, so
-            // it would silently swallow that cancel — honour it FIRST: if a stop was requested,
-            // cancel the running job and report `Ran` rather than re-running it on the next drain.
-            if intelligence_job_stop_requested(vault, job.id)? {
-                let _ = mark_running_intelligence_job_cancelled(vault, job.id, "cancelled from UI");
-                return Ok(ContentFetchJobOutcome::Ran);
-            }
-            // Read the deferral ETA from the bucket the attempt ACTUALLY charged — the API host for
-            // a JsonApi extractor (`api.github.com`), NOT the page host (`github.com`, whose separate bucket
-            // is always full → 0s ETA → a ~1Hz drain thrash for the whole refill window). `egress_host` is
-            // always the real targeted host, so no fallback is needed here.
             let eta_secs = next_token_eta_secs(&result.egress_host).max(1);
             let scheduled_at = (chrono::Utc::now() + chrono::Duration::seconds(eta_secs as i64))
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             vault.write(Db::Intelligence, Priority::Interactive, move |s| {
+                if intelligence_job_stop_requested_in_session(s, job.id)? {
+                    return mark_running_intelligence_job_cancelled_in_session(
+                        s,
+                        job.id,
+                        "cancelled from UI",
+                    );
+                }
                 requeue_content_fetch_job_after(s, job.id, &scheduled_at)
             })?;
             return Ok(ContentFetchJobOutcome::Deferred);
@@ -533,6 +564,23 @@ pub(crate) fn execute_content_fetch_job_with_fetcher(
         mark_intelligence_job_failed(vault, job_id, &format!("{error:#}"))?;
     }
     outcome
+}
+
+/// Preserve this claim for the first retry. One deadline covers the entire
+/// lane, so a missing route never consumes a batch of negative cache entries.
+fn wait_for_connection(vault: &crate::Vault, id: i64) -> Result<ContentFetchJobOutcome> {
+    let retry = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
+    vault.write(Db::Intelligence, Priority::Interactive, move |s| {
+        if requeue_content_fetch_job_after(s, id, &retry)? {
+            s.execute(
+                r#"UPDATE intelligence_jobs SET attempt=attempt-1,
+                artifact_json='{"waitingFor":"connection"}' WHERE id=?1"#,
+                [id],
+            )?;
+        }
+        Ok(())
+    })?;
+    Ok(ContentFetchJobOutcome::Deferred)
 }
 
 /// Persists one content-fetch outcome + marks the job terminal (succeeded for any stored row).
@@ -560,13 +608,28 @@ fn finish_content_fetch_job(
     let result = enrichment.clone();
     let refetch = refetch_after.map(str::to_owned);
     let id = job.id;
-    let stored=vault.write(Db::Intelligence,Priority::Batch,move |s| {
-        if crate::intelligence_runtime::intelligence_job_stop_requested_in_session(s,id)? {
-            crate::intelligence_runtime::mark_running_intelligence_job_cancelled_in_session(s,id,"cancelled from UI")?;
+    let stored = vault.write(Db::Intelligence, Priority::Batch, move |s| {
+        // Cancel and the next Fetch now may have reused the ID before the
+        // response arrived. Only the currently running claim can publish.
+        let owns = s.query_one(
+            "SELECT EXISTS(SELECT 1 FROM intelligence_jobs
+             WHERE id=?1 AND state='running' AND stop_requested=0)",
+            [id],
+            |r| Ok(r.get::<i64>(0)? != 0),
+        )?;
+        if !owns {
+            mark_running_intelligence_job_cancelled_in_session(s, id, "cancelled from UI")?;
             return Ok(false);
         }
-        store_enrichment_with_cache(&paths,s,&key,&source,&result,refetch.as_deref())?;
-        s.execute("UPDATE intelligence_jobs SET artifact_json=?2,updated_at=?3 WHERE id=?1",params![id,json!({"contentStored":true,"contentSource":source,"status":result.status,"hasSummary":result.enrichment_summary.is_some()}).to_string(),crate::utils::now_rfc3339()])?;
+        store_enrichment_with_cache(&paths, s, &key, &source, &result, refetch.as_deref())?;
+        let artifact = json!({
+            "contentStored":true, "contentSource":source, "status":result.status,
+            "hasSummary":result.enrichment_summary.is_some()
+        });
+        s.execute(
+            "UPDATE intelligence_jobs SET artifact_json=?2,updated_at=?3 WHERE id=?1",
+            params![id, artifact.to_string(), crate::utils::now_rfc3339()],
+        )?;
         Ok(true)
     })?;
     if stored {
@@ -604,11 +667,7 @@ fn publish_stored_content(
         if !crate::intelligence_runtime::mark_intelligence_job_succeeded_in_session(
             s, id, &artifact,
         )? {
-            crate::intelligence_runtime::mark_running_intelligence_job_cancelled_in_session(
-                s,
-                id,
-                "cancelled from UI",
-            )?;
+            mark_running_intelligence_job_cancelled_in_session(s, id, "cancelled from UI")?;
         }
         Ok(())
     })
@@ -681,7 +740,12 @@ impl Fetcher for SharedClientFetcher {
             Ok(response) => response,
             Err(error) => {
                 return FetchOutcome::Failed {
-                    status: "fetch-error".to_string(),
+                    status: if super::connection::disconnected() {
+                        "connection"
+                    } else {
+                        "fetch-error"
+                    }
+                    .into(),
                     http_status: error.status().map(|status| i64::from(status.as_u16())),
                     detail: format!("Could not fetch the page. {error}"),
                 };
@@ -743,7 +807,12 @@ impl Fetcher for SharedClientFetcher {
             Ok(response) => response,
             Err(error) => {
                 return FetchOutcome::Failed {
-                    status: "fetch-error".to_string(),
+                    status: if super::connection::disconnected() {
+                        "connection"
+                    } else {
+                        "fetch-error"
+                    }
+                    .into(),
                     http_status: error.status().map(|status| i64::from(status.as_u16())),
                     detail: format!("Could not fetch the API resource. {error}"),
                 };

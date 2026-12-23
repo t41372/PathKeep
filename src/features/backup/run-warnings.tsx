@@ -11,7 +11,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
 import type { TakeoutNote } from '@/lib/types'
-import { openFullDiskAccess } from './full-disk-access'
+import { openFullDiskAccessGuide } from './full-disk-access'
 import type { RunAction } from './run-codes'
 import { useRecordedEntries, type RunEntry } from './run-entries'
 
@@ -23,7 +23,7 @@ function ActionButton({ action }: { action: RunAction }) {
         size="sm"
         variant="outline"
         className="self-start"
-        onClick={() => void openFullDiskAccess(t('backup.sources.grantFailed'))}
+        onClick={openFullDiskAccessGuide}
       >
         {t('backup.sources.grant')}
       </Button>

@@ -45,7 +45,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep couldn’t read its folder: no permission, or the disk isn’t connected. That doesn’t mean its files are gone.',
       rootChanged:
-        'Its folder was replaced by a different one since it was approved, so PathKeep didn’t read it. Look at it again before backing it up.',
+        'PathKeep can’t confirm that this is still the folder you approved, so it didn’t read it. On the Backup page, open the tool under Sources and choose “Look at it again…”.',
       unknownFormat:
         'Some files are in a form PathKeep doesn’t read yet. They were saved as they are and will be sorted into conversations once it does.',
       changing:
@@ -59,7 +59,7 @@ export const agentTasks = defineMessages({
       unreadable:
         'A folder or file couldn’t be read: no permission, or the disk isn’t connected.',
       changed:
-        'The folder was replaced by a different one since it was approved, so it wasn’t read.',
+        'PathKeep can’t confirm that this is still the folder you approved, so it wasn’t read.',
       devinDatabase:
         'Devin keeps its history here in a form PathKeep can’t read yet, so nothing new from it was saved. What was saved before stays.',
       claudeUnknownStore:
@@ -109,6 +109,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: 'An empty file: it holds no conversation yet.',
+      git: 'Its project’s .git couldn’t be read, so the repository it belongs to wasn’t recorded this time. The conversation is saved.',
+      gitNotPermitted:
+        'The system didn’t let PathKeep read its project’s .git, so the repository it belongs to wasn’t recorded. The conversation is saved. On a Mac, folders in iCloud Drive or Documents need Full Disk Access for PathKeep; if you don’t need this, turn off “Also read each project folder’s .git when backing up”.',
       damaged:
         'Part of it couldn’t be read, such as a damaged or cut-off line; the rest was read.',
       details:
@@ -246,7 +249,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep 读不到它的文件夹：没有权限，或者磁盘没有接上。读不到不代表文件不见了。',
       rootChanged:
-        '它的文件夹在同意之后被换成了另一个，所以 PathKeep 没有读。备份之前请再看一次。',
+        'PathKeep 没办法确认这还是你核准的那个文件夹，所以没有读。到「备份」页的「来源」点开这个工具，按「再看一次…」。',
       unknownFormat:
         '有些文件的格式 PathKeep 还读不懂。它们照原样存下了，等读得懂之后再整理进对话。',
       changing: '有些文件在备份时正在写入，下次再读。',
@@ -257,7 +260,7 @@ export const agentTasks = defineMessages({
     warnings: {
       missing: '文件夹不在。',
       unreadable: '有个文件夹或文件读不到：没有权限，或者磁盘没有接上。',
-      changed: '文件夹在同意之后被换成了另一个，所以没有读。',
+      changed: 'PathKeep 没办法确认这还是你核准的那个文件夹，所以没有读。',
       devinDatabase:
         'Devin 在这里保存记录的格式 PathKeep 还读不了，所以这次没有存下新内容。之前存下的都还在。',
       claudeUnknownStore:
@@ -297,6 +300,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: '空文件：里面还没有对话。',
+      git: '读不到项目的 .git，这次没记下它属于哪个 repo。对话已经存下了。',
+      gitNotPermitted:
+        '系统不让 PathKeep 读项目的 .git，所以没记下它属于哪个 repo。对话已经存下了。在 Mac 上，iCloud 云盘和「文稿」里的文件夹要先给 PathKeep 完全磁盘访问权限；不需要这些信息的话，关掉「备份时也读项目文件夹的 .git」。',
       damaged: '有一部分读不了，例如坏掉或被截断的一行；其余的都读了。',
       details: '会话信息缺了或坏了；读得到的都读了。',
       format: '格式 PathKeep 还读不懂；更新之后就能读。',
@@ -420,7 +426,7 @@ export const agentTasks = defineMessages({
       rootUnreadable:
         'PathKeep 讀不到它的資料夾：沒有權限，或者磁碟沒有接上。讀不到不代表檔案不見了。',
       rootChanged:
-        '它的資料夾在同意之後被換成了另一個，所以 PathKeep 沒有讀。備份之前請再看一次。',
+        'PathKeep 沒辦法確認這還是你核准的那個資料夾，所以沒有讀。到「備份」頁的「來源」點開這個工具，按「再看一次…」。',
       unknownFormat:
         '有些檔案的格式 PathKeep 還讀不懂。它們照原樣存下了，等讀得懂之後再整理進對話。',
       changing: '有些檔案在備份時正在寫入，下次再讀。',
@@ -431,7 +437,7 @@ export const agentTasks = defineMessages({
     warnings: {
       missing: '資料夾不在。',
       unreadable: '有個資料夾或檔案讀不到：沒有權限，或者磁碟沒有接上。',
-      changed: '資料夾在同意之後被換成了另一個，所以沒有讀。',
+      changed: 'PathKeep 沒辦法確認這還是你核准的那個資料夾，所以沒有讀。',
       devinDatabase:
         'Devin 在這裡保存紀錄的格式 PathKeep 還讀不了，所以這次沒有存下新內容。之前存下的都還在。',
       claudeUnknownStore:
@@ -471,6 +477,9 @@ export const agentTasks = defineMessages({
     },
     notes: {
       empty: '空檔案：裡面還沒有對話。',
+      git: '讀不到專案的 .git，這次沒記下它屬於哪個 repo。對話已經存下了。',
+      gitNotPermitted:
+        '系統不讓 PathKeep 讀專案的 .git，所以沒記下它屬於哪個 repo。對話已經存下了。在 Mac 上，iCloud 雲碟和「文件」裡的資料夾要先給 PathKeep「完全取用磁碟」權限；不需要這些資訊的話，關掉「備份時也讀專案資料夾的 .git」。',
       damaged: '有一部分讀不了，例如壞掉或被截斷的一行；其餘的都讀了。',
       details: '工作階段的資訊缺了或壞了；讀得到的都讀了。',
       format: '格式 PathKeep 還讀不懂；更新之後就能讀。',

@@ -118,7 +118,7 @@ pub use archive::{
     DiskEncryptionMode, ExportCancelled, LaunchRecovery, McpQueryPage, McpQueryRecord,
     ReconcileReport, RunPage, SettledWipe, WipeOutsideState, append_run_warnings,
     archive_availability, archive_status, backup_due_anchor, cancel_export, data_wipe_interrupted,
-    derived_health, detect_disk_encryption_mode, doctor, export_history,
+    decode_run_warnings, derived_health, detect_disk_encryption_mode, doctor, export_history,
     finish_interrupted_data_wipe, get_export_progress, get_url_detail, is_visited_url,
     last_finished_backup, list_history, load_audit_run_detail, load_dashboard_snapshot,
     load_history_favicons, load_mcp_queries, load_recent_runs, load_site_favicons,
@@ -138,11 +138,18 @@ pub use config::{
 };
 pub use diagnostics::{load_runtime_diagnostics, record_frontend_error, record_rust_panic};
 pub use enrichment::content_fetch_api::{
-    content_fetch_schedule_eta_secs, content_fetch_settings, drain_one_content_fetch_job,
-    enqueue_content_fetch_now, enqueue_content_fetch_working_set, list_visit_enrichment,
-    reoffer_archived_candidates,
+    advance_content_fetch, content_fetch_schedule_eta_secs, drain_one_content_fetch_job,
+    enqueue_content_fetch_now, list_visit_enrichment, reoffer_archived_candidates,
 };
-pub use enrichment::execute_enrichment_job_by_id;
+pub use enrichment::fetch_backlog::finish_page_summary_backlog;
+pub use enrichment::fetch_queue::prepare_page_summary_backlog;
+pub use enrichment::fetch_queue::{
+    PAGE_SUMMARY_LIMIT, cancel_page_summaries, enqueue_content_fetch_working_set,
+};
+pub use enrichment::{
+    PageSummaryProgress, content_fetch_settings, execute_enrichment_job_by_id,
+    page_summary_progress,
+};
 pub use intelligence::{
     build_intelligence_local_host, clear_derived_intelligence_state,
     delete_search_engine_rule_for_settings, explain_entity, get_activity_mix,

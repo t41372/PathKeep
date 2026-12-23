@@ -383,15 +383,26 @@ test('a browser the system refuses is named on Home and in Backup, and both clea
     await openHome(page)
     await expect(refusedAlert).toContainText(
       mac
-        ? 'until you give it Full Disk Access'
+        ? 'macOS keeps their history from PathKeep until it has Full Disk Access'
         : 'The system doesn’t let PathKeep open their folders',
     )
     await expect(alerts(page)).not.toContainText('Safari')
-    await refusedAlert.getByRole('link', { name: 'Open Backup' }).click()
+    if (mac) {
+      // The alert's button opens the steps for System Settings; Backup is
+      // opened by its address.
+      await expect(
+        refusedAlert.getByRole('button', { name: 'Grant access…' }),
+      ).toBeVisible()
+      await page.goto('/#/browsing/backup')
+    } else {
+      await refusedAlert.getByRole('link', { name: 'Open Backup' }).click()
+    }
     await expect(page).toHaveURL(/#\/browsing\/backup$/)
     await expect(notice).toBeVisible()
     if (mac) {
-      await expect(sources.getByRole('button', { name: 'Grant' })).toBeVisible()
+      await expect(
+        sources.getByRole('button', { name: 'Grant access…' }),
+      ).toBeVisible()
     }
     // Both chosen Chrome profiles stay listed and say why; Firefox is read.
     // The browser's own row holds its profiles' rows, so it is left out.

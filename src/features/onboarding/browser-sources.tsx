@@ -11,12 +11,12 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ScanSearch, ShieldAlert, TriangleAlert } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { appClient } from '@/lib/backend-client/app'
-import { supportClient } from '@/lib/backend-client/support'
 import { BrowserIcon } from '@/lib/browser-icons'
+import { openFullDiskAccessGuide } from '@/features/backup/full-disk-access'
 import { refusedBrowsers, sourceList } from '@/features/backup/source-list'
 import { cn } from '@/lib/cn'
 import { describeError } from '@/lib/errors'
@@ -24,7 +24,6 @@ import { useFormat, useI18n } from '@/lib/i18n'
 import {
   browserDiscoveryState,
   isBrowserProfileReadable,
-  macosFullDiskAccessSettingsUrl,
 } from '@/lib/platform-guidance'
 import { queryKeys } from '@/lib/query'
 import { useSnapshot } from '@/lib/queries/app'
@@ -64,7 +63,6 @@ export function BrowserSources({
   const format = useFormat()
   const snapshot = useSnapshot()
   const recheck = useRecheck()
-  const [openFailed, setOpenFailed] = useState<string | null>(null)
   const profiles = listedProfiles(snapshot.browserProfiles)
   const discovery = browserDiscoveryState(
     snapshot.browserDiscoveryIssue,
@@ -91,15 +89,6 @@ export function BrowserSources({
       else next.delete(id)
     }
     onChange([...next])
-  }
-
-  async function openSettings() {
-    setOpenFailed(null)
-    try {
-      await supportClient.openExternalUrl(macosFullDiskAccessSettingsUrl)
-    } catch (error) {
-      setOpenFailed(describeError(error, 'open_external_url'))
-    }
   }
 
   const recheckButton = (
@@ -173,12 +162,6 @@ export function BrowserSources({
                   : 'onboarding.browsers.denied.body',
               )}
             </span>
-            {openFailed && (
-              <InlineError
-                title={t('onboarding.browsers.fullDiskAccess.openFailed')}
-                detail={openFailed}
-              />
-            )}
             {recheck.isError && (
               <InlineError
                 title={t('onboarding.browsers.fullDiskAccess.recheckFailed')}
@@ -188,7 +171,7 @@ export function BrowserSources({
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">
             {mac && (
-              <Button size="sm" onClick={() => void openSettings()}>
+              <Button size="sm" onClick={openFullDiskAccessGuide}>
                 {t('onboarding.browsers.fullDiskAccess.open')}
               </Button>
             )}

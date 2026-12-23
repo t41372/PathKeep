@@ -7,26 +7,27 @@
  * on the Agent card in Manage data types, with "Repair conversations…",
  * which opens the repair over the same screen; the repair's check rebuilds
  * the lists of those conversations. It goes away when the row says the
- * lists are whole again (the kinds-changed event refetches the row).
+ * lists are whole again (the kinds-changed event refetches the row). The X
+ * puts it away until then, on both screens (`closed-notices.ts`); the Agent
+ * card keeps "Repair conversations…" (`use-parked-notice.ts`), since the notice
+ * is the only other way to it.
  *
  * Not responsible for: the repair (`agent-repair-dialog.tsx`).
  */
 import { Info } from 'lucide-react'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Button } from '@/components/ui/button'
 import type { DataKindRow } from '@/lib/backend-client/data-kinds'
 import { useI18n } from '@/lib/i18n'
 import { useOpenAgentRepair } from './links'
+import { useParkedNotice } from './use-parked-notice'
 
 /** Nothing unless the row is the available Agent-history row that needs a rebuild. */
 export function ParkedNotice({ row }: { row: DataKindRow | undefined }) {
   const { t } = useI18n()
   const openRepair = useOpenAgentRepair()
-  if (
-    row?.kind !== 'agent-history' ||
-    row.availability !== 'available' ||
-    row.readerRebuildRequired !== true
-  )
-    return null
+  const notice = useParkedNotice(row)
+  if (!notice.applies || notice.closed) return null
   return (
     <div
       role="status"
@@ -51,6 +52,11 @@ export function ParkedNotice({ row }: { row: DataKindRow | undefined }) {
       >
         {t('agentRepair.open')}
       </Button>
+      <CloseNotice
+        title={t('agentRepair.parked.title')}
+        onClose={notice.close}
+        className="mt-1"
+      />
     </div>
   )
 }

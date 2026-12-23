@@ -112,6 +112,55 @@ pub struct WorkingSetPage {
     pub next_cursor: Option<i64>,
 }
 
+const SIGNALS:&str = "SELECT p.id,p.canonical_url,p.url,COALESCE(p.registrable_domain,''),
+                (SELECT d.title FROM pages variant JOIN search_documents d ON d.page_id=variant.id
+                 WHERE variant.canonical_url=p.canonical_url ORDER BY d.newest_visit_ms DESC,d.page_id DESC LIMIT 1),
+                COALESCE((SELECT SUM(f.visible_visit_count) FROM pages variant JOIN search_document_profiles f ON f.page_id=variant.id WHERE variant.canonical_url=p.canonical_url LIMIT 1 OFFSET 0),0),
+                COALESCE((SELECT MAX(f.newest_visit_ms) FROM pages variant JOIN search_document_profiles f ON f.page_id=variant.id WHERE variant.canonical_url=p.canonical_url LIMIT 1 OFFSET 0),0),
+                EXISTS(SELECT 1 FROM star WHERE entity_kind='url' AND entity_key=p.canonical_url)
+                 OR EXISTS(SELECT 1 FROM star WHERE entity_kind='domain' AND entity_key=p.registrable_domain),
+                EXISTS(SELECT 1 FROM url_annotations WHERE canonical_url=p.canonical_url AND TRIM(notes)<>'')
+                 OR EXISTS(SELECT 1 FROM url_tags WHERE canonical_url=p.canonical_url)";
+
+fn candidate(
+    r: &vault_store::Row,
+    now_ms: i64,
+    config: &WorkingSetConfig,
+) -> vault_store::Result<(i64, WorkingSetCandidate)> {
+    let signals = CandidateSignals {
+        visit_count: r.get::<i64>(5)? as u32,
+        recent: r.get::<i64>(6)? >= recency_cutoff_ms(now_ms, config.recency_window_months),
+        starred: r.get::<i64>(7)? != 0,
+        annotated: r.get::<i64>(8)? != 0,
+    };
+    Ok((
+        r.get::<i64>(0)?,
+        WorkingSetCandidate {
+            canonical_url: r.get(1)?,
+            raw_url: Some(r.get(2)?),
+            domain: r.get(3)?,
+            title: r.get(4)?,
+            score: score_candidate(&signals, config),
+            signals,
+        },
+    ))
+}
+
+/// Use the same signals for a visit delta, seeking one representative per changed URL.
+pub(crate) fn changed_candidate(
+    s: &vault_store::Session<'_>,
+    key: &str,
+    now_ms: i64,
+) -> Result<WorkingSetCandidate> {
+    let config = WorkingSetConfig::default();
+    Ok(s.query_one(
+        &format!("{SIGNALS} FROM pages p WHERE p.canonical_url=?1 ORDER BY p.id LIMIT 1"),
+        [key],
+        |r| candidate(r, now_ms, &config),
+    )?
+    .1)
+}
+
 /// Enumerates canonical pages without limiting any signal's coverage.
 /// `now_ms` is Unix milliseconds. Reuse the ID cursor even when a page has no
 /// positive-scoring candidates; limits bound one read, never the reachable set.
@@ -126,25 +175,10 @@ pub fn select_working_set(
     let limit = limit.clamp(1, 4096);
     vault.read(vault_store::Db::Archive, move |s| {
         let mut page=s.query(
-            "SELECT p.id,p.canonical_url,p.url,COALESCE(p.registrable_domain,''),
-                (SELECT d.title FROM pages variant JOIN search_documents d ON d.page_id=variant.id
-                 WHERE variant.canonical_url=p.canonical_url ORDER BY d.newest_visit_ms DESC,d.page_id DESC LIMIT 1),
-                COALESCE((SELECT SUM(f.visible_visit_count) FROM pages variant JOIN search_document_profiles f ON f.page_id=variant.id WHERE variant.canonical_url=p.canonical_url LIMIT 1 OFFSET 0),0),
-                COALESCE((SELECT MAX(f.newest_visit_ms) FROM pages variant JOIN search_document_profiles f ON f.page_id=variant.id WHERE variant.canonical_url=p.canonical_url LIMIT 1 OFFSET 0),0),
-                EXISTS(SELECT 1 FROM star WHERE entity_kind='url' AND entity_key=p.canonical_url)
-                 OR EXISTS(SELECT 1 FROM star WHERE entity_kind='domain' AND entity_key=p.registrable_domain),
-                EXISTS(SELECT 1 FROM url_annotations WHERE canonical_url=p.canonical_url AND TRIM(notes)<>'')
-                 OR EXISTS(SELECT 1 FROM url_tags WHERE canonical_url=p.canonical_url)
-             FROM pages p WHERE p.id>?1
+            &format!("{SIGNALS} FROM pages p WHERE p.id>?1
                AND p.id=(SELECT MIN(variant.id) FROM pages variant WHERE variant.canonical_url=p.canonical_url LIMIT 1 OFFSET 0)
-             ORDER BY p.id LIMIT ?2",
-            vault_store::params![cursor.unwrap_or(0),limit as i64+1],|r| {
-                let signals=CandidateSignals {visit_count:r.get::<i64>(5)? as u32,
-                    recent:r.get::<i64>(6)?>=recency_cutoff_ms(now_ms,config.recency_window_months),
-                    starred:r.get::<i64>(7)?!=0,annotated:r.get::<i64>(8)?!=0};
-                Ok((r.get::<i64>(0)?,WorkingSetCandidate { canonical_url:r.get(1)?,raw_url:Some(r.get(2)?),
-                    domain:r.get(3)?,title:r.get(4)?,score:score_candidate(&signals,&config),signals }))
-            })?;
+             ORDER BY p.id LIMIT ?2"),
+            vault_store::params![cursor.unwrap_or(0),limit as i64+1],|r| candidate(r,now_ms,&config))?;
         let next_cursor=if page.len()>limit {page.pop();Some(page.last().unwrap().0)} else {None};
         let mut items:Vec<_>=page.into_iter().map(|(_,item)|item).filter(|row|row.score>0.0 && (row.signals.visit_count>0 || row.signals.starred || row.signals.annotated)).collect();
         items.sort_by(|a,b|b.score.total_cmp(&a.score).then_with(||a.canonical_url.cmp(&b.canonical_url)));

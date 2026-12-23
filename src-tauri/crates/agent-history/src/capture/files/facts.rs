@@ -9,7 +9,7 @@ use std::{
 
 /// Device and file number, length, modification and change times. Seconds and
 /// nanoseconds are kept separately so no platform timestamp is rounded.
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
     device: u64,
     file: u64,
@@ -19,8 +19,16 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    pub(crate) fn encode(&self) -> String {
+    fn encode(&self) -> String {
         serde_json::to_string(self).expect("integer file facts")
+    }
+
+    /// The Unix device number can change between backups of the same file.
+    pub(crate) fn matches_saved(&self, text: &str) -> bool {
+        let Ok(saved) = serde_json::from_str::<Self>(text) else { return false };
+        #[cfg(unix)]
+        let saved = Self { device: self.device, ..saved };
+        *self == saved
     }
 
     fn old_enough(&self, started: SystemTime) -> bool {

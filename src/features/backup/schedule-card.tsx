@@ -11,10 +11,13 @@
  */
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useNow } from '@/lib/hooks/use-now'
 import { useFormat, useI18n } from '@/lib/i18n'
 import {
@@ -31,6 +34,7 @@ import {
 } from '@/lib/queries/schedule'
 import type { ScheduleStatus } from '@/lib/types'
 import { formatInterval } from './interval'
+import { latestScheduledRun, useUnfinishedScheduledRun } from './scheduled-runs'
 import {
   frequencyForHours,
   frequencyHours,
@@ -80,43 +84,104 @@ const segmentClass =
 const SCHEDULED_KINDS: DataKindId[] = ['browsing', 'agent-history']
 
 /**
- * The last successful automatic backup: one line while one kind of data is
- * on, one per kind once more are (each has its own last success). A
- * schedule ledger from before kinds were recorded has only the shared time.
+ * The last automatic backup of each kind that is on, and how it ended. One
+ * that didn't finish says so and opens its run, with the last one that did
+ * beside it: showing only the last success under "last automatic backup"
+ * told a schedule whose every backup since had failed was fine (user
+ * 2026-12-19). One line per kind once more than one is on. A schedule
+ * ledger from before kinds were recorded has only the shared success time.
  */
 function LastAutomaticBackup({ status }: { status: ScheduleStatus }) {
   const { t } = useI18n()
-  const format = useFormat()
   const states = useDataKinds().data?.kinds
   const byKind = status.lastScheduledSuccessByKind ?? {}
   const on = SCHEDULED_KINDS.filter(
     (kind) => states?.find((row) => row.kind === kind)?.state === 'on',
   )
-  const time = (at: string | null | undefined) =>
-    at ? format.dayAndTime(at) : t('backupSchedule.lastRunNever')
   if (on.length < 2) {
     const only = on[0]
     const recorded = Object.keys(byKind).length > 0
     return (
-      <Row label={t('backupSchedule.lastRun')}>
-        {time(only && recorded ? byKind[only] : status.lastScheduledSuccessAt)}
-      </Row>
+      <KindLastBackup
+        status={status}
+        kind={only}
+        label={t('backupSchedule.lastRun')}
+        completeLabel={t('backupSchedule.lastComplete')}
+        complete={
+          only && recorded ? byKind[only] : status.lastScheduledSuccessAt
+        }
+      />
     )
   }
   return (
     <>
-      {on.map((kind) => (
-        <Row
-          key={kind}
-          label={t(
-            kind === 'browsing'
-              ? 'backupSchedule.lastRunKind.browsing'
-              : 'backupSchedule.lastRunKind.agent',
+      {on.map((kind) => {
+        const key = kind === 'browsing' ? 'browsing' : 'agent'
+        return (
+          <KindLastBackup
+            key={kind}
+            status={status}
+            kind={kind}
+            label={t(`backupSchedule.lastRunKind.${key}`)}
+            completeLabel={t(`backupSchedule.lastCompleteKind.${key}`)}
+            complete={byKind[kind]}
+          />
+        )
+      })}
+    </>
+  )
+}
+
+function KindLastBackup({
+  status,
+  kind,
+  label,
+  completeLabel,
+  complete,
+}: {
+  status: ScheduleStatus
+  kind: DataKindId | undefined
+  label: string
+  completeLabel: string
+  complete: string | null | undefined
+}) {
+  const { t } = useI18n()
+  const format = useFormat()
+  const time = (at: string | null | undefined) =>
+    at ? format.dayAndTime(at) : t('backupSchedule.lastRunNever')
+  const last = kind ? latestScheduledRun(status, kind) : null
+  // Its record opens only while the archive still has that run.
+  const unfinished = useUnfinishedScheduledRun(status, kind)
+  const link = unfinished && !unfinished.checking ? unfinished.link : null
+  const outcome = last?.result.outcome
+  // Recorded before attempts named their kinds: only the last success is known.
+  if (!last || outcome === 'success')
+    return <Row label={label}>{time(last ? last.at : complete)}</Row>
+  return (
+    <>
+      <Row label={label}>
+        <span className="inline-flex items-center gap-2">
+          <span>
+            {time(last.at)}
+            {' · '}
+            <span className="font-sans text-brand">
+              {t(
+                outcome === 'failed'
+                  ? 'backupSchedule.lastRunOutcome.failed'
+                  : outcome === 'interrupted'
+                    ? 'backupSchedule.lastRunOutcome.interrupted'
+                    : 'backupSchedule.lastRunOutcome.partial',
+              )}
+            </span>
+          </span>
+          {link && (
+            <Button size="xs" variant="outline" asChild>
+              <Link to={link}>{t('backupSchedule.seeRun')}</Link>
+            </Button>
           )}
-        >
-          {time(byKind[kind])}
-        </Row>
-      ))}
+        </span>
+      </Row>
+      <Row label={completeLabel}>{time(complete)}</Row>
     </>
   )
 }
@@ -145,6 +210,23 @@ export function ScheduleCard() {
   const next = nextScheduledBackupOfAny(status, now)
   const platform = normalizePlatform(status?.platform)
   const changeMode = applySupported && active ? 'update' : 'install'
+  // Closed, it stays away while the scheduler is in the same state.
+  const attention = useClosedNotice(
+    'schedule:attention',
+    status
+      ? applySupported && needsSchedulerReview(status)
+        ? status.installState
+        : null
+      : undefined,
+  )
+
+  function fixScheduler() {
+    setIntent(
+      status?.installState === 'legacy-install-detected'
+        ? { kind: 'legacy' }
+        : { kind: 'set', hours: savedHours, mode: 'reinstall' },
+    )
+  }
 
   function choose(choice: Choice) {
     if (choice === value) return
@@ -219,21 +301,30 @@ export function ScheduleCard() {
             {t(
               `backup.schedule.state.${installStates[status.installState] ?? 'manual'}`,
             )}
+            {/* Closing the box puts its words away, not the only repair. */}
+            {attention.closed && (
+              <Button
+                size="xs"
+                variant="outline"
+                className="ml-2 font-sans"
+                onClick={fixScheduler}
+              >
+                {t('backup.schedule.attention.repair')}
+              </Button>
+            )}
           </Row>
         </div>
       )}
-      {status && applySupported && needsSchedulerReview(status) && (
-        <Attention
-          status={status}
-          onFix={() =>
-            setIntent(
-              status.installState === 'legacy-install-detected'
-                ? { kind: 'legacy' }
-                : { kind: 'set', hours: savedHours, mode: 'reinstall' },
-            )
-          }
-        />
-      )}
+      {status &&
+        applySupported &&
+        needsSchedulerReview(status) &&
+        !attention.closed && (
+          <Attention
+            status={status}
+            onClose={attention.close}
+            onFix={fixScheduler}
+          />
+        )}
       {status && !applySupported && (
         <div className="flex flex-col gap-2 rounded-lg bg-muted p-3 text-[13px]">
           <span className="font-medium">
@@ -280,9 +371,11 @@ export function ScheduleCard() {
 function Attention({
   status,
   onFix,
+  onClose,
 }: {
   status: ScheduleStatus
   onFix: () => void
+  onClose: () => void
 }) {
   const { t } = useI18n()
   const body =
@@ -303,6 +396,11 @@ function Attention({
       <Button size="sm" variant="outline" onClick={onFix}>
         {t('backup.schedule.attention.repair')}
       </Button>
+      <CloseNotice
+        title={t('backup.schedule.attention.title')}
+        onClose={onClose}
+        className="mt-1"
+      />
     </div>
   )
 }

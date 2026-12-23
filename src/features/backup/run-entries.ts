@@ -34,11 +34,52 @@ export interface RunEntry {
   text: string
   evidence?: string
   action?: RunAction
+  /** The recorded code; empty for a sentence from before codes. */
+  code: string
+  /** The browser it is about, when it is about one. */
+  profileId?: string | null
+  /** A chosen browser the backup didn't save, or not all of (`Rule.missed`). */
+  missed: boolean
 }
 
 export interface RunEntries {
   warnings: RunEntry[]
   notes: RunEntry[]
+}
+
+/** Of recorded text on one line: an error can be a long chain of causes. */
+const LINE = 200
+
+/** Recorded text short enough for one line of a row or an alert. */
+export function clipRecorded(text: string) {
+  return text.length > LINE ? `${text.slice(0, LINE)}…` : text
+}
+
+/**
+ * An entry where there is one line for it (a task's row, a Home alert). A
+ * code this module has no sentence for shows a lead-in, which alone says
+ * nothing, so the recorded text follows it.
+ */
+export function entryLine(entry: RunEntry) {
+  return isWarning(entry.code) || isNote(entry.code) || !entry.evidence
+    ? entry.text
+    : `${entry.text} ${clipRecorded(entry.evidence)}`
+}
+
+/**
+ * What a run that didn't finish says for itself, most telling first: the
+ * error it stopped on, then the browsers it didn't save. One that names
+ * neither says what else it recorded.
+ */
+export function unfinishedReasons(
+  warnings: RunEntry[],
+  error: string | null | undefined,
+) {
+  const missed = warnings.filter((entry) => entry.missed)
+  return [
+    ...(error ? [clipRecorded(error)] : []),
+    ...(missed.length > 0 || error ? missed : warnings).map(entryLine),
+  ]
 }
 
 function evidenceOf(warning: BackupWarning, rule: Rule) {
@@ -56,9 +97,15 @@ function describeRunEntries(
   const described: RunEntries = { warnings: [], notes: [] }
   for (const warning of entries) {
     const params = values(warning)
+    const which = {
+      code: warning.code,
+      profileId: warning.profileId,
+      missed: false,
+    }
     if (isNote(warning.code)) {
       const rule: Rule = NOTES[warning.code]
       described.notes.push({
+        ...which,
         text: t(`backupRuns.notes.${warning.code}`, params),
         evidence: evidenceOf(warning, rule),
         action: rule.action,
@@ -66,17 +113,21 @@ function describeRunEntries(
     } else if (isWarning(warning.code)) {
       const rule: Rule = WARNINGS[warning.code]
       described.warnings.push({
+        ...which,
+        missed: rule.missed === true,
         text: t(`backupRuns.warnings.${warning.code}`, params),
         evidence: evidenceOf(warning, rule),
         action: rule.action,
       })
     } else if (warning.code.startsWith(PARSER_PREFIX)) {
       described.warnings.push({
+        ...which,
         text: t('backupRuns.warnings.parser'),
         evidence: warning.diagnostic ?? warning.message,
       })
     } else {
       described.warnings.push({
+        ...which,
         text: t('backupRuns.warnings.other'),
         evidence: warning.message,
       })

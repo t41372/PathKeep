@@ -8,12 +8,14 @@
 import { FolderSearch } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { CloseNotice } from '@/components/app/close-notice'
 import { Button } from '@/components/ui/button'
 import type {
   ProjectCard,
   ProjectList,
 } from '@/lib/backend-client/agent-projects'
 import type { AgentToolId } from '@/lib/backend-client/data-kinds'
+import { useClosedNotice } from '@/lib/closed-notices'
 import { useI18n } from '@/lib/i18n'
 import { useProjectList } from '@/lib/queries/agent-projects'
 import { PageRows } from './page-rows'
@@ -80,6 +82,21 @@ export function OtherCard({ all }: { all: ProjectList | undefined }) {
   }, [items, sort, locale, t])
   const shown = narrowed || showAll ? sorted : sorted.slice(0, FIRST)
   const pending = all?.pendingSuggestions ?? 0
+  // Closed, the strip comes back when the count of suggestions changes; the
+  // review it opened stays by the title, since it is the only way there.
+  const suggestions = useClosedNotice(
+    'agent-projects:suggestions',
+    all === undefined ? undefined : pending > 0 ? String(pending) : null,
+  )
+  const openReview = () =>
+    setSearch(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        next.set('review', '1')
+        return next
+      },
+      { replace: true },
+    )
 
   return (
     <DropArea id="other" over="other" zone="other" className="rounded-xl">
@@ -94,6 +111,16 @@ export function OtherCard({ all }: { all: ProjectList | undefined }) {
           <span className="text-[12.5px] text-muted-foreground tabular">
             {list.data ? list.data.matching : ''}
           </span>
+          {pending > 0 && suggestions.closed && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="ml-auto text-muted-foreground"
+              onClick={openReview}
+            >
+              {t('agentProjects.other.reviewSuggestions', { count: pending })}
+            </Button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
           <ProjectSearch
@@ -106,28 +133,20 @@ export function OtherCard({ all }: { all: ProjectList | undefined }) {
           <StatusToggle value={status} onChange={setStatus} />
           <SortMenu value={sort} onChange={setSort} />
         </div>
-        {pending > 0 && (
+        {pending > 0 && !suggestions.closed && (
           <div className="mx-4 mb-2 flex items-center gap-2 rounded-md bg-brand-soft px-3 py-2 text-[12.5px]">
             <FolderSearch className="size-4 text-brand" aria-hidden />
             <span className="flex-1">
               {t('agentProjects.other.suggestions', { count: pending })}
             </span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                setSearch(
-                  (previous) => {
-                    const next = new URLSearchParams(previous)
-                    next.set('review', '1')
-                    return next
-                  },
-                  { replace: true },
-                )
-              }
-            >
+            <Button size="xs" variant="outline" onClick={openReview}>
               {t('agentProjects.other.review')}
             </Button>
+            <CloseNotice
+              title={t('agentProjects.other.suggestions', { count: pending })}
+              onClose={suggestions.close}
+              className="-my-1 self-center p-0.5"
+            />
           </div>
         )}
         <div className="px-1.5 pb-1.5">

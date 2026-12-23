@@ -362,6 +362,9 @@ pub fn save_user_config_with_vault(
         )?;
         return Err(error.context("syncing AI queue controls with the updated Settings"));
     }
+    if let Some(vault) = vault {
+        crate::intelligence::reconcile_content_fetch(vault, &previous_config, &next_config)?;
+    }
     // A new Insights time zone rebuilds Insights in it now, not at the next backup. A build
     // running meanwhile is followed by one in the new zone when it ends (the intelligence drain).
     if previous_config.insights_time_zone != next_config.insights_time_zone
