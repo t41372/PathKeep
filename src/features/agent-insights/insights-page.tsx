@@ -11,7 +11,7 @@
  * and putting the cards in order. Not responsible for: reading the report
  * (`use-report.ts`) or what a card draws (each card's file).
  */
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { FluidPage } from '@/components/app/fluid-page'
 import { PageHeader } from '@/components/app/section-card'
 import { AgentBackupButton } from '@/features/agent-backup/backup-button'
@@ -22,6 +22,7 @@ import { useInsightsZone } from '@/features/insights/zone'
 import type { EquivalentReading } from '@/lib/backend-client/agent-insights'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
+import { useAgentKind } from '@/lib/queries/agent-backup'
 import { useProjectList } from '@/lib/queries/agent-projects'
 import { CostCard, MethodNote } from './cost-card'
 import { KpiRow } from './kpi-row'
@@ -63,8 +64,7 @@ const IDLE = {
 export default function AgentInsightsPage() {
   const { t } = useI18n()
   const zone = useInsightsZone().shown
-  const backup = useAgentBackupState()
-  const { readable } = backup
+  const { readable } = useAgentKind()
   const { scope, preferences, setRange, toggleTool, setProject, clearFilters } =
     useScope()
   const save = useSavePreferences()
@@ -90,41 +90,12 @@ export default function AgentInsightsPage() {
 
   return (
     <FluidPage>
-      <PageHeader
-        title={
-          <>
-            {t('agentInsights.title')}
-            {scope && (
-              <span className="ml-1 text-[18px] font-normal tracking-normal text-muted-foreground">
-                {t(windowKey(scope.range))}
-              </span>
-            )}
-          </>
-        }
-        subtitle={
-          <span className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
-            {scope?.projectId && (
-              <ProjectLine project={project} onClear={() => setProject(null)} />
-            )}
-            {readable && <AgentBackupStatusLine {...backup} />}
-          </span>
-        }
-        actions={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {scope && (
-              <>
-                <RangeToggle range={scope.range} onRange={setRange} />
-                <FilterButton
-                  scope={scope}
-                  project={project}
-                  onTool={toggleTool}
-                  onProject={setProject}
-                />
-              </>
-            )}
-            {readable && <AgentBackupButton {...backup} />}
-          </div>
-        }
+      <Header
+        scope={scope}
+        project={project}
+        onRange={setRange}
+        onTool={toggleTool}
+        onProject={setProject}
       />
       <HomeAlerts space="agent" />
       {report.started?.firstBackupRunning && (
@@ -156,6 +127,62 @@ export default function AgentInsightsPage() {
         />
       )}
     </FluidPage>
+  )
+}
+
+/** On its own: it follows a running backup's progress, and the report doesn't. */
+function Header({
+  scope,
+  project,
+  onRange,
+  onTool,
+  onProject,
+}: {
+  scope: Scope | null
+  project: ComponentProps<typeof FilterButton>['project']
+  onRange: ComponentProps<typeof RangeToggle>['onRange']
+  onTool: ComponentProps<typeof FilterButton>['onTool']
+  onProject: ComponentProps<typeof FilterButton>['onProject']
+}) {
+  const { t } = useI18n()
+  const backup = useAgentBackupState()
+  return (
+    <PageHeader
+      title={
+        <>
+          {t('agentInsights.title')}
+          {scope && (
+            <span className="ml-1 text-[18px] font-normal tracking-normal text-muted-foreground">
+              {t(windowKey(scope.range))}
+            </span>
+          )}
+        </>
+      }
+      subtitle={
+        <span className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
+          {scope?.projectId && (
+            <ProjectLine project={project} onClear={() => onProject(null)} />
+          )}
+          {backup.readable && <AgentBackupStatusLine {...backup} />}
+        </span>
+      }
+      actions={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {scope && (
+            <>
+              <RangeToggle range={scope.range} onRange={onRange} />
+              <FilterButton
+                scope={scope}
+                project={project}
+                onTool={onTool}
+                onProject={onProject}
+              />
+            </>
+          )}
+          {backup.readable && <AgentBackupButton {...backup} />}
+        </div>
+      }
+    />
   )
 }
 

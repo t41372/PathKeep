@@ -390,6 +390,8 @@ export function useAgentBackupSync(
         // a finished backup changes them; a start or a task action does not, and each read
         // walks every file.
         void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard })
+        // The next scheduled backup counts from the last one that finished.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.schedule })
         finished.current(event)
       },
       catalogChanged: () =>

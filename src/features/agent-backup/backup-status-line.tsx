@@ -38,8 +38,9 @@ export function AgentBackupStatusLine({
     ? (outcomes[lastFinished.result] ?? outcomes.failed)
     : null
   const next = nextScheduledBackup(schedule.data, now, 'agent-history')
+  const paused = running?.state === 'paused'
   const text = running
-    ? t('shell.backup.running')
+    ? t(paused ? 'shell.backup.paused' : 'shell.backup.running')
     : [
         outcome && lastFinished
           ? t(outcome.words, {
@@ -67,7 +68,7 @@ export function AgentBackupStatusLine({
         className={cn(
           'size-[7px] shrink-0 rounded-full',
           running
-            ? 'animate-pulse bg-brand'
+            ? cn('bg-brand', !paused && 'animate-pulse')
             : (outcome?.dot ?? 'bg-muted-foreground/50'),
         )}
       />
