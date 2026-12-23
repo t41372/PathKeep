@@ -282,7 +282,11 @@ for (const path of PAGES) {
 
     // The demo: on a screen wide enough for the app it has loaded into its
     // window, scaled to fit, and drawn a screen; a phone keeps the picture
-    // and says why. (`demo/check.ts` checks the app inside.)
+    // and says why. (`demo/check.ts` checks the app inside.) Waited for in
+    // view, where a visitor looks at it: WebKit draws nothing in a frame that
+    // is off the screen, so one still loading when the page has scrolled past
+    // comes up only once it is back.
+    await page.locator('.demo__shot').scrollIntoViewIfNeeded()
     await page
       .locator('.demo__shot .shot__window.is-live')
       .waitFor({ timeout: 15_000 })
