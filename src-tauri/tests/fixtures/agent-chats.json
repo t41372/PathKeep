@@ -11,6 +11,7 @@
         {
           "id": "chat-1",
           "harness": "pi",
+          "tool": "pi",
           "project": {
             "id": "project-1",
             "label": "project",
@@ -47,6 +48,7 @@
     },
     "response": {
       "viewToken": "1:0",
+      "tools": ["pi"],
       "savedChildren": 0,
       "savedOnlyInPathKeep": 0,
       "folderCount": 1,
@@ -73,6 +75,7 @@
             {
               "text": "Look at the image",
               "highlight": [12, 17],
+              "recordOccurrence": 0,
               "range": [12, 17],
               "role": "user",
               "part": 0,
@@ -95,6 +98,7 @@
       {
         "type": "progress",
         "payload": {
+          "phase": "delivering",
           "pass": 1,
           "scanned": 1,
           "total": 1,
@@ -109,6 +113,7 @@
             {
               "text": "Look at the image",
               "highlight": [12, 17],
+              "recordOccurrence": 0,
               "range": [12, 17],
               "role": "user",
               "part": 0,
@@ -140,6 +145,7 @@
       "summary": {
         "id": "chat-1",
         "harness": "pi",
+        "tool": "pi",
         "project": {
           "id": "project-1",
           "label": "project",
@@ -532,6 +538,7 @@
       "summary": {
         "id": "chat-1",
         "harness": "pi",
+        "tool": "pi",
         "project": {
           "id": "project-1",
           "label": "project",
