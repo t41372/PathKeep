@@ -196,7 +196,7 @@ export function ReaderHeader({
       {summary.onlyInPathKeep && (
         <p className="rounded-md bg-muted px-2.5 py-1.5 text-[12.5px] text-foreground">
           {t('agentReader.header.onlyInPathKeep', {
-            tool: toolLabel(t, summary.harness),
+            tool: toolLabel(t, summary.tool),
             time:
               summary.lastSavedAt === null
                 ? '–'

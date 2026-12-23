@@ -8,8 +8,7 @@
  */
 import { toast } from 'sonner'
 import { toolName } from '@/features/data-kinds/tools'
-import type { TokenKinds } from '@/lib/backend-client/agent-chats'
-import type { AgentToolId } from '@/lib/backend-client/data-kinds'
+import type { ChatToolId, TokenKinds } from '@/lib/backend-client/agent-chats'
 import { describeError } from '@/lib/errors'
 import type { Formatters, MessageKey, Translator } from '@/lib/i18n'
 import { isMacOsHost } from '@/lib/runtime'
@@ -40,7 +39,7 @@ export function tokensText(t: Translator, f: Formatters, count: number) {
   return t('agentReader.rows.tokens', { count: f.compact(count) })
 }
 
-export function toolLabel(t: Translator, tool: AgentToolId) {
+export function toolLabel(t: Translator, tool: ChatToolId) {
   return t(toolName(tool))
 }
 
