@@ -51,8 +51,6 @@ export interface SearchState {
   phase: SearchPhase
   /** What the running search is doing: making the index, or looking for words or near ones. */
   stage: SearchStage | null
-  /** While it makes the index: how far that is, when the total is known. */
-  indexing: number | null
   /** What the words were read as, once it started. */
   understood: UnderstoodQuery | null
   /** Nothing has the words as typed: what it looked for instead. */
@@ -87,7 +85,6 @@ export interface SearchState {
 const initial: SearchState = {
   phase: 'starting',
   stage: null,
-  indexing: null,
   understood: null,
   spellings: [],
   total: null,
@@ -214,13 +211,8 @@ export function useChatSearch(request: SearchRequest | null, rerun = 0) {
           break
         }
         case 'progress': {
-          const { phase: stage = null, indexed, indexTotal } = event.payload
           schedule({
-            stage,
-            indexing:
-              stage === 'preparingIndex' && indexed !== undefined && indexTotal
-                ? Math.min(1, indexed / indexTotal)
-                : null,
+            stage: event.payload.phase ?? null,
             scanned: event.payload.scanned,
             // Unknown until the pool is: keep what `started` said.
             ...(event.payload.total === null

@@ -50,6 +50,8 @@ function statusText(
     return t('agentSearch.preparing.status')
   if (state.phase === 'searching' && state.stage === 'similarSpellings')
     return t('agentSearch.similar.looking')
+  if (state.phase === 'searching' && state.stage === 'matching')
+    return t('agentSearch.status.starting')
   const matches = t('agentSearch.status.matches', {
     count: state.hits,
     shown: f.number(state.hits),
@@ -351,11 +353,11 @@ export function SearchResults({
   const status = statusText(t, f, state)
   const announced = useAnnounced(status, !running)
   const preparing = running && state.stage === 'preparingIndex'
-  const progress = preparing
-    ? (state.indexing ?? 0) * 100
-    : state.total
+  // Before it goes through the conversations it can't say how far it is.
+  const progress =
+    state.stage === 'delivering' && state.total
       ? Math.min(100, (state.scanned / state.total) * 100)
-      : 0
+      : null
   const { spellings } = state
   const open = useCallback(
     (card: SearchCard, snippet: SearchMatch | null) =>

@@ -189,9 +189,6 @@ export type SearchFrame =
         hits: number
         /** What it is doing; absent in find. */
         phase?: SearchPhase
-        /** While `preparingIndex`: how much of the new index is made. */
-        indexed?: number
-        indexTotal?: number | null
       }
     >
   | Frame<

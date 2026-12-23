@@ -205,7 +205,7 @@ test('the preview has the exact word, and opening it lights that one', async ({
     const text = range.endContainer.textContent ?? ''
     return text.slice(range.endOffset, range.endOffset + 9)
   })
-  expect(after).toBe(' newer?')
+  expect(after).toBe(' is newer')
   await testInfo.attach('the exact word lit', {
     body: await page.screenshot(),
     contentType: 'image/png',

@@ -2,7 +2,8 @@
  * Checks the page's own search of the conversations (`words.ts`) while the
  * recording is made: asks the real backend for every word said in them, and
  * a few things no single word stands for, and stops the recording if one
- * answer differs (a card, a count, a snippet, a place, their order).
+ * answer differs (what the query was read as, a card, a count, a snippet,
+ * a place, their order).
  *
  * Responsible for: what is asked, and what an answer says once it has
  * ended. Not responsible for: reaching the backend (`record.ts`).
@@ -16,7 +17,8 @@ import type {
   SearchRole,
 } from '@/lib/backend-client/agent-search'
 import { canonical } from './shards.ts'
-import { findInTalks, searchTalks, type Listed, type Talk } from './words.ts'
+import type { Dictionaries } from './query.ts'
+import { wordSearch, type Listed, type Talk } from './words.ts'
 
 /**
  * Frames arrive in pieces and some twice; this is what the screen ends
@@ -24,6 +26,7 @@ import { findInTalks, searchTalks, type Listed, type Talk } from './words.ts'
  */
 function ended(frames: SearchFrame[], apart: Set<string>) {
   const cards = new Map<string, SearchCard>()
+  const readAs: object[] = []
   const places = new Map<string, SearchMatch>()
   let end = { hits: 0, conversations: 0 }
   for (const { type, payload } of frames) {
@@ -32,6 +35,8 @@ function ended(frames: SearchFrame[], apart: Set<string>) {
     else if (type === 'matches')
       for (const match of payload.items)
         places.set(String(match.position), match)
+    else if (type === 'started') readAs.push(payload.understood)
+    else if (type === 'spellings') readAs.push(payload.changes)
     else if (type === 'finished') end = { ...payload }
     else if (type === 'error')
       throw new Error(`A search ended with ${payload.code}.`)
@@ -45,7 +50,7 @@ function ended(frames: SearchFrame[], apart: Set<string>) {
     const at = x.findIndex((value, i) => value !== y[i])
     return at < 0 ? x.length - y.length : x[at] - (y[at] ?? -1)
   })
-  return { totals: [end], cards: [...cards.values()], places: inOrder }
+  return { readAs, totals: [end], cards: [...cards.values()], places: inOrder }
 }
 
 /** The first way the page's answer differs from the app's, in words. */
@@ -55,7 +60,7 @@ function difference(
   apart: Set<string>,
 ): string | null {
   const [a, b] = [ended(page, apart), ended(app, apart)]
-  for (const kind of ['totals', 'cards', 'places'] as const)
+  for (const kind of ['readAs', 'totals', 'cards', 'places'] as const)
     for (let i = 0; i < Math.max(a[kind].length, b[kind].length); i += 1) {
       const [one, other] = [canonical(a[kind][i]), canonical(b[kind][i])]
       if (one !== other)
@@ -69,6 +74,7 @@ const harder: {
   query: string
   roles?: SearchRole[]
   filters?: SearchRequest['filters']
+  order?: SearchRequest['order']
 }[] = [
   { query: 'retry attempt' },
   { query: 'cargo test' },
@@ -83,6 +89,24 @@ const harder: {
   { query: '/\\d{3,}/' },
   { query: '記帳本' },
   { query: '記' },
+  { query: '记账本' },
+  { query: '本記帳' },
+  { query: '記 帳' },
+  { query: 'recip' },
+  { query: '"recip"' },
+  { query: 'RÉCIPES' },
+  { query: 'soda OR brood' },
+  { query: 'the -bread' },
+  { query: 'the -"no brood"' },
+  { query: 'recipies' },
+  { query: 'recipies OR carog' },
+  { query: '"recipies"' },
+  { query: 'zzzz' },
+  { query: 'intitle:the' },
+  { query: 'the after:2020' },
+  { query: 'the before:2020-01-01' },
+  { query: 'the', order: 'relevance' },
+  { query: 'recip', order: 'relevance' },
   { query: 'cargo', roles: ['agent'] },
   { query: 'systemctl', roles: ['user'] },
   { query: 'the', roles: ['thinking'] },
@@ -98,25 +122,33 @@ const harder: {
  * names the conversations the app reads more of than the recording holds.
  */
 export async function compareWithBackend({
+  dictionaries,
   talks,
   listed,
   apart,
   zone,
   ask,
 }: {
+  dictionaries: Dictionaries
   talks: Talk[]
   listed: Listed
   apart: Set<string>
   zone: string
   ask: (command: string, request: object) => Promise<SearchFrame[]>
 }) {
+  const { searchTalks, findInTalks } = wordSearch(dictionaries)
   const differ: string[] = []
   let asked = 0
   const note = (request: object, way: string | null) => {
     asked += 1
     if (way) differ.push(`${canonical(request)}: ${way}`)
   }
-  const search = async ({ query, roles, filters }: (typeof harder)[number]) => {
+  const search = async ({
+    query,
+    roles,
+    filters,
+    order,
+  }: (typeof harder)[number]) => {
     const request: SearchRequest = {
       query,
       roles: roles ?? ['user', 'agent', 'thinking'],
@@ -127,6 +159,7 @@ export async function compareWithBackend({
         timeZone: zone,
         ...filters,
       },
+      ...(order && { order }),
     }
     const app = await ask('search_agent_conversations', request)
     const page = searchTalks(talks, request, listed)
@@ -153,7 +186,7 @@ export async function compareWithBackend({
       parts.flatMap(({ text }) => wordsIn(text.slice(0, 400))),
     )
     for (const query of [...its].slice(0, 150)) await find({ id, query })
-    for (const { query } of harder) await find({ id, query })
+    for (const { query, order } of harder) if (!order) await find({ id, query })
   }
   for (const query of said) await search({ query })
   for (const one of harder) await search(one)

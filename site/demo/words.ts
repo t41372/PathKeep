@@ -6,9 +6,9 @@
  * with the real backend's, word by word (`answers.ts`).
  *
  * Responsible for: what a search and a find answer, and where in its
- * conversation a place found is. Not responsible for: reading the
- * recording's files or playing the frames (`backend.ts`), or search by
- * meaning, which needs a model.
+ * conversation a place found is. Not responsible for: what the words of a
+ * query match (`query.ts`), reading the recording's files or playing the
+ * frames (`backend.ts`), or search by meaning, which needs a model.
  */
 import type {
   ChatHeader,
@@ -25,8 +25,17 @@ import type {
   SearchFrame,
   SearchMatch,
   SearchRequest,
+  SpellingChange,
 } from '@/lib/backend-client/agent-search'
 import type { RecordedCall } from './backend'
+import {
+  queryReader,
+  similarTo,
+  type Dictionaries,
+  type Found,
+  type Place,
+  type Query,
+} from './query.ts'
 import { canonical } from './shards.ts'
 
 /** The reads worked out here. */
@@ -112,19 +121,7 @@ export function listedIn(calls: RecordedCall[]): Listed {
   return (filters) => lists.get(filter(filters)) ?? null
 }
 
-/** A query the app refuses before it searches, with its code. */
-export class BadQuery extends Error {
-  code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-  }
-}
-
-/** Where a match is: the part's place in the list, and its string indexes. */
-type Place = { part: number; from: number; to: number }
-/** The same in UTF-8 bytes of the part too, as the backend counts. */
+/** A match with its range in UTF-8 bytes of the part, as the backend counts. */
 type Hit = Place & { range: [number, number] }
 
 const encoder = new TextEncoder()
@@ -143,104 +140,51 @@ function inBytes(parts: string[], places: Place[]): Hit[] {
   })
 }
 
-const cjk =
-  '\\u2e80-\\u2fff\\u3040-\\u30ff\\u31f0-\\u31ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff\\u{20000}-\\u{323af}'
-const letter = '[\\p{Alphabetic}\\p{N}_]'
-/** Runs of letters, digits and `_`; a Chinese, Japanese or Korean one alone. */
-const word = new RegExp(
-  `(?=[${cjk}])${letter}|(?:(?![${cjk}])${letter})+`,
-  'gu',
-)
-const wordsOf = (text: string) =>
-  [...text.matchAll(word)].map((match) => ({
-    text: match[0].toLowerCase(),
-    from: match.index,
-    to: match.index + match[0].length,
-  }))
-
 /**
- * Reads a query: a /pattern/, a "phrase", or words that must all be in one
- * record, each of which then counts wherever it is.
+ * The match with a little of the text around it, on one line, and every one
+ * of `matches` that is in there.
  */
-function reader(query: string): (parts: string[]) => Hit[] {
-  const places = placesOf(query)
-  return (parts) => inBytes(parts, places(parts))
-}
-
-function placesOf(query: string): (parts: string[]) => Place[] {
-  const asked = query.trim()
-  const pattern = /^\/(.*)\/$/s.exec(asked)?.[1]
-  if (pattern !== undefined) {
-    let compiled: RegExp
-    try {
-      compiled = new RegExp(pattern, 'giu')
-    } catch {
-      throw new BadQuery('invalid_regex', 'invalid search regular expression')
-    }
-    return (parts) =>
-      parts.flatMap((text, part) =>
-        [...text.matchAll(compiled)].map((match) => ({
-          part,
-          from: match.index,
-          to: match.index + match[0].length,
-        })),
-      )
-  }
-  const phrase = /^"(.*)"$/s.exec(asked)?.[1]
-  const wanted = wordsOf(phrase ?? asked).map((one) => one.text)
-  if (wanted.length === 0)
-    throw new BadQuery(
-      'invalid_input',
-      'invalid input: enter a word, phrase or /regex/',
-    )
-  if (phrase !== undefined)
-    return (parts) =>
-      parts.flatMap((text, part) => {
-        const words = wordsOf(text)
-        return words.flatMap(({ from }, at) =>
-          wanted.every((one, i) => words[at + i]?.text === one)
-            ? [{ part, from, to: words[at + wanted.length - 1].to }]
-            : [],
-        )
-      })
-  const distinct = new Set(wanted)
-  return (parts) => {
-    const hits = parts.flatMap((text, part) =>
-      wordsOf(text)
-        .filter((one) => distinct.has(one.text))
-        .map((one) => ({ ...one, part })),
-    )
-    return new Set(hits.map((one) => one.text)).size === distinct.size
-      ? hits.map(({ part, from, to }) => ({ part, from, to }))
-      : []
-  }
-}
-
-/** The match with a little of the text around it, on one line. */
-function snippet(text: string, { from, to }: Hit) {
+function snippet(text: string, { from, to }: Place, matches: Place[] = []) {
   // 36 characters before and 60 after; one can take two of a string's units.
   const before = [...text.slice(Math.max(0, from - 2 * 37), from)]
   const match = [...text.slice(from, to)]
   const after = [...text.slice(to, to + 2 * 61)]
   let out = before.length > 36 ? '…' : ''
-  const add = (characters: string[]) => {
-    for (const one of characters)
+  /** Where each character of the text begins in `out`, in bytes. */
+  const begins = new Map<number, number>()
+  const add = (characters: string[], at: number) => {
+    for (const one of characters) {
+      begins.set(at, bytes(out))
+      at += one.length
       if (!/\s/.test(one)) out += one
       else if (!out.endsWith(' ')) out += ' '
+    }
     return bytes(out)
   }
-  const start = add(before.slice(-36))
-  let end = add(match.slice(0, 120))
+  const shown = before.slice(-36)
+  const start = add(shown, from - shown.join('').length)
+  let end = add(match.slice(0, 120), from)
   if (match.length > 120) end = bytes((out += '…'))
-  add(after.slice(0, 60))
+  const rest = after.slice(0, 60)
+  begins.set(to + rest.join('').length, add(rest, to))
   if (after.length > 60) out += '…'
-  return { text: out, highlight: [start, end] as [number, number] }
+  return {
+    text: out,
+    highlight: [start, end] as [number, number],
+    highlights: matches.flatMap((one): [number, number][] => {
+      const [a, b] = [begins.get(one.from), begins.get(one.to)]
+      return a === undefined || b === undefined ? [] : [[a, b]]
+    }),
+  }
 }
 
 type Said = {
   role: SearchMatch['role']
   fold: SearchMatch['fold']
   text: string
+  /** Which part of the row says it, and where in that part, in bytes. */
+  part: number
+  at: number
 }
 
 /** The command a shell call ran; null for a call to any other tool. */
@@ -261,25 +205,27 @@ function saidIn({ header }: Talk, row: ChatRow): Said[] {
   // An agent wrote its subagents' prompts.
   const asked =
     row.sender === 'person' || (row.sender === 'program' && !header.parentId)
-  return row.parts.flatMap((part): Said[] => {
-    const { kind, text } = part
+  return row.parts.flatMap(({ kind, text }, part): Said[] => {
+    const whole = { text, part, at: 0 }
     if (row.role === 'user')
-      return asked ? [{ role: 'user', fold: null, text }] : []
+      return asked ? [{ role: 'user', fold: null, ...whole }] : []
     if (row.role === 'bashExecution')
-      return kind === 'callInput' ? [{ role: 'user', fold: null, text }] : []
-    if (kind === 'thinking') return [{ role: 'thinking', fold: kind, text }]
+      return kind === 'callInput'
+        ? [{ role: 'user', fold: null, ...whole }]
+        : []
+    if (kind === 'thinking') return [{ role: 'thinking', fold: kind, ...whole }]
     if (kind === 'text')
       return row.role === 'assistant'
-        ? [{ role: 'agent', fold: null, text }]
+        ? [{ role: 'agent', fold: null, ...whole }]
         : []
     // DeepSeek Harness writes a call twice: proposed, then run.
     const command =
       kind === 'callInput' && row.kind !== 'assistant/message'
         ? commandOf(text)
         : null
-    return command === null
-      ? []
-      : [{ role: 'agent', fold: null, text: command }]
+    if (command === null) return []
+    const at = bytes(text.slice(0, Math.max(0, text.indexOf(command))))
+    return [{ role: 'agent', fold: null, text: command, part, at }]
   })
 }
 
@@ -295,7 +241,10 @@ const shown = (text: string) =>
     .replace(/\n\s*\n/g, '\n')
 
 /** A part as find reads it: everything on the screen, folded or not. */
-function partOf(row: ChatRow, { kind, text }: ChatPart): Said {
+function partOf(
+  row: ChatRow,
+  { kind, text }: ChatPart,
+): Omit<Said, 'part' | 'at'> {
   if (kind === 'thinking') return { role: kind, fold: kind, text }
   if (kind !== 'text') return { role: 'tool', fold: 'tool', text }
   return row.role === 'user'
@@ -334,16 +283,27 @@ type Payload<Type> = Extract<SearchFrame, { type: Type }>['payload']
 function frames(
   searched: number,
   filtered: boolean,
+  { understood }: Query,
   found: { hits: number; conversations: number },
   middle:
     | { type: 'groups'; payload: Payload<'groups'> }
     | { type: 'matches'; payload: Payload<'matches'> },
+  retried: { changes: SpellingChange[] } | null = null,
 ): SearchFrame[] {
   const answer = [
     {
       type: 'started',
-      payload: { total: searched, indexLag: 0, indexedThrough: null, filtered },
+      payload: {
+        total: searched,
+        indexLag: 0,
+        indexedThrough: null,
+        filtered,
+        understood,
+      },
     },
+    ...(retried && retried.changes.length > 0
+      ? [{ type: 'spellings', payload: retried }]
+      : []),
     middle,
     {
       type: 'finished',
@@ -353,6 +313,7 @@ function frames(
         filtered,
         indexLag: 0,
         complete: true,
+        similarSpellings: retried !== null,
         partlyRead: { conversations: 0, folders: 0 },
       },
     },
@@ -363,131 +324,306 @@ function frames(
   )
 }
 
-/** A search of every conversation; null when the filter is not recorded. */
-export function searchTalks(
-  talks: Talk[],
-  { query, roles, filters }: SearchRequest,
-  listed: Listed,
-): SearchFrame[] | null {
-  const find = reader(query)
-  const kept = listed(filters)
-  if (!kept) return null
-  const cards = talks
-    .filter(({ header }) => !header.parentId && kept.has(header.summary.id))
-    .sort(
-      (a, b) =>
-        (b.header.summary.lastActivityAt ?? 0) -
-        (a.header.summary.lastActivityAt ?? 0),
-    )
-    .map((root): SearchCard => {
-      const { summary } = root.header
-      let hits = 0
-      let titleHit = false
-      const snippets: SearchMatch[] = []
-      for (const { talk, path } of family(talks, root)) {
-        const inTitle = find([talk.header.summary.title ?? '']).length
-        hits += inTitle
-        titleHit ||= inTitle > 0
-        for (const row of talk.rows) {
-          const said = saidIn(talk, row).filter((one) =>
-            (roles as string[]).includes(one.role),
-          )
-          for (const hit of find(said.map((one) => one.text))) {
-            hits += 1
-            if (snippets.length === 3) continue
-            const { text, role, fold } = said[hit.part]
-            snippets.push({
-              ...snippet(text, hit),
-              range: hit.range,
-              role,
-              part: null,
-              occurrence: hits,
-              address: { ...addressOf(talk, row), nativeId: null },
-              subagentId: path.at(-1) ?? null,
-              path,
-              fold,
-            })
-          }
-        }
-      }
-      return {
-        id: summary.id,
-        title: summary.title,
-        harness: summary.harness,
-        project: summary.project,
-        lastActivityAt: summary.lastActivityAt,
-        onlyInPathKeep: summary.onlyInPathKeep,
-        archived: summary.archived,
-        hits,
-        titleHit,
-        snippets,
-      }
-    })
-    .filter((card) => card.hits > 0)
-  const filtered =
-    roles.length < 3 ||
-    Boolean(filters.harnesses?.length || filters.flags?.length) ||
-    Boolean(filters.projectId || filters.day) ||
-    (filters.range ?? 'all') !== 'all'
-  return frames(
-    kept.size,
-    filtered,
-    {
-      hits: cards.reduce((sum, card) => sum + card.hits, 0),
-      conversations: cards.length,
-    },
-    { type: 'groups', payload: { items: cards } },
+/** Whether a conversation's last day is within `after:` and `before:`. */
+function within(
+  at: number | null,
+  { after, before }: Query['understood'],
+  timeZone: string | undefined,
+): boolean {
+  if (!after && !before) return true
+  if (at === null) return false
+  // `sv` writes a date as the search does: 2026-12-23.
+  const day = new Date(at).toLocaleDateString('sv', { timeZone })
+  const written = (one: string) => one.replaceAll('/', '-')
+  return (
+    (!after || day >= written(after)) &&
+    (!before || day.slice(0, before.length) <= written(before))
   )
 }
 
-/** Every place in one conversation and its subagents, in the order shown. */
-export function findInTalks(
-  talks: Talk[],
-  { id, query, leaf }: FindRequest,
-): SearchFrame[] | null {
-  const find = reader(query)
-  const root = talks.find(({ header }) => header.summary.id === id)
-  // Another version of a conversation is not in the recording.
-  if (!root || leaf != null) return null
-  const items = family(talks, root).flatMap(({ talk, path }, member) => {
-    const subagentId = path.at(-1) ?? null
-    const title = subagentId ? (talk.header.summary.title ?? '') : ''
-    const inTitle = find([title]).map((hit): SearchMatch => ({
-      ...snippet(title, hit),
-      range: hit.range,
-      role: 'title',
-      part: null,
-      address: null,
-      subagentId,
-      path,
-      fold: 'subagent',
-      position: [member, 0, hit.range[0]],
-    }))
-    const sources = [...new Set(talk.rows.map((row) => row.sourceId))]
-    const inRows = talk.rows.flatMap((row) => {
-      const parts = row.parts.map((part) => partOf(row, part))
-      return find(parts.map((one) => one.text)).map((hit): SearchMatch => {
-        const { text, role, fold } = parts[hit.part]
-        const source = sources.indexOf(row.sourceId) + 1
-        return {
-          ...snippet(text, hit),
+/** What one conversation, its subagents included, answers a query with. */
+interface Answer {
+  card: SearchCard
+  exact: boolean
+  instead: Found['instead']
+}
+
+/** Search and find, given the tables that make 说话 and 說話 one word. */
+export function wordSearch(dictionaries: Dictionaries) {
+  const { read, wordsOf } = queryReader(dictionaries)
+
+  function answerOf(
+    talks: Talk[],
+    root: Talk,
+    query: Query,
+    roles: SearchRequest['roles'],
+  ): Answer | null {
+    const { summary } = root.header
+    const inTitle = query.title?.(summary.title ?? '')
+    if (inTitle?.places.length === 0) return null
+    let hits = 0
+    let titleHit = false
+    let exact = false
+    const titles: Place[] = []
+    const instead = [...(inTitle?.instead ?? [])]
+    /** The snippets with the exact words come before the others. */
+    const snippets: { exact: SearchMatch[]; other: SearchMatch[] } = {
+      exact: [],
+      other: [],
+    }
+    const take = (found: Found) => {
+      hits += found.places.length
+      exact ||= found.exact
+      instead.push(...found.instead)
+    }
+    if (!query.body && inTitle) {
+      take(inTitle)
+      titleHit = true
+      titles.push(...inTitle.places)
+    }
+    for (const { talk, path } of query.body ? family(talks, root) : []) {
+      const named = query.find([talk.header.summary.title ?? ''])
+      take(named)
+      titleHit ||= named.places.length > 0
+      if (path.length === 0) titles.push(...named.places)
+      for (const row of talk.rows) {
+        const said = saidIn(talk, row)
+        const asked = said.filter((one) =>
+          (roles as string[]).includes(one.role),
+        )
+        const found = query.find(asked.map((one) => one.text))
+        const { places } = found
+        if (places.length === 0) continue
+        const best = Math.max(
+          0,
+          places.findIndex((one) => one.exact),
+        )
+        const [hit] = inBytes(
+          asked.map((one) => one.text),
+          [places[best]],
+        )
+        const { text, role, fold } = asked[hit.part]
+        // The reader finds in everything said, whatever was asked for here.
+        const everywhere = query.find(said.map((one) => one.text)).places
+        const shown: SearchMatch = {
+          ...snippet(
+            text,
+            hit,
+            places.filter((one) => one.part === hit.part),
+          ),
           range: hit.range,
           role,
-          part: hit.part,
-          position: [member, source, row.ordinal, hit.part, hit.range[0]],
-          address: { ...addressOf(talk, row), nativeId: row.nativeId },
-          subagentId,
+          part: null,
+          occurrence: hits + best + 1,
+          recordOccurrence: Math.max(
+            0,
+            everywhere.findIndex(
+              (one) =>
+                said[one.part] === asked[hit.part] && one.from === hit.from,
+            ),
+          ),
+          address: { ...addressOf(talk, row), nativeId: null },
+          subagentId: path.at(-1) ?? null,
           path,
           fold,
         }
+        snippets[hit.exact ? 'exact' : 'other'].push(shown)
+        take(found)
+      }
+    }
+    if (hits === 0) return null
+    const shown = [...snippets.exact, ...snippets.other].slice(0, 3)
+    const card: SearchCard = {
+      id: summary.id,
+      title: summary.title,
+      harness: summary.harness,
+      tool: summary.tool,
+      project: summary.project,
+      lastActivityAt: summary.lastActivityAt,
+      onlyInPathKeep: summary.onlyInPathKeep,
+      archived: summary.archived,
+      hits,
+      titleHit,
+      titleHighlights: inBytes([summary.title ?? ''], titles).map(
+        (one) => one.range,
+      ),
+      shownHits: shown.reduce(
+        (sum, one) => sum + (one.highlights?.length ?? 0),
+        titles.length,
+      ),
+      snippets: shown,
+    }
+    return { card, exact: exact && (inTitle?.exact ?? true), instead }
+  }
+
+  /** A search of every conversation; null when the filter is not recorded. */
+  function searchTalks(
+    talks: Talk[],
+    { query: typed, roles, filters, order }: SearchRequest,
+    listed: Listed,
+  ): SearchFrame[] | null {
+    const query = read(typed)
+    const kept = listed(filters)
+    if (!kept) return null
+    const roots = talks
+      .filter(
+        ({ header: { parentId, summary } }) =>
+          !parentId &&
+          kept.has(summary.id) &&
+          within(summary.lastActivityAt, query.understood, filters.timeZone),
+      )
+      .sort(
+        (a, b) =>
+          (b.header.summary.lastActivityAt ?? 0) -
+          (a.header.summary.lastActivityAt ?? 0),
+      )
+    const answersTo = (asked: Query) =>
+      roots
+        .map((root) => answerOf(talks, root, asked, roles))
+        .filter((one) => one !== null)
+    let answers = answersTo(query)
+    let retried: { changes: SpellingChange[] } | null = null
+    if (answers.length === 0 && query.correctable.length > 0) {
+      const known = new Set(
+        talks
+          .flatMap((talk) => [
+            ...wordsOf(talk.header.summary.title ?? ''),
+            ...talk.rows.flatMap((row) =>
+              saidIn(talk, row)
+                .filter((one) => (roles as string[]).includes(one.role))
+                .flatMap((one) => wordsOf(one.text)),
+            ),
+          ])
+          .map((one) => one.whole),
+      )
+      for (const distance of [1, 2])
+        if (answers.length === 0)
+          answers = answersTo(
+            read(typed, similarTo(query.correctable, known, distance)),
+          )
+      // Only the words that led to something, each once, in order.
+      const used = new Map<string, Set<string>>()
+      for (const [from, to] of answers.flatMap((one) => one.instead))
+        used.set(from, (used.get(from) ?? new Set()).add(to))
+      retried = {
+        changes: [...used]
+          .map(([from, to]) => ({ from, to: [...to].sort() }))
+          .sort((a, b) => (a.from < b.from ? -1 : 1)),
+      }
+    }
+    if (order === 'relevance')
+      answers.sort(
+        (a, b) =>
+          Number(b.exact) - Number(a.exact) ||
+          Number(b.card.titleHit) - Number(a.card.titleHit),
+      )
+    const { after, before } = query.understood
+    const filtered =
+      roles.length < 3 ||
+      Boolean(filters.harnesses?.length || filters.flags?.length) ||
+      Boolean(filters.projectId || filters.day || after || before) ||
+      (filters.range ?? 'all') !== 'all'
+    return frames(
+      after || before ? roots.length : kept.size,
+      filtered,
+      query,
+      {
+        hits: answers.reduce((sum, { card }) => sum + card.hits, 0),
+        conversations: answers.length,
+      },
+      { type: 'groups', payload: { items: answers.map(({ card }) => card) } },
+      retried,
+    )
+  }
+
+  /** Every place in one conversation and its subagents, in the order shown. */
+  function findInTalks(
+    talks: Talk[],
+    { id, query: typed, leaf, spellings }: FindRequest,
+  ): SearchFrame[] | null {
+    const query = read(typed, spellings)
+    const root = talks.find(({ header }) => header.summary.id === id)
+    // Another version of a conversation is not in the recording.
+    if (!root || leaf != null) return null
+    const items = family(talks, root).flatMap(({ talk, path }, member) => {
+      const subagentId = path.at(-1) ?? null
+      const title = subagentId ? (talk.header.summary.title ?? '') : ''
+      const inTitle = inBytes([title], query.find([title]).places).map(
+        (hit, i): SearchMatch => {
+          const { text, highlight } = snippet(title, hit)
+          return {
+            text,
+            highlight,
+            range: hit.range,
+            role: 'title',
+            part: null,
+            recordOccurrence: i,
+            address: null,
+            subagentId,
+            path,
+            fold: 'subagent',
+            position: [member, 0, hit.range[0]],
+          }
+        },
+      )
+      const sources = [...new Set(talk.rows.map((row) => row.sourceId))]
+      const inRows = talk.rows.flatMap((row) => {
+        const parts = row.parts.map((part) => partOf(row, part))
+        const texts = parts.map((one) => one.text)
+        const { places } = query.find(texts)
+        if (places.length === 0) return []
+        const hits = inBytes(texts, places)
+        const numbers = numbersOf(hits, row, saidIn(talk, row))
+        return hits.map((hit, i): SearchMatch => {
+          const { role, fold } = parts[hit.part]
+          const { text, highlight } = snippet(texts[hit.part], hit)
+          const source = sources.indexOf(row.sourceId) + 1
+          return {
+            text,
+            highlight,
+            range: hit.range,
+            role,
+            part: hit.part,
+            recordOccurrence: numbers[i],
+            position: [member, source, row.ordinal, hit.part, hit.range[0]],
+            address: { ...addressOf(talk, row), nativeId: row.nativeId },
+            subagentId,
+            path,
+            fold,
+          }
+        })
       })
+      return [...inTitle, ...inRows]
     })
-    return [...inTitle, ...inRows]
-  })
-  return frames(
-    1,
-    false,
-    { hits: items.length, conversations: items.length > 0 ? 1 : 0 },
-    { type: 'matches', payload: { items, hits: items.length } },
+    return frames(
+      1,
+      false,
+      query,
+      { hits: items.length, conversations: items.length > 0 ? 1 : 0 },
+      { type: 'matches', payload: { items, hits: items.length } },
+    )
+  }
+
+  return { searchTalks, findInTalks }
+}
+
+/**
+ * Each match's number in its record, which a search result opens it by:
+ * what was said comes first, then what a tool put in or gave back.
+ */
+function numbersOf(hits: Hit[], row: ChatRow, said: Said[]): number[] {
+  const isSaid = ({ part, range }: Hit) =>
+    said.some(
+      (one) =>
+        one.part === part &&
+        one.at <= range[0] &&
+        range[1] <= one.at + bytes(one.text),
+    )
+  const inOrder = said.every(
+    ({ part, text }, i) => part === i && text === row.parts[part].text,
   )
+  if (inOrder) return hits.map((_, i) => i)
+  const first = hits.filter(isSaid).length
+  let [a, b] = [0, first]
+  return hits.map((hit) => (isSaid(hit) ? a++ : b++))
 }

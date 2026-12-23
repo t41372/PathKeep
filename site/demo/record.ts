@@ -877,7 +877,20 @@ for (const id of conversationIds) {
     return conversations.find((one) => one.nativeSessionId === nativeId)!.id
   }
   const { branch, codexResumed, copies } = agents.scenes
+  const dictionary = (file: string) =>
+    readFileSync(
+      path.join(
+        repo,
+        'src-tauri/crates/vault-search-text/vendor/opencc/dictionary',
+        file,
+      ),
+      'utf8',
+    )
   await compareWithBackend({
+    dictionaries: {
+      characters: dictionary('TSCharacters.txt'),
+      phrases: dictionary('TWPhrasesRev.txt'),
+    },
     talks: conversationIds
       .map((id) =>
         talkOf(
