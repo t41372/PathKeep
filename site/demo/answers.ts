@@ -69,6 +69,17 @@ function difference(
   return null
 }
 
+/** An answer, or the code it was refused with, before a frame was sent. */
+async function answerOf<T>(read: () => T | Promise<T>) {
+  try {
+    return { frames: await read() }
+  } catch (error) {
+    const { code } = error as { code?: string }
+    if (!code) throw error
+    return { refused: code }
+  }
+}
+
 /** Searches no single word stands for; each is also found in one conversation. */
 const harder: {
   query: string
@@ -102,6 +113,11 @@ const harder: {
   { query: 'recipies OR carog' },
   { query: '"recipies"' },
   { query: 'zzzz' },
+  { query: '-bread' },
+  { query: '""' },
+  { query: '_' },
+  { query: '/(/' },
+  { query: 'the after:soon' },
   { query: 'intitle:the' },
   { query: 'the after:2020' },
   { query: 'the before:2020-01-01' },
@@ -139,8 +155,25 @@ export async function compareWithBackend({
   const { searchTalks, findInTalks } = wordSearch(dictionaries)
   const differ: string[] = []
   let asked = 0
-  const note = (request: object, way: string | null) => {
+  const compare = async (
+    request: object,
+    look: () => SearchFrame[] | null,
+    command: string,
+    without: Set<string>,
+  ) => {
+    const app = await answerOf(() => ask(command, request))
+    const page = await answerOf(look)
     asked += 1
+    let way: string | null
+    if (app.refused || page.refused)
+      way =
+        app.refused === page.refused
+          ? null
+          : `${page.refused ?? 'answered'}, the app ${app.refused ?? 'answered'}`
+    else
+      way = page.frames
+        ? difference(page.frames, app.frames!, without)
+        : 'not in the recording'
     if (way) differ.push(`${canonical(request)}: ${way}`)
   }
   const search = async ({
@@ -161,15 +194,20 @@ export async function compareWithBackend({
       },
       ...(order && { order }),
     }
-    const app = await ask('search_agent_conversations', request)
-    const page = searchTalks(talks, request, listed)
-    note(request, page ? difference(page, app, apart) : 'no such list recorded')
+    await compare(
+      request,
+      () => searchTalks(talks, request, listed),
+      'search_agent_conversations',
+      apart,
+    )
   }
-  const find = async (request: FindRequest) => {
-    const app = await ask('find_in_agent_conversation', request)
-    const page = findInTalks(talks, request)
-    note(request, page && difference(page, app, new Set()))
-  }
+  const find = (request: FindRequest) =>
+    compare(
+      request,
+      () => findInTalks(talks, request),
+      'find_in_agent_conversation',
+      new Set(),
+    )
 
   const wordsIn = (text: string) =>
     text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []
