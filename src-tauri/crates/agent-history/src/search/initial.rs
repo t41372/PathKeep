@@ -64,7 +64,7 @@ impl Archive {
         Ok(())
     }
     fn prepare_retained_index(&self, resume: bool, token: &CancelToken) -> Result<()> {
-        use vault_store::{Db, Priority};
+        use vault_store::Db;
         let missing = !self.search_path.try_exists()?;
         let pending = self.store.read(Db::AgentHistoryReadModel, |s| {
             s.query_one(
@@ -83,24 +83,50 @@ impl Archive {
                 _ => return Ok(()),
             }
         }
-        if missing && !pending {
-            self.store.write(Db::AgentHistoryReadModel, Priority::Batch, |s| {
+        self.synchronize_search_with_cancel(&|| token.check().is_err())?;
+        if pending {
+            self.clear_search_intent()?;
+        }
+        Ok(())
+    }
+
+    /// The same build may be started by a backup or the visibility worker.
+    /// Record intent under the writer gate before either can remove v4.
+    pub(super) fn save_search_intent(&self) -> Result<()> {
+        self.store.write(
+            vault_store::Db::AgentHistoryReadModel,
+            vault_store::Priority::Batch,
+            |s| {
                 s.execute(
                     "INSERT OR IGNORE INTO ah_meta(key,value) VALUES('initial_search_pending','1')",
                     (),
                 )?;
                 Ok(())
-            })?;
-        }
-        self.synchronize_search_with_cancel(&|| token.check().is_err())?;
-        if missing || pending {
-            self.store.write(Db::AgentHistoryReadModel, Priority::Batch, |s| {
+            },
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn clear_search_intent(&self) -> Result<()> {
+        self.store.write(
+            vault_store::Db::AgentHistoryReadModel,
+            vault_store::Priority::Batch,
+            |s| {
                 s.execute("DELETE FROM ah_meta WHERE key='initial_search_pending'", ())?;
                 Ok(())
-            })?;
+            },
+        )?;
+        Ok(())
+    }
+
+    /// An explicit retry after a failed upgrade should not require relocking.
+    pub fn retry_search_preparation(self: &Arc<Self>) -> Result<()> {
+        if self.initial_search.state.lock().unwrap().retry {
+            self.prepare_visible_search()?;
         }
         Ok(())
     }
+
     /// Reader repair binds both database files. Initial search publishes its selectors
     /// into the same read model, so its last write must precede the reviewed checkpoint.
     pub fn wait_for_search_preparation(&self, cancel: &CancelToken) -> Result<()> {
@@ -122,6 +148,30 @@ impl Archive {
     }
 }
 impl InitialSearch {
+    /// Waiting belongs to the request. Cancelling it leaves the archive's
+    /// owner free to finish rebuilding for subsequent callers.
+    pub(super) fn wait_for_stream(
+        &self,
+        cancel: &CancelToken,
+        mut progress: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
+        loop {
+            cancel.check()?;
+            let state = self.state.lock().unwrap();
+            if state.active.is_none() {
+                return if state.retry { Err(crate::Error::IndexPrepareFailed) } else { Ok(()) };
+            }
+            drop(state);
+            progress()?;
+            let state = self.state.lock().unwrap();
+            if state.active.is_some() {
+                drop(
+                    self.ready.wait_timeout(state, std::time::Duration::from_millis(100)).unwrap(),
+                );
+            }
+        }
+    }
+    #[cfg(test)]
     pub(super) fn wait(&self) {
         drop(self.ready.wait_while(self.state.lock().unwrap(), |s| s.active.is_some()).unwrap());
     }

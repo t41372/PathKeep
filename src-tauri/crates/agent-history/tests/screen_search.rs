@@ -957,22 +957,13 @@ fn several_words_count_from_the_index_like_reading_every_record() {
         true,
         vec![
             s("agent", "alpha gamma tool", 3),
-            s("agent", "alpha gamma tool", 4),
             s("thinking", "alpha thought", 5),
+            s("user", "alpha gamma Alpha", 7),
         ],
     );
-    let codex_card = (
-        "codex alpha only".to_owned(),
-        2,
-        false,
-        vec![s("user", "gamma and alpha", 1), s("user", "gamma and alpha", 2)],
-    );
-    let grown_card = (
-        "grown before".to_owned(),
-        2,
-        false,
-        vec![s("user", "gamma after alpha", 1), s("user", "gamma after alpha", 2)],
-    );
+    let codex_card =
+        ("codex alpha only".to_owned(), 2, false, vec![s("user", "gamma and alpha", 1)]);
+    let grown_card = ("grown before".to_owned(), 2, false, vec![s("user", "gamma after alpha", 1)]);
     let expected = (vec![main_card, codex_card.clone(), grown_card], 3, 22);
     for query in ["alpha gamma", "gamma alpha", "gamma alpha alpha"] {
         assert_eq!(run(query, all.clone(), json!({})), expected, "{query}");
@@ -983,13 +974,13 @@ fn several_words_count_from_the_index_like_reading_every_record() {
         user_only.0[0].3,
         vec![
             s("user", "alpha gamma Alpha", 3),
-            s("user", "alpha gamma Alpha", 4),
-            s("user", "alpha gamma Alpha", 5)
+            s("user", "gamma ALPHA alpha", 6),
+            s("user", "alpha, gamma.", 9)
         ],
     );
     assert_eq!((user_only.1, user_only.2), (3, 18));
     // One record's words in two roles: with one left out, that record doesn't match.
-    let command = vec![s("agent", "alpha gamma tool", 3), s("agent", "alpha gamma tool", 4)];
+    let command = vec![s("agent", "alpha gamma tool", 3)];
     assert_eq!(
         run("alpha gamma", json!(["agent"]), json!({})),
         (vec![("Alpha gamma plan".to_owned(), 6, true, command.clone())], 1, 6),
@@ -1224,14 +1215,14 @@ fn phrases_count_from_the_index_like_reading_every_record() {
         "Alpha gamma plan".to_owned(),
         5,
         true,
-        vec![s("user", first, 2), s("user", first, 3), s("agent", "alpha gamma tool", 4)],
+        vec![s("user", first, 2), s("agent", "alpha gamma tool", 4)],
     );
     let codex_card =
         ("gamma and alpha".to_owned(), 1, false, vec![s("user", "alpha gamma codex", 1)]);
     let found = run("\"alpha gamma\"", all.clone(), json!({}));
     assert_eq!((found.0.len(), found.1, found.2), (4, 4, 27));
     assert_eq!((&found.0[0], &found.0[3]), (&main_card, &codex_card));
-    // The fillers' snippets, each the part around its occurrence.
+    // Two hits per filler. A single preview marks both and the next starts at 3.
     for (card, (title, hits)) in found.0[1..3].iter().zip([("Counted", 14), ("Grown", 7)]) {
         let shown: Vec<_> = card
             .3
@@ -1240,7 +1231,7 @@ fn phrases_count_from_the_index_like_reading_every_record() {
             .collect();
         assert_eq!(
             (card.0.as_str(), card.1, card.2, shown),
-            (title, hits, false, vec![("user", true, 1), ("user", true, 2), ("user", true, 3)]),
+            (title, hits, false, vec![("user", true, 1), ("user", true, 3), ("user", true, 5)]),
         );
     }
     let only_title =

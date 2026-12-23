@@ -136,47 +136,53 @@ function textOf(conversation) {
 }
 
 /**
- * Han, kana and Hangul: the ranges the app's search tokenizer
- * (agent-history's `search/tokenizer.rs`) takes one character at a time.
+ * Check values within a single native record. Omit JSON keys such as
+ * cache_creation and output_tokens. Keep unspaced expressions together
+ * and allow punctuation between their CJK characters.
  */
-const CJK =
-  /([\u2e80-\u2fff\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{323af}])/u
-
-/**
- * The terms the app's Agent search splits text into: runs of letters,
- * digits and `_`, with each CJK character a term of its own.
- */
-function searchTerms(text) {
-  const terms = new Set()
-  for (const [run] of text.matchAll(/[\p{L}\p{N}_]+/gu))
-    for (const part of run.split(CJK)) if (part) terms.add(part)
-  return terms
+function recordText(line) {
+  return line
+    .replace(/"[^"]*"\s*:/gu, ' ')
+    .normalize('NFKC')
+    .replace(/_/gu, '')
 }
 
-/**
- * A made-up word is in one conversation because nothing else could say it;
- * a real word could turn up anywhere, and search would then find it in two
- * places. So each must be in its own conversation's files and no other's,
- * and no other conversation may hold all of its search terms either, since
- * search finds words that are apart. Whole files are read, field names
- * included, which is stricter than search.
- */
+function unitPattern(unit) {
+  const words =
+    unit
+      .normalize('NFKC')
+      .replace(/_/gu, '')
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  const gap = '[^\\p{L}\\p{N}]'
+  const pieces = words.map((word) =>
+    /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(
+      word,
+    )
+      ? [...word].join(gap + '*')
+      : word,
+  )
+  return new RegExp(pieces.join(gap + '+'), 'u')
+}
+
 function checkNaturals(ctx) {
   const texts = ctx.conversations.map((c) => {
     const text = textOf(c)
-    return { key: c.key, text, terms: searchTerms(text) }
+    return { key: c.key, text, records: text.split('\n').map(recordText) }
   })
   const own = new Map(texts.map((t) => [t.key, t.text]))
   const problems = []
   for (const [natural, owner] of ctx.naturals) {
     if (!own.get(owner).includes(natural))
       problems.push(`${owner} never says "${natural}"`)
-    const terms = [...searchTerms(natural)]
+    const units = natural.split(/\s+/u).map(unitPattern)
     const others = texts
       .filter(
         (t) =>
           t.key !== owner &&
-          (t.text.includes(natural) || terms.every((x) => t.terms.has(x))),
+          (t.text.includes(natural) ||
+            t.records.some((record) =>
+              units.every((unit) => unit.test(record)),
+            )),
       )
       .map((t) => t.key)
     if (others.length > 0)

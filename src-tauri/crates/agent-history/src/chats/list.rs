@@ -1,6 +1,7 @@
 //! Live keyset paging over published root summaries. Marks are joined at read
 //! time so rename, archive and restore take effect on the next request.
-use crate::{Archive, Error, Harness, Result, query::operation};
+use super::tool::{TOOL, Tool};
+use crate::{Archive, Error, Result, query::operation};
 use chrono::{Days, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,7 @@ pub enum Flag {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ListQuery {
-    pub harnesses: Vec<Harness>,
+    pub harnesses: Vec<Tool>,
     pub project_id: Option<String>,
     pub flags: Vec<Flag>,
     pub sort: Sort,
@@ -83,7 +84,7 @@ pub(crate) fn project_chip(r: &vault_store::Row, column: usize) -> vault_store::
 }
 fn row(r: &vault_store::Row) -> vault_store::Result<Value> {
     Ok(
-        json!({"id":r.get::<String>(0)?,"harness":r.get::<String>(1)?,"project":project_chip(r,2)?,"title":r.get::<Option<String>>(3)?,
+        json!({"id":r.get::<String>(0)?,"harness":r.get::<String>(1)?,"tool":r.get::<String>(21)?,"project":project_chip(r,2)?,"title":r.get::<Option<String>>(3)?,
         "titleSource":r.get::<String>(4)?,"startedAt":r.get::<Option<i64>>(5)?,"lastActivityAt":r.get::<Option<i64>>(6)?,"starred":r.get::<i64>(7)?!=0,
         "archived":r.get::<i64>(8)?!=0,"trashed":r.get::<Option<i64>>(9)?.is_some(),"onlyInPathKeep":r.get::<i64>(10)?!=0,"childCount":r.get::<i64>(11)?,
         "messages":r.get::<i64>(12)?,"turns":r.get::<i64>(13)?,"agentMs":r.get::<Option<i64>>(19)?,"summedAgentMs":r.get::<Option<i64>>(14)?,"ownAgentMs":r.get::<Option<i64>>(20)?,"tokensTotal":r.get::<Option<i64>>(15)?,
@@ -91,7 +92,8 @@ fn row(r: &vault_store::Row) -> vault_store::Result<Value> {
     )
 }
 pub(super) fn summary(tx: &Session<'_>, id: &str) -> vault_store::Result<Option<Value>> {
-    tx.query_one(&format!("SELECT {FIELDS}{JOIN} WHERE s.id=?1 AND s.live=1"), [id], row).optional()
+    tx.query_one(&format!("SELECT {FIELDS},{TOOL}{JOIN} WHERE s.id=?1 AND s.live=1"), [id], row)
+        .optional()
 }
 pub(crate) fn recent_days(zone_name: Option<String>) -> Result<(i64, i64)> {
     let q = ListQuery { time_zone: zone_name, range: Some("30d".into()), ..Default::default() };
@@ -110,6 +112,25 @@ fn midnight(day: NaiveDate, tz: Tz) -> Result<i64> {
         .find_map(|m| tz.from_local_datetime(&(start + chrono::Duration::minutes(m))).earliest())
         .map(|t| t.timestamp_millis())
         .ok_or_else(|| Error::InvalidInput("local date outside range".into()))
+}
+/// Operators apply to last activity, using the same local midnights as list filters.
+pub(crate) fn search_dates(
+    q: &ListQuery,
+    after: Option<&str>,
+    before: Option<&str>,
+) -> Result<(Option<i64>, Option<i64>)> {
+    let tz = zone(q)?;
+    let lo = after
+        .and_then(vault_search_text::parse_query_days)
+        .map(|(d, _)| midnight(d, tz))
+        .transpose()?;
+    let hi = before
+        .and_then(vault_search_text::parse_query_days)
+        .map(|(_, d)| {
+            midnight(d.succ_opt().ok_or_else(|| Error::InvalidInput("invalid date".into()))?, tz)
+        })
+        .transpose()?;
+    Ok((lo, hi))
 }
 fn interval(q: &ListQuery, tz: Tz) -> Result<Option<(i64, i64)>> {
     let today = Utc::now().with_timezone(&tz).date_naive();
@@ -169,11 +190,8 @@ impl Filter {
         let mut sql = String::from(if search { "s.root=1" } else { "s.live=1 AND s.root=1" });
         let mut args = vec![];
         if !q.harnesses.is_empty() {
-            sql.push_str(&format!(
-                " AND s.harness IN ({})",
-                vec!["?"; q.harnesses.len()].join(",")
-            ));
-            args.extend(q.harnesses.iter().map(|h| Sql::Text(h.to_string())));
+            sql.push_str(&format!(" AND {TOOL} IN ({})", vec!["?"; q.harnesses.len()].join(",")));
+            args.extend(q.harnesses.iter().map(|h| Sql::Text(h.id().into())));
         }
         if let Some(p) = &q.project_id {
             sql.push_str(" AND s.project_id=coalesce((SELECT project FROM ah_project_folder WHERE path=?),?)");
@@ -333,7 +351,7 @@ impl Archive {
                 let mut out=vec![];
                 for (folder,count,_,chip) in groups{
                     let mut args=f.args.clone();args.push(folder.clone().map(Sql::Text).unwrap_or(Sql::Null));
-                    let items=tx.query(&format!("SELECT {FIELDS}{JOIN} WHERE {} AND s.project_id IS ? ORDER BY s.{column} DESC LIMIT 3",f.sql),args,row)?;
+                    let items=tx.query(&format!("SELECT {FIELDS},{TOOL}{JOIN} WHERE {} AND s.project_id IS ? ORDER BY s.{column} DESC LIMIT 3",f.sql),args,row)?;
                     out.push(json!({"project":chip,"count":count,"remaining":count-items.len() as i64,"items":items}));
                 }
                 return Ok(json!({"groups":out,"items":[],"nextCursor":next,"viewToken":view_token}))
@@ -341,7 +359,7 @@ impl Archive {
             let mut args=f.args.clone();
             let seek=if let Some(k)=key{args.push(Sql::Text(k));format!(" AND s.{column}<?")}else{String::new()};
             args.push(Sql::Integer(limit as i64+1));
-            let mut rows=tx.query(&format!("SELECT {FIELDS},s.{column}{JOIN} WHERE {}{seek} ORDER BY s.{column} DESC LIMIT ?",f.sql),args,|r|Ok((row(r)?,r.get::<String>(21)?)))?;
+            let mut rows=tx.query(&format!("SELECT {FIELDS},{TOOL},s.{column}{JOIN} WHERE {}{seek} ORDER BY s.{column} DESC LIMIT ?",f.sql),args,|r|Ok((row(r)?,r.get::<String>(22)?)))?;
             let more=rows.len()>limit;rows.truncate(limit);
             let next=more.then(||encode(rows.last().unwrap().1.clone()));
             let mut groups=vec![];let mut items=vec![];

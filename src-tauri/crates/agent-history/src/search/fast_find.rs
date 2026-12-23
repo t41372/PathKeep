@@ -3,7 +3,7 @@
 use super::{
     delivery::{AFTER, BEFORE, Delivery, Group},
     evidence::FindLine,
-    expression::{Expression, display_part},
+    expression::display_part,
     schema::EventSource,
     stream::Scan,
 };
@@ -38,6 +38,11 @@ impl Scan<'_> {
     ) -> Result<()> {
         let (a, expr, roles, cancel) = (self.archive, self.expr, self.roles, self.cancel);
         let job = JobControl { cancel: cancel.clone(), ..Default::default() };
+        // Tool evidence can invalidate a negative clause. Do not emit a hit
+        // which the final pass might have to retract.
+        if !expr.body.plan.excluded.is_empty() {
+            return Ok(());
+        }
         let mut line = FindLine::new(a, source, leaf)?;
         let mut addresses = FindAddress::default();
         let mut locations = Vec::new();
@@ -50,11 +55,7 @@ impl Scan<'_> {
                 let whole = loc.offset == 0 && loc.bytes == span.text.len();
                 // Regex engines can choose a different (earlier, overlapping) match
                 // with more input. Markdown also needs the complete part to render.
-                if !whole
-                    && (matches!(expr, Expression::Regex(_))
-                        || matches!(expr, Expression::Words(w) if w.terms.len() > 1)
-                        || loc.kind == PartKind::Text && !loc.user)
-                {
+                if !whole && (expr.body.needs_whole() || loc.kind == PartKind::Text && !loc.user) {
                     continue;
                 }
                 let part = display_part(loc.kind, loc.user, span.text);
@@ -68,10 +69,13 @@ impl Scan<'_> {
                 parts.iter().enumerate().map(|(i, p)| (i, p.text.as_str())).collect::<Vec<_>>();
             // Resolve the physical address lazily, once per matching record.
             let mut id = None;
-            expr.visit(&readable, cancel, |i, range| {
+            let matches = expr.body.matches(&readable, cancel)?;
+            for (occurrence, m) in matches.iter().enumerate() {
+                let i = m.part;
+                let range = m.range.clone();
                 let (loc, whole) = locations[i];
                 if !whole && !exact_context(&parts[i].text, &range, loc) {
-                    return Ok(());
+                    continue;
                 }
                 if admitted.is_none() {
                     let (native, rank) =
@@ -91,11 +95,12 @@ impl Scan<'_> {
                             index: loc.part,
                             offset: loc.offset,
                             range,
+                            occurrence,
+                            matches: &matches,
                         },
                     )?;
                 }
-                Ok(())
-            })?;
+            }
             parts.clear();
             locations.clear();
             out.progress(Some(group))

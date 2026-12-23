@@ -25,7 +25,8 @@
 
 use super::search_lexical::{normalized_compact_filter_terms, normalized_filter_terms};
 use crate::utils::local_day_range_ms;
-use chrono::NaiveDate;
+use vault_search_text::parse_query_days;
+pub(crate) use vault_search_text::split_operator;
 
 /// Parsed local-history equivalent of Google-style advanced search operators.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -154,68 +155,8 @@ pub(crate) fn parse_history_search_query(raw: &str) -> ParsedHistorySearchQuery 
     parsed
 }
 
-pub(crate) fn tokenize_query(raw: &str) -> Vec<QueryToken> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut quote_start = None;
-    let mut characters = raw.chars().peekable();
-
-    while let Some(character) = characters.next() {
-        match character {
-            '"' | '“' | '”' => {
-                if quoted {
-                    quoted = false;
-                    continue;
-                }
-                if current.is_empty() || current == "-" || current.ends_with(':') {
-                    quote_start.get_or_insert(current.len());
-                    quoted = true;
-                    continue;
-                }
-                current.push(character);
-            }
-            '\\' if quoted => {
-                if let Some(next) = characters.next() {
-                    current.push(next);
-                }
-            }
-            character if character.is_whitespace() && !quoted => {
-                push_token(&mut tokens, &mut current, quote_start);
-                quote_start = None;
-            }
-            _ => current.push(character),
-        }
-    }
-    push_token(&mut tokens, &mut current, quote_start);
-    tokens
-}
-
-fn push_token(tokens: &mut Vec<QueryToken>, current: &mut String, quote_start: Option<usize>) {
-    let value = current.trim();
-    if !value.is_empty() {
-        tokens.push(QueryToken { value: value.to_string(), quote_start });
-    }
-    current.clear();
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QueryToken {
-    pub value: String,
-    /// Byte offset of the first quoted run, so parsers can separate syntax from text.
-    /// Zero quotes the whole token; one after a minus quotes excluded text.
-    pub quote_start: Option<usize>,
-}
-
-pub(crate) fn split_operator(value: &str) -> (Option<String>, &str) {
-    let Some(separator) = value.find(':') else {
-        return (None, value);
-    };
-    let operator = value[..separator].trim().to_ascii_lowercase();
-    if operator.is_empty() || !operator.chars().all(|character| character.is_ascii_alphabetic()) {
-        return (None, value);
-    }
-    (Some(operator), value[separator + 1..].trim())
+pub(crate) fn tokenize_query(raw: &str) -> Vec<vault_search_text::QueryToken> {
+    vault_search_text::tokenize_query(raw, vault_search_text::Quotes::Browser)
 }
 
 fn normalized_keyword_text(terms: Vec<String>) -> Option<String> {
@@ -294,18 +235,4 @@ fn parse_after_date(raw: &str) -> Option<i64> {
 fn parse_before_date(raw: &str) -> Option<i64> {
     let (_, last) = parse_query_days(raw)?;
     Some(local_day_range_ms(last)?.1)
-}
-
-/// The first and last day a date operand names: one day, or a whole year.
-fn parse_query_days(raw: &str) -> Option<(NaiveDate, NaiveDate)> {
-    let trimmed = raw.trim().replace('/', "-");
-    if trimmed.len() == 4 && trimmed.chars().all(|character| character.is_ascii_digit()) {
-        let year = trimmed.parse::<i32>().ok()?;
-        return Some((
-            NaiveDate::from_ymd_opt(year, 1, 1)?,
-            NaiveDate::from_ymd_opt(year, 12, 31)?,
-        ));
-    }
-    let day = NaiveDate::parse_from_str(&trimmed, "%Y-%m-%d").ok()?;
-    Some((day, day))
 }

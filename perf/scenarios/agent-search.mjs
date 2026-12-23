@@ -10,8 +10,8 @@ export default async function run(ctx) {
     await box.press('Escape')
     await check(page.locator('[data-result-id]')).toHaveCount(0)
     const input = q.name === 'phrase' ? '"' + q.query + '"' : q.query
-    // Each Han character is a word in an unquoted Records search.
-    const hits = q.name === 'cjk' ? [...q.query].length * q.count : q.count
+    // Each conversation contains one planted occurrence, including 紙鳶.
+    const hits = q.count
     const count = await submit(
       ctx,
       'search_agent_conversations',

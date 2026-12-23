@@ -29,12 +29,12 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-const TW_PHRASES_REV: &str = include_str!("../../vendor/opencc/dictionary/TWPhrasesRev.txt");
-const TW_VARIANTS: &str = include_str!("../../vendor/opencc/dictionary/TWVariants.txt");
+const TW_PHRASES_REV: &str = include_str!("../vendor/opencc/dictionary/TWPhrasesRev.txt");
+const TW_VARIANTS: &str = include_str!("../vendor/opencc/dictionary/TWVariants.txt");
 const TW_VARIANTS_REV_PHRASES: &str =
-    include_str!("../../vendor/opencc/dictionary/TWVariantsRevPhrases.txt");
-const TS_PHRASES: &str = include_str!("../../vendor/opencc/dictionary/TSPhrases.txt");
-const TS_CHARACTERS: &str = include_str!("../../vendor/opencc/dictionary/TSCharacters.txt");
+    include_str!("../vendor/opencc/dictionary/TWVariantsRevPhrases.txt");
+const TS_PHRASES: &str = include_str!("../vendor/opencc/dictionary/TSPhrases.txt");
+const TS_CHARACTERS: &str = include_str!("../vendor/opencc/dictionary/TSCharacters.txt");
 
 static SCRIPT_FOLDER: LazyLock<ScriptFolder> = LazyLock::new(ScriptFolder::from_opencc_assets);
 
@@ -42,7 +42,7 @@ static SCRIPT_FOLDER: LazyLock<ScriptFolder> = LazyLock::new(ScriptFolder::from_
 /// so Traditional, Simplified, and Taiwan idiom variants can meet in the same
 /// FTS projection. The first variant follows `t2s`; the optional second variant
 /// follows `tw2sp` when Taiwan phrase folding differs.
-pub(super) fn simplified_script_variants(input: &str) -> Vec<String> {
+pub fn simplified_script_variants(input: &str) -> Vec<String> {
     SCRIPT_FOLDER.simplified_variants(input)
 }
 
@@ -193,4 +193,47 @@ fn unique_variants(variants: impl IntoIterator<Item = String>) -> Vec<String> {
         }
     }
     unique
+}
+
+/// Single-character folding preserves positions. Phrase variants belong to the query.
+pub fn fold_han(c: char) -> char {
+    static CHARACTERS: LazyLock<HashMap<char, char>> = LazyLock::new(|| {
+        dictionary_rows(TS_CHARACTERS)
+            .filter(|(from, to)| from.chars().count() == 1 && to.chars().count() == 1)
+            .map(|(from, to)| (from.chars().next().unwrap(), to.chars().next().unwrap()))
+            .collect()
+    });
+    CHARACTERS.get(&c).copied().unwrap_or(c)
+}
+
+/// Longest regional phrase and its other spellings, including dictionary exceptions
+/// whose spelling stays the same. Both sides use the indexed character forms.
+pub fn regional(input: &[char]) -> Option<(usize, &'static [Vec<char>])> {
+    type Phrases = HashMap<char, Vec<(Vec<char>, Vec<Vec<char>>)>>;
+    static PHRASES: LazyLock<Phrases> = LazyLock::new(|| {
+        let mut pairs = HashMap::<Vec<char>, Vec<Vec<char>>>::new();
+        for (left, right) in dictionary_rows(TW_PHRASES_REV) {
+            let fold = |s: &str| s.chars().map(fold_han).collect::<Vec<_>>();
+            let (a, b) = (fold(left), fold(right));
+            for (key, value) in [(&a, &b), (&b, &a)] {
+                let alternatives = pairs.entry(key.clone()).or_default();
+                if key != value && !alternatives.contains(value) {
+                    alternatives.push(value.clone());
+                }
+            }
+        }
+        let mut by_first = Phrases::new();
+        for (key, alternatives) in pairs {
+            by_first.entry(key[0]).or_default().push((key, alternatives));
+        }
+        for bucket in by_first.values_mut() {
+            bucket.sort_by_key(|(key, _)| std::cmp::Reverse(key.len()));
+        }
+        by_first
+    });
+    PHRASES
+        .get(input.first()?)?
+        .iter()
+        .find(|(key, _)| input.starts_with(key))
+        .map(|(key, others)| (key.len(), others.as_slice()))
 }
