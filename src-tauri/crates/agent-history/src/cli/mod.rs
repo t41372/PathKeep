@@ -167,12 +167,17 @@ fn run(arguments: Arguments, locale: Locale) -> Result<Value> {
             arguments.limit()?,
             owned(&arguments, "--after")?,
         )?),
-        Command::Search => encode(archive.search(&SearchQuery {
-            text: arguments.required("--query")?.to_owned(),
-            harness: arguments.harness()?,
-            project_path: owned(&arguments, "--project")?,
-            limit: arguments.limit()?,
-        })?),
+        Command::Search => {
+            // Standalone archives have no desktop session to start an upgrade.
+            let archive = std::sync::Arc::new(archive);
+            archive.prepare_visible_search()?;
+            encode(archive.search(&SearchQuery {
+                text: arguments.required("--query")?.to_owned(),
+                harness: arguments.harness()?,
+                project_path: owned(&arguments, "--project")?,
+                limit: arguments.limit()?,
+            })?)
+        }
         Command::SyncSearch => {
             if arguments.flag("--rebuild") {
                 encode(archive.rebuild_search()?)
