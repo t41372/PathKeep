@@ -7,7 +7,8 @@
  * the router (`import-runner.tsx`).
  */
 import { BackupNowButton } from '@/components/app/backup-button'
-import { PageHeader, PageScroll } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { PageHeader } from '@/components/app/section-card'
 import { useBackupRunner } from '@/app/backup-runner'
 import { useI18n } from '@/lib/i18n'
 import { BrowserImportCard } from './browser-import-card'
@@ -37,7 +38,7 @@ export default function BackupPage() {
   )
 
   return (
-    <PageScroll>
+    <FluidPage>
       <PageHeader
         title={t('backup.title')}
         subtitle={t('backup.subtitle')}
@@ -60,6 +61,6 @@ export default function BackupPage() {
       </div>
       <ImportsCard />
       <RunsCard />
-    </PageScroll>
+    </FluidPage>
   )
 }

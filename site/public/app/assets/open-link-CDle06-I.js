@@ -1,1 +1,0 @@
-import{H as e,a as t,at as n,ct as r,g as i,it as a}from"./index-uAwfXmpH.js";var o=r(n(),1);function s(){let{t:n}=a();return(0,o.useCallback)(async(r,a)=>{try{await e.openVisitedPage(r)}catch(e){t.error(a,{description:i(e)===`not-in-history`?n(`common.notInHistory`):e instanceof Error?e.message:void 0})}},[n])}export{s as t};

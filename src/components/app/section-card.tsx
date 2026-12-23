@@ -7,7 +7,6 @@ import { useI18n } from '@/lib/i18n'
 import { recordRenderError } from '@/lib/runtime-diagnostics'
 import { CardTitle } from './card-title'
 import { dragRegion } from './drag-region'
-import { TitleBarStrip } from './title-bar'
 
 /**
  * What a card shows when its query failed. Without it a failed card looks
@@ -105,7 +104,7 @@ export function SectionCard({
   )
 }
 
-/** Page header used by Home, Insights and Backup. */
+/** The header of a page: what it is on the left, what can be done on the right. */
 export function PageHeader({
   title,
   eyebrow,
@@ -129,34 +128,15 @@ export function PageHeader({
         <h1 className="text-[30px] leading-tight font-semibold tracking-[-0.02em]">
           {title}
         </h1>
+        {/* Not a <p>: it can hold a skeleton. */}
         {subtitle && (
-          <p className="text-[13px] text-muted-foreground">{subtitle}</p>
+          <div className="text-[13px] text-muted-foreground">{subtitle}</div>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2.5">{actions}</div>}
+      {/* At the right edge also when it has wrapped below the title. */}
+      {actions && (
+        <div className="ml-auto flex items-center gap-2.5">{actions}</div>
+      )}
     </header>
-  )
-}
-
-/** Scrollable page column with the app's page width and padding. */
-export function PageScroll({
-  children,
-  wide,
-}: {
-  children: ReactNode
-  wide?: boolean
-}) {
-  return (
-    <div className="flex-1 overflow-y-auto">
-      <TitleBarStrip />
-      <div
-        className={cn(
-          'mx-auto flex flex-col gap-5 px-10 pt-9 pb-12',
-          wide ? 'max-w-[1080px]' : 'max-w-[1040px]',
-        )}
-      >
-        {children}
-      </div>
-    </div>
   )
 }

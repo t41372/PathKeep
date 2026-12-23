@@ -15,9 +15,9 @@
  * finished, the last backup's problem. Those notes can be closed, which is
  * why none of them holds the only button for anything.
  *
- * Not responsible for: starting the backup (`use-start-backup.ts`).
+ * Not responsible for: the button itself (`backup-button.tsx`).
  */
-import { HardDriveDownload, Info, TriangleAlert } from 'lucide-react'
+import { Info, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { CloseNotice } from '@/components/app/close-notice'
@@ -34,9 +34,8 @@ import { cn } from '@/lib/cn'
 import { useClosedNotice } from '@/lib/closed-notices'
 import { useFormat, useI18n, type MessageKey } from '@/lib/i18n'
 import { useArchiveRun, wireNumber } from '@/lib/queries/agent-backup'
-import { useOpenEnableAgent } from '@/features/enable-agent/links'
+import { AgentBackupButton } from './backup-button'
 import { useRunParam } from './run-param'
-import { useStartAgentBackup } from './use-start-backup'
 import { taskProgressText } from './words'
 
 const lastWords: Record<string, MessageKey> = {
@@ -190,8 +189,6 @@ export function BackupHeader({
   review: 'choose-folders' | 'switch-on' | undefined
 }) {
   const { t } = useI18n()
-  const backup = useStartAgentBackup()
-  const openEnable = useOpenEnableAgent()
   const { open } = useRunParam()
   const name = t('spaces.agent.name')
   const first = overview?.firstBackup
@@ -260,25 +257,13 @@ export function BackupHeader({
             {overview && <LastBackup run={lastFinished} />}
             {running ? (
               <Running task={running} />
-            ) : viewOnly ? (
-              <Button className="h-9" onClick={openEnable}>
-                {t('agentBackup.viewOnly.setUp')}
-              </Button>
-            ) : review === 'choose-folders' ? (
-              <Button className="h-9" onClick={openEnable}>
-                {t('agentBackup.review.choose')}
-              </Button>
             ) : (
-              !needsReview && (
-                <Button
-                  className="h-9"
-                  disabled={backup.starting}
-                  onClick={() => void backup.start()}
-                >
-                  <HardDriveDownload />
-                  {t('agentBackup.now')}
-                </Button>
-              )
+              <AgentBackupButton
+                viewOnly={viewOnly}
+                needsReview={needsReview}
+                review={review}
+                running={undefined}
+              />
             )}
           </>
         }

@@ -22,6 +22,7 @@ export const agentBackup = defineMessages({
       never: 'Not backed up yet',
     },
     now: 'Back up now',
+    continue: 'Continue backup',
     started: {
       title: 'Backing up “{name}”',
       body: 'Only this kind of data. To back everything up at once, use “Back up everything now” in the background tasks menu at the bottom left.',
@@ -311,6 +312,7 @@ export const agentBackup = defineMessages({
       never: '还没备份过',
     },
     now: '立即备份',
+    continue: '继续备份',
     started: {
       title: '开始备份「{name}」',
       body: '只备份这个类型。要全部一起备份，用左下角后台任务菜单里的「全部立即备份」。',
@@ -592,6 +594,7 @@ export const agentBackup = defineMessages({
       never: '還沒備份過',
     },
     now: '立即備份',
+    continue: '繼續備份',
     started: {
       title: '開始備份「{name}」',
       body: '只備份這個類型。要全部一起備份，用左下角背景任務選單裡的「全部立即備份」。',

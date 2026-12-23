@@ -93,7 +93,7 @@ export function ComparedPagesCard({
                             {page.title || page.registrableDomain}
                           </span>
                           {page.visitCount > 1 && (
-                            <span className="font-mono text-[11px] text-muted-foreground">
+                            <span className="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
                               {t('insights.times', { count: page.visitCount })}
                             </span>
                           )}

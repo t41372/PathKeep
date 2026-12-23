@@ -15,11 +15,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BrowserNames } from '@/components/app/browser-names'
 import { EvilBarChart } from '@/components/evilcharts/charts/recharts-bar-chart'
 import { SiteIcon } from '@/features/history/site-icon'
-import {
-  CardError,
-  PageScroll,
-  SectionCard,
-} from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { ScrollList } from '@/components/app/scroll-list'
+import { CardError, SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useOpenPage } from '@/features/history/open-link'
@@ -72,7 +70,7 @@ export default function PagePage() {
   const title = page?.title || detail.data?.title || pageUrl
 
   return (
-    <PageScroll wide>
+    <FluidPage>
       <DrillHeader
         back={insightsPath(scope)}
         eyebrow={t('insights.page.eyebrow')}
@@ -208,22 +206,25 @@ export default function PagePage() {
             empty={t('insights.page.noDays')}
           >
             {(result) => (
-              <div className="flex flex-wrap gap-1.5">
-                {result.data.recentDays.map((day) => (
-                  <Link
-                    key={day}
-                    to={dayPath(day, scope)}
-                    className="flex h-7 items-center rounded-full border bg-card px-3 text-[13px] tabular transition-colors hover:bg-muted hover:no-underline"
-                  >
-                    {format.day(day)}
-                  </Link>
-                ))}
-              </div>
+              // Every day it was opened, up to hundreds: they scroll in place.
+              <ScrollList maxHeight={8 * 34}>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.data.recentDays.map((day) => (
+                    <Link
+                      key={day}
+                      to={dayPath(day, scope)}
+                      className="flex h-7 items-center rounded-full border bg-card px-3 text-[13px] tabular transition-colors hover:bg-muted hover:no-underline"
+                    >
+                      {format.day(day)}
+                    </Link>
+                  ))}
+                </div>
+              </ScrollList>
             )}
           </QueryBody>
         </SectionCard>
       </div>
-    </PageScroll>
+    </FluidPage>
   )
 }
 

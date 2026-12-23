@@ -14,7 +14,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { MouseHandlerDataParam } from 'recharts'
 import { EvilBarChart } from '@/components/evilcharts/charts/recharts-bar-chart'
 import { SiteIcon } from '@/features/history/site-icon'
-import { PageScroll, SectionCard } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
 import { useSite } from './drill-queries'
@@ -55,7 +56,7 @@ export default function SitePage() {
   const updating = isStale(site.data)
 
   return (
-    <PageScroll wide>
+    <FluidPage>
       <DrillHeader
         back={insightsPath(scope)}
         eyebrow={t('insights.site.eyebrow')}
@@ -196,7 +197,7 @@ export default function SitePage() {
         <OnwardCard domain={domain} scope={scope} />
       </div>
       <SiteSearchesCard domain={domain} scope={scope} />
-    </PageScroll>
+    </FluidPage>
   )
 }
 

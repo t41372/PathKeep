@@ -19,7 +19,8 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { EvilBarChart } from '@/components/evilcharts/charts/recharts-bar-chart'
 import { SiteIcon } from '@/features/history/site-icon'
-import { PageScroll, SectionCard } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -81,7 +82,7 @@ export default function DayPage() {
   const valid = day && date <= today
 
   return (
-    <PageScroll wide>
+    <FluidPage>
       <DrillHeader
         back={insightsPath(returnTo)}
         eyebrow={t('insights.day.eyebrow')}
@@ -139,7 +140,7 @@ export default function DayPage() {
           {t('insights.day.invalid')}
         </p>
       )}
-    </PageScroll>
+    </FluidPage>
   )
 }
 
@@ -224,7 +225,7 @@ function DayContent({ date }: { date: string }) {
           <DaySitesCard date={date} />
         </div>
       )}
-      <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 max-[900px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1">
         <SessionsCard date={date} />
         <div className="flex min-w-0 flex-col gap-4">
           <DaySearchesCard date={date} />

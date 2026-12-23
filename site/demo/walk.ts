@@ -38,6 +38,7 @@ export const routes = [
   'agent/projects',
   'agent/backup',
   'ask',
+  'tasks',
   ...[
     'general',
     'security',
@@ -298,8 +299,13 @@ export async function walk(
       await page.keyboard.press('Escape')
     })
 
-  // Ask, Settings
+  // Ask, Background tasks, Settings
   await step('ask', () => go('ask'))
+  await step('tasks', async () => {
+    await go('tasks')
+    await page.waitForLoadState('networkidle')
+    await scrollThrough(main)
+  })
   for (const section of [
     'general',
     'security',

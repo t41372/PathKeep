@@ -9,8 +9,10 @@ import {
   BackupNowButton,
   BackupStatusPill,
 } from '@/components/app/backup-button'
-import { PageHeader, PageScroll } from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { PageHeader } from '@/components/app/section-card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/cn'
 import { useFormat, useI18n, type Translator } from '@/lib/i18n'
 import { useDashboard, useSnapshot } from '@/lib/queries/app'
 import { spacePath } from '@/lib/spaces'
@@ -177,12 +179,68 @@ function StatCards() {
   )
 }
 
+/**
+ * The cards, in the columns the page has room for. The year calendar has a
+ * width of its own (54 weeks at most), so from the width where a second
+ * card fits beside it, it sets the first column:
+ *
+ *   narrow                 wide                 very wide
+ *   trend   | this day     trend  | topics      trend | topics | this day
+ *   year ────────────      year   | this day    year  |   ┊    | sources
+ *   topics  | sources      sources ────────
+ */
+function Cards() {
+  const cell = 'flex min-w-0 flex-col *:flex-1'
+  return (
+    <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-4 @min-[1220px]/page:grid-cols-[904px_minmax(0,1fr)] @min-[1720px]/page:grid-cols-[904px_minmax(0,1fr)_minmax(0,1fr)]">
+      <div className={cell}>
+        <TrendCard />
+      </div>
+      <div
+        className={cn(
+          cell,
+          '@min-[1220px]/page:col-start-2 @min-[1220px]/page:row-start-2',
+          '@min-[1720px]/page:col-start-3 @min-[1720px]/page:row-start-1',
+        )}
+      >
+        <OnThisDayCard />
+      </div>
+      <div
+        className={cn(
+          cell,
+          'col-span-2 @min-[1220px]/page:col-span-1 @min-[1220px]/page:row-start-2',
+        )}
+      >
+        <YearCard />
+      </div>
+      <div
+        className={cn(
+          cell,
+          '@min-[1220px]/page:col-start-2 @min-[1220px]/page:row-start-1',
+          '@min-[1720px]/page:row-span-2',
+        )}
+      >
+        <ThreadsCard />
+      </div>
+      <div
+        className={cn(
+          cell,
+          '@min-[1220px]/page:col-span-2',
+          '@min-[1720px]/page:col-span-1 @min-[1720px]/page:col-start-3',
+        )}
+      >
+        <SourcesCard />
+      </div>
+    </div>
+  )
+}
+
 export default function HomePage() {
   const { t } = useI18n()
   const format = useFormat()
 
   return (
-    <PageScroll>
+    <FluidPage>
       <PageHeader
         eyebrow={format.weekdayDate(new Date())}
         title={t('home.title', { greeting: greeting(t) })}
@@ -196,15 +254,7 @@ export default function HomePage() {
       <HomeAlerts />
       <AgentIntroCard />
       <StatCards />
-      <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-4 max-[900px]:grid-cols-1">
-        <TrendCard />
-        <OnThisDayCard />
-      </div>
-      <YearCard />
-      <div className="grid grid-cols-2 gap-4 max-[900px]:grid-cols-1">
-        <ThreadsCard />
-        <SourcesCard />
-      </div>
-    </PageScroll>
+      <Cards />
+    </FluidPage>
   )
 }

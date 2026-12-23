@@ -3,7 +3,7 @@
  * calendar, and that year's six figures with a bar per month. It is the
  * one part the time range does not change (the tool and project filters
  * do), and the calendar keeps its own width, so it sits apart from the
- * wall. A day opens its conversations in History.
+ * wall, in a first column as wide as the calendar. A day opens its conversations in History.
  */
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
@@ -153,116 +153,137 @@ function Facts({
     : undefined
   const peakMonth = calendar.busiestMonth
   const peak = peakMonth ? calendar.months[peakMonth - 1] : undefined
+  return (
+    <div className="@container">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @min-[400px]:grid-cols-3 @min-[820px]:grid-cols-6">
+        <Fact
+          label={t('agentInsights.year.work')}
+          value={time(calendar.busyMs)}
+          sub={t('agentInsights.year.workSub')}
+        />
+        <Fact
+          label={t('agentInsights.year.activeDays')}
+          value={t('agentInsights.year.days', { count: calendar.activeDays })}
+          sub={t(
+            calendar.year === calendar.currentYear
+              ? 'agentInsights.year.soFar'
+              : 'agentInsights.year.whole',
+            { count: calendar.elapsedDays },
+          )}
+        />
+        <Fact
+          label={t('agentInsights.year.average')}
+          value={time(
+            calendar.averageBusyMs === null
+              ? null
+              : Math.round(calendar.averageBusyMs),
+          )}
+          sub={t('agentInsights.year.averageSub')}
+        />
+        <Fact
+          label={t('agentInsights.year.streak')}
+          value={t('agentInsights.year.days', {
+            count: calendar.longestStreak,
+          })}
+          sub={
+            calendar.longestStreak > 1 &&
+            calendar.streakStart &&
+            calendar.streakEnd
+              ? `${short(calendar.streakStart)} – ${short(calendar.streakEnd)}`
+              : undefined
+          }
+        />
+        <Fact
+          label={t('agentInsights.year.busiestDay')}
+          value={time(busiest?.busyMs ?? null)}
+          sub={
+            busiestDay ? (
+              <Link
+                to={historyOnDay(filters, busiestDay)}
+                className="hover:text-foreground hover:underline"
+              >
+                {short(busiestDay)} →
+              </Link>
+            ) : undefined
+          }
+        />
+        <Fact
+          label={t('agentInsights.year.busiestMonth')}
+          value={peakMonth ? monthName(peakMonth) : NONE}
+          sub={peak ? time(peak.busyMs) : undefined}
+        />
+      </dl>
+    </div>
+  )
+}
+
+/**
+ * A bar per month, as tall as the space it is given: under the calendar,
+ * where the facts beside it stand taller, and under the facts where those
+ * fit in one row.
+ */
+function Months({
+  calendar,
+  className,
+}: {
+  calendar: InsightsCalendar
+  className?: string
+}) {
+  const { t } = useI18n()
+  const f = useInsightsFormat()
+  const monthName = (month: number) =>
+    f.day(`${calendar.year}-${String(month).padStart(2, '0')}-01`, {
+      month: 'long',
+    })
+  const peakMonth = calendar.busiestMonth
   const max = Math.max(1e-9, ...calendar.months.map((m) => m.busyMs ?? 0))
   return (
-    <>
-      <div className="@container">
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @min-[400px]:grid-cols-3 @min-[820px]:grid-cols-6">
-          <Fact
-            label={t('agentInsights.year.work')}
-            value={time(calendar.busyMs)}
-            sub={t('agentInsights.year.workSub')}
-          />
-          <Fact
-            label={t('agentInsights.year.activeDays')}
-            value={t('agentInsights.year.days', { count: calendar.activeDays })}
-            sub={t(
-              calendar.year === calendar.currentYear
-                ? 'agentInsights.year.soFar'
-                : 'agentInsights.year.whole',
-              { count: calendar.elapsedDays },
-            )}
-          />
-          <Fact
-            label={t('agentInsights.year.average')}
-            value={time(
-              calendar.averageBusyMs === null
-                ? null
-                : Math.round(calendar.averageBusyMs),
-            )}
-            sub={t('agentInsights.year.averageSub')}
-          />
-          <Fact
-            label={t('agentInsights.year.streak')}
-            value={t('agentInsights.year.days', {
-              count: calendar.longestStreak,
-            })}
-            sub={
-              calendar.longestStreak > 1 &&
-              calendar.streakStart &&
-              calendar.streakEnd
-                ? `${short(calendar.streakStart)} – ${short(calendar.streakEnd)}`
-                : undefined
-            }
-          />
-          <Fact
-            label={t('agentInsights.year.busiestDay')}
-            value={time(busiest?.busyMs ?? null)}
-            sub={
-              busiestDay ? (
-                <Link
-                  to={historyOnDay(filters, busiestDay)}
-                  className="hover:text-foreground hover:underline"
-                >
-                  {short(busiestDay)} →
-                </Link>
-              ) : undefined
-            }
-          />
-          <Fact
-            label={t('agentInsights.year.busiestMonth')}
-            value={peakMonth ? monthName(peakMonth) : NONE}
-            sub={peak ? time(peak.busyMs) : undefined}
-          />
-        </dl>
-      </div>
-      <div
-        role="img"
-        aria-label={t('agentInsights.year.months', {
-          year: String(calendar.year),
-        })}
-        className="flex min-h-[48px] flex-1 flex-col gap-1.5"
-      >
-        <div className="flex flex-1 items-end gap-1.5 border-b border-foreground/10">
-          {calendar.months.map((month) => {
-            const name = monthName(month.month)
-            const title = month.future
-              ? t('agentInsights.year.monthFuture', { month: name })
-              : month.busyMs === null
-                ? t('agentInsights.year.monthUnknown', { month: name })
-                : t('agentInsights.year.month', {
-                    month: name,
-                    time: hours(t, f, month.busyMs),
-                  })
-            return (
+    <div
+      role="img"
+      aria-label={t('agentInsights.year.months', {
+        year: String(calendar.year),
+      })}
+      className={cn('flex min-h-[72px] flex-1 flex-col gap-1.5', className)}
+    >
+      <div className="flex flex-1 items-end gap-1.5 border-b border-foreground/10">
+        {calendar.months.map((month) => {
+          const name = monthName(month.month)
+          const title = month.future
+            ? t('agentInsights.year.monthFuture', { month: name })
+            : month.busyMs === null
+              ? t('agentInsights.year.monthUnknown', { month: name })
+              : t('agentInsights.year.month', {
+                  month: name,
+                  time: hours(t, f, month.busyMs),
+                })
+          return (
+            <span
+              key={month.month}
+              title={title}
+              className="flex h-full min-w-0 flex-1 items-end"
+            >
               <span
-                key={month.month}
-                title={title}
-                className="flex h-full min-w-0 flex-1 items-end"
-              >
-                <span
-                  className={cn(
-                    'block h-full w-full origin-bottom rounded-t-[3px] transition-transform duration-500 ease-out',
-                    month.month === peakMonth ? 'bg-heat-4' : 'bg-heat-3',
-                    month.future && 'bg-transparent',
-                  )}
-                  style={{
-                    transform: `scaleY(${Math.max(0.02, (month.busyMs ?? 0) / max)})`,
-                  }}
-                />
-              </span>
-            )
-          })}
-        </div>
-        <div className="flex gap-1.5 text-[11px] text-muted-foreground tabular">
-          {calendar.months.map((month) => (
-            <span key={month.month} className="flex-1 text-center">
-              {month.month}
+                className={cn(
+                  'block h-full w-full origin-bottom rounded-t-[3px] transition-transform duration-500 ease-out',
+                  month.month === peakMonth ? 'bg-heat-4' : 'bg-heat-3',
+                  month.future && 'bg-transparent',
+                )}
+                style={{
+                  transform: `scaleY(${Math.max(0.02, (month.busyMs ?? 0) / max)})`,
+                }}
+              />
             </span>
-          ))}
-        </div>
+          )
+        })}
       </div>
-    </>
+      <div className="flex gap-1.5 text-[11px] text-muted-foreground tabular">
+        {calendar.months.map((month) => (
+          <span key={month.month} className="flex-1 text-center">
+            {month.month}
+          </span>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -296,11 +317,12 @@ export function YearSection({
     <div
       aria-busy={!value || stale}
       className={cn(
-        'flex flex-wrap items-stretch gap-4 transition-opacity duration-200',
+        // The calendar's column is as wide as on Home, so the two spaces line up.
+        'grid grid-cols-1 gap-4 transition-opacity duration-200 @min-[1220px]/page:grid-cols-[904px_minmax(0,1fr)]',
         stale && 'opacity-60',
       )}
     >
-      <div className="flex w-fit max-w-full flex-col">
+      <div className="flex min-w-0 flex-col">
         <SectionCard
           title={t('agentInsights.year.title')}
           subtitle={t('agentInsights.year.subtitle')}
@@ -336,13 +358,17 @@ export function YearSection({
                     more={t('agentInsights.year.more')}
                   />
                 </div>
+                <Months
+                  calendar={value}
+                  className="@min-[1720px]/page:hidden"
+                />
               </>
             ) : (
               <Skeleton className="h-[112px] w-[min(100%,858px)]" />
             ))}
         </SectionCard>
       </div>
-      <div className="flex min-w-[300px] flex-1 flex-col">
+      <div className="flex min-w-0 flex-col">
         <SectionCard
           title={
             value
@@ -353,7 +379,13 @@ export function YearSection({
         >
           {error ||
             (value ? (
-              <Facts calendar={value} filters={filters} />
+              <>
+                <Facts calendar={value} filters={filters} />
+                <Months
+                  calendar={value}
+                  className="hidden @min-[1720px]/page:flex"
+                />
+              </>
             ) : (
               <Skeleton className="h-[140px]" />
             ))}

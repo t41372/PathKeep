@@ -17,18 +17,8 @@
 import { Skeleton } from '@/components/ui/skeleton'
 import { CardError } from '@/components/app/section-card'
 import { FluidPage } from '@/components/app/fluid-page'
-import type { ArchiveRun } from '@/lib/backend-client/agent-backup'
-import { agentReviewKind } from '@/lib/backend-client/data-kinds'
 import { useFormat, useI18n } from '@/lib/i18n'
-import {
-  useAgentKind,
-  useAgentOverview,
-  useAgentRuns,
-  useAgentSources,
-  useKindTasks,
-  useTaskSummary,
-  wireNumber,
-} from '@/lib/queries/agent-backup'
+import { useAgentOverview, wireNumber } from '@/lib/queries/agent-backup'
 import { useDataKindSizes } from '@/lib/queries/data-kinds'
 import { spaceById } from '@/lib/spaces'
 import { ParkedNotice } from '@/features/agent-repair/parked-notice'
@@ -41,6 +31,7 @@ import { BackupHeader } from './backup-header'
 import { FormatNoticeCards } from './format-notice-card'
 import { RecentRuns } from './recent-runs'
 import { SourcesCard } from './sources-card'
+import { useAgentBackupState } from './use-backup-state'
 
 function PageSkeleton() {
   return (
@@ -53,15 +44,6 @@ function PageSkeleton() {
       <Skeleton className="h-44 w-full rounded-xl" />
     </div>
   )
-}
-
-/** The newest backup of this kind that has ended; running ones are not "last". */
-function lastFinished(runs: readonly ArchiveRun[], fallback?: ArchiveRun) {
-  const ended = runs.find(
-    (run) => run.scope === 'agent-history' && run.result !== 'running',
-  )
-  if (ended) return ended
-  return fallback && fallback.result !== 'running' ? fallback : undefined
 }
 
 /** Stands for the size in the sentence until it is counted. */
@@ -121,17 +103,9 @@ function Footer({ sourceBytes }: { sourceBytes: string }) {
 
 export default function AgentBackupPage() {
   const { t } = useI18n()
-  const { kinds, row, viewOnly, needsReview } = useAgentKind()
-  const sources = useAgentSources()
-  const approvedHere = sources.data?.pages.some((page) =>
-    page.items.some((item) => item.rootId !== null),
-  )
-  const review = agentReviewKind(row, approvedHere)
+  const { kinds, row, viewOnly, needsReview, review, running, lastFinished } =
+    useAgentBackupState()
   const overview = useAgentOverview('backup')
-  const runs = useAgentRuns()
-  const summary = useTaskSummary()
-  // A backup paused in its last step waits there; it is still this kind's backup.
-  const waiting = useKindTasks('waiting')
   const retry = useRetryStore()
   const space = spaceById('agent')!
 
@@ -172,10 +146,6 @@ export default function AgentBackupPage() {
   }
 
   const data = overview.data
-  const running =
-    summary.data?.running[0] ??
-    waiting.data?.pages[0]?.items.find((task) => task.state === 'paused')
-  const items = runs.data?.pages.flatMap((page) => page.items) ?? []
   const claude = data?.perTool.find((tool) => tool.tool === 'claude-code')
   const claudeHere =
     data?.sources.some((source) => source.tool === 'claude-code') ||
@@ -185,7 +155,11 @@ export default function AgentBackupPage() {
     <FluidPage>
       <BackupHeader
         overview={data}
-        lastFinished={lastFinished(items, data?.lastRun)}
+        // Until the list of backups is read, the overview's own last one.
+        lastFinished={
+          lastFinished ??
+          (data?.lastRun?.result === 'running' ? undefined : data?.lastRun)
+        }
         running={running}
         paused={row.state === 'paused'}
         viewOnly={viewOnly}
