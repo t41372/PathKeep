@@ -121,8 +121,8 @@ expected `設定` / `设定` class of recall failures.
 
 To roll back this slice:
 
-1. Remove `archive::search_opencc` and its call from `search_lexical`.
-2. Delete `src-tauri/crates/vault-core/vendor/opencc`.
+1. Remove the call to `vault_search_text::simplified_script_variants` from `search_lexical`.
+2. Keep `src-tauri/crates/vault-search-text/vendor/opencc` while Agent search uses those dictionaries.
 3. Rebuild the `history-search.sqlite` derived projection; it is rebuildable
    state and still attached as plaintext `KEY ''` in M14.
 4. Revert docs that claim Traditional/Simplified folding is shipped.

@@ -117,9 +117,9 @@ pub(crate) fn stage_summary(
     singleton: Option<SummaryMember>,
 ) -> crate::Result<()> {
     let (p, key) = (publication.to_owned(), current.to_owned());
-    let (harness, folder, native_title, started, last, origin) = archive.read(move |tx| {
+    let (harness, folder, native_title, started, last) = archive.read(move |tx| {
         tx.query_one(
-            "SELECT harness,project_path,title,created_at,updated_at,origin FROM ah_sessions WHERE id=?1",
+            "SELECT harness,project_path,title,created_at,updated_at FROM ah_sessions WHERE id=?1",
             [key],
             |r| {
                 Ok((
@@ -128,7 +128,6 @@ pub(crate) fn stage_summary(
                     r.get::<Option<String>>(2)?,
                     r.get::<Option<i64>>(3)?,
                     r.get::<Option<i64>>(4)?,
-                    r.get::<String>(5)?,
                 ))
             },
         )
@@ -220,7 +219,7 @@ pub(crate) fn stage_summary(
         reduced,
         publication,
         id,
-        Header { harness, folder, native_title, origin },
+        Header { harness, folder, native_title },
         &members,
         elected,
     )?;
@@ -273,7 +272,6 @@ fn finish_rows(
 }
 
 struct Header {
-    origin: String,
     harness: String,
     folder: Option<String>,
     native_title: Option<String>,
@@ -287,11 +285,8 @@ fn finish_summary(
     members: &[SourceMember],
     elected: &SourceMember,
 ) -> crate::Result<()> {
-    let Header { harness, folder, native_title, origin } = header;
+    let Header { harness, folder, native_title } = header;
     let Reduced { own, branch, first_prompt, mut detail, started, last } = reduced;
-    if harness == "claude-code" {
-        detail["origin"] = json!(origin);
-    }
     if let Some(session) = &elected.cowork {
         detail["cowork"] = json!({"session":session.key,"folders":session.folders,"cwd":folder});
     }

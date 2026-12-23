@@ -16,6 +16,7 @@ pub(super) struct Group<'a> {
     pub card: &'a Card,
     pub hits: u64,
     pub title_hit: bool,
+    pub proof: super::rank::Proof,
     pub member: u64,
     pub source: u64,
     snippets: Vec<Value>,
@@ -28,12 +29,35 @@ impl<'a> Group<'a> {
             card,
             hits: 0,
             title_hit: false,
+            proof: Default::default(),
             member: 0,
             source: 0,
             snippets: vec![],
             exact: 0,
             title_ranges: vec![],
         }
+    }
+    pub fn needs_preview(&self, exact: bool) -> bool {
+        if exact { self.exact < SNIPPETS } else { self.snippets.len() < SNIPPETS }
+    }
+    /// Reserve slots for exact records before considering weaker previews.
+    /// The sparse reader expects its ordinals in source order.
+    pub fn wanted(&self, records: &[super::candidates::Preview]) -> Vec<i64> {
+        let mut wanted = Vec::with_capacity(SNIPPETS);
+        let mut exact = self.exact;
+        let mut shown = self.snippets.len();
+        for strong in [true, false] {
+            for p in records.iter().filter(|p| p.exact == strong) {
+                if (strong && exact == SNIPPETS) || (!strong && shown >= SNIPPETS) {
+                    break;
+                }
+                wanted.push(p.ordinal);
+                exact += usize::from(strong);
+                shown += 1;
+            }
+        }
+        wanted.sort_unstable();
+        wanted
     }
     fn card(&self) -> Value {
         let mut value = self.card.fields();
@@ -61,11 +85,16 @@ pub(super) struct RecordHit<'a> {
     pub offset: usize,
     pub range: Range<usize>,
     pub occurrence: usize,
+    pub record_occurrence: usize,
+    pub exact: bool,
     pub matches: &'a [Match],
 }
 
 pub(super) struct Delivery<'a> {
     pub find: bool,
+    pub ranking: Option<super::results::Ranking>,
+    pub retry: bool,
+    pub occurrences: super::occurrences::Occurrences,
     pub scanned: u64,
     pub total: i64,
     pub conversations: u64,
@@ -78,6 +107,9 @@ impl<'a> Delivery<'a> {
     pub fn new(find: bool, total: i64, sink: &'a mut Sink<'a>) -> Self {
         Self {
             find,
+            ranking: None,
+            retry: false,
+            occurrences: Default::default(),
             total,
             sink,
             scanned: 0,
@@ -118,14 +150,17 @@ impl<'a> Delivery<'a> {
         path: &[&str],
         hit: RecordHit,
     ) -> Result<()> {
-        let exact = hit.matches[hit.occurrence].exact;
+        let exact = hit.exact;
+        let number = hit.record_occurrence;
         if self.find {
             group.hits += 1;
-        } else if group.exact == SNIPPETS || (!exact && group.snippets.len() == SNIPPETS) {
+        } else if !group.needs_preview(exact) {
             return Ok(());
         }
         let id = path.last().copied().unwrap_or(&group.card.id);
-        let RecordHit { ordinal, native_id, part, index, offset, range, occurrence, matches } = hit;
+        let RecordHit {
+            ordinal, native_id, part, index, offset, range, occurrence, matches, ..
+        } = hit;
         let fold = match part.kind {
             PartKind::Thinking => Some("thinking"),
             PartKind::CallInput | PartKind::CallResult => Some("tool"),
@@ -134,7 +169,7 @@ impl<'a> Delivery<'a> {
         let nearby = if self.find { &[][..] } else { matches };
         let (text, highlight, highlights) = snippet(&part.text, &range, nearby, index);
 
-        let mut value = json!({"text":text,"highlight":highlight,"recordOccurrence":occurrence,"range":[range.start+offset,range.end+offset],"role":part.role.map_or_else(||json!("tool"),|r|json!(r)),"part":self.find.then_some(index),
+        let mut value = json!({"text":text,"highlight":highlight,"recordOccurrence":number,"range":[range.start+offset,range.end+offset],"role":part.role.map_or_else(||json!("tool"),|r|json!(r)),"part":self.find.then_some(index),
             "address":{"conversationId":id,"publication":source.publication,"sourceId":source.session_id,"ordinal":ordinal,"nativeId":native_id},
             "subagentId":path.last(),"path":path,"fold":fold});
         if self.find {
@@ -172,6 +207,28 @@ impl<'a> Delivery<'a> {
             (self.sink)("groups", json!({"items":items}))
         }
     }
+    pub fn begin_retry(&mut self) -> Result<()> {
+        self.retry = true;
+        self.since = Instant::now();
+        self.send_matching()
+    }
+    pub fn spellings(&mut self, changes: &[super::Spelling]) -> Result<()> {
+        (self.sink)("spellings", json!({"changes":changes}))
+    }
+    fn send_matching(&mut self) -> Result<()> {
+        let phase = if self.retry { "similarSpellings" } else { "matching" };
+        (self.sink)(
+            "progress",
+            json!({"phase":phase,"scanned":self.scanned,"total":self.total,"hits":0,"conversations":0}),
+        )
+    }
+    pub fn matching(&mut self) -> Result<()> {
+        if self.since.elapsed() >= Duration::from_millis(80) {
+            self.send_matching()?;
+            self.since = Instant::now();
+        }
+        Ok(())
+    }
     pub fn progress(&mut self, current: Option<&Group>) -> Result<()> {
         if self.since.elapsed() < Duration::from_millis(80) {
             return Ok(());
@@ -193,7 +250,15 @@ impl<'a> Delivery<'a> {
         Ok(())
     }
     pub fn end_group(&mut self, group: Group) -> Result<()> {
-        self.scanned += 1;
+        if let Some(ranking) = &mut self.ranking {
+            if group.hits > 0 {
+                let rank = super::rank::Rank { exact: group.proof.exact, title: group.title_hit };
+                ranking.roots.push((rank, group.card.id.clone()));
+                ranking.proof.include(&group.proof);
+            }
+            return self.matching();
+        }
+        self.scanned = (self.scanned + 1).min(self.total as u64);
         if group.hits > 0 {
             self.hits += group.hits;
             self.conversations += 1;
@@ -225,7 +290,7 @@ impl<'a> Delivery<'a> {
         self.flush(self.hits)?;
         (self.sink)(
             "finished",
-            json!({"similarSpellings":false,"searchedCount":self.total,"hits":self.hits,"conversations":self.conversations,"filtered":filtered,"indexLag":lag,"complete":complete,
+            json!({"similarSpellings":self.retry,"searchedCount":self.total,"hits":self.hits,"conversations":self.conversations,"filtered":filtered,"indexLag":lag,"complete":complete,
                 "partlyRead":{"conversations":partly.0,"folders":partly.1}}),
         )
     }

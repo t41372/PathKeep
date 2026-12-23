@@ -14,7 +14,7 @@ pub(super) struct Understood {
 }
 
 /// Find replays the corrections the person actually opened.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Spelling {
     pub from: String,
     pub to: Vec<String>,
@@ -23,6 +23,7 @@ pub struct Spelling {
 #[derive(Default)]
 pub(super) struct Plan {
     pub terms: Vec<Term>,
+    pub targets: Vec<(String, String)>,
     pub required: Vec<Vec<Unit>>,
     pub excluded: Vec<Unit>,
 }
@@ -65,6 +66,7 @@ impl Step {
 pub(super) struct Path {
     pub terms: Vec<usize>,
     pub joined: bool,
+    pub replacement: Option<super::rank::Replacement>,
 }
 
 fn latin(s: &str) -> bool {
@@ -85,13 +87,32 @@ impl Plan {
             .enumerate()
             .map(|(i, w)| self.intern(w, expand && i + 1 == words.len()))
             .collect();
-        Path { terms, joined: false }
+        Path { terms, joined: false, replacement: None }
     }
     fn joined(&mut self, words: &[&str]) -> Path {
-        Path { terms: words.iter().map(|s| self.intern(s, false)).collect(), joined: true }
+        Path {
+            terms: words.iter().map(|s| self.intern(s, false)).collect(),
+            joined: true,
+            replacement: None,
+        }
     }
-    fn unit(&mut self, text: &str, quoted: bool) -> Option<Unit> {
-        let words = tokenizer::words(text).map(|w| w.whole).collect::<Vec<_>>();
+    fn unit(&mut self, text: &str, quoted: bool, retry: Option<&[Spelling]>) -> Option<Unit> {
+        let mut changes = std::collections::BTreeMap::new();
+        let mut words = vec![];
+        for w in tokenizer::words(text) {
+            if let Some(retry) = retry
+                && !quoted
+                && latin(&w.whole)
+                && (4..=INLINE).contains(&w.whole.len())
+            {
+                let from = &text[w.bytes];
+                self.targets.push((from.to_owned(), w.whole.clone()));
+                if let Some(change) = retry.iter().find(|change| change.from == from) {
+                    changes.insert(words.len(), change);
+                }
+            }
+            words.push(w.whole);
+        }
         if words.is_empty() {
             return None;
         }
@@ -107,7 +128,32 @@ impl Plan {
         let mut start = 0;
         let mut i = 0;
         while i < words.len() {
-            if chars[i] != '\0'
+            // A corrected word inside a path still has to meet its two
+            // neighbours. Keep the other words and the direct spelling intact.
+            if let Some(change) = changes.get(&i) {
+                if start < i {
+                    steps.push(Step::direct(self.path(&words[start..i], false)));
+                }
+                let mut step = Step::direct(self.path(&words[i..=i], i + 1 == words.len()));
+                for to in &change.to {
+                    // The last word already accepts its longer completions.
+                    // Do not report a normal prefix hit as a spelling change.
+                    if (i + 1 == words.len() && to.starts_with(&words[i]))
+                        || !to.bytes().all(|c| c.is_ascii_alphabetic())
+                        || to.is_empty()
+                    {
+                        continue;
+                    }
+                    step.choices.push(Path {
+                        terms: vec![self.intern(to, false)],
+                        joined: false,
+                        replacement: Some(std::sync::Arc::new((change.from.clone(), to.clone()))),
+                    });
+                }
+                steps.push(step);
+                i += 1;
+                start = i;
+            } else if chars[i] != '\0'
                 && let Some((n, variants)) = regional(&chars[i..])
             {
                 if !variants.is_empty() {
@@ -182,18 +228,18 @@ pub(super) fn parse(raw: &str, changes: &[Spelling]) -> Result<(Plan, Plan, Unde
         let negated = raw.strip_prefix('-').filter(|s| {
             token.quote_start != Some(0)
                 && !s.starts_with('-')
-                && (quoted || s.chars().count() > 1 || !s.chars().all(char::is_alphabetic))
+                && (quoted || s.len() != 1 || !s.as_bytes()[0].is_ascii_alphabetic())
         });
         let text = negated.unwrap_or(raw);
         let (op, value) = split_operator(text);
         if let Some(excluded) = negated {
-            if let Some(unit) = body.unit(excluded, quoted) {
+            if let Some(unit) = body.unit(excluded, quoted, None) {
                 body.excluded.push(unit);
                 understood.excluded.push(excluded.into());
             }
         } else if token.quote_start != Some(0) && matches!(op.as_deref(), Some("title" | "intitle"))
         {
-            if let Some(unit) = titles.unit(value, quoted) {
+            if let Some(unit) = titles.unit(value, quoted, Some(changes)) {
                 titles.required.push(vec![unit]);
                 understood.title.push(value.into());
             }
@@ -206,24 +252,19 @@ pub(super) fn parse(raw: &str, changes: &[Spelling]) -> Result<(Plan, Plan, Unde
             } else {
                 understood.before = Some(value.into());
             }
-        } else if let Some(unit) = body.unit(text, quoted) {
-            let mut units = vec![unit];
-            if !quoted {
-                for change in changes.iter().filter(|c| c.from == text) {
-                    for replacement in &change.to {
-                        if let Some(unit) = body.unit(replacement, true) {
-                            units.push(unit);
-                        }
-                    }
-                }
-            }
+        } else {
+            let Some(unit) = body.unit(text, quoted, Some(changes)) else {
+                previous = false;
+                or = false;
+                continue;
+            };
             if or {
-                body.required.last_mut().unwrap().extend(units);
+                body.required.last_mut().unwrap().push(unit);
             } else {
                 if !body.required.is_empty() {
                     neighbours.push(previous);
                 }
-                body.required.push(units);
+                body.required.push(vec![unit]);
             }
             previous = true;
             or = false;

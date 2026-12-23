@@ -1,7 +1,7 @@
 //! Verify Records candidates against authored spans and find occurrences against displayed
 //! evidence parts. Delivery owns previews and frame batching for both streams.
 use super::{
-    candidates::{self, Candidates},
+    candidates::Candidates,
     catalog::{Batch, Card},
     delivery::{Delivery, Group as Hits},
     expression::Expression,
@@ -36,11 +36,12 @@ pub enum SearchMode {
 }
 
 /// Lexical order is independent of the list's grouping and sort.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Order {
     #[default]
     LastActivity,
+    Relevance,
 }
 
 /// Expression and scope shared by the Records box and reader find.
@@ -93,9 +94,13 @@ impl ScreenQuery {
         if self.cursor.is_some() {
             return Err(Error::InvalidInput("cursor requires semantic search".into()));
         }
-        Expression::parse(&self.query, &self.spellings)
+        let expr = Expression::parse(&self.query, &self.spellings)?;
+        if expr.body.is_regex() && self.order == Order::Relevance {
+            return Err(Error::InvalidInput("regular expressions require lastActivity".into()));
+        }
+        Ok(expr)
     }
-    fn filtered(&self) -> bool {
+    pub(super) fn filtered(&self) -> bool {
         let q = &self.filters;
         !all_roles().iter().all(|r| self.roles.contains(r))
             || !q.flags.is_empty()
@@ -155,12 +160,14 @@ impl Archive {
             let mut early = Delivery::new(true, 1, &mut deliver);
             scan.group(&tree.roots[0], &tree, &Candidates::All, true, q.find_leaf, &mut early)?;
             early.end_authored_pass()?;
+            let occurrences = std::mem::take(&mut early.occurrences);
             let mut out = Delivery::new(true, 1, &mut deliver);
+            out.occurrences = occurrences;
             scan.group(&tree.roots[0], &tree, &Candidates::All, false, q.find_leaf, &mut out)?;
             return out.end(q.filtered(), 0, complete, (0, 0));
         }
         let _pin = self.search_reads.read().unwrap();
-        let (opened, searcher, mut catalog) = {
+        let (opened, searcher, catalog) = {
             let _switch = self.search_switch.lock().unwrap();
             let opened = index::open(self)?;
             let reader: tantivy::IndexReader = index::checked(
@@ -182,44 +189,15 @@ impl Archive {
             "started",
             json!({"understood":expr.understood,"total":total,"indexLag":catalog.lag,"indexedThrough":opened.watermark,"filtered":filtered}),
         )?;
-        let mut last = std::time::Instant::now();
-        let candidates = candidates::select(
-            &opened,
-            &searcher,
-            &expr.body,
-            &q.roles,
+        super::results::Records {
+            archive: self,
+            q,
             cancel,
-            || {
-                if last.elapsed().as_millis() >= 80 {
-                    deliver(
-                        "progress",
-                        json!({"phase":"matching","scanned":0,"total":total,"conversations":0,"hits":0}),
-                    )?;
-                    last = std::time::Instant::now();
-                }
-                Ok(())
-            },
-        )?;
-        let title_matcher = if expr.title.empty() { &expr.body } else { &expr.title };
-        if let Candidates::Counted(map) = &candidates
-            && map.len() <= 128
-            && let Some(titles) = candidates::titles(&searcher, &opened, title_matcher, cancel)?
-        {
-            catalog.restrict(self, map.keys().copied().collect(), titles)?;
+            opened: &opened,
+            searcher: &searcher,
+            catalog: &catalog,
         }
-        let mut delivery = Delivery::new(false, total, &mut deliver);
-        while let Some(batch) = catalog.next(self)? {
-            for root in &batch.roots {
-                scan.group(root, &batch, &candidates, false, None, &mut delivery)?;
-            }
-        }
-        // Behind the index, the screen says so instead; what it lacks is not yet unread.
-        if catalog.lag > 0 {
-            return delivery.end(filtered, catalog.lag, false, (0, 0));
-        }
-        let (conversations, folders, unlisted) = self.partly_read_in(&catalog)?;
-        let complete = conversations == 0 && folders == 0 && !unlisted;
-        delivery.end(filtered, 0, complete, (conversations, folders))
+        .run(&expr, &mut deliver)
     }
 }
 
@@ -230,7 +208,7 @@ pub(super) struct Scan<'a> {
     pub(super) cancel: &'a CancelToken,
 }
 impl Scan<'_> {
-    fn group(
+    pub(super) fn group(
         &self,
         root: &Card,
         batch: &Batch,
@@ -240,13 +218,17 @@ impl Scan<'_> {
         out: &mut Delivery,
     ) -> Result<()> {
         let mut group = Hits::new(root);
+        let mut title_exact = true;
         if !out.find && !self.expr.title.empty() {
             let title = root.title.as_deref().unwrap_or_default();
-            let matches = self.expr.title.matches(&[(0, title)], self.cancel)?;
+            let (matches, proof) = self.expr.title.evaluate(&[(0, title)], self.cancel)?;
+            title_exact = proof.exact;
+            group.proof.used.extend(proof.used);
             if matches.is_empty() {
                 return out.end_group(group);
             }
             if self.expr.body.empty() {
+                group.proof.exact = proof.exact;
                 for (i, m) in matches.into_iter().enumerate() {
                     out.title(&mut group, &root.id, title, &[], m.range, i)?;
                 }
@@ -263,9 +245,11 @@ impl Scan<'_> {
             group.member = next_member;
             next_member += 1;
             if let Some(title) = title.filter(|_| !out.find || id != root.id) {
-                for (i, m) in
-                    self.expr.body.matches(&[(0, title)], self.cancel)?.into_iter().enumerate()
-                {
+                let (matches, proof) = self.expr.body.evaluate(&[(0, title)], self.cancel)?;
+                if !matches.is_empty() {
+                    group.proof.include(&proof);
+                }
+                for (i, m) in matches.into_iter().enumerate() {
                     out.title(&mut group, id, title, &path, m.range, i)?;
                 }
             }
@@ -288,6 +272,7 @@ impl Scan<'_> {
                 }
             }
         }
+        group.proof.exact &= title_exact;
         out.end_group(group)
     }
     fn source(
@@ -305,7 +290,21 @@ impl Scan<'_> {
             Candidates::Counted(map) => map.get(&source.projection_id),
             Candidates::All => None,
         };
+        if out.ranking.is_some()
+            && let Some(c) = counted
+        {
+            group.proof.include(&c.proof);
+            group.hits += c.hits;
+            return Ok(());
+        }
         let before = group.hits;
+        let wanted = counted.map(|c| group.wanted(&c.first));
+        if let Some(c) = counted
+            && wanted.as_ref().is_some_and(Vec::is_empty)
+        {
+            group.hits += c.hits;
+            return Ok(());
+        }
         let mut consume = |record: super::schema::EventDocument| {
             self.cancel.check().map_err(|_| Error::Cancelled)?;
             let parts = record
@@ -315,7 +314,14 @@ impl Scan<'_> {
                 .filter(|(_, p)| p.role.map_or(out.find, |r| self.roles.contains(&r)))
                 .map(|(i, p)| (i, p.text.as_str()))
                 .collect::<Vec<_>>();
-            let matches = self.expr.body.matches(&parts, self.cancel)?;
+            let (matches, proof) = self.expr.body.evaluate(&parts, self.cancel)?;
+            if out.ranking.is_some() {
+                if !matches.is_empty() {
+                    group.proof.include(&proof);
+                    group.hits += matches.len() as u64;
+                }
+                return out.matching();
+            }
             if let Some(expected) =
                 counted.and_then(|c| c.first.iter().find(|p| p.ordinal == record.ordinal))
             {
@@ -323,6 +329,28 @@ impl Scan<'_> {
                 group.hits = before + expected.before;
             }
             let best = matches.iter().position(|m| m.exact).unwrap_or(0);
+            // Filters choose what to show. Find opens with every role enabled,
+            // so the preview's navigation key must also count preceding hits
+            // in the same record's hidden roles.
+            let preview_number =
+                if !out.find && record.parts.len() != parts.len() && !matches.is_empty() {
+                    let all = record
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (i, p.text.as_str()))
+                        .collect::<Vec<_>>();
+                    self.expr.body.matches(&all, self.cancel)?.iter().position(|m| {
+                        m.part == matches[best].part && m.range == matches[best].range
+                    })
+                } else {
+                    None
+                };
+            let numbers = if out.find {
+                out.occurrences.numbers(source.projection_id, record.ordinal, &matches)
+            } else {
+                None
+            };
             for (occurrence, m) in matches.iter().enumerate() {
                 if !out.find && occurrence != best {
                     continue;
@@ -339,6 +367,10 @@ impl Scan<'_> {
                         offset: 0,
                         range: m.range.clone(),
                         occurrence,
+                        record_occurrence: preview_number.unwrap_or_else(|| {
+                            numbers.as_ref().map_or(occurrence, |v| v[occurrence])
+                        }),
+                        exact: m.exact,
                         matches: &matches,
                     },
                 )?;
@@ -354,7 +386,6 @@ impl Scan<'_> {
         if source.end.is_some() {
             return self.archive.visit_find_records(source, leaf, &job, consume);
         }
-        let wanted = counted.map(|c| c.first.iter().map(|p| p.ordinal).collect::<Vec<_>>());
         self.archive.visit_search_records(
             &source.version,
             wanted.as_deref(),

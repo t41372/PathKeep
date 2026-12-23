@@ -56,7 +56,6 @@ fn words_identifiers_paths_and_joining() {
         &[
             ("backup", "en1 en2"),
             ("\"backup\"", "en2"),
-            ("ackup", ""),
             ("cat", "en3 en4"),
             ("\"cat\"", "en4"),
             ("ca", ""),
@@ -129,7 +128,6 @@ fn hashed_words_keep_their_beginnings() {
 }
 
 #[test]
-#[ignore = "Next round: similar spellings and eligible alternatives"]
 fn corrections() {
     let f = Fixture::table();
     for q in ["tokeniser", "tokenzier", "tokeniser please"] {
@@ -137,6 +135,10 @@ fn corrections() {
         assert_eq!(a.order, ["id3"]);
         assert_eq!(a.spellings["changes"][0]["to"], serde_json::json!(["tokenizer"]));
     }
+    // Any one letter can be missing, the first as well, and the answer says so.
+    let a = f.search("ackup");
+    assert_eq!(a.order, ["en2"]);
+    assert_eq!(a.spellings["changes"], serde_json::json!([{"from":"ackup","to":["backup"]}]));
     check(&f, &[("\"tokeniser\"", ""), ("/tokeniser/", ""), ("backup", "en1 en2")]);
     assert_eq!(f.search("backup").end["similarSpellings"], false);
     let filtered = run(
