@@ -9,6 +9,7 @@
 | Crate / Layer            | 核心責任                                                                                                                                                 | 明確不負責                                                                                 |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `browser-history-parser` | 針對「已提供的檔案路徑」做 schema observation、capability snapshot、canonical fact extraction、typed/native evidence extraction                          | Installed browser discovery、staging copy、archive 寫入、Tauri command、keyring、scheduler |
+| `vault-search-text`      | 瀏覽紀錄與 Agent 對話共用的文字正規化、OpenCC 字典、查詢分詞與日期解析                                                                                   | 索引、搜尋範圍、結果計數與排序                                                             |
 | `vault-core`             | hot canonical archive、cold source-evidence archive、backup/import/rollback/query/export/doctor domain logic、field promotion / re-extract orchestration | Tauri macros、桌面 IPC facade、scheduler artifact 安裝                                     |
 | `vault-platform`         | OS path heuristics、browser discovery、scheduler artifact、keyring / platform capability adapter                                                         | canonical schema 設計、Tauri command facade                                                |
 | `vault-worker`           | orchestration、background job entrypoint、desktop CLI / MCP bridge                                                                                       | Tauri command 宏與直接 UI 命名                                                             |
@@ -84,8 +85,12 @@ browser-history-parser
   ├── allowed: chrono, rusqlite, serde, thiserror
   └── forbidden: tauri, vault-core, vault-platform, vault-worker, keyring, directories
 
+vault-search-text
+  ├── allowed: chrono, icu_normalizer
+  └── forbidden: vault-core, agent-history, vault-worker, tauri
+
 vault-core
-  ├── allowed: browser-history-parser, rusqlite, serde, anyhow, ...
+  ├── allowed: vault-search-text, browser-history-parser, rusqlite, serde, anyhow, ...
   └── forbidden: tauri command macros, vault-worker
 
 vault-platform

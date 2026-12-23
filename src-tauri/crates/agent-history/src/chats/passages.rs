@@ -1,5 +1,6 @@
 //! Passage text comes from authored spans. Physical projection, ordinal and
 //! record-local chunk identify the same text during indexing and retrieval.
+use super::tool::TOOL;
 use crate::{
     Archive, Error, Result,
     adapters::interpretation::AuthoredClass,
@@ -274,11 +275,11 @@ impl Archive {
             let sql=format!("WITH RECURSIVE wanted(pos,projection,ordinal,chunk) AS (VALUES {wanted}),
             messages AS (SELECT w.*,m.conversation_id,m.id AS source,v.token FROM wanted w JOIN ah_sessions m ON m.projection_id=w.projection JOIN ah_reader_version v ON v.attempt=m.projection_id AND v.source=m.id AND v.state='published' WHERE (m.current_only=0 OR m.conversation_current=1) AND m.conversation_id NOT IN ({})),
             ancestors(pos,id) AS (SELECT pos,conversation_id FROM messages UNION SELECT a.pos,c.parent FROM ancestors a JOIN ah_chat_summary c ON c.id=a.id AND c.live=1 WHERE c.parent IS NOT NULL)
-            SELECT m.pos,m.token,m.ordinal,m.chunk,s.id,coalesce(u.title,s.title),s.harness,m.conversation_id,m.source,c.publication,s.last_activity,coalesce(u.put_away,0),s.missing
+            SELECT m.pos,m.token,m.ordinal,m.chunk,s.id,coalesce(u.title,s.title),s.harness,m.conversation_id,m.source,c.publication,s.last_activity,coalesce(u.put_away,0),s.missing,{TOOL}
             FROM ancestors a JOIN ah_chat_summary s ON s.id=a.id AND s.live=1 AND s.root=1 JOIN messages m ON m.pos=a.pos JOIN ah_chat_summary c ON c.id=m.conversation_id AND c.live=1
             LEFT JOIN ah_user_state u ON u.conversation_id=s.id WHERE {} ORDER BY m.token,m.ordinal,m.pos",hidden_query(),filter.sql);
             s.query(&sql,filter.args,|r|Ok((r.get::<i64>(0)? as usize,r.get::<String>(1)?,r.get::<i64>(2)? as u64,r.get::<i64>(3)? as usize,json!({
-                "id":r.get::<String>(4)?,"title":r.get::<Option<String>>(5)?,"harness":r.get::<String>(6)?,
+                "id":r.get::<String>(4)?,"title":r.get::<Option<String>>(5)?,"harness":r.get::<String>(6)?,"tool":r.get::<String>(13)?,
                 "address":{"conversationId":r.get::<String>(7)?,"sourceId":r.get::<String>(8)?,"ordinal":r.get::<i64>(2)?,"publication":r.get::<String>(9)?},
                 "lastActivityAt":r.get::<Option<i64>>(10)?,"archived":r.get::<i64>(11)?!=0,"onlyInPathKeep":r.get::<i64>(12)?!=0}))))
         })?;

@@ -14,6 +14,7 @@ pub(crate) struct NativeSummary {
     child: bool,
     parent: Option<String>,
     harness: String,
+    origin: String,
     folder: Option<String>,
     title: Option<String>,
 }
@@ -117,6 +118,7 @@ impl NativeSummary {
             child,
             parent: key.relation.parent_native_id.clone(),
             harness: harness.to_string(),
+            origin: metadata.origin.clone(),
             folder: metadata.project_path.clone(),
             title: metadata.title.clone(),
         })
@@ -149,7 +151,12 @@ impl NativeSummary {
             self.reduced,
             &self.token,
             id,
-            Header { harness: self.harness, folder: self.folder, native_title: self.title },
+            Header {
+                origin: self.origin,
+                harness: self.harness,
+                folder: self.folder,
+                native_title: self.title,
+            },
             std::slice::from_ref(member),
             member,
         )

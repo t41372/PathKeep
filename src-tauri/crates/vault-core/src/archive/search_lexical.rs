@@ -28,9 +28,8 @@
 //! - OpenCC dictionary assets are parsed once per process and reused across
 //!   projection rows, avoiding per-row converter initialization.
 
-use super::search_opencc::simplified_script_variants;
-use icu_normalizer::ComposingNormalizerBorrowed;
 use std::collections::BTreeSet;
+use vault_search_text::{nfkc, simplified_script_variants};
 
 pub(crate) const FUZZY_MIN_CHARS: usize = 4;
 const QUERY_ALIASES: &[(&str, &[&str])] =
@@ -259,7 +258,7 @@ impl NormalizedText {
 
 fn normalize_text(raw: &str) -> NormalizedText {
     let without_nuls = raw.replace('\0', "");
-    let nfkc = ComposingNormalizerBorrowed::new_nfkc().normalize(&without_nuls).to_string();
+    let nfkc = nfkc(&without_nuls);
     let variants = simplified_script_variants(&nfkc)
         .into_iter()
         .map(|variant| variant.to_lowercase())

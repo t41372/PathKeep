@@ -7,7 +7,7 @@ use tantivy::schema::{
 };
 use tantivy::{Index, TantivyDocument};
 
-pub(super) const VERSION: u32 = 4;
+pub(super) const VERSION: u32 = 5;
 
 pub(super) struct Fields {
     pub projection_id: Field,

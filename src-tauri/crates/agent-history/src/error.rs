@@ -24,6 +24,10 @@ pub enum Error {
     ReaderRebuildRequired,
     #[error("invalid search regular expression")]
     InvalidRegex,
+    #[error("enter a word, phrase, title or /regex/")]
+    NothingToFind,
+    #[error("the conversation search index could not be prepared")]
+    IndexPrepareFailed,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("archive integrity check failed: {0}")]
@@ -65,6 +69,8 @@ impl Error {
             Self::Envelope(vault_crypto::EnvelopeError::WrongPassword) => "wrong_password",
             Self::Envelope(_) => "invalid_envelope",
             Self::InvalidRegex => "invalid_regex",
+            Self::NothingToFind => "nothing_to_find",
+            Self::IndexPrepareFailed => "index_prepare_failed",
             Self::InvalidInput(_) => "invalid_input",
             Self::DamagedManifest { .. } => "damaged",
             Self::Integrity(_) => "integrity_error",

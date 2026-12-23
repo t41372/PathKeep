@@ -21,6 +21,8 @@ mod publish;
 mod reader;
 pub(crate) mod schema;
 mod subagents;
+pub(crate) mod tool;
+pub use tool::Tool;
 mod work_time;
 pub(crate) use list::DayCounts;
 pub use list::{Flag, Group, ListQuery, Sort};

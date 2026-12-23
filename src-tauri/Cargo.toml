@@ -25,6 +25,7 @@ members = [
   "crates/vault-core",
   "crates/vault-crypto",
   "crates/vault-search",
+  "crates/vault-search-text",
   "crates/vault-platform",
   "crates/vault-worker",
   "crates/browser-history-parser",

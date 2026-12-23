@@ -11,6 +11,7 @@ name = "pathkeep-agent-history"
 path = "src/bin/pathkeep-agent-history.rs"
 
 [dependencies]
+vault-search-text = { path = "../vault-search-text" }
 crossbeam-channel = "0.5.15"
 prost = "0.14.4"
 percent-encoding = "2.3.2"
