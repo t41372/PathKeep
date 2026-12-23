@@ -165,6 +165,13 @@ function unitPattern(unit) {
   return new RegExp(pieces.join(gap + '+'), 'u')
 }
 
+/**
+ * A made-up word is in one conversation because nothing else could say it;
+ * a real word could turn up anywhere, and search would then find it in two
+ * places. So each must be in its own conversation's files and in no record
+ * of another's. The start of a word counts, as it does in search: a phrase
+ * with "folder" also meets the "folders" in a Mac's temp path.
+ */
 function checkNaturals(ctx) {
   const texts = ctx.conversations.map((c) => {
     const text = textOf(c)
