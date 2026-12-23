@@ -82,13 +82,13 @@ test('one tool at a time, Cowork apart from Claude Code', async ({
   await openHistory(page)
   await searchFor(box(page), 'swatches')
   await done(page)
+  // Only tools that have saved conversations: DeepSeek Harness has none here.
   await expect(tools(page).getByRole('button')).toHaveText([
     'All',
     'Claude Code',
     'Cowork',
     'Codex',
     'Pi',
-    'DeepSeek Harness',
   ])
   await expect(
     tools(page).getByRole('button', { name: 'All' }),
