@@ -39,7 +39,8 @@ export function PageRows<T>({
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(parent)
-    if (parent.firstElementChild) observer.observe(parent.firstElementChild)
+    // The page's column: what is above the rows can change height.
+    if (parent.lastElementChild) observer.observe(parent.lastElementChild)
     return () => observer.disconnect()
   }, [parent])
   // eslint-disable-next-line react-hooks/incompatible-library -- the virtualizer is only read below

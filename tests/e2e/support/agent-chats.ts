@@ -19,6 +19,8 @@ import { backend, fixture } from './fixture'
 export interface WireChat {
   id: string
   harness: AgentConversation['tool']
+  /** `cowork`, or the same as `harness`. */
+  tool: AgentConversation['tool'] | 'cowork'
   title: string | null
   titleSource: string
   project: { id: string; label: string } | null
@@ -216,7 +218,14 @@ export function agentChat(key: string): AgentConversation {
  * with its title, or else the one whose session ID is the tool's.
  */
 export async function savedChat(conversation: AgentConversation) {
-  const rows = await wireList({ harnesses: [conversation.tool] })
+  // The fixture's tool is the backup's, which reads Cowork as Claude Code;
+  // the list has them apart.
+  const rows = await wireList({
+    harnesses:
+      conversation.tool === 'claude-code'
+        ? ['claude-code', 'cowork']
+        : [conversation.tool],
+  })
   const title = plain(conversation.title)
   const titled = rows.filter(
     (row) => row.title !== null && plain(row.title) === title,

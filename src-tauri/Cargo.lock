@@ -76,6 +76,7 @@ dependencies = [
  "directories",
  "dunce",
  "hex",
+ "levenshtein_automata",
  "libc",
  "percent-encoding",
  "postcard",
@@ -89,6 +90,7 @@ dependencies = [
  "sha2 0.11.1",
  "similar",
  "tantivy",
+ "tantivy-fst",
  "tar",
  "tempfile",
  "thiserror 2.0.18",
@@ -97,6 +99,7 @@ dependencies = [
  "vault-crypto",
  "vault-fs",
  "vault-layout",
+ "vault-search-text",
  "vault-store",
  "walkdir",
  "winapi-util",
@@ -8466,6 +8469,7 @@ dependencies = [
  "vault-fs",
  "vault-layout",
  "vault-search",
+ "vault-search-text",
  "vault-store",
  "walkdir",
  "wasmtime",
@@ -8572,6 +8576,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "vault-crypto",
+]
+
+[[package]]
+name = "vault-search-text"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "icu_normalizer",
 ]
 
 [[package]]

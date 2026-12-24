@@ -12,7 +12,8 @@
 import { FolderKanban, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { dragRegion } from '@/components/app/drag-region'
+import { FluidPage } from '@/components/app/fluid-page'
+import { PageHeader } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -151,21 +152,17 @@ export default function ProjectsPage() {
   return (
     <ProjectsProvider all={all.data}>
       <PageScrollContext.Provider value={scroll}>
-        <div ref={setScroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-[1180px] flex-col gap-4 px-7 pb-10">
-            <header
-              {...dragRegion()}
-              className="flex flex-wrap items-end gap-3 pt-6 pb-1"
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <h1 className="text-[22px] font-semibold tracking-[-0.01em]">
-                  {t('shell.nav.projects')}
-                </h1>
-                <p className="min-h-5 text-[13px] text-muted-foreground">
-                  {all.data &&
-                    t('agentProjects.subtitle', { count: all.data.total })}
-                </p>
-              </div>
+        <FluidPage scrollRef={setScroll}>
+          <PageHeader
+            title={t('shell.nav.projects')}
+            subtitle={
+              all.data ? (
+                t('agentProjects.subtitle', { count: all.data.total })
+              ) : (
+                <Skeleton aria-hidden className="mt-1 h-3.5 w-72" />
+              )
+            }
+            actions={
               <ToggleGroup
                 type="single"
                 variant="outline"
@@ -194,15 +191,15 @@ export default function ProjectsPage() {
                   {t('agentProjects.views.tree')}
                 </ToggleGroupItem>
               </ToggleGroup>
-            </header>
-            {row?.firstBackup === 'running' && (
-              <p className="rounded-md bg-muted px-3 py-2 text-[12.5px] text-muted-foreground">
-                {t('agentProjects.states.firstBackup')}
-              </p>
-            )}
-            {body()}
-          </div>
-        </div>
+            }
+          />
+          {row?.firstBackup === 'running' && (
+            <p className="rounded-md bg-muted px-3 py-2 text-[12.5px] text-muted-foreground">
+              {t('agentProjects.states.firstBackup')}
+            </p>
+          )}
+          {body()}
+        </FluidPage>
       </PageScrollContext.Provider>
       <SuggestionsSheet
         open={review}

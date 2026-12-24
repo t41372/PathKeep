@@ -1,7 +1,8 @@
 /**
  * Records while searching the full text (`agent-history.md` §3.4): how it
- * matches and which kinds of text are searched (`search-controls.tsx`),
- * how far the search is (said aloud as it goes), and every
+ * matches, in which tools and kinds of text (`search-controls.tsx`),
+ * how far the search is (said aloud as it goes), what it left out or
+ * looked for in another spelling, and every
  * matching conversation as it arrives, in a virtualized list. When it
  * ends: the exact numbers, or that nothing matched and what was searched;
  * how many of the conversations it searched couldn't be read in full, with
@@ -17,25 +18,25 @@
  */
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { SearchX, TriangleAlert } from 'lucide-react'
-import { useMemo, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { SearchNotice } from '@/components/app/search-submit'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { ChatSearchMode } from '@/features/agent-chats/chats-params'
 import {
   SEARCH_ROLES,
   type SearchCard,
   type SearchMatch,
   type SearchRequest,
   type SearchRole,
+  type SpellingChange,
 } from '@/lib/backend-client/agent-search'
 import { cn } from '@/lib/cn'
 import { useI18n, type Formatters } from '@/lib/i18n'
 import { spaceBackupPath } from '@/lib/spaces'
 import { ResultCard } from './result-card'
-import { SearchControls, type RolesChange } from './search-controls'
+import { SearchControls, type SearchChoices } from './search-controls'
 import { useAnnounced } from './use-announced'
 import { useChatSearch, type SearchState } from './use-chat-search'
 
@@ -45,6 +46,12 @@ function statusText(
   f: Formatters,
   state: SearchState,
 ) {
+  if (state.phase === 'searching' && state.stage === 'preparingIndex')
+    return t('agentSearch.preparing.status')
+  if (state.phase === 'searching' && state.stage === 'similarSpellings')
+    return t('agentSearch.similar.looking')
+  if (state.phase === 'searching' && state.stage === 'matching')
+    return t('agentSearch.status.starting')
   const matches = t('agentSearch.status.matches', {
     count: state.hits,
     shown: f.number(state.hits),
@@ -76,16 +83,71 @@ function statusText(
   return t('agentSearch.status.searching', { found, matches, progress })
 }
 
+/**
+ * What the search did with the words that isn't plain from them: messages
+ * it left out (someone who types `rm -rf` may not mean that), and the near
+ * spellings it looked for when nothing has the words as typed.
+ */
+function ReadAs({ state }: { state: SearchState }) {
+  const { t, locale } = useI18n()
+  const excluded = state.understood?.excluded ?? []
+  const list = new Intl.ListFormat(locale, { type: 'disjunction' })
+  return (
+    <>
+      {state.spellings.length > 0 && (
+        <p role="status" className="text-[12.5px]">
+          {t('agentSearch.similar.found', {
+            changes: new Intl.ListFormat(locale, { type: 'unit' }).format(
+              state.spellings.map(
+                ({ from, to }) => `${from} → ${list.format(to)}`,
+              ),
+            ),
+          })}
+        </p>
+      )}
+      {excluded.length > 0 && (
+        <p className="text-[12px] text-muted-foreground">
+          {t('agentSearch.excluded', {
+            words: list.format(
+              excluded.map((word) =>
+                t('agentSearch.excludedWord', {
+                  word: word.replace(/^"|"$/g, ''),
+                }),
+              ),
+            ),
+          })}
+        </p>
+      )}
+    </>
+  )
+}
+
+/** The option someone may have meant by `-rf`, and the search for it as it is. */
+function literally(query: string, excluded: readonly string[]) {
+  const option = excluded.find(
+    (word) => !word.startsWith('"') && query.includes(`-${word}`),
+  )
+  return option === undefined
+    ? null
+    : {
+        text: `-${option}`,
+        query: query.replace(`-${option}`, `"-${option}"`),
+      }
+}
+
 function NoResults({
   query,
   state,
   roles,
+  onSearch,
 }: {
   query: string
   state: SearchState
   roles: SearchRole[]
+  onSearch: (query: string) => void
 }) {
   const { t, locale } = useI18n()
+  const meant = literally(query, state.understood?.excluded ?? [])
   const all = !state.filtered && roles.length === SEARCH_ROLES.length
   const kinds = new Intl.ListFormat(locale, { type: 'conjunction' }).format(
     SEARCH_ROLES.filter((role) => roles.includes(role)).map((role) =>
@@ -111,6 +173,15 @@ function NoResults({
               kinds,
             })}
       </p>
+      {meant && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onSearch(meant.query)}
+        >
+          {t('agentSearch.empty.literal', { text: meant.text })}
+        </Button>
+      )}
     </div>
   )
 }
@@ -123,7 +194,10 @@ function Failed({
   onRetry: () => void
 }) {
   const { t } = useI18n()
-  const regex = state.error?.code === 'invalid_regex'
+  const code = state.error?.code
+  const nothing = code === 'nothing_to_find'
+  // The search itself is what has to change: trying it again won't help.
+  const rewrite = code === 'invalid_regex' || nothing
   return (
     <div
       role="alert"
@@ -131,18 +205,25 @@ function Failed({
     >
       <TriangleAlert className="size-6 text-muted-foreground/70" aria-hidden />
       <p className="text-[14px] font-medium">
-        {regex
-          ? t('agentSearch.error.regex')
-          : state.error?.code === 'index_behind'
-            ? t('agentSearch.error.index')
-            : t('agentSearch.error.failed')}
+        {t(
+          code === 'invalid_regex'
+            ? 'agentSearch.error.regex'
+            : nothing
+              ? 'agentSearch.error.nothing'
+              : code === 'index_prepare_failed'
+                ? 'agentSearch.error.prepare'
+                : code === 'index_behind'
+                  ? 'agentSearch.error.index'
+                  : 'agentSearch.error.failed',
+        )}
       </p>
-      {state.error && state.error.message !== state.error.code && (
+      {(nothing ||
+        (state.error && state.error.message !== state.error.code)) && (
         <p className="max-w-[320px] text-[12.5px] break-words text-muted-foreground">
-          {state.error.message}
+          {nothing ? t('agentSearch.error.nothingBody') : state.error?.message}
         </p>
       )}
-      {!regex && (
+      {!rewrite && (
         <Button size="sm" variant="outline" onClick={onRetry}>
           {t('agentReader.rows.retry')}
         </Button>
@@ -230,8 +311,8 @@ export function SearchResults({
   selectedId,
   f,
   zone,
-  onMode,
-  onRoles,
+  choices,
+  onSearch,
   onOpen,
   onShowPartlyRead,
 }: {
@@ -241,9 +322,15 @@ export function SearchResults({
   selectedId: string | null
   f: Formatters
   zone: string
-  onMode: (mode: ChatSearchMode) => void
-  onRoles: (change: RolesChange) => void
-  onOpen: (card: SearchCard, snippet: SearchMatch | null) => void
+  choices: SearchChoices
+  /** Searches other words instead. */
+  onSearch: (query: string) => void
+  /** Opens a conversation at a snippet, with the spellings that found it. */
+  onOpen: (
+    card: SearchCard,
+    snippet: SearchMatch | null,
+    spellings: SpellingChange[],
+  ) => void
   /** The list of the conversations it couldn't read in full. */
   onShowPartlyRead: () => void
 }) {
@@ -265,22 +352,24 @@ export function SearchResults({
   })
   const status = statusText(t, f, state)
   const announced = useAnnounced(status, !running)
-  const progress = useMemo(
-    () =>
-      state.total ? Math.min(100, (state.scanned / state.total) * 100) : 0,
-    [state.scanned, state.total],
+  const preparing = running && state.stage === 'preparingIndex'
+  // Before it goes through the conversations it can't say how far it is.
+  const progress =
+    state.stage === 'delivering' && state.total
+      ? Math.min(100, (state.scanned / state.total) * 100)
+      : null
+  const { spellings } = state
+  const open = useCallback(
+    (card: SearchCard, snippet: SearchMatch | null) =>
+      onOpen(card, snippet, spellings),
+    [onOpen, spellings],
   )
   return (
     <section
       aria-label={t('agentSearch.results')}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <SearchControls
-        mode="text"
-        onMode={onMode}
-        roles={request.roles}
-        onRoles={onRoles}
-      />
+      <SearchControls mode="text" choices={choices} />
       {state.phase !== 'failed' && (
         <div className="flex flex-col gap-1.5 border-b px-4 pb-2">
           <div className="flex items-center gap-2">
@@ -304,10 +393,15 @@ export function SearchResults({
           {running && (
             <Progress
               value={progress}
-              aria-label={t('agentSearch.progress')}
+              aria-label={t(
+                preparing
+                  ? 'agentSearch.preparing.progress'
+                  : 'agentSearch.progress',
+              )}
               className="h-1"
             />
           )}
+          <ReadAs state={state} />
           {state.indexLag > 0 && (
             <p className="text-[12px] text-muted-foreground">
               {t('agentSearch.indexLag', { count: state.indexLag })}
@@ -346,6 +440,7 @@ export function SearchResults({
             query={request.query}
             state={state}
             roles={request.roles}
+            onSearch={onSearch}
           />
         )
       ) : (
@@ -383,7 +478,7 @@ export function SearchResults({
                       selected={card.id === selectedId}
                       f={f}
                       zone={zone}
-                      onOpen={onOpen}
+                      onOpen={open}
                     />
                   ) : (
                     item.index === order.length &&

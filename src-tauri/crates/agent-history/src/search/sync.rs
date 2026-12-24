@@ -64,7 +64,10 @@ impl Archive {
                 let reset = force_rebuild || index.watermark > target;
                 (index, reset)
             }
-            Err(Error::IndexBehind) => (index::recreate(self)?, true),
+            Err(Error::IndexBehind) => {
+                self.save_search_intent()?;
+                (index::recreate(self)?, true)
+            }
             Err(err) => return Err(err),
         };
         if !rebuilt && opened.watermark == target && !self.search_cards_dirty()? {
@@ -97,6 +100,9 @@ impl Archive {
         let joined = index::checked(writer.wait_merging_threads(), &opened.directory);
         let (indexed_events, watermark) = result?;
         joined?;
+        if rebuilt {
+            self.clear_search_intent()?;
+        }
         self.collect_search_selectors()?;
         Ok(SearchSyncReport { indexed_events, watermark, rebuilt })
     }

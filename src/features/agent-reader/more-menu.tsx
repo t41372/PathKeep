@@ -149,7 +149,7 @@ export function MoreMenu({
                   <span>{t(formatName[format])}</span>
                   <span className="text-xs text-muted-foreground">
                     {t(formatHint[format], {
-                      tool: toolLabel(t, summary.harness),
+                      tool: toolLabel(t, summary.tool),
                     })}
                   </span>
                 </DropdownMenuItem>

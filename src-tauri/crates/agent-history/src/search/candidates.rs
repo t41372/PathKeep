@@ -1,57 +1,42 @@
-//! A search's words count from the posting lists. Words without quotes: the records whose
-//! selected roles hold every word, and the words' occurrences there. A phrase: its words at
-//! consecutive positions of one role's field. Such a search reads only the records its snippets
-//! show. A regex reads every selected record.
-use super::{expression::Expression, index};
+//! Count every matching record, retaining only the records needed to build
+//! previews. A selective query can also narrow the catalog by indexed titles.
+use super::rank::Proof;
+use super::{delivery::SNIPPETS, expression::Matcher, index, postings, stream::Role};
 use crate::{Error, Result};
 use std::collections::HashMap;
-use tantivy::{
-    DocId, DocSet, Searcher, SegmentReader, TERMINATED, Term,
-    postings::{Postings, SegmentPostings},
-    schema::IndexRecordOption,
-};
+use tantivy::{DocAddress, Searcher, TantivyDocument, schema::Value};
 use vault_store::CancelToken;
 
-/// The words of a search in one source. The index holds each record's readable parts, cut into
-/// words as search reads them, so its occurrence counts are the matches reading would find.
 #[derive(Default)]
 pub(super) struct Counted {
-    /// The first records holding the words, in order, with how often each holds them.
-    pub first: Vec<(i64, u64)>,
-    /// Occurrences in the whole source.
+    pub first: Vec<Preview>,
+    pub proof: Proof,
     pub hits: u64,
 }
+pub(super) struct Preview {
+    pub ordinal: i64,
+    pub before: u64,
+    pub hits: u64,
+    pub exact: bool,
+}
 impl Counted {
-    fn note(&mut self, ordinal: i64, hits: u64, keep: usize) {
-        self.hits += hits;
-        let at = self.first.partition_point(|(o, _)| *o < ordinal);
-        match self.first.get_mut(at) {
-            // The same record in another role's field.
-            Some((o, n)) if *o == ordinal => *n += hits,
-            // A record pushed out never returns: `keep` earlier records stay ahead of it.
-            _ if at < keep => {
-                self.first.insert(at, (ordinal, hits));
-                self.first.truncate(keep);
-            }
-            _ => {}
+    fn note(&mut self, mut entry: Preview, proof: &Proof) {
+        self.proof.include(proof);
+        entry.before = self.hits;
+        self.hits += entry.hits;
+        let at =
+            self.first.partition_point(|p| (!p.exact, p.ordinal) < (!entry.exact, entry.ordinal));
+        if at < SNIPPETS {
+            self.first.insert(at, entry);
+            self.first.truncate(SNIPPETS);
         }
     }
 }
-pub(super) type Counts = HashMap<i64, Counted>;
-
-/// Which records of a selected source a search reads.
 pub(super) enum Candidates {
     All,
-    /// The first records holding the words; the rest are counted from the index.
-    Counted(Counts),
+    Counted(HashMap<i64, Counted>),
 }
 impl Candidates {
-    pub fn sources(&self) -> Option<Vec<i64>> {
-        match self {
-            Self::All => None,
-            Self::Counted(map) => Some(map.keys().copied().collect()),
-        }
-    }
     pub fn holds(&self, projection: i64) -> bool {
         match self {
             Self::All => true,
@@ -59,203 +44,86 @@ impl Candidates {
         }
     }
 }
-/// A search's words as the index holds them.
-pub(super) struct IndexWords {
-    /// Each word once, in the field of every selected role; the fields in the same order for
-    /// every word.
-    words: Vec<Vec<Term>>,
-    /// A phrase's words in order, as places in `words`.
-    phrase: Option<Vec<usize>>,
-}
-impl IndexWords {
-    /// `None` for a regex, which has no words.
-    pub fn new(
-        opened: &index::Opened,
-        expression: &Expression,
-        roles: &[super::Role],
-    ) -> Option<Self> {
-        let mut words: Vec<Vec<Term>> = Vec::new();
-        let mut order = Vec::new();
-        for word in expression.terms() {
-            let mut terms = Vec::new();
-            for role in roles {
-                let term = Term::from_field_text(opened.fields.readable[*role as usize], word);
-                if !terms.contains(&term) {
-                    terms.push(term);
-                }
-            }
-            // A phrase may repeat a word; its postings are read once.
-            let at = words.iter().position(|w| *w == terms).unwrap_or(words.len());
-            if at == words.len() {
-                words.push(terms);
-            }
-            order.push(at);
-        }
-        let phrase = matches!(expression, Expression::Phrase(_)).then_some(order);
-        (!words.is_empty()).then_some(Self { words, phrase })
-    }
-    /// The occurrences of the words in the records holding them, per source, keeping the
-    /// first `keep` of those records.
-    pub fn counts(
-        &self,
-        searcher: &Searcher,
-        opened: &index::Opened,
-        keep: usize,
-        cancel: &CancelToken,
-    ) -> Result<Counts> {
-        let mut result = Counts::new();
-        for segment in searcher.segment_readers() {
-            let projections =
-                segment.fast_fields().u64("projection_id").map_err(|_| Error::IndexBehind)?;
-            let ordinals = segment.fast_fields().u64("ordinal").map_err(|_| Error::IndexBehind)?;
-            self.walk(segment, opened, cancel, |doc, hits| {
-                let projection = projections.first(doc).ok_or(Error::IndexBehind)? as i64;
+
+pub(super) fn records(
+    opened: &index::Opened,
+    searcher: &Searcher,
+    matcher: &Matcher,
+    roles: &[Role],
+    cancel: &CancelToken,
+    mut progress: impl FnMut() -> Result<()>,
+    mut found: impl FnMut(i64, Preview, &Proof) -> Result<()>,
+) -> Result<()> {
+    let fields = roles.iter().map(|r| opened.fields.readable[*r as usize]).collect::<Vec<_>>();
+    for segment in searcher.segment_readers() {
+        let projections =
+            segment.fast_fields().u64("projection_id").map_err(|_| Error::IndexBehind)?;
+        let ordinals = segment.fast_fields().u64("ordinal").map_err(|_| Error::IndexBehind)?;
+        postings::walk(
+            segment,
+            opened,
+            &fields,
+            &matcher.plan,
+            cancel,
+            &mut progress,
+            |doc, hits, exact, proof| {
+                let id = projections.first(doc).ok_or(Error::IndexBehind)? as i64;
                 let ordinal = ordinals.first(doc).ok_or(Error::IndexBehind)? as i64;
-                result.entry(projection).or_default().note(ordinal, hits, keep);
-                Ok(())
-            })?;
-        }
-        index::checked(Ok(result), &opened.directory)
+                found(id, Preview { ordinal, hits, exact, before: 0 }, proof)
+            },
+        )?;
     }
-    /// Calls `found` with each live record of `segment` that holds the words, in document
-    /// order, and how often they occur in it. A document is one record; words without quotes
-    /// may sit in different roles of it, a phrase stands in one.
-    fn walk(
-        &self,
-        segment: &SegmentReader,
-        opened: &index::Opened,
-        cancel: &CancelToken,
-        mut found: impl FnMut(DocId, u64) -> Result<()>,
-    ) -> Result<()> {
-        let option = match self.phrase {
-            Some(_) => IndexRecordOption::WithFreqsAndPositions,
-            None => IndexRecordOption::WithFreqs,
-        };
-        // Each word's postings in the fields that hold it, with the field's place.
-        let mut words = Vec::with_capacity(self.words.len());
-        for terms in &self.words {
-            let mut postings = Vec::with_capacity(terms.len());
-            for (field, term) in terms.iter().enumerate() {
-                let inv = index::checked(segment.inverted_index(term.field()), &opened.directory)?;
-                if let Some(list) = inv.read_postings(term, option)? {
-                    postings.push((field, list));
-                }
-            }
-            if postings.is_empty() {
-                // No record of this segment holds the word.
-                return Ok(());
-            }
-            words.push(postings);
-        }
-        // The first document at or after `target` holding the word, in any of its fields.
-        fn seek(word: &mut [(usize, SegmentPostings)], target: DocId) -> DocId {
-            word.iter_mut()
-                .map(|(_, list)| if list.doc() < target { list.seek(target) } else { list.doc() })
-                .min()
-                .unwrap_or(TERMINATED)
-        }
-        let fields = self.words[0].len();
-        let mut positions = vec![Vec::new(); words.len()];
-        let mut target = 0;
-        let mut steps = 0_u32;
-        loop {
-            steps = steps.wrapping_add(1);
-            if steps % 4096 == 0 {
-                cancel.check().map_err(|_| Error::Cancelled)?;
-            }
-            // Every word moves to the target or past it; one past it moves the target.
-            let mut agreed = true;
-            for word in &mut words {
-                let doc = seek(word, target);
-                if doc == TERMINATED {
-                    return Ok(());
-                }
-                if doc > target {
-                    target = doc;
-                    agreed = false;
-                    break;
-                }
-            }
-            if !agreed {
-                continue;
-            }
-            if !segment.is_deleted(target) {
-                let hits = match &self.phrase {
-                    None => words
-                        .iter()
-                        .flatten()
-                        .filter(|(_, list)| list.doc() == target)
-                        .map(|(_, list)| u64::from(list.term_freq()))
-                        .sum(),
-                    Some(order) => (0..fields)
-                        .map(|f| phrase_hits(&mut words, order, f, target, &mut positions))
-                        .sum(),
-                };
-                if hits > 0 {
-                    found(target, hits)?;
-                }
-            }
-            target += 1;
-        }
-    }
+    Ok(())
 }
 
-/// How often the phrase `order` stands in `field` of `doc`: its words at consecutive positions,
-/// overlapping occurrences each counted, as reading finds them. The index leaves a gap between
-/// two parts of one field, so a phrase never runs from one part into the next.
-fn phrase_hits(
-    words: &mut [Vec<(usize, SegmentPostings)>],
-    order: &[usize],
-    field: usize,
-    doc: DocId,
-    positions: &mut [Vec<u32>],
-) -> u64 {
-    for (word, at) in words.iter_mut().zip(positions.iter_mut()) {
-        match word.iter_mut().find(|(f, list)| *f == field && list.doc() == doc) {
-            Some((_, list)) => list.positions(at),
-            None => return 0,
-        }
+pub(super) fn select(
+    opened: &index::Opened,
+    searcher: &Searcher,
+    matcher: &Matcher,
+    roles: &[Role],
+    cancel: &CancelToken,
+    progress: impl FnMut() -> Result<()>,
+) -> Result<Candidates> {
+    if matcher.is_regex() || matcher.plan.needs_source() {
+        return Ok(Candidates::All);
     }
-    let (first, rest) = order.split_first().expect("a phrase has a word");
-    positions[*first]
-        .iter()
-        .filter(|&&start| {
-            rest.iter()
-                .zip(1..)
-                .all(|(&word, offset)| positions[word].binary_search(&(start + offset)).is_ok())
-        })
-        .count() as u64
+    let mut counts = HashMap::<i64, Counted>::new();
+    if !matcher.empty() {
+        records(opened, searcher, matcher, roles, cancel, progress, |id, entry, proof| {
+            counts.entry(id).or_default().note(entry, proof);
+            Ok(())
+        })?;
+    }
+    for source in counts.values_mut() {
+        source.first.sort_by_key(|p| p.ordinal);
+    }
+    Ok(Candidates::Counted(counts))
 }
 
-/// A large title posting list goes through the ordinary ordered traversal.
+/// Beyond the selective path the ordinary ordered traversal covers all titles.
 pub(super) fn titles(
     searcher: &Searcher,
     opened: &index::Opened,
-    expr: &Expression,
+    matcher: &Matcher,
+    cancel: &CancelToken,
 ) -> Result<Option<Vec<String>>> {
-    use tantivy::{DocAddress, TantivyDocument, schema::Value};
-    let mut best = None;
-    for word in expr.terms() {
-        let term = Term::from_field_text(opened.fields.title, word);
-        let freq = index::checked(searcher.doc_freq(&term), &opened.directory)?;
-        if best.as_ref().is_none_or(|(f, _)| freq < *f) {
-            best = Some((freq, term));
-        }
-    }
-    let Some((freq, term)) = best else { return Ok(None) };
-    if freq > 128 {
+    if matcher.plan.needs_source() {
         return Ok(None);
     }
     let mut ids = vec![];
     for (i, segment) in searcher.segment_readers().iter().enumerate() {
-        let inv = index::checked(segment.inverted_index(opened.fields.title), &opened.directory)?;
-        if let Some(mut docs) = inv.read_postings(&term, IndexRecordOption::Basic)? {
-            while docs.doc() != TERMINATED {
-                if !segment.is_deleted(docs.doc()) {
-                    let doc: TantivyDocument = index::checked(
-                        searcher.doc(DocAddress::new(i as u32, docs.doc())),
-                        &opened.directory,
-                    )?;
+        postings::walk(
+            segment,
+            opened,
+            &[opened.fields.title],
+            &matcher.plan,
+            cancel,
+            || Ok(()),
+            |doc, _, _, _| {
+                if ids.len() <= 128 {
+                    let address = DocAddress::new(i as u32, doc);
+                    let doc: TantivyDocument =
+                        index::checked(searcher.doc(address), &opened.directory)?;
                     ids.push(
                         doc.get_first(opened.fields.card_id)
                             .and_then(|v| v.as_str())
@@ -263,9 +131,12 @@ pub(super) fn titles(
                             .to_owned(),
                     );
                 }
-                docs.advance();
-            }
+                Ok(())
+            },
+        )?;
+        if ids.len() > 128 {
+            return Ok(None);
         }
     }
-    index::checked(Ok(Some(ids)), &opened.directory)
+    Ok(Some(ids))
 }

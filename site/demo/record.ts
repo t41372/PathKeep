@@ -168,7 +168,10 @@ async function invoke<T>(name: string, payload: unknown = {}): Promise<T> {
     body: JSON.stringify(payload),
   })
   const body = (await response.json()) as T
-  if (!response.ok) throw new Error(`${name}: ${JSON.stringify(body)}`)
+  if (!response.ok)
+    throw Object.assign(new Error(`${name}: ${JSON.stringify(body)}`), {
+      code: (body as { code?: string }).code,
+    })
   return body
 }
 
@@ -877,7 +880,20 @@ for (const id of conversationIds) {
     return conversations.find((one) => one.nativeSessionId === nativeId)!.id
   }
   const { branch, codexResumed, copies } = agents.scenes
+  const dictionary = (file: string) =>
+    readFileSync(
+      path.join(
+        repo,
+        'src-tauri/crates/vault-search-text/vendor/opencc/dictionary',
+        file,
+      ),
+      'utf8',
+    )
   await compareWithBackend({
+    dictionaries: {
+      characters: dictionary('TSCharacters.txt'),
+      phrases: dictionary('TWPhrasesRev.txt'),
+    },
     talks: conversationIds
       .map((id) =>
         talkOf(

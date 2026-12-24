@@ -1,0 +1,1 @@
+import{U as e}from"./index-CT4-7FfC.js";var t={previewInstall:(t,n)=>e(`preview_schedule`,{platform:t,dueAfterHours:n}),getStatus:t=>e(`schedule_status`,{platform:t}),applyInstall:t=>e(`apply_schedule`,{plan:t}),removeInstall:t=>e(`remove_schedule`,{plan:t}),repairInstall:t=>e(`repair_schedule`,{plan:t})};export{t};

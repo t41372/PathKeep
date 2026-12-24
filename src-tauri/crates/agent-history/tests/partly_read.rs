@@ -135,7 +135,10 @@ fn unread_parts_are_counted_and_listed_as_the_list_shows_conversations() {
     let flagged = ListQuery { flags: vec![Flag::PartlyRead], ..Default::default() };
     assert_eq!(finished(&a, "ok", flagged)["conversations"], 4);
     // A search of other conversations read them all.
-    let codex = ListQuery { harnesses: vec![Harness::Codex], ..Default::default() };
+    let codex = ListQuery {
+        harnesses: vec![agent_history::chats::Tool::Native(Harness::Codex)],
+        ..Default::default()
+    };
     let end = finished(&a, "ok", codex);
     assert_eq!(
         (end["complete"].clone(), end["partlyRead"].clone()),

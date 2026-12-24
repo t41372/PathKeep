@@ -497,7 +497,7 @@ function deepseekScope(ctx) {
   const toolInput = take('toolInput', 'in_month')
   const toolOutput = take('toolOutput', 'bank total')
   const developer = take('injected', 'writes outside')
-  const context = take('injected', 'project folder')
+  const context = take('injected', 'working directory')
   const attachment = take('attachment', 'statement-2026-10.csv')
   const preset = take('metadata', 'bookkeeper')
   const turns = [
@@ -584,7 +584,7 @@ function deepseekScope(ctx) {
       'user/message',
       'user',
       'runtime-context',
-      `<environment>\nshell: zsh\ntoday: 2026-11-18\n</environment>\nThe person's files are in the project folder${mark(c, context)}.`,
+      `<environment>\nshell: zsh\ntoday: 2026-11-18\n</environment>\nThe person's files are in the working directory${mark(c, context)}.`,
     ),
   )
   const reply = frame.findLast(

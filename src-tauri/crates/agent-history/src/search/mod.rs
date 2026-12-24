@@ -4,14 +4,23 @@
 mod candidates;
 mod catalog;
 mod delivery;
+mod evaluator;
 mod evidence;
 mod expression;
 mod fast_find;
+mod occurrences;
+mod plan;
+mod postings;
+mod prune;
+mod rank;
+mod results;
+pub use plan::Spelling;
 mod publication;
 mod queue;
 mod spans;
+mod spelling;
 mod stream;
-pub use stream::{Role, ScreenQuery, SearchMode};
+pub use stream::{Order, Role, ScreenQuery, SearchMode};
 mod index;
 mod initial;
 pub(crate) use initial::InitialSearch;
@@ -23,7 +32,7 @@ mod tokenizer;
 use crate::Harness;
 use serde::{Deserialize, Serialize};
 
-/// Literal, case-insensitive terms are combined with AND; harness/project filters
+/// The Records expression over authored events. Harness and project filters
 /// are exact. A result limit bounds returned material, never the searched corpus.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchQuery {
@@ -36,6 +45,9 @@ pub struct SearchQuery {
 /// A matching native event, with a bounded plain-text excerpt from canonical data.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchHit {
+    /// A title-only result targets the conversation header.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub title_hit: bool,
     #[serde(skip)]
     pub chunk: u32,
     pub session_id: String,
@@ -56,6 +68,9 @@ pub struct SearchHit {
 /// `IndexBehind`. `next_cursor` is reserved and always absent.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchPage {
+    /// Whole words that actually supplied a visible result, across all pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spellings: Vec<Spelling>,
     pub items: Vec<SearchHit>,
     pub next_cursor: Option<String>,
     pub total: u64,

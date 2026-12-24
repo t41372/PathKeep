@@ -18,7 +18,7 @@
  * - the last step of a conversation backup (making what it saved
  *   searchable) pauses from its row: it waits, says you paused it, holds
  *   past its step's time, counts as waiting on the rail, shows paused on
- *   the backup page, and Continue takes it to the end;
+ *   the backup page and on Insights, and Continue there takes it to the end;
  * - Settings › Schedule and background work keeps the schedule and the
  *   limits only, and leads to this page, where the queues and their data
  *   now are;
@@ -249,17 +249,25 @@ test('the last step of a conversation backup pauses and continues from the tasks
   await expect(
     page.getByText(/Making what was saved searchable · You paused it/),
   ).toBeVisible()
-  await page.goto('/#/tasks')
+
+  // Insights, the page this space opens on, says so too: nothing there
+  // looks as if it were running, and Continue stands where "Back up now" was.
+  await page.goto('/#/agent/insights')
   await unlockIfLocked(page)
+  await expect(page.getByRole('link', { name: 'Backup paused' })).toBeVisible()
+  await expect(page.getByText('Backing up…')).toHaveCount(0)
+  await testInfo.attach('a paused backup on Insights', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
 
   // Continue: it goes on to the end and is listed as ended today.
-  await (
-    await taskRow(page, 'waiting', `li[data-task-id="${taskId}"]`)
-  )
-    .getByRole('button', { name: `Continue “${name}”` })
-    .click()
+  await page.getByRole('button', { name: 'Continue backup' }).click()
   const run = await waitForRunAfter(previous, 120_000)
   expect(['success', 'partial']).toContain(run.result)
+  await expect(page.getByRole('button', { name: 'Back up now' })).toBeVisible()
+  await page.goto('/#/tasks')
+  await unlockIfLocked(page)
   await taskRow(
     page,
     run.result === 'success' ? 'today' : 'attention',

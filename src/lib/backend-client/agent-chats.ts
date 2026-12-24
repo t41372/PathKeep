@@ -20,6 +20,23 @@ import type { ProjectKind } from './agent-projects'
 import type { AgentToolId } from './data-kinds'
 import { call } from './shared'
 
+/**
+ * What the list and search can narrow to: the Agent tools, with Cowork
+ * apart from Claude Code. The backup reads both as Claude Code (one format,
+ * `harness`); to the person they are two tools (user, 2026-12-23).
+ * `claude-code` here means without Cowork.
+ */
+export const CHAT_TOOLS = [
+  'claude-code',
+  'cowork',
+  'codex',
+  'pi',
+  'deepseek',
+  'antigravity',
+  'devin',
+] as const
+export type ChatToolId = (typeof CHAT_TOOLS)[number]
+
 /** `user`: the person renamed it; `tool`: the tool named it; `firstPrompt`: the first thing typed. */
 export type TitleSource = 'user' | 'tool' | 'firstPrompt' | 'unknown'
 
@@ -42,6 +59,8 @@ export interface ChatSummary {
   /** The reader publication this summary was read from. */
   publication: string
   harness: AgentToolId
+  /** What the row says and the filter goes by: `cowork`, or its `harness`. */
+  tool: ChatToolId
   title: string | null
   titleSource: TitleSource
   project: ChatProject | null
@@ -95,7 +114,7 @@ export type ChatRange = 'all' | 'today' | '7d' | '30d' | '90d' | '1y'
 
 /** What the list holds; the cursor is bound to every other field. */
 export interface ChatListQuery {
-  harnesses?: AgentToolId[]
+  harnesses?: ChatToolId[]
   projectId?: string
   flags?: ChatFlag[]
   sort?: ChatSort
@@ -145,6 +164,8 @@ export interface ChatCounts {
   savedOnlyInPathKeep: number
   /** Working folders of conversations not in the trash. */
   folderCount: number
+  /** Tools with a conversation not in the trash, in `CHAT_TOOLS` order. */
+  tools: ChatToolId[]
   viewToken: string
 }
 

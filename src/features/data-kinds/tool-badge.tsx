@@ -2,12 +2,12 @@
  * A tool's own icon and its name, the way every screen shows a tool.
  * The icon sits in a fixed 16 px box, so app icons and bare marks line up.
  */
-import type { AgentToolId } from '@/lib/backend-client/data-kinds'
+import type { ChatToolId } from '@/lib/backend-client/agent-chats'
 import { cn } from '@/lib/cn'
 import { useI18n } from '@/lib/i18n'
 import { toolLooks } from './tools'
 
-export function ToolIcon({ id }: { id: AgentToolId }) {
+export function ToolIcon({ id }: { id: ChatToolId }) {
   const { icon, iconDark } = toolLooks[id]
   const img = 'size-4 shrink-0 object-contain'
   return (
@@ -31,7 +31,7 @@ export function ToolBadge({
   id,
   className,
 }: {
-  id: AgentToolId
+  id: ChatToolId
   className?: string
 }) {
   const { t } = useI18n()

@@ -3,15 +3,20 @@
  * a report to look at, so everything is open at once. Under the title the
  * five numbers, then the year (which the range does not change), then a
  * wall of cards in order of use: time and projects, tokens, when, what
- * was done, cost, and how it is all counted.
+ * was done, cost, and how it is all counted. The space opens on this page,
+ * so its header also says when the conversations were last backed up and
+ * has "Back up now", as Home does for browsing history.
  *
  * Responsibilities: the header, the choices, which state the page is in,
  * and putting the cards in order. Not responsible for: reading the report
  * (`use-report.ts`) or what a card draws (each card's file).
  */
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { FluidPage } from '@/components/app/fluid-page'
 import { PageHeader } from '@/components/app/section-card'
+import { AgentBackupButton } from '@/features/agent-backup/backup-button'
+import { AgentBackupStatusLine } from '@/features/agent-backup/backup-status-line'
+import { useAgentBackupState } from '@/features/agent-backup/use-backup-state'
 import { NoConversations } from '@/features/agent-chats/list-states'
 import { useInsightsZone } from '@/features/insights/zone'
 import type { EquivalentReading } from '@/lib/backend-client/agent-insights'
@@ -85,35 +90,12 @@ export default function AgentInsightsPage() {
 
   return (
     <FluidPage>
-      <PageHeader
-        title={
-          <>
-            {t('agentInsights.title')}
-            {scope && (
-              <span className="ml-1 text-[18px] font-normal tracking-normal text-muted-foreground">
-                {t(windowKey(scope.range))}
-              </span>
-            )}
-          </>
-        }
-        subtitle={
-          scope?.projectId ? (
-            <ProjectLine project={project} onClear={() => setProject(null)} />
-          ) : undefined
-        }
-        actions={
-          scope && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <RangeToggle range={scope.range} onRange={setRange} />
-              <FilterButton
-                scope={scope}
-                project={project}
-                onTool={toggleTool}
-                onProject={setProject}
-              />
-            </div>
-          )
-        }
+      <Header
+        scope={scope}
+        project={project}
+        onRange={setRange}
+        onTool={toggleTool}
+        onProject={setProject}
       />
       <HomeAlerts space="agent" />
       {report.started?.firstBackupRunning && (
@@ -145,6 +127,62 @@ export default function AgentInsightsPage() {
         />
       )}
     </FluidPage>
+  )
+}
+
+/** On its own: it follows a running backup's progress, and the report doesn't. */
+function Header({
+  scope,
+  project,
+  onRange,
+  onTool,
+  onProject,
+}: {
+  scope: Scope | null
+  project: ComponentProps<typeof FilterButton>['project']
+  onRange: ComponentProps<typeof RangeToggle>['onRange']
+  onTool: ComponentProps<typeof FilterButton>['onTool']
+  onProject: ComponentProps<typeof FilterButton>['onProject']
+}) {
+  const { t } = useI18n()
+  const backup = useAgentBackupState()
+  return (
+    <PageHeader
+      title={
+        <>
+          {t('agentInsights.title')}
+          {scope && (
+            <span className="ml-1 text-[18px] font-normal tracking-normal text-muted-foreground">
+              {t(windowKey(scope.range))}
+            </span>
+          )}
+        </>
+      }
+      subtitle={
+        <span className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
+          {scope?.projectId && (
+            <ProjectLine project={project} onClear={() => onProject(null)} />
+          )}
+          {backup.readable && <AgentBackupStatusLine {...backup} />}
+        </span>
+      }
+      actions={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {scope && (
+            <>
+              <RangeToggle range={scope.range} onRange={onRange} />
+              <FilterButton
+                scope={scope}
+                project={project}
+                onTool={onTool}
+                onProject={onProject}
+              />
+            </>
+          )}
+          {backup.readable && <AgentBackupButton {...backup} />}
+        </div>
+      }
+    />
   )
 }
 

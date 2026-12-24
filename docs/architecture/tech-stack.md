@@ -37,7 +37,7 @@
 正式的數據庫選型決策見 [database-selection-decision-2026-04-05.md](../database-selection-decision-2026-04-05.md)。核心原則：
 
 - **Canonical archive：`archive/history-vault.sqlite` / SQLCipher** — 唯一的 source of truth。
-- **全文召回：`derived/history-search.sqlite` + SQLite FTS5** — 核心功能，不是 AI 附件。M14 使用 ICU4X NFKC、官方 OpenCC 字典資產的繁簡 folding、lowercase / compact lexical normalization、unicode61 prefix FTS、CJK grams、trigram FTS、固定短別名 query expansion 與 bounded Rust-side typo fallback；OpenCC C++ library linking 仍只作 future toolchain-proof path，且必須先經過 [native-dependency-management.md](native-dependency-management.md) 的 vcpkg manifest contract。
+- **全文召回** — 瀏覽紀錄和 Agent 對話各用一份 Tantivy 索引（`derived/search-index/`、`derived/agent-history-search/`）。`vault-search-text` 共用 ICU4X NFKC、隨程式附帶的 OpenCC 字典、引號和日期解析。兩邊各自決定怎麼切字、哪些寫法算相同、怎麼計數和排序。見 [瀏覽紀錄搜尋](search.md) 和 [Agent 對話](agent-history-core.md)。
 - **Intelligence runtime：`derived/history-intelligence.sqlite`** — queue、deterministic read model、enrichment metadata 與 compact semantic metadata / rebuild accounting。向量 payload 不進 SQLite。
 - **Agent / chat runtime：`derived/agent.sqlite`** — assistant conversations / messages 與 W-AI-7 agent run/step/citation trace。屬隱私敏感衍生面，**排除出 portable export**（chat transcript 留在來源機）。
 - **向量 / 語義檢索：`derived/semantic-index/`** — 自製分段索引：一頁的文字一個 int8 向量，寫好的分段不再改，更新只寫新的一段，太多段時合併；存檔加密時用存檔的金鑰加密。可重建衍生狀態，**排除出 export bundle**；不連結 LanceDB / DataFusion，搜尋時每個向量都跟查詢算一次分。見 [semantic-index-control.md](semantic-index-control.md)。

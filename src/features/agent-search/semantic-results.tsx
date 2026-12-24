@@ -27,10 +27,7 @@ import {
   refusalWords,
   type RefusalWords,
 } from '@/features/ai-setup/ai-refusals'
-import type {
-  ChatSearchMode,
-  RecordAt,
-} from '@/features/agent-chats/chats-params'
+import type { RecordAt } from '@/features/agent-chats/chats-params'
 import type { SemanticGeneration } from '@/lib/backend-client/agent-semantic'
 import type {
   SemanticPassage,
@@ -42,7 +39,7 @@ import { useSnapshot } from '@/lib/queries/app'
 import { refetchSemanticIndex } from '@/lib/queries/agent-semantic'
 import { BUILT_IN_STATIC_EMBEDDING_PROVIDER_ID } from '@/lib/types'
 import { PassageRow } from './passage-row'
-import { SearchControls, type RolesChange } from './search-controls'
+import { SearchControls, type SearchChoices } from './search-controls'
 import { SemanticBlocked } from './semantic-blocked'
 import { useSemanticGate, type SemanticGate } from './semantic-gate'
 import { SemanticListEnd } from './semantic-list-end'
@@ -385,8 +382,7 @@ export function SemanticResults({
   selected,
   f,
   zone,
-  onMode,
-  onRoles,
+  choices,
   onOpen,
 }: {
   request: SemanticSearchRequest
@@ -396,8 +392,7 @@ export function SemanticResults({
   selected: { chat: string | null; at: RecordAt | null }
   f: Formatters
   zone: string
-  onMode: (mode: ChatSearchMode) => void
-  onRoles: (change: RolesChange) => void
+  choices: SearchChoices
   onOpen: (passage: SemanticPassage) => void
 }) {
   const { t } = useI18n()
@@ -414,18 +409,13 @@ export function SemanticResults({
     refetchSemanticIndex()
     retry()
   }, [retry])
-  const textInstead = () => onMode('text')
+  const textInstead = () => choices.onMode('text')
   return (
     <section
       aria-label={t('agentSearch.results')}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <SearchControls
-        mode="semantic"
-        onMode={onMode}
-        roles={request.roles}
-        onRoles={onRoles}
-      />
+      <SearchControls mode="semantic" choices={choices} />
       {gate.kind === 'loading' ? (
         <Placeholder className="border-t" />
       ) : gate.kind === 'search' ? (

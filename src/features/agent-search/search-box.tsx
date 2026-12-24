@@ -3,8 +3,9 @@
  * its search button, never while typing, and an input method's Enter picks
  * a candidate; Esc or the clear button returns to the list at once. `/`
  * anywhere outside a text field comes here, and so does ⌘F / Ctrl+F while
- * no conversation is open (with one open, ⌘F finds in it). In semantic mode
- * the placeholder asks for a description instead of words.
+ * no conversation is open (with one open, ⌘F finds in it). A "?" lists what
+ * the words can say; in semantic mode there is none, and the placeholder
+ * asks for a description instead of words.
  *
  * Not responsible for: what the box holds or what a search does with the
  * URL (the workbench owns `use-search-draft.ts`).
@@ -12,9 +13,11 @@
 import { Search, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { SearchSubmitButton } from '@/components/app/search-submit'
+import { SearchTips } from '@/components/app/search-tips'
 import { Input } from '@/components/ui/input'
+import { localDateKey } from '@/lib/backend-client/insights'
 import type { SearchDraft } from '@/lib/hooks/use-search-draft'
-import { useI18n } from '@/lib/i18n'
+import { useI18n, type MessageKey } from '@/lib/i18n'
 
 function isTyping(target: EventTarget | null) {
   return (
@@ -24,11 +27,30 @@ function isTyping(target: EventTarget | null) {
   )
 }
 
+/** Last month's first and last day, so the example always finds something recent. */
+function lastMonth(now = new Date()) {
+  const first = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const last = new Date(now.getFullYear(), now.getMonth(), 0)
+  return `backup after:${localDateKey(first)} before:${localDateKey(last)}`
+}
+
+/** What the backend's query reads (`agent-history/src/search/`), nothing more. */
+const tips: { query: string | (() => string); help: MessageKey }[] = [
+  { query: 'backup restore', help: 'agentSearch.tips.words' },
+  { query: '"backup plan"', help: 'agentSearch.tips.phrase' },
+  { query: 'backup OR restore', help: 'agentSearch.tips.or' },
+  { query: 'backup -test', help: 'agentSearch.tips.exclude' },
+  { query: 'intitle:backup', help: 'agentSearch.tips.title' },
+  { query: lastMonth, help: 'agentSearch.tips.dates' },
+  { query: '/v\\d+\\.\\d+/', help: 'agentSearch.tips.regex' },
+]
+
 export function SearchBox({
   box,
   scoped,
   semantic,
   readerOpen,
+  onSearch,
 }: {
   box: SearchDraft
   /** On a project's page: "search this project". */
@@ -36,6 +58,8 @@ export function SearchBox({
   /** Searches by meaning (`mode=semantic`). */
   semantic: boolean
   readerOpen: boolean
+  /** Searches these words at once (a tip was picked). */
+  onSearch: (query: string) => void
 }) {
   const { t } = useI18n()
   const input = useRef<HTMLInputElement>(null)
@@ -91,7 +115,7 @@ export function SearchBox({
         )}
         onChange={(event) => box.type(event.target.value)}
         onKeyDown={box.onKeyDown}
-        className="h-9 rounded-lg bg-card pr-[60px] pl-8 text-[13px] [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 rounded-lg bg-card pr-[84px] pl-8 text-[13px] [&::-webkit-search-cancel-button]:hidden"
       />
       <span className="absolute right-1.5 flex items-center gap-1">
         {box.draft ? (
@@ -113,6 +137,18 @@ export function SearchBox({
           >
             /
           </kbd>
+        )}
+        {!semantic && (
+          <SearchTips
+            label={t('historySearch.help.button')}
+            title={t('historySearch.help.title')}
+            intro={t('agentSearch.tips.intro')}
+            footer={t('agentSearch.tips.footer')}
+            tips={tips.map(({ query, help }) => ({ query, help: t(help) }))}
+            // Over the empty reader: the other way it covers the nav rail.
+            align="start"
+            onPick={onSearch}
+          />
         )}
         <SearchSubmitButton
           pending={box.pending}

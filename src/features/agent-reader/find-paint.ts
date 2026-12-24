@@ -8,7 +8,9 @@
  * from `partToken`). Inside it, the matched words are found again in the
  * drawn text, case-insensitively, with any run of spaces matching any
  * other: the backend's offsets are in the readable text, which the drawn
- * Markdown or code does not keep character for character. The current
+ * Markdown or code does not keep character for character. A match that is
+ * a whole word is lit only where it is one, so `backup` is not lit inside
+ * `backups`. The current
  * occurrence is the k-th time its words appear in its part, k counted
  * among the occurrences before it there.
  *
@@ -17,6 +19,7 @@
  * between occurrences still work.
  */
 import type { SearchMatch } from '@/lib/backend-client/agent-search'
+import { utf8RangeToIndexes } from '@/lib/utf8-range'
 import {
   comparePositions,
   matchedText,
@@ -31,18 +34,34 @@ export function canPaint() {
   return typeof CSS !== 'undefined' && 'highlights' in CSS
 }
 
-function pattern(words: string) {
+/** What continues a word: Chinese, Japanese and Korean have no such edge. */
+const IN_WORD = '[\\p{Script=Latin}\\p{N}_]'
+const inWord = new RegExp(IN_WORD, 'u')
+
+/**
+ * How `match` is looked for in drawn text: its words, and whether they
+ * start and end where a word does. A regular expression can match part of
+ * one, and is then found anywhere.
+ */
+function pattern(match: SearchMatch) {
+  const words = matchedText(match).toLowerCase()
+  const [from, to] = utf8RangeToIndexes(match.text, match.highlight)
+  const edge = (inside: string, outside: string) =>
+    inWord.test(inside) && !inWord.test(outside)
   const escaped = words
     .trim()
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .replace(/\s+/g, '\\s+')
-  return escaped ? new RegExp(escaped, 'gi') : null
+  if (!escaped) return ''
+  const starts = edge(words.slice(0, 1), match.text.slice(from - 1, from))
+  const ends = edge(words.slice(-1), match.text.slice(to, to + 1))
+  return `${starts ? `(?<!${IN_WORD})` : ''}${escaped}${ends ? `(?!${IN_WORD})` : ''}`
 }
 
-/** Ranges of every place `words` appears in the text under `element`. */
-function rangesOf(element: Element, words: string): Range[] {
-  const regex = pattern(words)
-  if (!regex) return []
+/** Ranges of every place `source` matches in the text under `element`. */
+function rangesOf(element: Element, source: string): Range[] {
+  if (!source) return []
+  const regex = new RegExp(source, 'giu')
   const nodes: { node: Text; start: number }[] = []
   let text = ''
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -93,23 +112,18 @@ export function paintFind(
       const tokens = (element.getAttribute('data-part') ?? '').split(' ')
       const here = tokens.flatMap((token) => matches.byToken.get(token) ?? [])
       if (here.length === 0) continue
-      const byWords = new Map<string, Range[]>()
-      for (const match of here) {
-        const words = matchedText(match).toLowerCase()
-        if (!byWords.has(words)) {
-          const ranges = rangesOf(element, words)
-          byWords.set(words, ranges)
-          all.push(...ranges)
-        }
-      }
+      const patterns = here.map(pattern)
+      const byPattern = new Map(
+        [...new Set(patterns)].map((one) => [one, rangesOf(element, one)]),
+      )
+      all.push(...[...byPattern.values()].flat())
       if (current && currentToken && tokens.includes(currentToken)) {
-        const words = matchedText(current).toLowerCase()
+        const wanted = pattern(current)
         const before = here.filter(
-          (match) =>
-            comparePositions(match, current) < 0 &&
-            matchedText(match).toLowerCase() === words,
+          (match, index) =>
+            patterns[index] === wanted && comparePositions(match, current) < 0,
         ).length
-        const ranges = byWords.get(words) ?? []
+        const ranges = byPattern.get(wanted) ?? []
         currentRange = ranges[Math.min(before, ranges.length - 1)] ?? null
       }
     }

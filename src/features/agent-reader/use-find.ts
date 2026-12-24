@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react'
 import type {
   SearchFrame,
   SearchMatch,
+  SpellingChange,
 } from '@/lib/backend-client/agent-search'
 import { commandErrorCode } from '@/lib/ipc/command-error'
 import { openConversationFind } from '@/lib/ipc/agent-read-stream'
@@ -85,6 +86,8 @@ export function useFind(
   query: string | null,
   /** The Pi leaf the reader shows; `null` for the line the tool used last. */
   leaf: number | null,
+  /** Spellings the search it was opened from looked for instead. */
+  near: SpellingChange[],
   onStale: () => void,
 ) {
   const [attempt, setAttempt] = useState(0)
@@ -92,7 +95,10 @@ export function useFind(
   // query, conversation or attempt on, the last one's matches are not this
   // one's (the reader would go to the last query's first occurrence as the
   // new one's).
-  const key = query ? `${id}\n${leaf ?? ''}\n${attempt}\n${query}` : null
+  const spellings = JSON.stringify(near)
+  const key = query
+    ? `${id}\n${leaf ?? ''}\n${attempt}\n${spellings}\n${query}`
+    : null
   const [found, setFound] = useState<{ key: string; state: FindState } | null>(
     null,
   )
@@ -154,7 +160,14 @@ export function useFind(
     }
     let close: (() => void) | null = null
     openConversationFind(
-      { id, query, ...(leaf === null ? {} : { leaf }) },
+      {
+        id,
+        query,
+        ...(leaf === null ? {} : { leaf }),
+        ...(spellings === '[]'
+          ? {}
+          : { spellings: JSON.parse(spellings) as SpellingChange[] }),
+      },
       onFrame,
     ).then(
       (stream) => {
@@ -173,7 +186,7 @@ export function useFind(
       if (frame) cancelAnimationFrame(frame)
       close?.()
     }
-  }, [key, id, query, leaf, onStale])
+  }, [key, id, query, leaf, spellings, onStale])
 
   if (!key) return idle
   return found?.key === key ? found.state : finding

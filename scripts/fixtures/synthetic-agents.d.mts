@@ -376,6 +376,14 @@ export interface AgentScenes {
   subagentTime: SubagentTimeScene
   /** pi: an edit that failed, then the retry that worked. */
   failedEdit: FailedEditScene
+  /**
+   * Two conversations for how Records search shows what it found (their
+   * `key`s). `exact` (Codex) has 說話 once, far down a message that starts
+   * with 說說說; `backups` in three messages and both `backups` and
+   * `backup` in a fourth; and `rm -rf target`. `longer` (Claude Code), a
+   * day newer, has only `backups`.
+   */
+  searchWords: { exact: string; longer: string }
   /** Written by `addGiantCodexConversation`, once a spec has called it. */
   giantFrame?: GiantFrameScene
 }
@@ -914,6 +922,7 @@ export type PresentableAgents = Omit<SyntheticAgents, 'scenes'> & {
     | 'emptyFile'
     | 'newerVersion'
     | 'claudeDesktopWakes'
+    | 'searchWords'
   > & {
     deepseekCurrent: Omit<AgentScenes['deepseekCurrent'], 'olderGeneration'>
   }

@@ -278,6 +278,9 @@ impl Producer {
         intent: &Intent,
         run: i64,
     ) -> Result<agent_history::capture::BackupReport> {
+        // Stop must still work while an upgrade holds the publication lock.
+        // Once capture starts, even its finalizer needs that lock.
+        self.archive.wait_for_search_preparation(&self.token)?;
         let policy = vault_core::load_config(&vault_core::project_paths()?)?.capture_policy;
         let selected = super::selection::device_roots(vault, &policy)?
             .into_iter()

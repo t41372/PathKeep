@@ -1,0 +1,10 @@
+[package]
+name = "vault-search-text"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+icu_normalizer.workspace = true

@@ -101,6 +101,7 @@ export const shell = defineMessages({
       partialNothingNew: 'Backup incomplete · no new visits saved',
       now: 'Back up now',
       running: 'Backing up…',
+      paused: 'Backup paused',
       runningDetail: 'Backing up {done} of {total} sources',
       lastAgo: 'Backed up {ago}',
       /** The last browsing backup that finished, when it didn't fully succeed. */
@@ -327,6 +328,7 @@ export const shell = defineMessages({
       partialNothingNew: '备份未完成，未新增访问记录',
       now: '立即备份',
       running: '备份中…',
+      paused: '备份已暂停',
       runningDetail: '正在备份第 {done} / {total} 个来源',
       lastAgo: '{ago}已备份',
       lastPartial: '{ago}的备份未完成',
@@ -544,6 +546,7 @@ export const shell = defineMessages({
       partialNothingNew: '備份未完成，未新增造訪',
       now: '立即備份',
       running: '備份中…',
+      paused: '備份已暫停',
       runningDetail: '正在備份第 {done} / {total} 個來源',
       lastAgo: '{ago}已備份',
       lastPartial: '{ago}的備份未完成',

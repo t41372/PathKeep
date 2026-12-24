@@ -335,7 +335,8 @@ export function SearchLandingsCard({ scope }: { scope: Scope }) {
                         {landing.registrableDomain}
                       </span>
                       <ShareBar value={landing.searchCount} max={max} />
-                      <span className="text-xs text-muted-foreground tabular">
+                      {/* Wide enough for most counts, so the bars line up. */}
+                      <span className="min-w-36 text-right text-xs text-muted-foreground tabular">
                         {t('insights.landings.counts', {
                           count: landing.searchCount,
                           searches: format.compact(landing.searchCount),

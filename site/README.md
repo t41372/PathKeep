@@ -131,8 +131,8 @@ Searching the conversations, and finding in one, works for any words: the
 page looks them up itself, in the conversations the recording holds and by
 the app's own rules (`demo/words.ts`). No answer is recorded. While
 recording, `record.ts` asks the backend the same for every word said in
-them, about 5,700 questions, and writes no recording if one answer differs
-(`demo/answers.ts`). In three conversations the app's search reads more
+them, about 6,700 questions, and writes no recording if one answer differs,
+a refusal included (`demo/answers.ts`). In three conversations the app's search reads more
 than the reader shows: turns the person took back, and the start a resumed
 transcript copied. The recording doesn't hold those, so the demo doesn't
 find them.
@@ -190,7 +190,8 @@ Home, the first picture on the page, ends at zero. And in those hours it is
 the same date from America's west coast to Japan. At another time Home
 shows some visitors two dates, because its heading follows their computer
 and "On this day" follows the archive. `--zone` names another time zone for
-a recording that can't wait; it can meet the first condition, rarely both.
+a recording that can't wait. `Australia/Sydney` between 10:00 and 13:00 UTC
+meets both during its summer time; most others meet only the first.
 
 Commit `public/app/` afterwards: the old build's hashed files go, the new
 ones come. Building the demo needs the repository's own dependencies

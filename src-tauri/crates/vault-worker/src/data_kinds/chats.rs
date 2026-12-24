@@ -193,6 +193,8 @@ pub use agent_history::search::ScreenQuery;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FindRequest {
+    #[serde(default)]
+    pub spellings: Vec<agent_history::search::Spelling>,
     pub leaf: Option<u64>,
     pub id: String,
     pub query: String,
@@ -206,7 +208,9 @@ pub fn search(s: &VaultSession, mut q: ScreenQuery) -> Result<super::preview::Fr
     if q.mode == agent_history::search::SearchMode::Semantic {
         return super::semantic::search(s, vault, q);
     }
-    let frames = super::preview::search_stream(s, vault.agent_history()?, None, q)?;
+    let archive = vault.agent_history()?;
+    archive.retry_search_preparation()?;
+    let frames = super::preview::search_stream(s, archive, None, q)?;
     backups::check_reply(&vault, s, false)?;
     Ok(frames)
 }
@@ -215,6 +219,7 @@ pub fn find(s: &VaultSession, q: FindRequest) -> Result<super::preview::Frames> 
     vault.agent_history()?.set_project_grouping(super::viewer::grouping(&config));
     let mut query = ScreenQuery::all(q.query);
     query.find_leaf = q.leaf;
+    query.spellings = q.spellings;
     let frames = super::preview::search_stream(s, vault.agent_history()?, Some(q.id), query)?;
     backups::check_reply(&vault, s, false)?;
     Ok(frames)

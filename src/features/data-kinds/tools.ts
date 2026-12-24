@@ -10,12 +10,14 @@
  * Icon provenance: `src/assets/harness-icons/README.md`.
  */
 import antigravityIcon from '@/assets/harness-icons/antigravity.png'
+import claudeAppIcon from '@/assets/harness-icons/claude-app.png'
 import claudeCodeIcon from '@/assets/harness-icons/claude-code.svg'
 import codexDarkIcon from '@/assets/harness-icons/codex-dark.svg'
 import codexIcon from '@/assets/harness-icons/codex.svg'
 import deepseekIcon from '@/assets/harness-icons/deepseek.png'
 import devinIcon from '@/assets/harness-icons/devin.png'
 import piIcon from '@/assets/harness-icons/pi.svg'
+import type { ChatToolId } from '@/lib/backend-client/agent-chats'
 import { AGENT_TOOLS, type AgentToolId } from '@/lib/backend-client/data-kinds'
 import type { MessageKey } from '@/lib/i18n'
 
@@ -26,8 +28,10 @@ export interface ToolLook {
   iconDark?: string
 }
 
-export const toolLooks: Record<AgentToolId, ToolLook> = {
+export const toolLooks: Record<ChatToolId, ToolLook> = {
   'claude-code': { name: 'dataKinds.tools.claudeCode', icon: claudeCodeIcon },
+  // Cowork is a part of the Claude app, so it has the app's icon.
+  cowork: { name: 'dataKinds.tools.cowork', icon: claudeAppIcon },
   codex: {
     name: 'dataKinds.tools.codex',
     icon: codexIcon,
@@ -39,7 +43,7 @@ export const toolLooks: Record<AgentToolId, ToolLook> = {
   devin: { name: 'dataKinds.tools.devin', icon: devinIcon },
 }
 
-export function toolName(id: AgentToolId): MessageKey {
+export function toolName(id: ChatToolId): MessageKey {
   return toolLooks[id].name
 }
 

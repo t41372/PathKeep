@@ -1,1 +1,0 @@
-import{_n as e}from"./main-Dq1xn33H.js";import{L as t}from"./index-uAwfXmpH.js";var n=t();function r({children:t}){return(0,n.jsxs)(`div`,{className:`flex-1 overflow-y-auto`,children:[(0,n.jsx)(e,{}),(0,n.jsx)(`div`,{className:`flex w-full flex-col gap-5 px-8 pt-9 pb-12 min-[1800px]:px-12`,children:t})]})}export{r as t};

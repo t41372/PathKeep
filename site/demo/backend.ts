@@ -38,6 +38,8 @@ import type {
   SearchStarted,
   SearchStep,
 } from '@/lib/backend-client/search'
+import characters from '../../src-tauri/crates/vault-search-text/vendor/opencc/dictionary/TSCharacters.txt?raw'
+import phrases from '../../src-tauri/crates/vault-search-text/vendor/opencc/dictionary/TWPhrasesRev.txt?raw'
 import { readStoredLanguagePreference, resolveLanguage } from '@/lib/i18n'
 import { CommandInvokeError } from '@/lib/ipc/command-error'
 import { computerTimeZone } from '@/lib/time-zone'
@@ -50,12 +52,11 @@ import type {
 import { canonical, chatCommands, noSuchConversation, shardOf } from './shards'
 import { unpackTimeline, type PackedTimeline } from './timeline'
 import {
-  findInTalks,
   listedIn,
   placeOf,
-  searchTalks,
   talkOf,
   wordCommands,
+  wordSearch,
   type Listed,
   type Talk,
 } from './words'
@@ -762,6 +763,8 @@ async function fromRecording(command: string, args: unknown): Promise<unknown> {
 /** Frames that end an Agent read. */
 const ends = new Set(['finished', 'cancelled', 'error'])
 
+const words = wordSearch({ characters, phrases })
+
 /** A search of every recorded conversation, or a find in one. */
 async function wordsFound(
   command: string,
@@ -773,8 +776,8 @@ async function wordsFound(
     [...conversations].map(async (id) => talkOf(await openShard(`chat/${id}`))),
   ).then((all) => all.filter((talk) => talk !== null))
   return command === 'find_in_agent_conversation'
-    ? findInTalks(await talks, request as FindRequest)
-    : searchTalks(await talks, request as ConversationSearch, listed)
+    ? words.findInTalks(await talks, request as FindRequest)
+    : words.searchTalks(await talks, request as ConversationSearch, listed)
 }
 
 /**

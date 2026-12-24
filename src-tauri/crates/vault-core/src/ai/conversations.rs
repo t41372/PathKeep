@@ -31,6 +31,8 @@ pub struct Evidence {
     pub conversation_id: String,
     pub source_id: String,
     pub ordinal: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub title_hit: bool,
     pub passage: String,
     pub url: String,
     pub chunk: u32,
@@ -39,6 +41,8 @@ pub struct Evidence {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidencePage {
+    /// Explain the actual substitutions on every page, including MCP continuations.
+    pub notes: Vec<String>,
     pub items: Vec<Evidence>,
     pub total: u64,
     pub next_offset: Option<usize>,
@@ -56,7 +60,8 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
     let limit = request.limit.unwrap_or(8).clamp(1, 50);
     ensure!(offset.checked_add(limit).is_some(), "invalid result offset");
     let archive = vault.agent_history()?;
-    let page = archive.search_page(
+    archive.retry_search_preparation()?;
+    let page = archive.search_page_in_zone(
         &agent_history::SearchQuery {
             text: request.query,
             harness: None,
@@ -64,6 +69,7 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
             limit,
         },
         offset,
+        Some(crate::insights_time_zone(vault)?.shown),
     )?;
     let mut items = vec![];
     for hit in page.items {
@@ -71,8 +77,13 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
             projection: hit.projection_id,
             ordinal: hit.ordinal,
         };
-        let passage =
+        // Recheck visibility at delivery. The matched excerpt can straddle a
+        // physical chunk, so never substitute that chunk for the search text.
+        if hit.title_hit {
+            archive.ensure_ai_visible(&hit.conversation_id)?;
+        } else {
             archive.ai_passage(address, hit.chunk)?.ok_or(agent_history::Error::StaleCursor)?;
+        }
         let mut link = reqwest::Url::parse("pathkeep://conversation/open")?;
         link.query_pairs_mut()
             .append_pair("conversationId", &hit.conversation_id)
@@ -83,14 +94,23 @@ pub fn search(vault: &Vault, cap: AiCapability, request: PassageSearch) -> Resul
             conversation_id: hit.conversation_id,
             source_id: hit.session_id,
             ordinal: hit.ordinal,
-            passage: passage.text,
+            title_hit: hit.title_hit,
+            passage: hit.text,
             url: link.into(),
             chunk: hit.chunk,
             score: hit.score,
         });
     }
     consent(vault, cap)?;
+    let notes = page
+        .spellings
+        .iter()
+        .map(|change| {
+            format!("Similar spellings for {:?} matched {}.", change.from, change.to.join(", "))
+        })
+        .collect();
     Ok(EvidencePage {
+        notes,
         items,
         total: page.total,
         next_offset: (((offset + limit) as u64) < page.total).then_some(offset + limit),
@@ -134,11 +154,12 @@ impl AgentTool for ConversationSearchTool {
             });
             passages.push(json!({"citation":e.url,"passage":e.passage}));
         }
-        Ok(ToolOutcome {
-            model_text: serde_json::to_string(&passages)?,
-            citations,
-            ..Default::default()
-        })
+        let mut model_text = serde_json::to_string(&passages)?;
+        for note in page.notes {
+            model_text.push_str("\nNote: ");
+            model_text.push_str(&note);
+        }
+        Ok(ToolOutcome { model_text, citations, ..Default::default() })
     }
 }
 

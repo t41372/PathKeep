@@ -14,7 +14,12 @@
  * `src/lib/utf8-range.ts` turns them into string indexes.
  */
 import type { AgentToolId } from './data-kinds'
-import type { ChatFlag, ChatProject, ChatRange } from './agent-chats'
+import type {
+  ChatFlag,
+  ChatProject,
+  ChatRange,
+  ChatToolId,
+} from './agent-chats'
 
 /**
  * What Records search reads besides titles, which it always does: what was
@@ -29,7 +34,7 @@ export type PartRole = SearchRole | 'tool'
 
 /** The list's filters a search keeps: never a sort, group or cursor. */
 export interface SearchFilters {
-  harnesses?: AgentToolId[]
+  harnesses?: ChatToolId[]
   projectId?: string
   range?: ChatRange
   day?: string
@@ -37,11 +42,38 @@ export interface SearchFilters {
   flags?: ChatFlag[]
 }
 
+/** Results by last activity, or the ones with the exact words first. */
+export type SearchOrder = 'lastActivity' | 'relevance'
+
 export interface SearchRequest {
-  /** Words (all in one record), a "phrase", or a /regular expression/. */
+  /**
+   * Words, `OR`, `-word`, "a phrase", `intitle:`, `after:` and `before:`,
+   * all judged within one record, or one /regular expression/.
+   */
   query: string
   roles: SearchRole[]
   filters: SearchFilters
+  /** A regular expression has only `lastActivity`, the default. */
+  order?: SearchOrder
+}
+
+/**
+ * A word nothing has, and the words near it that were searched instead.
+ * Find takes them from the search it was opened from; it corrects nothing
+ * by itself.
+ */
+export interface SpellingChange {
+  from: string
+  to: string[]
+}
+
+/** What the query was read as, each text as typed. */
+export interface UnderstoodQuery {
+  excluded: string[]
+  title: string[]
+  /** `YYYY-MM-DD` or the shorter form typed. */
+  after: string | null
+  before: string | null
 }
 
 export interface FindRequest {
@@ -49,6 +81,7 @@ export interface FindRequest {
   query: string
   /** A Pi leaf: find on the line through it, not the one the tool used last. */
   leaf?: number
+  spellings?: SpellingChange[]
 }
 
 /** Where an occurrence is: a record of the searched conversation or a subagent's. */
@@ -68,11 +101,15 @@ export interface SearchMatch {
   text: string
   /** Byte range of the match in `text`. */
   highlight: [number, number]
+  /** A search card's snippets: every match inside `text`, `highlight` too. */
+  highlights?: [number, number][]
   /** Byte range in the whole readable part (or the title). */
   range: [number, number]
   part: number | null
   /** A search card's snippets: 1-based, in the conversation's order. */
   occurrence?: number
+  /** Which match of its record this is, from 0: the same in find. */
+  recordOccurrence?: number
   /**
    * Find: where the occurrence is in the conversation's order, compared
    * number by number. Find sends what was said first and scans the backup
@@ -93,6 +130,7 @@ export interface SearchCard {
   id: string
   title: string | null
   harness: AgentToolId
+  tool: ChatToolId
   project: ChatProject | null
   lastActivityAt: number | null
   onlyInPathKeep: boolean
@@ -100,6 +138,10 @@ export interface SearchCard {
   /** Every match in it and its subagents, so far. */
   hits: number
   titleHit: boolean
+  /** The matches in `title`, as byte ranges. */
+  titleHighlights: [number, number][]
+  /** How many of `hits` the title and the snippets show. */
+  shownHits: number
   /** Up to three. */
   snippets: SearchMatch[]
 }
@@ -108,6 +150,14 @@ export interface StreamStarted {
   streamId: string
   viewToken: string
 }
+
+/**
+ * `preparingIndex`: the first search after an update waits for the new
+ * index. `similarSpellings`: nothing has the words, and it looks for near
+ * ones.
+ */
+export type SearchPhase =
+  'preparingIndex' | 'matching' | 'similarSpellings' | 'delivering'
 
 type Frame<Type extends string, Payload> = {
   streamId: string
@@ -124,8 +174,10 @@ export type SearchFrame =
         indexLag: number
         indexedThrough: number | null
         filtered: boolean
+        understood: UnderstoodQuery
       }
     >
+  | Frame<'spellings', { changes: SpellingChange[] }>
   | Frame<'groups', { items: SearchCard[] }>
   | Frame<'matches', { items: SearchMatch[]; hits: number }>
   | Frame<
@@ -135,6 +187,8 @@ export type SearchFrame =
         total: number | null
         conversations: number
         hits: number
+        /** What it is doing; absent in find. */
+        phase?: SearchPhase
       }
     >
   | Frame<
@@ -146,6 +200,7 @@ export type SearchFrame =
         filtered: boolean
         indexLag: number
         complete: boolean
+        similarSpellings: boolean
         /**
          * What it couldn't read: conversations it searched with a part not
          * read in full (the list's `partlyRead` filter shows them), and
@@ -181,6 +236,7 @@ export interface SemanticPassage {
   id: string
   title: string | null
   harness: AgentToolId
+  tool: ChatToolId
   lastActivityAt: number | null
   archived: boolean
   onlyInPathKeep: boolean

@@ -2,9 +2,10 @@ import { defineMessages } from '../define'
 
 /**
  * Searching the Agent space's conversations (Records, `agent-history.md`
- * §3.4): the box, how it matches and what is searched, the running and
- * finished lines, the result cards, and the no-results, index-behind and
- * failure states; for a search by meaning, its lines, the end of its list
+ * §3.4): the box and its tips, how it matches, which tools and what is
+ * searched and in which order, the running and finished lines, what the
+ * search left out or spelled another way, the result cards, and the
+ * no-results, index and failure states; for a search by meaning, its lines, the end of its list
  * while pages load, and what the index's own state puts in its way (why
  * AI work is refused is in `ai-refusals.ts`).
  */
@@ -23,6 +24,34 @@ export const agentSearch = defineMessages({
       label: 'Search mode',
       text: 'Full text',
       semantic: 'Semantic',
+    },
+    tools: {
+      label: 'Tools',
+      all: 'All',
+    },
+    order: {
+      label: 'Sort results: {order}',
+      lastActivity: 'Last activity',
+      relevance: 'Most relevant',
+      about: {
+        lastActivity: 'The conversation last worked in comes first',
+        relevance: 'Exact words first, then those with them in the title',
+      },
+      regexNote:
+        'A regular expression either matches or it doesn’t, so there’s no most relevant.',
+    },
+    tips: {
+      intro:
+        'Words with a space between them have to be in the same message. Words typed together have to stand together. Pick one to try it.',
+      words: 'Both words in one message',
+      phrase: 'These exact words, in this order',
+      or: 'Either word',
+      exclude: 'Leave out messages with a word',
+      title: 'A word in the conversation’s title',
+      dates: 'Last worked in between two dates (last month here)',
+      regex: 'Slashes around it make it a regular expression',
+      footer:
+        'From three letters on, the start of a word is enough: “backup” also finds “backups”, and “user” finds “fetchUserData”. Quotes find only the whole word. Everything is searched on this computer.',
     },
     hint: {
       everything: 'search every conversation',
@@ -68,6 +97,17 @@ export const agentSearch = defineMessages({
       '{count} conversation isn’t in the search index yet (a backup is saving it); this searched the last finished index.',
     indexLag_other:
       '{count} conversations aren’t in the search index yet (a backup is saving them); this searched the last finished index.',
+    excluded: 'Messages with {words} are left out',
+    excludedWord: '“{word}”',
+    similar: {
+      looking: 'Nothing has exactly this. Looking for similar spellings…',
+      found:
+        'Nothing has exactly this, so a similar spelling was searched: {changes}',
+    },
+    preparing: {
+      status: 'Updating the search index. The search starts when it’s done.',
+      progress: 'Search index update',
+    },
     partlyRead: {
       some: 'Some conversations couldn’t be read in full; words in the parts that weren’t read aren’t found.',
       conversations_one:
@@ -100,6 +140,7 @@ export const agentSearch = defineMessages({
       title: 'Title',
     },
     empty: {
+      literal: 'Search for “{text}” itself',
       title: 'No conversation mentions “{query}”.',
       titleBehind: 'No conversation in the search index mentions “{query}”.',
       all_one:
@@ -112,6 +153,9 @@ export const agentSearch = defineMessages({
         'Searched {kinds} in the {count} conversations that match the filters.',
     },
     error: {
+      nothing: 'Add a word to look for',
+      nothingBody: 'This only says what to leave out, or which dates.',
+      prepare: 'Couldn’t update the search index',
       regex: 'This regular expression is wrong',
       index: 'Couldn’t read the search index',
       failed: 'The search didn’t work',
@@ -180,6 +224,33 @@ export const agentSearch = defineMessages({
       text: '全文',
       semantic: '语义',
     },
+    tools: {
+      label: '工具',
+      all: '全部',
+    },
+    order: {
+      label: '结果排序：{order}',
+      lastActivity: '最近活动',
+      relevance: '最相关',
+      about: {
+        lastActivity: '最近用过的对话在前',
+        relevance: '完全符合的在前，其次是标题里有的',
+      },
+      regexNote: '正则表达式只有符合或不符合，所以没有最相关。',
+    },
+    tips: {
+      intro:
+        '用空格分开的词要出现在同一条消息里；没有空格的，要连在一起出现。点一条试试。',
+      words: '两个词都在同一条消息里',
+      phrase: '完整的这几个词，按这个顺序',
+      or: '任一个词',
+      exclude: '排除有这个词的消息',
+      title: '对话标题里有这个词',
+      dates: '最后活动在两个日期之间（这里是上个月）',
+      regex: '前后加斜线就是正则表达式',
+      footer:
+        '英文打三个字母以上，开头对上就找得到：backup 也会找到 backups，user 会找到 fetchUserData。加引号就只找完整的词。简体和繁体互通。所有搜索都在这台电脑上进行。',
+    },
     hint: {
       everything: '搜索全部对话',
       project: '搜索这个项目的对话',
@@ -223,6 +294,16 @@ export const agentSearch = defineMessages({
       '还有 {count} 段对话没进索引（备份正在保存）；这次搜的是上一次存好的索引。',
     indexLag_other:
       '还有 {count} 段对话没进索引（备份正在保存）；这次搜的是上一次存好的索引。',
+    excluded: '已排除有{words}的消息',
+    excludedWord: '「{word}」',
+    similar: {
+      looking: '没有完全符合的，正在找拼写相近的词…',
+      found: '没有完全符合的，改搜拼写相近的词：{changes}',
+    },
+    preparing: {
+      status: '正在更新搜索索引，更新好就会开始搜索。',
+      progress: '搜索索引的更新进度',
+    },
     partlyRead: {
       some: '有些对话没能完整读进来，没读进来的部分搜不到。',
       conversations_one: '{count} 段对话没能完整读进来，没读进来的部分搜不到。',
@@ -252,6 +333,7 @@ export const agentSearch = defineMessages({
       title: '标题',
     },
     empty: {
+      literal: '改搜「{text}」这几个字',
       title: '没有对话提到「{query}」。',
       titleBehind: '已进索引的对话都没有提到「{query}」。',
       all_one: '搜索涵盖全部 {count} 段对话里你说的、Agent 说的和思考。',
@@ -260,6 +342,9 @@ export const agentSearch = defineMessages({
       some_other: '搜索涵盖符合筛选的 {count} 段对话里{kinds}。',
     },
     error: {
+      nothing: '还缺一个要找的词',
+      nothingBody: '这里只写了要排除什么，或是哪些日期。',
+      prepare: '没能更新搜索索引',
       regex: '这个正则表达式写错了',
       index: '读不到搜索索引',
       failed: '搜索失败了',
@@ -326,6 +411,33 @@ export const agentSearch = defineMessages({
       text: '全文',
       semantic: '語意',
     },
+    tools: {
+      label: '工具',
+      all: '全部',
+    },
+    order: {
+      label: '結果排序：{order}',
+      lastActivity: '最近活動',
+      relevance: '最相關',
+      about: {
+        lastActivity: '最近用過的對話在前',
+        relevance: '完全符合的在前，其次是標題裡有的',
+      },
+      regexNote: '正規表示式只有符合或不符合，所以沒有最相關。',
+    },
+    tips: {
+      intro:
+        '用空格分開的詞要出現在同一則訊息裡；沒有空格的，要連在一起出現。點一條試試。',
+      words: '兩個詞都在同一則訊息裡',
+      phrase: '完整的這幾個詞，照這個順序',
+      or: '任一個詞',
+      exclude: '排除有這個詞的訊息',
+      title: '對話標題裡有這個詞',
+      dates: '最後活動在兩個日期之間（這裡是上個月）',
+      regex: '前後加斜線就是正規表示式',
+      footer:
+        '英文打三個字母以上，開頭對上就找得到：backup 也會找到 backups，user 會找到 fetchUserData。加引號就只找完整的詞。繁體和簡體互通。全部都在這台電腦上搜尋。',
+    },
     hint: {
       everything: '搜尋全部對話',
       project: '搜尋這個專案的對話',
@@ -369,6 +481,16 @@ export const agentSearch = defineMessages({
       '還有 {count} 段對話沒進索引（備份正在存）；這次搜的是上一次存好的索引。',
     indexLag_other:
       '還有 {count} 段對話沒進索引（備份正在存）；這次搜的是上一次存好的索引。',
+    excluded: '已排除有{words}的訊息',
+    excludedWord: '「{word}」',
+    similar: {
+      looking: '沒有完全符合的，正在找拼法相近的詞…',
+      found: '沒有完全符合的，改搜拼法相近的詞：{changes}',
+    },
+    preparing: {
+      status: '正在更新搜尋索引，更新好就會開始搜尋。',
+      progress: '搜尋索引的更新進度',
+    },
     partlyRead: {
       some: '有些對話沒能完整讀進來，沒讀進來的部分搜不到。',
       conversations_one: '{count} 段對話沒能完整讀進來，沒讀進來的部分搜不到。',
@@ -398,6 +520,7 @@ export const agentSearch = defineMessages({
       title: '標題',
     },
     empty: {
+      literal: '改搜「{text}」這幾個字',
       title: '沒有對話提到「{query}」。',
       titleBehind: '已進索引的對話都沒有提到「{query}」。',
       all_one: '搜尋涵蓋全部 {count} 段對話裡你說的、Agent 說的和思考。',
@@ -406,6 +529,9 @@ export const agentSearch = defineMessages({
       some_other: '搜尋涵蓋符合篩選的 {count} 段對話裡{kinds}。',
     },
     error: {
+      nothing: '還缺一個要找的詞',
+      nothingBody: '這裡只寫了要排除什麼，或是哪些日期。',
+      prepare: '沒能更新搜尋索引',
       regex: '這個正規表示式寫錯了',
       index: '讀不到搜尋索引',
       failed: '搜尋失敗了',

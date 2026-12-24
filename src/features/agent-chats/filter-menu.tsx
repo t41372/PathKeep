@@ -30,13 +30,14 @@ import {
 } from '@/components/ui/popover'
 import { ToolIcon } from '@/features/data-kinds/tool-badge'
 import { toolName } from '@/features/data-kinds/tools'
-import type {
-  ChatFlag,
-  ChatGroup,
-  ChatRange,
-  ChatSort,
+import {
+  CHAT_TOOLS,
+  type ChatFlag,
+  type ChatGroup,
+  type ChatRange,
+  type ChatSort,
+  type ChatToolId,
 } from '@/lib/backend-client/agent-chats'
-import { AGENT_TOOLS, type AgentToolId } from '@/lib/backend-client/data-kinds'
 import { cn } from '@/lib/cn'
 import { useI18n, type Formatters, type MessageKey } from '@/lib/i18n'
 import { useProjectList } from '@/lib/queries/agent-projects'
@@ -234,8 +235,10 @@ export function FilterMenu({
 }) {
   const { t } = useI18n()
   const active = conditionCount(params)
-  const toggleTool = (tool: AgentToolId) =>
-    update((now) => ({ harnesses: toggled(now.harnesses, tool) }))
+  const toggleTool = (tool: ChatToolId) =>
+    update((now) => ({
+      harnesses: toggled(now.harnesses, tool, CHAT_TOOLS),
+    }))
   const toggleFlag = (flag: ChatFlag) =>
     update((now) => ({ flags: toggled(now.flags, flag) }))
   return (
@@ -285,7 +288,7 @@ export function FilterMenu({
             >
               {t('agentChats.filter.allTools')}
             </Pill>
-            {AGENT_TOOLS.map((tool) => (
+            {CHAT_TOOLS.map((tool) => (
               <Pill
                 key={tool}
                 on={params.harnesses.includes(tool)}
@@ -320,7 +323,7 @@ export function FilterMenu({
               </Pill>
             ))}
           </Section>
-          {/* A search comes in last-activity order, in no groups. */}
+          {/* A search has its own order (above its results) and no groups. */}
           {!params.q && (
             <Section title={t('agentChats.filter.sort')}>
               {SORTS.map((sort) => (
@@ -355,7 +358,11 @@ export function FilterMenu({
   )
 }
 
-/** A removable chip for each condition; "Clear all" when there are two or more. */
+/**
+ * A removable chip for each condition; "Clear all" when there are two or
+ * more. While searching, the tools are buttons above the results
+ * (`search-controls.tsx`) and need no chips.
+ */
 export function FilterChips({
   params,
   update,
@@ -375,7 +382,7 @@ export function FilterChips({
       label: projectLabel ?? params.project,
       clear: () => update({ project: null }),
     })
-  for (const tool of params.harnesses)
+  for (const tool of params.q ? [] : params.harnesses)
     chips.push({
       key: tool,
       label: t(toolName(tool)),

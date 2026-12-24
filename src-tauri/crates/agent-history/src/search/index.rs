@@ -165,6 +165,8 @@ pub(super) fn superseded_generation(archive: &Archive) -> Result<bool> {
     Ok(commit.is_some_and(|commit| {
         commit.watermark >= 0
             && ((matches!(commit.version, 2 | 3) && index.schema().get_field("text").is_ok())
+                || (matches!(commit.version, 4 | 5)
+                    && index.schema().get_field("thinking").is_ok())
                 || (commit.version == schema::VERSION
                     && commit.reader_instance != archive.reader_instance()))
     }))

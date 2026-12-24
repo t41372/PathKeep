@@ -1,0 +1,1 @@
+import{t as e}from"./agent-chats-DgMSRt47.js";import{d as t}from"./index-CT4-7FfC.js";function n(n){return t(e,n)}export{n as t};

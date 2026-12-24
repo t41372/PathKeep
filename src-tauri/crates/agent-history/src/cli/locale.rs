@@ -216,6 +216,16 @@ impl Locale {
                 "来源在备份过程中发生变化，请在写入停止后重试。",
                 "來源在備份過程中發生變化，請在寫入停止後重試。",
             ],
+            "nothing_to_find" => [
+                "Enter a word, phrase, title or regular expression.",
+                "请输入字词、短语、标题或正则表达式。",
+                "請輸入字詞、片語、標題或正規表示式。",
+            ],
+            "index_prepare_failed" => [
+                "The search index could not be prepared. Retry with sync-search.",
+                "搜索索引准备失败。请用 sync-search 重试。",
+                "搜尋索引準備失敗。請用 sync-search 重試。",
+            ],
             "index_behind" => [
                 "The search index is not current. Run sync-search before searching.",
                 "搜索索引尚未更新，请先运行 sync-search。",

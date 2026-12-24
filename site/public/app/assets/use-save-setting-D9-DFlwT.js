@@ -1,1 +1,0 @@
-import{a as e,at as t,ct as n,f as r,it as i}from"./index-uAwfXmpH.js";import{a}from"./app-B_TdPj6B.js";var o=n(t(),1);function s(){let{t}=i(),n=a(),{mutateAsync:s}=n;return{save:(0,o.useCallback)(async n=>{try{return await s(n),!0}catch(n){return e.error(t(`settings.saveFailed`),{description:r(n,`save_config`)}),!1}},[s,t]),saving:n.isPending}}export{s as t};

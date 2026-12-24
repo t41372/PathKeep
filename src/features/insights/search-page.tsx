@@ -14,11 +14,8 @@ import { ChevronDown, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { SiteIcon } from '@/features/history/site-icon'
-import {
-  CardError,
-  PageScroll,
-  SectionCard,
-} from '@/components/app/section-card'
+import { FluidPage } from '@/components/app/fluid-page'
+import { CardError, SectionCard } from '@/components/app/section-card'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -92,7 +89,7 @@ export default function SearchPage() {
   ]
 
   return (
-    <PageScroll wide>
+    <FluidPage>
       <DrillHeader
         back={insightsPath(scope)}
         eyebrow={t('insights.search.eyebrow')}
@@ -223,7 +220,7 @@ export default function SearchPage() {
           </div>
         </>
       )}
-    </PageScroll>
+    </FluidPage>
   )
 }
 

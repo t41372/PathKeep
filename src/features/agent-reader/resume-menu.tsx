@@ -34,7 +34,9 @@ export function ResumeMenu({ header }: { header: ChatHeader }) {
       <PopoverContent align="end" className="flex w-[380px] flex-col gap-2 p-3">
         {gone ? (
           <p className="text-[12.5px] leading-relaxed">
-            {t('agentReader.resume.gone', { tool })}
+            {t('agentReader.resume.gone', {
+              tool: toolLabel(t, header.summary.tool),
+            })}
           </p>
         ) : (
           <>

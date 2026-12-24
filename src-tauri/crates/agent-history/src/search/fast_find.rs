@@ -3,7 +3,8 @@
 use super::{
     delivery::{AFTER, BEFORE, Delivery, Group},
     evidence::FindLine,
-    expression::{Expression, display_part},
+    expression::display_part,
+    occurrences::Region,
     schema::EventSource,
     stream::Scan,
 };
@@ -45,16 +46,22 @@ impl Scan<'_> {
         let mut consume = |n: u64, spans: &mut Vec<Mapped>| -> Result<()> {
             cancel.check()?;
             spans.sort_unstable_by_key(|p| (p.location.part, p.location.offset));
+            out.occurrences.remember(
+                source.projection_id,
+                n as i64,
+                spans.iter().map(|s| Region { location: s.location, length: s.text.len() }),
+            );
+            // Tool evidence can invalidate a negative clause.
+            if !expr.body.plan.excluded.is_empty() {
+                spans.clear();
+                return Ok(());
+            }
             for span in spans.drain(..) {
                 let loc = span.location;
                 let whole = loc.offset == 0 && loc.bytes == span.text.len();
                 // Regex engines can choose a different (earlier, overlapping) match
                 // with more input. Markdown also needs the complete part to render.
-                if !whole
-                    && (matches!(expr, Expression::Regex(_))
-                        || matches!(expr, Expression::Words(w) if w.terms.len() > 1)
-                        || loc.kind == PartKind::Text && !loc.user)
-                {
+                if !whole && (expr.body.needs_whole() || loc.kind == PartKind::Text && !loc.user) {
                     continue;
                 }
                 let part = display_part(loc.kind, loc.user, span.text);
@@ -68,10 +75,13 @@ impl Scan<'_> {
                 parts.iter().enumerate().map(|(i, p)| (i, p.text.as_str())).collect::<Vec<_>>();
             // Resolve the physical address lazily, once per matching record.
             let mut id = None;
-            expr.visit(&readable, cancel, |i, range| {
+            let matches = expr.body.matches(&readable, cancel)?;
+            for (occurrence, m) in matches.iter().enumerate() {
+                let i = m.part;
+                let range = m.range.clone();
                 let (loc, whole) = locations[i];
                 if !whole && !exact_context(&parts[i].text, &range, loc) {
-                    return Ok(());
+                    continue;
                 }
                 if admitted.is_none() {
                     let (native, rank) =
@@ -91,11 +101,14 @@ impl Scan<'_> {
                             index: loc.part,
                             offset: loc.offset,
                             range,
+                            occurrence,
+                            record_occurrence: occurrence,
+                            exact: m.exact,
+                            matches: &matches,
                         },
                     )?;
                 }
-                Ok(())
-            })?;
+            }
             parts.clear();
             locations.clear();
             out.progress(Some(group))

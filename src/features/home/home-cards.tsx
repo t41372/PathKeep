@@ -354,7 +354,7 @@ export function ThreadsCard() {
   const items = (threads.data?.data.items ?? [])
     .slice()
     .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
-    .slice(0, 4)
+    .slice(0, 9)
 
   return (
     <SectionCard
@@ -386,8 +386,14 @@ export function ThreadsCard() {
         </p>
       ) : (
         <ul className="-mx-2 flex flex-col">
-          {items.map((thread) => (
-            <li key={thread.investigationId}>
+          {items.map((thread, index) => (
+            <li
+              key={thread.investigationId}
+              // Four; the rest where the card is two rows tall (home-page.tsx).
+              className={cn(
+                index >= 4 && 'hidden @min-[1720px]/page:list-item',
+              )}
+            >
               <Link
                 to={
                   thread.anchorType === 'query_family'
@@ -447,7 +453,8 @@ export function SourcesCard() {
           {t('home.sources.empty')}
         </p>
       ) : (
-        <ul className="flex flex-col gap-3">
+        // As many columns as fit: this card can have a row to itself.
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,280px),1fr))] gap-x-10 gap-y-3">
           {list.map((item) => (
             <li
               key={item.browserName}

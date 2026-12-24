@@ -174,7 +174,8 @@ pub fn enable(session: &VaultSession, req: Enable, events: Events) -> Result<Val
     };
     #[cfg(test)]
     crash_tests::boundary("published");
-    vault.set_view_search_preparation(false)?;
+    // The new grant can also make an older, hidden archive readable.
+    vault.set_view_search_preparation(vault.has_saved_transcripts()?)?;
     preview::revoke(&vault.paths().app_root);
     let run = intent.insert(&vault)?;
     #[cfg(test)]

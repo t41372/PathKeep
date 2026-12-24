@@ -17,6 +17,7 @@ export const dataKinds = defineMessages({
     /** Product names; the same in every language. */
     tools: {
       claudeCode: 'Claude Code',
+      cowork: 'Cowork',
       codex: 'Codex',
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',
@@ -140,6 +141,7 @@ export const dataKinds = defineMessages({
     },
     tools: {
       claudeCode: 'Claude Code',
+      cowork: 'Cowork',
       codex: 'Codex',
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',
@@ -257,6 +259,7 @@ export const dataKinds = defineMessages({
     },
     tools: {
       claudeCode: 'Claude Code',
+      cowork: 'Cowork',
       codex: 'Codex',
       pi: 'Pi',
       deepseek: 'DeepSeek Harness',

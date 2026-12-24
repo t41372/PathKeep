@@ -23,6 +23,7 @@ import {
 } from '@/features/agent-projects/project-words'
 import { Reader } from '@/features/agent-reader/reader'
 import { SearchBox } from '@/features/agent-search/search-box'
+import type { SearchChoices } from '@/features/agent-search/search-controls'
 import { SearchResults } from '@/features/agent-search/search-results'
 import { SemanticResults } from '@/features/agent-search/semantic-results'
 import { useInsightsFormat, useInsightsZone } from '@/features/insights/zone'
@@ -31,6 +32,7 @@ import type {
   SearchCard,
   SearchMatch,
   SemanticPassage,
+  SpellingChange,
 } from '@/lib/backend-client/agent-search'
 import { useSearchDraft } from '@/lib/hooks/use-search-draft'
 import { useI18n } from '@/lib/i18n'
@@ -43,6 +45,7 @@ import { useChatMarks } from './chat-marks'
 import { ChatList } from './chat-list'
 import {
   conditionCount,
+  isRegexSearch,
   listQuery,
   searchRequest,
   semanticRequest,
@@ -135,6 +138,23 @@ export function Workbench({
     if (q) box.show(q)
     update({ mode, q })
   }
+  // Other words from the screen itself: a tip, or `-rf` meant as it is.
+  const searchFor = (q: string) => {
+    box.show(q)
+    update({ q }, { push: true })
+  }
+  const choices: SearchChoices = {
+    zone,
+    onMode: searchAs,
+    tools: params.harnesses,
+    onTools: (change) =>
+      update((now) => ({ harnesses: change(now.harnesses) })),
+    roles: params.roles,
+    onRoles: (change) => update((now) => ({ roles: change(now.roles) })),
+    order: params.order,
+    regex: params.q !== null && isRegexSearch(params.q),
+    onOrder: (order) => update({ order }),
+  }
   // From a search that couldn't read everything: the list of what it
   // couldn't, with the search's other filters, so the count matches. Back
   // returns to the search.
@@ -169,14 +189,16 @@ export function Workbench({
     [update],
   )
   const openHit = useCallback(
-    (card: SearchCard, snippet: SearchMatch | null) =>
+    (card: SearchCard, snippet: SearchMatch | null, near: SpellingChange[]) =>
       update({
         chat: card.id,
         find: params.q,
+        near,
         at: snippet?.address
           ? {
               sourceId: snippet.address.sourceId,
               ordinal: snippet.address.ordinal,
+              match: snippet.recordOccurrence,
             }
           : null,
       }),
@@ -222,8 +244,7 @@ export function Workbench({
           selected={{ chat: params.chat, at: params.at }}
           f={f}
           zone={zone}
-          onMode={searchAs}
-          onRoles={(change) => update((now) => ({ roles: change(now.roles) }))}
+          choices={choices}
           onOpen={openPassage}
         />
       )
@@ -235,8 +256,8 @@ export function Workbench({
           selectedId={params.chat}
           f={f}
           zone={zone}
-          onMode={searchAs}
-          onRoles={(change) => update((now) => ({ roles: change(now.roles) }))}
+          choices={choices}
+          onSearch={searchFor}
           onOpen={openHit}
           onShowPartlyRead={showPartlyRead}
         />
@@ -303,6 +324,7 @@ export function Workbench({
               scoped={fixedProject !== null}
               semantic={params.mode === 'semantic'}
               readerOpen={params.chat !== null}
+              onSearch={searchFor}
             />
             <FilterMenu params={params} update={update} f={f} />
           </div>
@@ -330,6 +352,7 @@ export function Workbench({
           id={params.chat}
           beside
           find={params.find}
+          near={params.near}
           at={params.at}
           onFind={(find) => update({ find, at: null })}
           onClose={close}
