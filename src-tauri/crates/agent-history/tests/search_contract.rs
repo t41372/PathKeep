@@ -306,6 +306,7 @@ fn automatic_upgrade() {
                     })
                     .unwrap();
                 assert_eq!(intent, 1);
+                a.stop_jobs();
             }
             let a = Arc::new(Archive::open(&root, password).unwrap());
             a.prepare_visible_search().unwrap();
@@ -330,6 +331,9 @@ fn automatic_upgrade() {
             assert_eq!(end["hits"], 1);
             assert_eq!(end["complete"], true);
             assert_eq!(fs::read(semantic.join("marker")).unwrap(), b"kept");
+            // The rebuild answers its waiters before it lets go of the archive.
+            // Close as the app does, or the next open can find it still owned.
+            a.stop_jobs();
         }
     }
 }
