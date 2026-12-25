@@ -306,8 +306,11 @@ fn automatic_upgrade() {
                     })
                     .unwrap();
                 assert_eq!(intent, 1);
+                a.stop_jobs();
+                store.close().unwrap();
             }
-            let a = Arc::new(Archive::open(&root, password).unwrap());
+            let (archive, store) = size_store::open(&root, encrypted);
+            let a = Arc::new(archive);
             a.prepare_visible_search().unwrap();
             let mut phases = vec![];
             let mut end = Value::Null;
@@ -330,6 +333,11 @@ fn automatic_upgrade() {
             assert_eq!(end["hits"], 1);
             assert_eq!(end["complete"], true);
             assert_eq!(fs::read(semantic.join("marker")).unwrap(), b"kept");
+            // The rebuild's thread can still hold the store for a moment after it has
+            // answered its waiters and `stop_jobs`. Close the store itself, as the app
+            // does, or the next open can find the archive still owned.
+            a.stop_jobs();
+            store.close().unwrap();
         }
     }
 }
