@@ -77,4 +77,6 @@ those definitions to upload assets.
 This changes release operations, not archive formats or application behavior.
 The macOS signed-primary policy remains in place. The maintainer approved the
 unsigned-preview exception for v0.5.0, which uses manual installation without
-in-app automatic updates. The exception does not apply to future versions.
+in-app automatic updates. The exception does not apply to future versions. The
+maintainer chose the same for v0.6.0, published on 2026-12-28
+([receipt](../plan/releases/v0.6.0/release-publication.json)).
