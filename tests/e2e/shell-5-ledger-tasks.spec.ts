@@ -11,12 +11,12 @@
  *   Dismiss; dismissing it takes it out of Needs a look (the backend's
  *   list and the rail's count follow), it stays in Done today and its
  *   details still open;
- * - work on the whole archive (the password change `security.spec` made
- *   earlier today) is listed under Done today as "Whole archive", with no
- *   space's tile, and opens its details.
+ * - work on the whole archive (a cleanup of the temporary files) is listed
+ *   under Done today as "Whole archive", with no space's tile, and opens its
+ *   details.
  *
- * Puts back the history file it hid. Assumes the E2E run started today:
- * the whole-archive row is from earlier in it.
+ * Puts back the history file it hid. The cleanup is made here: work of an
+ * earlier spec is no longer from today once a run has passed midnight.
  */
 import { renameSync, existsSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
@@ -190,28 +190,25 @@ test('a browsing backup that ended short is dismissed from Needs a look, and its
   ).toBeVisible()
 })
 
-/** What the page calls each kind of work on the whole archive. */
-const WHOLE_ARCHIVE_NAMES: Record<string, string> = {
-  rekey: 'Encryption change',
-  doctor: 'Health check',
-  retention_prune: 'Cleanup',
-  archive_restore: 'Archive restore',
-  restore: 'Import restored',
-}
-
 test('work on the whole archive is listed as such and opens its details', async ({
   page,
 }) => {
+  const { runId } = await backend<{ runId: number | null }>(
+    'run_retention_prune',
+    { request: { bucketIds: ['staging'], copies: [] } },
+  )
+  expect(runId, 'the cleanup is on record').not.toBeNull()
+  const work = (await ledger('today', 'archive')).find(
+    (task) => task.jobId === runId,
+  )
+  expect(work).toMatchObject({ kind: 'archive', operation: 'retention_prune' })
+
   await page.goto('/#/tasks')
   await unlockIfLocked(page)
-  const [work] = await ledger('today', 'archive')
-  expect(work, 'whole-archive work earlier today').toBeTruthy()
-  expect(work.kind).toBe('archive')
-
   const row = await taskRow(
     page,
     'today',
-    `li[data-task-id="archive:run/${work.jobId}"]`,
+    `li[data-task-id="archive:run/${runId}"]`,
   )
   await expect(row).toHaveAttribute('data-kind', 'archive')
   await expect(row).toContainText('Whole archive')
@@ -219,13 +216,8 @@ test('work on the whole archive is listed as such and opens its details', async 
   await expect(
     row.getByText(/^(Browsing history|Agent conversations)$/),
   ).toHaveCount(0)
-  const name = WHOLE_ARCHIVE_NAMES[work.operation]
-  expect(name, `a name for ${work.operation}`).toBeTruthy()
-  const link = row.getByRole('link', { name })
-  await expect(link).toHaveAttribute(
-    'href',
-    `#/browsing/backup?run=${work.jobId}`,
-  )
+  const link = row.getByRole('link', { name: 'Cleanup' })
+  await expect(link).toHaveAttribute('href', `#/browsing/backup?run=${runId}`)
   await link.click()
   await expect(
     page.getByRole('dialog').getByText('Run details', { exact: true }),

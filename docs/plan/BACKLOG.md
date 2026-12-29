@@ -922,9 +922,9 @@
   - 契約：憑證/私鑰只進加密 secrets，永不入 repo；reproducible build 原則不破；release rehearsal（`bun run verify`）通過。
   - 驗收：CI 產出 signed + notarized + stapled 的 `.app`/`.dmg`；裝在乾淨機器上 Gatekeeper 不擋；授一次 FDA 後，安裝下一個版本仍保有 FDA（備份不再靜默失效）。
 
-- [ ] **WORK-DAMAGE-TEST-WAL-HEADER** — `conversation_files_fail_as_one_group_and_browsing_works` 偶爾會紅（2026-12-16 在 GitHub 上第一次看到，說 `archive/history-vault.db-wal` 變了）
-  - 依程式推斷，沒有重現過：沒改到任何一列的寫入也會在 WAL 留下檔頭，寫入執行緒先回覆、再馬上清掉（`vault-store/src/checkpoint/schedule.rs` 的 `header_only`）。開啟存檔就有這種寫入，測試剛好在這中間讀檔，便當成檔案變了。存檔本身沒有問題。
-  - 要改的是測試：比對之前等 WAL 回到空的。只碰到這一次時，重跑就好。
+- [x] **WORK-DAMAGE-TEST-WAL-HEADER** — `conversation_files_fail_as_one_group_and_browsing_works` 偶爾會紅，說 `archive/history-vault.db-wal` 變了（2026-12-16、2026-12-24 各在 GitHub 上看到一次；2026-12-24 修好）
+  - 沒改到任何一列的寫入也會在 WAL 留下 32 位元組的檔頭，寫入執行緒馬上清掉（`vault-store/src/checkpoint/schedule.rs` 的 `header_only`）。量過：每次開啟存檔，檔案大小都是 0 → 32 → 0 → 32 → 0。存檔本身沒有問題，是測試剛好在中間讀檔。
+  - 測試改成讀到只有檔頭的 WAL 時再讀一次，最多等 10 秒；一直留著的檔頭照樣算變了。
 
 - [ ] **WORK-RELEASE-LINUX-RUNNER** — `release.yml` 在 GitHub 的 `ubuntu-22.04` 上建 Linux 安裝檔，GitHub 2027-04-17 移除這個環境（2027-03-23 起有幾次短暫停用），之後 Linux 版建不出來（2026-12-16 查到，v0.6.0 不受影響）
   - 換成 `ubuntu-24.04` 就能建，但安裝檔需要的 glibc 會從 2.35 變成 2.39，Ubuntu 22.04、Debian 12 這類較舊的系統多半跑不起來。

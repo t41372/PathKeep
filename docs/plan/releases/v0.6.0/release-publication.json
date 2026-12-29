@@ -1,0 +1,110 @@
+{
+  "recordedAt": "2026-12-28T16:35:14Z",
+  "release": {
+    "id": 496454865,
+    "tag": "v0.6.0",
+    "url": "https://github.com/t41372/PathKeep/releases/tag/v0.6.0",
+    "publishedAt": "2026-12-28T16:35:14Z",
+    "sourceCommit": "63e29e7f1114255504f0e270376f34177990df21",
+    "immutable": true,
+    "prerelease": false,
+    "latest": true
+  },
+  "approval": "The maintainer used the same application code on their own Mac from 2026-12-23 and approved publication on 2026-12-28, as an unsigned preview with manual installation.",
+  "manifestSha256": "bfe6309b42f9ab8e46229817536c5531bf2918c9635e19c23664f5c03694b6d1",
+  "workflows": {
+    "nativeBuild": "https://github.com/t41372/PathKeep/actions/runs/51640671767",
+    "windowsNativeTests": "https://github.com/t41372/PathKeep/actions/runs/51640676067",
+    "prepublicationVerify": "https://github.com/t41372/PathKeep/actions/runs/51657261407",
+    "publication": "https://github.com/t41372/PathKeep/actions/runs/52338066499"
+  },
+  "gate": {
+    "mainCi": "https://github.com/t41372/PathKeep/actions/runs/51640427823",
+    "mainCiResult": "failure",
+    "note": "The source commit's own check failed on tests that failed now and then. PR #56 changes those tests and no application code; its full check passed.",
+    "testFixCi": "https://github.com/t41372/PathKeep/actions/runs/51701488954",
+    "e2ePassed": 365,
+    "platformSkipped": 1
+  },
+  "assetChecks": {
+    "count": 11,
+    "totalBytes": 531234414,
+    "sameReviewedSizesDigests": true,
+    "publicDownloadsVerified": [
+      "PathKeep_0.6.0_darwin_aarch64.dmg",
+      "PathKeep_0.6.0_darwin_x64.dmg",
+      "PathKeep_0.6.0_linux_amd64.deb",
+      "PathKeep_0.6.0_windows_x64-setup.exe",
+      "RELEASE-MANIFEST.json"
+    ]
+  },
+  "assets": [
+    {
+      "id": 936268779,
+      "name": "PathKeep_0.6.0_darwin_aarch64.app.tar.gz",
+      "sizeBytes": 47881326,
+      "digest": "sha256:5554f3f7d5d63d9289e358796d24f9fc9ad030a39a5e665c949878412bdb9bfe"
+    },
+    {
+      "id": 936267460,
+      "name": "PathKeep_0.6.0_darwin_aarch64.dmg",
+      "sizeBytes": 48134565,
+      "digest": "sha256:cc225a1e85138f7b2f7d137eeb58fe0e01678447e1ed7691981f771c579988a0"
+    },
+    {
+      "id": 936474759,
+      "name": "PathKeep_0.6.0_darwin_x64.app.tar.gz",
+      "sizeBytes": 52204358,
+      "digest": "sha256:634c3227d3e0b892e3bb6fa64faac26ccd1464699c7cf474233af686b06e29b5"
+    },
+    {
+      "id": 936474172,
+      "name": "PathKeep_0.6.0_darwin_x64.dmg",
+      "sizeBytes": 52292507,
+      "digest": "sha256:8573e9e7e9e15849eada62619c30ce2fb762da05f280a72085e0f8718d8ebcae"
+    },
+    {
+      "id": 936118367,
+      "name": "PathKeep_0.6.0_linux_amd64.AppImage",
+      "sizeBytes": 127244792,
+      "digest": "sha256:3a050d408873015b7776ad071983dbc74a03c4374335ce08761d4d994048d302"
+    },
+    {
+      "id": 936117169,
+      "name": "PathKeep_0.6.0_linux_amd64.deb",
+      "sizeBytes": 54692898,
+      "digest": "sha256:180160ef3e4beaa052bb39201b3a425bdf2d3985f5a4f44f5678c8ec9670083d"
+    },
+    {
+      "id": 936117379,
+      "name": "PathKeep_0.6.0_linux_x86_64.rpm",
+      "sizeBytes": 54702335,
+      "digest": "sha256:44abe10311525138832d1462389ab834aef6dbca06f5a1745e693bc4d8326385"
+    },
+    {
+      "id": 936186943,
+      "name": "PathKeep_0.6.0_windows_x64-setup.exe",
+      "sizeBytes": 38090707,
+      "digest": "sha256:ba239112fda47d475d0099b75566eedad22c6cb90f6a47d6737ba19e08c7448a"
+    },
+    {
+      "id": 936186709,
+      "name": "PathKeep_0.6.0_windows_x64.msi",
+      "sizeBytes": 55988224,
+      "digest": "sha256:7b148a011001e8b29328805c0f90bdae294e8e63556dae3e885a4eecf7ab357a"
+    },
+    {
+      "id": 936479868,
+      "name": "RELEASE-MANIFEST.json",
+      "sizeBytes": 1781,
+      "digest": "sha256:bfe6309b42f9ab8e46229817536c5531bf2918c9635e19c23664f5c03694b6d1"
+    },
+    {
+      "id": 936479865,
+      "name": "SHA256SUMS.txt",
+      "sizeBytes": 921,
+      "digest": "sha256:1f7c5f9201538b607c891f451404d3b5fb30e2e24e283dbd2c52a32909ddbcba"
+    }
+  ],
+  "scope": "Published the reviewed draft without rebuilding or replacing assets. Manual installation; no updater artifacts or in-app automatic updates."
+}

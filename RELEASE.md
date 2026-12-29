@@ -174,6 +174,8 @@ upgrade boundary and notes. Remote receipts stay in the preparation PR/private
 draft so the candidate commit remains frozen. Each publication needs approval.
 [v0.5.0 was published](./docs/plan/releases/v0.5.0/release-publication.json) after
 that approval with its existing 11 assets and server-side immutability.
+[v0.6.0 was published](./docs/plan/releases/v0.6.0/release-publication.json) the same
+way on 2026-12-28.
 
 The current tested v0.5.0 artifacts remain bound to
 `2059cb6e843f240d9440a9c731426e68192cb673`, retained by

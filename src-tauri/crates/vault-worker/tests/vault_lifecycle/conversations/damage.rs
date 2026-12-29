@@ -23,12 +23,28 @@ fn unreadable_digest(path: &Path) -> String {
     format!("unreadable {}", vault_core::utils::sha256_hex(&bytes))
 }
 
+/// A write that changes no row leaves a bare WAL header until the writer clears it,
+/// just after answering. Opening an archive makes such writes. Read past that moment;
+/// a header that stays is still returned.
+fn read_settled(path: &Path) -> std::io::Result<Vec<u8>> {
+    const WAL_HEADER: usize = 32;
+    let wal = path.extension().is_some_and(|e| e.to_string_lossy().ends_with("-wal"));
+    let started = std::time::Instant::now();
+    loop {
+        let bytes = fs::read(path)?;
+        if !wal || bytes.len() != WAL_HEADER || started.elapsed().as_secs() >= 10 {
+            return Ok(bytes);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn hashes(root: &Path) -> BTreeMap<String, String> {
     expected_root::files_under(root)
         .unwrap()
         .into_iter()
         .map(|path| {
-            let digest = match fs::read(root.join(&path)) {
+            let digest = match read_settled(&root.join(&path)) {
                 Ok(bytes) => vault_core::utils::sha256_hex(&bytes),
                 #[cfg(unix)]
                 Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
